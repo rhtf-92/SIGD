@@ -70,6 +70,11 @@ export interface RegistroAuditoriaRow {
   fecha_hora: Date;
   hash_registro: string | null;
   hash_anterior: string | null;
+  /** Identidad resuelta desde sigd_auth / sigd_org (puede ser nula). */
+  usuario_nombre: string | null;
+  usuario_cuenta: string | null;
+  area_nombre: string | null;
+  roles: string[] | null;
 }
 
 export interface ResumenAuditoria {
@@ -125,7 +130,7 @@ export async function registrarAcceso(
      RETURNING id_auditoria`,
     [
       contexto?.correlation_id ?? null,
-      null, // usuario_id se resuelve desde el contexto si el caller lo desea
+      contexto?.usuario_id ?? null,
       ip,
       ua,
       'sigd_audit',
@@ -173,7 +178,7 @@ export async function registrarAccion(
      RETURNING id_auditoria`,
     [
       contexto?.correlation_id ?? null,
-      null,
+      contexto?.usuario_id ?? null,
       ip,
       ua,
       'sigd_audit',
@@ -219,50 +224,50 @@ export async function listarAuditoria(
   if (busqueda && busqueda.trim()) {
     valores.push(`%${busqueda.trim()}%`);
     condiciones.push(
-      `(correlation_id::text ILIKE $${parametro} OR esquema ILIKE $${parametro} OR tabla ILIKE $${parametro} OR operacion ILIKE $${parametro} OR datos_despues::text ILIKE $${parametro})`,
+      `(a.correlation_id::text ILIKE $${parametro} OR a.esquema ILIKE $${parametro} OR a.tabla ILIKE $${parametro} OR a.operacion ILIKE $${parametro} OR a.datos_despues::text ILIKE $${parametro} OR COALESCE(pn.nombre_completo, cu.usuario) ILIKE $${parametro})`,
     );
     parametro += 1;
   }
 
   if (modulo) {
     valores.push(modulo);
-    condiciones.push(`tabla = $${parametro}`);
+    condiciones.push(`a.datos_despues->>'modulo' = $${parametro}`);
     parametro += 1;
   }
 
   if (accion) {
     valores.push(accion);
-    condiciones.push(`datos_despues->>'accion' = $${parametro}`);
+    condiciones.push(`a.datos_despues->>'accion' = $${parametro}`);
     parametro += 1;
   }
 
   if (resultado) {
     valores.push(resultado);
-    condiciones.push(`datos_despues->>'resultado' = $${parametro}`);
+    condiciones.push(`a.datos_despues->>'resultado' = $${parametro}`);
     parametro += 1;
   }
 
   if (usuario_id) {
     valores.push(usuario_id);
-    condiciones.push(`usuario_id = $${parametro}::uuid`);
+    condiciones.push(`a.usuario_id = $${parametro}::uuid`);
     parametro += 1;
   }
 
   if (correlation_id) {
     valores.push(correlation_id);
-    condiciones.push(`correlation_id = $${parametro}::uuid`);
+    condiciones.push(`a.correlation_id = $${parametro}::uuid`);
     parametro += 1;
   }
 
   if (fecha_desde) {
     valores.push(fecha_desde);
-    condiciones.push(`fecha_hora >= $${parametro}::timestamptz`);
+    condiciones.push(`a.fecha_hora >= $${parametro}::timestamptz`);
     parametro += 1;
   }
 
   if (fecha_hasta) {
     valores.push(fecha_hasta);
-    condiciones.push(`fecha_hora <= $${parametro}::timestamptz`);
+    condiciones.push(`a.fecha_hora <= $${parametro}::timestamptz`);
     parametro += 1;
   }
 
@@ -274,20 +279,44 @@ export async function listarAuditoria(
   const ordenValido = ordenar_por === 'usuario_id' ? 'usuario_id' : ordenar_por === 'fecha_hora' ? 'fecha_hora' : 'operacion';
   const direccionValida = orden_direccion === 'ASC' ? 'ASC' : 'DESC';
 
+  const joinsIdentidad = `
+    LEFT JOIN sigd_auth.cuenta_usuario cu ON cu.id_usuario = a.usuario_id
+    LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = cu.id_persona
+    LEFT JOIN sigd_auth.perfil_usuario pu ON pu.id_usuario = a.usuario_id
+    LEFT JOIN sigd_org.asignacion_personal ap
+           ON ap.id_usuario = a.usuario_id
+          AND (ap.vigente_hasta IS NULL OR ap.vigente_hasta > now())
+    LEFT JOIN sigd_org.area ar ON ar.area_id = pu.area_id
+    LEFT JOIN sigd_org.area ar2 ON ar2.area_id = ap.area_id
+  `;
+
   const queryFilas = `
-    SELECT id_auditoria, correlation_id, usuario_id, ip_origen, user_agent,
-           esquema, tabla, operacion, datos_antes, datos_despues,
-           fecha_hora, hash_registro, hash_anterior
-    FROM sigd_audit.bitacora_auditoria
+    SELECT a.id_auditoria, a.correlation_id, a.usuario_id, a.ip_origen, a.user_agent,
+           a.esquema, a.tabla, a.operacion, a.datos_antes, a.datos_despues,
+           a.fecha_hora, a.hash_registro, a.hash_anterior,
+           COALESCE(pn.nombre_completo, cu.usuario) AS usuario_nombre,
+           cu.usuario AS usuario_cuenta,
+           COALESCE(ar.nombre, ar2.nombre) AS area_nombre,
+           ARRAY(
+             SELECT r.codigo
+               FROM sigd_org.usuario_rol ur
+               JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id
+              WHERE ur.id_usuario = a.usuario_id
+                AND ur.vigente_desde <= now()
+                AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+           ) AS roles
+    FROM sigd_audit.bitacora_auditoria a
+    ${joinsIdentidad}
     ${where}
-    ORDER BY ${ordenValido} ${direccionValida}, id_auditoria
+    ORDER BY a.${ordenValido} ${direccionValida}, a.id_auditoria
     LIMIT $${parametro} OFFSET $${parametro + 1}
   `;
   valores.push(por_pagina, offset);
 
   const queryTotal = `
     SELECT COUNT(*) AS total
-    FROM sigd_audit.bitacora_auditoria
+    FROM sigd_audit.bitacora_auditoria a
+    ${joinsIdentidad}
     ${where}
   `;
 
@@ -310,11 +339,30 @@ export async function obtenerAuditoriaPorId(
   idAuditoria: string,
 ): Promise<RegistroAuditoriaRow | null> {
   const resultado = await cliente.query<RegistroAuditoriaRow>(
-    `SELECT id_auditoria, correlation_id, usuario_id, ip_origen, user_agent,
-            esquema, tabla, operacion, datos_antes, datos_despues,
-            fecha_hora, hash_registro, hash_anterior
-     FROM sigd_audit.bitacora_auditoria
-     WHERE id_auditoria = $1::uuid`,
+    `SELECT a.id_auditoria, a.correlation_id, a.usuario_id, a.ip_origen, a.user_agent,
+            a.esquema, a.tabla, a.operacion, a.datos_antes, a.datos_despues,
+            a.fecha_hora, a.hash_registro, a.hash_anterior,
+            COALESCE(pn.nombre_completo, cu.usuario) AS usuario_nombre,
+            cu.usuario AS usuario_cuenta,
+            COALESCE(ar.nombre, ar2.nombre) AS area_nombre,
+            ARRAY(
+              SELECT r.codigo
+                FROM sigd_org.usuario_rol ur
+                JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id
+               WHERE ur.id_usuario = a.usuario_id
+                 AND ur.vigente_desde <= now()
+                 AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+            ) AS roles
+     FROM sigd_audit.bitacora_auditoria a
+     LEFT JOIN sigd_auth.cuenta_usuario cu ON cu.id_usuario = a.usuario_id
+     LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = cu.id_persona
+     LEFT JOIN sigd_auth.perfil_usuario pu ON pu.id_usuario = a.usuario_id
+     LEFT JOIN sigd_org.asignacion_personal ap
+            ON ap.id_usuario = a.usuario_id
+           AND (ap.vigente_hasta IS NULL OR ap.vigente_hasta > now())
+     LEFT JOIN sigd_org.area ar ON ar.area_id = pu.area_id
+     LEFT JOIN sigd_org.area ar2 ON ar2.area_id = ap.area_id
+     WHERE a.id_auditoria = $1::uuid`,
     [idAuditoria],
   );
   return resultado.rows[0] ?? null;
@@ -428,7 +476,7 @@ export async function validarCadenaWorm(
     registros_validos: string;
     cadena_integral: boolean;
   }>(
-    `SELECT * FROM sigd_audit.vw_validacion_worm()`,
+    `SELECT * FROM sigd_audit.vw_validacion_worm`,
   );
   const r = resultado.rows[0];
   return {

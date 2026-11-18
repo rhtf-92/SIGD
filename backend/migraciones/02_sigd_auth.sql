@@ -207,9 +207,9 @@ DO $$ BEGIN
     INSERT INTO sigd_auth.persona (id_persona, tipo, id_documento)
     VALUES ('00000000-0000-0000-0000-000000000002', 'NATURAL', '00000001');
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM sigd_auth.cuenta_usuario WHERE id_usuario = '00000000-0000-0000-0000-000000000001') THEN
+  IF NOT EXISTS (SELECT 1 FROM sigd_auth.cuenta_usuario WHERE id_usuario = '00000000-0000-0000-0000-000000000099') THEN
     INSERT INTO sigd_auth.cuenta_usuario (id_usuario, id_persona, usuario, correo, password_hash)
-    VALUES ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 'seed_sigd', 'seed@iestpsuiza.edu.pe', '$argon2id$v=19$m=65536,t=3,p=4$seedseedseedseedseed01$hashseedplaceholder00000000000000000000000000');
+    VALUES ('00000000-0000-0000-0000-000000000099', '00000000-0000-0000-0000-000000000002', 'seed_sigd', 'seed@iestpsuiza.edu.pe', '$argon2id$v=19$m=65536,t=3,p=4$seedseedseedseedseed01$hashseedplaceholder00000000000000000000000000');
   END IF;
   IF NOT EXISTS (SELECT 1 FROM sigd_auth.notificacion_casilla WHERE id = '00000000-0000-0000-0000-000000000101') THEN
     INSERT INTO sigd_auth.notificacion_casilla (
@@ -217,7 +217,7 @@ DO $$ BEGIN
         estado, fecha_deposito, hash_sha256, cvd
     ) VALUES (
         '00000000-0000-0000-0000-000000000101',
-        '00000000-0000-0000-0000-000000000001',
+        '00000000-0000-0000-0000-000000000099',
         'EXP-2026-000142',
         'Notificación de Resolución Directoral de Matrícula',
         'Resolución Directoral',

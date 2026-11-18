@@ -1,7 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { Pool } from 'pg';
-import { getRequestContext, setUsuarioId } from '../shared/request-context/request-context.js';
-import { registrarAcceso as repoRegistrarAcceso } from '../audit/auditoria.repository.js';
+import { getRequestContext } from '../shared/request-context/request-context.js';
 
 /**
  * Middleware de acceso de auditoría.
@@ -11,23 +10,51 @@ import { registrarAcceso as repoRegistrarAcceso } from '../audit/auditoria.repos
  * tabla `acceso`). Esto permite tener trazabilidad real de quién accedió a qué
  * recurso, desde qué IP, con qué user_agent y bajo qué X-Correlation-ID.
  *
- * El registro se hace al FINAL de la petición (después de `next()`) para
- * conocer el estado de resultado (2xx = Exitoso, 403 = Denegado, 4xx/5xx = Error).
+ * El resultado se clasifica con `res.statusCode` al evento `finish`, que es la
+ * fuente de verdad de Express (2xx = Exitoso, 401/403 = Denegado, resto = Error).
  *
- * Se excluyen las rutas de salud y de auditoría misma para evitar bucles
- * infinitos y ruido innecesario.
+ * Se excluyen las rutas de salud y de auditoría misma para evitar bucles y ruido.
  */
-export function crearAuditoriaAccesoMiddleware(pool: Pool) {
-  const RUTAS_EXCLUIDAS = new Set([
-    '/health',
-    '/ready',
-    '/api/v1/auditoria/logs',
-    '/api/v1/auditoria/resumen',
-    '/api/v1/auditoria/validar-worm',
-    '/api/v1/auditoria/acceso',
-    '/api/v1/auditoria/accion',
-  ]);
 
+/** Mapa de prefijos de ruta → módulo de negocio mostrado en el visor forense. */
+const MODULOS_POR_RUTA: ReadonlyArray<readonly [string, string]> = [
+  ['/api/v1/auth', 'Autenticación'],
+  ['/api/v1/usuarios', 'Seguridad'],
+  ['/api/v1/admin/auditoria', 'Auditoría'],
+  ['/api/v1/admin', 'Administración'],
+  ['/api/v1/auditoria', 'Auditoría'],
+  ['/api/v1/expedientes', 'Expedientes'],
+  ['/api/v1/documentos', 'Documentos'],
+  ['/api/v1/tramites', 'Trámites'],
+  ['/api/v1/firma', 'Firmas'],
+  ['/api/v1/realtime', 'Notificaciones'],
+];
+
+export function resolverModuloAuditoria(ruta: string): string {
+  for (const [prefijo, modulo] of MODULOS_POR_RUTA) {
+    if (ruta.startsWith(prefijo)) return modulo;
+  }
+  return 'Sistema';
+}
+
+const RUTAS_EXCLUIDAS = new Set([
+  '/health',
+  '/ready',
+  '/api/v1/health',
+  '/api/v1/auditoria/logs',
+  '/api/v1/auditoria/resumen',
+  '/api/v1/auditoria/validar-worm',
+  '/api/v1/auditoria/acceso',
+  '/api/v1/auditoria/accion',
+]);
+
+function esRutaExcluida(ruta: string): boolean {
+  if (RUTAS_EXCLUIDAS.has(ruta)) return true;
+  // El detalle de un registro no debe generar una nueva fila al abrir "Ver".
+  return /^\/api\/v1\/auditoria\/logs\/[^/]+$/.test(ruta);
+}
+
+export function crearAuditoriaAccesoMiddleware(pool: Pool) {
   return async function auditoriaAcceso(
     req: Request,
     res: Response,
@@ -37,31 +64,18 @@ export function crearAuditoriaAccesoMiddleware(pool: Pool) {
     const metodo = req.method;
     const inicio = Date.now();
 
-    // Capturar el resultado de la respuesta para clasificar Exitoso / Denegado / Error.
-    const enviarOriginal = res.send.bind(res);
-    let codigoEstado = 200;
-
-    res.send = ((body?: unknown) => {
-      if (typeof body === 'number') {
-        codigoEstado = body;
-      }
-      return enviarOriginal(body as any);
-    }) as any;
-
     // Ejecutar el resto de la cadena de middlewares.
     next();
 
-    // Registrar el acceso tras completar la respuesta (usamos 'finish' para
-    // tener el código de estado real). Si la ruta está excluida, no registramos.
-    if (RUTAS_EXCLUIDAS.has(rutaOriginal)) {
+    if (esRutaExcluida(rutaOriginal)) {
       return;
     }
 
     res.on('finish', async () => {
       try {
         const contexto = getRequestContext();
+        const codigoEstado = res.statusCode;
 
-        // Clasificar resultado por código HTTP.
         let resultado: 'Exitoso' | 'Denegado' | 'Error';
         if (codigoEstado >= 200 && codigoEstado < 300) {
           resultado = 'Exitoso';
@@ -72,7 +86,7 @@ export function crearAuditoriaAccesoMiddleware(pool: Pool) {
         }
 
         const accion = `${metodo} ${rutaOriginal}`;
-        const modulo = rutaOriginal.split('/').filter(Boolean)[1] ?? 'Sistema';
+        const modulo = resolverModuloAuditoria(rutaOriginal);
         const registro = `${metodo} ${rutaOriginal}`;
 
         await pool.query(

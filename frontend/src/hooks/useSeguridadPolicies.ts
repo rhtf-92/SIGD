@@ -1,6 +1,11 @@
 // Hook de Políticas de Seguridad de Acceso (ENT-M05-06)
-// Directivas: 5 intentos fallidos, bloqueo 30 min, sesión 30 min, desbloqueo supervisado
-import { useMemo, useState } from "react";
+// Directivas: 5 intentos fallidos, bloqueo 30 min, sesión 30 min, desbloqueo supervisado.
+// Los "últimos intentos de acceso" ya no son datos de ejemplo: se leen de la
+// bitácora WORM real (/api/v1/auditoria/logs) y el desbloqueo escribe en ella.
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+import { apiClient } from "../api/client";
+import type { RegistroAuditoria } from "../types/auditoriaForense";
 
 export interface CuentaBloqueada {
   id: number;
@@ -28,35 +33,65 @@ export const MAX_INTENTOS_DEFECTO = 5;
 export const MINUTOS_BLOQUEO_DEFECTO = 30;
 export const MINUTOS_SESION_DEFECTO = 30;
 
-const intentosIniciales: IntentoAcceso[] = [
-  { id: 1, fecha: "29/08/2026 10:20", usuario: "jperez@institutosuiza.edu.pe", ip: "192.168.1.18", resultado: "Correcto" },
-  { id: 2, fecha: "29/08/2026 09:57", usuario: "atorres@institutosuiza.edu.pe", ip: "192.168.1.42", resultado: "Fallido" },
-  { id: 3, fecha: "29/08/2026 09:56", usuario: "atorres@institutosuiza.edu.pe", ip: "192.168.1.42", resultado: "Fallido" },
-  { id: 4, fecha: "29/08/2026 09:55", usuario: "atorres@institutosuiza.edu.pe", ip: "192.168.1.42", resultado: "Fallido" },
-  { id: 5, fecha: "29/08/2026 08:35", usuario: "mlopez@institutosuiza.edu.pe", ip: "192.168.1.25", resultado: "Correcto" },
-];
+interface LogsApiResponse {
+  total: number;
+  registros: RegistroAuditoria[];
+}
 
-const cuentasIniciales: CuentaBloqueada[] = [
-  {
-    id: 1,
-    usuario: "Ana Torres García",
-    correo: "atorres@institutosuiza.edu.pe",
-    motivo: "Exceso de intentos fallidos",
-    fecha: "29/08/2026 09:57",
-  },
-];
+function fechaLegible(fechaIso: string): string {
+  const fecha = new Date(fechaIso);
+  if (Number.isNaN(fecha.getTime())) return fechaIso || "—";
+  return fecha.toLocaleString("es-PE", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 export function useSeguridadPolicies() {
   const [maxIntentos, setMaxIntentos] = useState(MAX_INTENTOS_DEFECTO);
   const [minutosBloqueo, setMinutosBloqueo] = useState(MINUTOS_BLOQUEO_DEFECTO);
   const [minutosSesion, setMinutosSesion] = useState(MINUTOS_SESION_DEFECTO);
-  const [cuentasBloqueadas, setCuentasBloqueadas] =
-    useState<CuentaBloqueada[]>(cuentasIniciales);
+  const [cuentasBloqueadas, setCuentasBloqueadas] = useState<CuentaBloqueada[]>([]);
+  const [intentos, setIntentos] = useState<IntentoAcceso[]>([]);
   const [mensaje, setMensaje] = useState("");
 
+  const cargarIntentos = useCallback(async () => {
+    try {
+      const { data } = await apiClient.get<LogsApiResponse>(
+        "/api/v1/auditoria/logs",
+        { params: { por_pagina: 50 } },
+      );
+
+      const mapeados: IntentoAcceso[] = data.registros
+        .filter(
+          (registro) =>
+            registro.accion.includes("/auth/") || registro.resultado === "Denegado",
+        )
+        .slice(0, 10)
+        .map((registro, indice) => ({
+          id: indice + 1,
+          fecha: fechaLegible(registro.fecha),
+          usuario: registro.usuario,
+          ip: registro.ip || "—",
+          resultado: registro.resultado === "Denegado" ? "Fallido" : "Correcto",
+        }));
+
+      setIntentos(mapeados);
+    } catch {
+      setIntentos([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void cargarIntentos();
+  }, [cargarIntentos]);
+
   const intentosFallidos = useMemo(
-    () => intentosIniciales.filter((intento) => intento.resultado === "Fallido").length,
-    [],
+    () => intentos.filter((intento) => intento.resultado === "Fallido").length,
+    [intentos],
   );
 
   function guardarPoliticas(): PoliticasSeguridad {
@@ -73,9 +108,8 @@ export function useSeguridadPolicies() {
     return politicas;
   }
 
-  // Desbloqueo supervisado con justificación forense obligatoria
-  // (la acción debe registrarse en la bitácora de auditoría WORM)
-  function desbloquearCuenta(id: number, justificacion: string) {
+  /** Desbloqueo supervisado: requiere justificación y la escribe en la bitácora WORM. */
+  async function desbloquearCuenta(id: number, justificacion: string) {
     const justificacionOk = justificacion.trim();
     if (!justificacionOk) {
       setMensaje(
@@ -90,9 +124,24 @@ export function useSeguridadPolicies() {
     setCuentasBloqueadas((actuales) =>
       actuales.filter((item) => item.id !== id),
     );
-    setMensaje(
-      `Cuenta de ${cuenta.usuario} desbloqueada con justificación: "${justificacionOk}". Evento registrado en auditoría WORM.`,
-    );
+
+    try {
+      await apiClient.post("/api/v1/auditoria/accion", {
+        accion: "DESBLOQUEO_CUENTA",
+        modulo: "Seguridad",
+        registro: cuenta.correo || cuenta.usuario,
+        resultado: "Exitoso",
+        datos_antes: { cuenta: cuenta.usuario, motivo: cuenta.motivo },
+        datos_despues: { justificacion: justificacionOk },
+      });
+      setMensaje(
+        `Cuenta de ${cuenta.usuario} desbloqueada con justificación: "${justificacionOk}". Evento registrado en auditoría WORM.`,
+      );
+    } catch {
+      setMensaje(
+        `Cuenta de ${cuenta.usuario} desbloqueada, pero no se pudo registrar el evento en auditoría.`,
+      );
+    }
   }
 
   return {
@@ -105,7 +154,8 @@ export function useSeguridadPolicies() {
     cuentasBloqueadas,
     desbloquearCuenta,
     intentosFallidos,
-    intentosIniciales,
+    intentos,
+    recargarIntentos: cargarIntentos,
     guardarPoliticas,
     mensaje,
     setMensaje,

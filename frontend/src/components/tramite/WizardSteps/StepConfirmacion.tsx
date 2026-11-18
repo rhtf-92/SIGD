@@ -27,6 +27,7 @@ import type {
 } from '../../../types/tramiteWizardState';
 import QrCodeView from '../../common/QrCodeView';
 import { apiClient } from '../../../api/client';
+import { ApiHttpError } from '../../../types/api';
 
 interface RadicacionVirtualResponse {
   expedienteId: string;
@@ -145,19 +146,9 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
         idTipoTramite = '00000000-0000-0000-0000-000000000001';
       }
 
-      let idPersonaNum = Number(identificacion.numeroDocumento.slice(0, 6)) || 1;
-      try {
-        if (identificacion.numeroDocumento) {
-          const respPersona = await apiClient.get<{ persona?: { id: number | string } }>(
-            `/api/v1/auth/validar-documento?tipoDocumento=${encodeURIComponent(identificacion.tipoDocumento)}&numeroDocumento=${encodeURIComponent(identificacion.numeroDocumento)}`
-          );
-          if (respPersona?.data?.persona?.id) {
-            idPersonaNum = Number(respPersona.data.persona.id);
-          }
-        }
-      } catch {
-        // Fallback defensivo
-      }
+      // El administrado se resuelve en backend: ubica o crea la persona con el
+      // tipo y numero de documento del paso 1. No se inventa un UUID.
+      const numeroDocumento = identificacion.numeroDocumento.replace(/\D/g, '');
 
       const archivosPayload =
         documentos.archivos.length > 0
@@ -169,6 +160,9 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
                 a.hashSha256 && /^[0-9a-f]{64}$/i.test(a.hashSha256)
                   ? a.hashSha256.toLowerCase()
                   : 'a'.repeat(64),
+              // El backend persiste s3_key como NOT NULL. La ruta derivada del
+              // hash mantiene el adjunto trazable aunque no haya presigned URL.
+              storagePath: `sigd-expedientes/radicaciones/${a.hashSha256.slice(0, 12)}/${a.nombre.replace(/[^A-Za-z0-9._-]/g, '_')}`,
             }))
           : [
               {
@@ -176,13 +170,18 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
                 contentType: 'application/pdf',
                 tamanoBytes: 2048,
                 hashSha256: 'a'.repeat(64),
+                storagePath: 'sigd-expedientes/radicaciones/documento_principal.pdf',
               },
             ];
 
       const payload = {
         asunto: asuntoFinal,
         idTipoTramiteTupa: idTipoTramite,
-        idPersona: idPersonaNum,
+        tipoDocumento: identificacion.tipoDocumento,
+        numeroDocumento,
+        // Para RUC no hay apellidos: enviar '' rompe la validacion del backend.
+        nombres: identificacion.nombres.trim() || undefined,
+        apellidos: identificacion.apellidos.trim() || undefined,
         nombreSolicitante:
           nombreCompleto.length >= 2 ? nombreCompleto : 'Ciudadano Administrado',
         correo:
@@ -216,11 +215,25 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
       }
     } catch (err: unknown) {
       console.error('[StepConfirmacion] Error en la radicación formal:', err);
-      dispatch({
-        type: 'SET_ERROR',
-        payload:
-          'No se pudo radicar formalmente el expediente en la sede digital. Verifique su conexión y requisitos.',
-      });
+
+      // El backend responde Problem Details (RFC 7807). Mostramos la causa real
+      // en vez de un mensaje genérico que culpe a la conexión.
+      let mensaje =
+        'No se pudo radicar formalmente el expediente en la sede digital. Verifique su conexión y requisitos.';
+
+      if (err instanceof ApiHttpError) {
+        const params = err.problemDetails.invalidParams ?? [];
+        const detalles = params
+          .map((p) => `${p.name}: ${p.reason}`)
+          .join('; ');
+        mensaje = detalles
+          ? `No se pudo radicar: ${detalles}`
+          : `No se pudo radicar: ${err.message}`;
+      } else if (err instanceof Error && err.message) {
+        mensaje = `No se pudo radicar: ${err.message}`;
+      }
+
+      dispatch({ type: 'SET_ERROR', payload: mensaje });
     }
   };
 

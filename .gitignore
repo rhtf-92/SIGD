@@ -96,10 +96,17 @@ $RECYCLE.BIN/
 ~$*.pptx
 
 # --- Runtime de Asistentes y Herramientas Locales ---
+# `scripts/` se ignora en la raíz por ser carpeta de tooling de asistentes, pero
+# el código fuente del proyecto es legítimo y debe versionarse.
 .agents/
 .antigravity/
 .gemini/
-scripts/
+/scripts/
+# Excepciones: scripts del proyecto (generador de migraciones, etc.)
+!backend/scripts/
+!backend/scripts/**
+!backend/src/scripts/
+!backend/src/scripts/**
 
 # --- Artefactos de Seguimiento de Agentes ---
 ORIGINAL_REQUEST.md

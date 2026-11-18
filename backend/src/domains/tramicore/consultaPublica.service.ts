@@ -157,7 +157,7 @@ export class ConsultaPublicaService {
               e.total_folios,
               td.nombre          AS tipo_documento,
               p.id_documento       AS numero_documento,
-              pn.nombres           AS nombres,
+              COALESCE(pn.nombres, pj.razon_social) AS nombres,
               split_part(pn.apellidos, ' ', 1) AS apellido_paterno,
               CASE
                 WHEN pn.apellidos IS NULL THEN NULL
@@ -174,6 +174,8 @@ export class ConsultaPublicaService {
                 ON p.id_persona = e.solicitante_id
          LEFT JOIN sigd_auth.persona_natural pn
                 ON pn.id_persona = p.id_persona
+         LEFT JOIN sigd_auth.persona_juridica pj
+                ON pj.id_persona = p.id_persona
          LEFT JOIN sigd_doc.tipo_documento td
                 ON td.tipo_documental_id = e.tipo_documental_id
         WHERE e.codigo_expediente = $1

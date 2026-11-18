@@ -87,15 +87,25 @@ export const radicacionVirtualSchema = z
         'El tipo de tramite no puede ser el UUID nulo.',
       ),
     // `sigd_auth.persona.id_persona` es UUID en el DDL vigente de IdentiCore
-    // (migracion 02_sigd_auth.sql), no un BIGSERIAL: el identificador del
-    // solicitante llega como UUID y se valida como tal.
+    // (migracion 02_sigd_auth.sql), no un BIGSERIAL. En la radicacion publica el
+    // ciudadano todavia no tiene persona registrada: el servicio la crea con el
+    // DNI y los nombres del paso 1. Si el cliente ya conoce su UUID, lo envia.
     idPersona: z
       .string()
       .uuid('El administrado debe ser un UUID valido.')
       .refine(
         (valor) => valor !== '00000000-0000-0000-0000-000000000000',
         'El UUID del administrado no puede ser el UUID nulo.',
-      ),
+      )
+      .optional(),
+    tipoDocumento: z.enum(['DNI', 'CE', 'RUC']).optional(),
+    numeroDocumento: z
+      .string()
+      .trim()
+      .regex(/^[0-9]{8,11}$/, 'El numero de documento debe tener entre 8 y 11 digitos.')
+      .optional(),
+    nombres: z.string().trim().min(2).max(120).optional(),
+    apellidos: z.string().trim().min(2).max(120).optional(),
     // T-BE-TC-02 exige certificar los datos completos del solicitante y
     // rechazar los correos invalidos. Se capturan en el acto de la radicacion
     // porque el cargo digital y las notificaciones de seguimiento se dirigen a

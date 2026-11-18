@@ -29,10 +29,16 @@ export default function AuditDetailDrawer({
   if (!registro) return null;
 
   const detalles = serializar(registro.detallesTecnicos);
-  const anterior = detalles["anterior"];
-  const nuevo = detalles["nuevo"];
+  // El backend usa estado_anterior/estado_nuevo; se aceptan también las claves
+  // cortas para no perder compatibilidad con registros históricos.
+  const anterior = detalles["estado_anterior"] ?? detalles["anterior"];
+  const nuevo = detalles["estado_nuevo"] ?? detalles["nuevo"];
   const resto: [string, unknown][] = Object.entries(detalles).filter(
-    ([clave]) => clave !== "anterior" && clave !== "nuevo",
+    ([clave]) =>
+      clave !== "anterior" &&
+      clave !== "nuevo" &&
+      clave !== "estado_anterior" &&
+      clave !== "estado_nuevo",
   );
 
   return (

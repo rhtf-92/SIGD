@@ -11,18 +11,17 @@ function estiloResultado(resultado: string) {
 }
 
 function formatearFecha(fecha: string) {
-  try {
-    return new Date(fecha).toLocaleString("es-PE", {
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    });
-  } catch {
-    return fecha;
-  }
+  if (!fecha) return "—";
+  const fechaParseada = new Date(fecha);
+  if (Number.isNaN(fechaParseada.getTime())) return fecha;
+  return fechaParseada.toLocaleString("es-PE", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
 }
 
 export default function AuditoriaPage() {
@@ -123,11 +122,16 @@ export default function AuditoriaPage() {
                 className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"
               >
                 <option>Todos</option>
-                <option>Expedientes</option>
-                <option>Documentos</option>
                 <option>Autenticación</option>
                 <option>Seguridad</option>
                 <option>Administración</option>
+                <option>Auditoría</option>
+                <option>Expedientes</option>
+                <option>Documentos</option>
+                <option>Trámites</option>
+                <option>Firmas</option>
+                <option>Notificaciones</option>
+                <option>Sistema</option>
               </select>
             </div>
 

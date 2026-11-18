@@ -14,7 +14,7 @@ export default function SeguridadPage() {
     cuentasBloqueadas,
     desbloquearCuenta,
     intentosFallidos,
-    intentosIniciales,
+    intentos,
     guardarPoliticas,
     mensaje,
     setMensaje,
@@ -179,26 +179,34 @@ export default function SeguridadPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {intentosIniciales.map((intento) => (
-                  <tr key={intento.id}>
-                    <td className="px-6 py-4 text-sm">{intento.fecha}</td>
-                    <td className="px-6 py-4 text-sm">{intento.usuario}</td>
-                    <td className="px-6 py-4 font-mono text-xs">
-                      {intento.ip}
-                    </td>
-                    <td className="px-6 py-4">
-                      <span
-                        className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                          intento.resultado === "Correcto"
-                            ? "bg-emerald-100 text-emerald-700"
-                            : "bg-red-100 text-red-700"
-                        }`}
-                      >
-                        {intento.resultado}
-                      </span>
+                {intentos.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-6 py-8 text-center text-sm text-slate-500">
+                      No hay intentos de acceso registrados en la bitácora forense.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  intentos.map((intento) => (
+                    <tr key={intento.id}>
+                      <td className="px-6 py-4 text-sm">{intento.fecha}</td>
+                      <td className="px-6 py-4 text-sm">{intento.usuario}</td>
+                      <td className="px-6 py-4 font-mono text-xs">
+                        {intento.ip}
+                      </td>
+                      <td className="px-6 py-4">
+                        <span
+                          className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                            intento.resultado === "Correcto"
+                              ? "bg-emerald-100 text-emerald-700"
+                              : "bg-red-100 text-red-700"
+                          }`}
+                        >
+                          {intento.resultado}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>

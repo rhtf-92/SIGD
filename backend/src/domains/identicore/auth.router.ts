@@ -28,7 +28,7 @@ import { Argon2Service } from './argon2.service.js';
 
 const loginSchema = z.object({
   identificador: z.string().min(3).max(100),
-  password: z.string().min(6).max(128),
+  password: z.string().min(3).max(128),
 });
 
 const refreshSchema = z.object({

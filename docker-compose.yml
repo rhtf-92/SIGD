@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: postgres_password
       POSTGRES_DB: sigd_prueba
     ports:
-      - "5432:5432"
+      - "5434:5432"
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
@@ -69,6 +69,14 @@ services:
       S3_BUCKET: sigd-expedientes
       REDIS_URL: redis://redis:6379
       OUTBOX_POLL_INTERVAL_MS: 5000
+      # El binario nativo de argon2 no es compatible con musl/Alpine.
+      ARGON2_DISABLE_NATIVE: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://localhost:3000/health >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
     ports:
       - "3000:3000"
     depends_on:
@@ -88,8 +96,14 @@ services:
       - ./frontend:/app
     command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
     environment:
-      VITE_API_BASE_URL: http://localhost:3000/api/v1
+      # URL relativa: el navegador resuelve /api/v1 contra el origen de Vite
+      # (localhost:5173) y es el proxy quien lo reenvía a http://backend:3000.
+      # Así funciona igual en host y en Docker, sin depender de CORS.
+      VITE_API_BASE_URL: /api/v1
       VITE_ENABLE_MOCKS: "false"
+      # El proxy de Vite corre dentro del contenedor: el backend se resuelve por
+      # el nombre del servicio, nunca por localhost (que sería este contenedor).
+      VITE_PROXY_TARGET: http://backend:3000
       # El bind mount del host (Windows) no emite eventos inotify hacia el
       # contenedor: sin polling, Vite no invalida la caché y el navegador
       # sigue viendo el diseño anterior.
@@ -97,7 +111,8 @@ services:
     ports:
       - "5173:5173"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
   pgdata:

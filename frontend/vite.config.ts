@@ -23,7 +23,9 @@ export default defineConfig({
     },
     proxy: {
       "/api": {
-        target: "http://localhost:3000",
+        // Dentro de Docker `localhost` es el propio contenedor de Vite, no el
+        // backend: el compose define VITE_PROXY_TARGET=http://backend:3000.
+        target: process.env.VITE_PROXY_TARGET ?? "http://localhost:3000",
         changeOrigin: true,
         secure: false,
       },

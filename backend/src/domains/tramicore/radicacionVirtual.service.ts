@@ -75,14 +75,23 @@ export class RadicacionVirtualService {
       transaccionAbierta = true;
 
       await this.verificarTipoTramite(cliente, datos.idTipoTramiteTupa);
-      await this.verificarAdministrado(cliente, datos.idPersona);
+      // Un ciudadano que radica por primera vez no tiene aun un UUID de persona.
+      // Se ubica por DNI o se registra como administrado dentro de la misma
+      // transaccion, para que la radicacion nunca quede sin solicitante real.
+      const idAdministrado = await this.resolverAdministrado(cliente, datos);
 
       const [{ cut, anio }, horario] = await Promise.all([
         this.cutService.generar(anioDeRecepcion(now), cliente),
         this.evaluarHorario(now),
       ]);
 
-      const expediente = await this.insertarExpediente(cliente, datos, cut, horario);
+      const expediente = await this.insertarExpediente(
+        cliente,
+        datos,
+        cut,
+        horario,
+        idAdministrado,
+      );
       await this.insertarAdjuntos(cliente, expediente.expediente_id, datos);
       const cargo = await this.emitirCargoDigital(cliente, expediente.expediente_id, datos, now);
 
@@ -140,19 +149,86 @@ export class RadicacionVirtualService {
     }
   }
 
-  private async verificarAdministrado(cliente: PoolClient, idPersona: string): Promise<void> {
-    const resultado = await cliente.query<FilaPersona>(
-      'SELECT id_persona::text AS id_persona FROM sigd_auth.persona WHERE id_persona = $1::uuid',
-      [idPersona],
-    );
-    const persona = resultado.rows[0];
-    if (!persona) {
+  /**
+   * Resuelve el UUID del administrado dentro de la transaccion de radicacion.
+   *
+   * Si el cliente ya conoce su UUID lo valida contra el padron. Si no, ubica la
+   * persona por DNI y, cuando aun no existe, la registra como NATURAL con los
+   * datos del paso 1. Así la radicacion publica no depende de que el ciudadano
+   * haya creado una cuenta antes, sin inventar identificadores ni atribuir el
+   * expediente a un usuario semilla.
+   */
+  private async resolverAdministrado(
+    cliente: PoolClient,
+    datos: RadicacionVirtualInput,
+  ): Promise<string> {
+    if (datos.idPersona) {
+      const resultado = await cliente.query<FilaPersona>(
+        'SELECT id_persona::text AS id_persona FROM sigd_auth.persona WHERE id_persona = $1::uuid',
+        [datos.idPersona],
+      );
+      const persona = resultado.rows[0];
+      if (!persona) {
+        throw new ValidationError({
+          invalidParams: [
+            { name: 'idPersona', reason: 'ADMINISTRADO_NO_REGISTRADO: el UUID no corresponde a una persona del padron.' },
+          ],
+        });
+      }
+      return persona.id_persona;
+    }
+
+    const numero = datos.numeroDocumento?.trim() ?? '';
+    const tipoDocumento = datos.tipoDocumento ?? 'DNI';
+    const digitosValidos =
+      (tipoDocumento === 'DNI' && /^[0-9]{8}$/.test(numero)) ||
+      (tipoDocumento === 'CE' && /^[0-9]{8,9}$/.test(numero)) ||
+      (tipoDocumento === 'RUC' && /^[0-9]{11}$/.test(numero));
+    if (!digitosValidos) {
       throw new ValidationError({
         invalidParams: [
-          { name: 'idPersona', reason: 'ADMINISTRADO_NO_REGISTRADO: el UUID no corresponde a una persona del padron.' },
+          {
+            name: 'numeroDocumento',
+            reason: `El ${tipoDocumento} debe tener ${
+              tipoDocumento === 'RUC' ? '11' : tipoDocumento === 'CE' ? '8 o 9' : '8'
+            } digitos para registrar al administrado.`,
+          },
         ],
       });
     }
+
+    const existente = await cliente.query<{ id_persona: string }>(
+      'SELECT id_persona::text AS id_persona FROM sigd_auth.persona WHERE id_documento = $1 LIMIT 1',
+      [numero],
+    );
+    if (existente.rows[0]) return existente.rows[0].id_persona;
+
+    const esJuridica = tipoDocumento === 'RUC';
+    const creada = await cliente.query<{ id_persona: string }>(
+      `INSERT INTO sigd_auth.persona (tipo, id_documento)
+       VALUES ($1, $2)
+       RETURNING id_persona::text AS id_persona`,
+      [esJuridica ? 'JURIDICA' : 'NATURAL', numero],
+    );
+    const idPersona = creada.rows[0].id_persona;
+
+    if (esJuridica) {
+      await cliente.query(
+        'INSERT INTO sigd_auth.persona_juridica (id_persona, razon_social) VALUES ($1, $2)',
+        [idPersona, datos.nombres?.trim() || datos.nombreSolicitante],
+      );
+    } else {
+      const nombres = datos.nombres?.trim() || 'Ciudadano';
+      const apellidos = datos.apellidos?.trim() || 'Administrado';
+      await cliente.query(
+        `INSERT INTO sigd_auth.persona_natural
+           (id_persona, nombres, apellidos, nombre_completo, correo)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [idPersona, nombres, apellidos, `${nombres} ${apellidos}`, datos.correo],
+      );
+    }
+
+    return idPersona;
   }
 
   private async insertarExpediente(
@@ -160,6 +236,7 @@ export class RadicacionVirtualService {
     datos: RadicacionVirtualInput,
     cut: string,
     horario: ResultadoHorarioCorte,
+    idAdministrado: string,
   ): Promise<FilaExpediente> {
     // `sigd_tra.expediente` es la tabla CANONICA: posee el CUT, el asiento de
     // registro y la foliacion. `sigd_doc.expediente` es su contrapartida documental
@@ -203,7 +280,7 @@ export class RadicacionVirtualService {
                  fuera_de_horario`,
       [
         cut,
-        datos.idPersona,
+        idAdministrado,
         horario.radicacionLegal,
         null,
         datos.idTipoTramiteTupa,
@@ -231,7 +308,7 @@ export class RadicacionVirtualService {
         datos.idTipoTramiteTupa,
         cut,
         datos.asunto,
-        datos.idPersona,
+        idAdministrado,
         horario.radicacionLegal,
         null,
       ],
@@ -251,9 +328,14 @@ export class RadicacionVirtualService {
     const bucketPorDefecto = process.env.S3_BUCKET ?? 'sigd-expedientes';
 
     for (const documento of datos.documentos) {
-      const separador = (documento.storagePath ?? '').indexOf('/');
-      const bucket = separador > 0 ? documento.storagePath!.slice(0, separador) : bucketPorDefecto;
-      const clave = separador > 0 ? documento.storagePath!.slice(separador + 1) : documento.storagePath;
+      // `s3_key` es NOT NULL. Si el cliente no subio el archivo por presigned
+      // URL, se deriva una clave estable del hash para no persistir un nulo.
+      const ruta =
+        documento.storagePath?.trim() ||
+        `radicaciones/${documento.hashSha256}/${documento.nombreArchivo}`;
+      const separador = ruta.indexOf('/');
+      const bucket = separador > 0 ? ruta.slice(0, separador) : bucketPorDefecto;
+      const clave = separador > 0 ? ruta.slice(separador + 1) : ruta;
 
       await cliente.query(
         `INSERT INTO sigd_doc.documento_adjunto

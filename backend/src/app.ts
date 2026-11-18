@@ -444,6 +444,40 @@ export function construirApp(
    * accesos y correlación X-Correlation-ID.
    * ========================================================================= */
 
+  type ResultadoAuditoria = 'Exitoso' | 'Denegado' | 'Error';
+
+  /** Resuelve el resultado forense: primero el declarado, luego el código HTTP. */
+  function resolverResultadoAuditoria(
+    datos: Record<string, unknown> | null,
+    esInsert: boolean,
+  ): ResultadoAuditoria {
+    const declarado = datos?.resultado;
+    if (declarado === 'Exitoso' || declarado === 'Denegado' || declarado === 'Error') {
+      return declarado;
+    }
+    const codigo = datos?.codigo_estado;
+    if (typeof codigo === 'number') {
+      if (codigo >= 200 && codigo < 300) return 'Exitoso';
+      if (codigo === 401 || codigo === 403) return 'Denegado';
+      return 'Error';
+    }
+    return esInsert ? 'Exitoso' : 'Error';
+  }
+
+  /** Identidad legible resuelta desde sigd_auth / sigd_org. */
+  function resolverIdentidadAuditoria(fila: {
+    usuario_id: string | null;
+    usuario_nombre: string | null;
+    area_nombre: string | null;
+    roles: string[] | null;
+  }) {
+    return {
+      usuario: fila.usuario_nombre ?? (fila.usuario_id ? `Usuario ${fila.usuario_id}` : 'Sistema'),
+      rol: fila.roles && fila.roles.length > 0 ? fila.roles.join(', ') : 'Sistema',
+      area: fila.area_nombre ?? 'Sistema',
+    };
+  }
+
   // GET /api/v1/auditoria/logs — listado paginado con filtros
   app.get('/api/v1/auditoria/logs', async (req, res, next) => {
     try {
@@ -471,29 +505,19 @@ export function construirApp(
         const datosDespues = fila.datos_despues as Record<string, unknown> | null;
         const datosAntes = fila.datos_antes as Record<string, unknown> | null;
 
+        const identidad = resolverIdentidadAuditoria(fila);
+
         return {
           id: fila.id_auditoria,
-          fecha: fila.fecha_hora
-            ? new Date(fila.fecha_hora).toLocaleString('es-PE', {
-                day: '2-digit',
-                month: '2-digit',
-                year: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-              })
-            : '',
-          usuario: fila.usuario_id
-            ? `Usuario ${fila.usuario_id}`
-            : 'Sistema',
-          rol: 'Sistema',
-          area: 'Sistema',
+          // ISO 8601: el frontend hace el formateo local una sola vez.
+          fecha: fila.fecha_hora ? new Date(fila.fecha_hora).toISOString() : '',
+          usuario: identidad.usuario,
+          rol: identidad.rol,
+          area: identidad.area,
           accion: (datosDespues?.accion as string) ?? fila.operacion,
           modulo: (datosDespues?.modulo as string) ?? fila.tabla,
           registro: (datosDespues?.registro as string) ?? `${fila.esquema}.${fila.tabla}`,
-          resultado: ((datosDespues?.resultado as string) ??
-            (fila.operacion === 'INSERT' ? 'Exitoso' : 'Exitoso')) as
-            | 'Exitoso' | 'Denegado' | 'Error',
+          resultado: resolverResultadoAuditoria(datosDespues, fila.operacion === 'INSERT'),
           ip: fila.ip_origen ?? '',
           correlationId: fila.correlation_id ?? undefined,
           hash: fila.hash_registro ?? undefined,
@@ -544,19 +568,18 @@ export function construirApp(
       const datosDespues = fila.datos_despues as Record<string, unknown> | null;
       const datosAntes = fila.datos_antes as Record<string, unknown> | null;
 
+      const identidad = resolverIdentidadAuditoria(fila);
+
       res.json({
         id: fila.id_auditoria,
-        fecha: fila.fecha_hora
-          ? new Date(fila.fecha_hora).toISOString()
-          : '',
-        usuario: fila.usuario_id ? `Usuario ${fila.usuario_id}` : 'Sistema',
-        rol: 'Sistema',
-        area: 'Sistema',
+        fecha: fila.fecha_hora ? new Date(fila.fecha_hora).toISOString() : '',
+        usuario: identidad.usuario,
+        rol: identidad.rol,
+        area: identidad.area,
         accion: (datosDespues?.accion as string) ?? fila.operacion,
         modulo: (datosDespues?.modulo as string) ?? fila.tabla,
         registro: (datosDespues?.registro as string) ?? `${fila.esquema}.${fila.tabla}`,
-        resultado: ((datosDespues?.resultado as string) ?? 'Exitoso') as
-          | 'Exitoso' | 'Denegado' | 'Error',
+        resultado: resolverResultadoAuditoria(datosDespues, fila.operacion === 'INSERT'),
         ip: fila.ip_origen ?? '',
         correlationId: fila.correlation_id ?? undefined,
         hash: fila.hash_registro ?? undefined,
