@@ -90,6 +90,7 @@ export default function StageDetailCard({
 
   return (
     <article
+      id={`etapa-${etapa.idEtapa}`}
       className={`rounded-xl border bg-white shadow-sm ${esActual ? "ring-2 ring-blue-200" : ""} ${estilo.borde}`}
     >
       <header className="flex items-start justify-between gap-3 border-b border-slate-100 p-5">

@@ -1,77 +1,106 @@
-/**
- * Suite ENT-M04-01 · Buscador de expedientes académicos para revisión.
- */
+/** Suite ENT-M04-01 · Buscador de expedientes académicos para revisión. */
 import "@testing-library/jest-dom/vitest";
-import { act, render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import BuscadorExpedientes from "../../../src/components/flujos/BuscadorExpedientes";
-import {
-  EXPEDIENTES_DEMO,
-  useWorkflowAcademico,
-} from "../../../src/hooks/useWorkflowAcademico";
+import type { WorkflowAcademico } from "../../../src/types/workflowAcademico";
+
+const expediente: WorkflowAcademico = {
+  idTramite: 1,
+  cut: "EXP-2026-000001",
+  codigoProcedimiento: "PROC-ACA-01",
+  nombreTramite: "Titulación de Egresado",
+  programa: "Contabilidad",
+  solicitante: {
+    idPersona: 1,
+    numeroDocumento: "12345678",
+    nombres: "Juan",
+    apellidos: "Pérez",
+    correoElectronico: "juan@example.com",
+  },
+  estado: "EN_TRAMITE",
+  etapaActualId: 1,
+  slaDiasTotales: 30,
+  fechaRegistro: "2026-01-01T00:00:00.000Z",
+  fechaLimiteSla: "2026-02-01T00:00:00.000Z",
+  etapas: [],
+};
+
+function renderBuscador({
+  expedientes = [expediente],
+  onCargarPorCut = vi.fn().mockResolvedValue(undefined),
+}: {
+  expedientes?: WorkflowAcademico[];
+  onCargarPorCut?: (cut: string) => Promise<void>;
+} = {}) {
+  const onSeleccionar = vi.fn();
+  render(
+    <BuscadorExpedientes
+      expedientes={expedientes}
+      expedienteActualId={null}
+      onSeleccionar={onSeleccionar}
+      onCargarPorCut={onCargarPorCut}
+    />,
+  );
+  return { onSeleccionar, onCargarPorCut };
+}
 
 describe("Buscador de expedientes — ENT-M04-01", () => {
-  it("lista la bandeja demo y filtra por CUT", async () => {
+  it("filtra por CUT usando la lista ya cargada", async () => {
     const user = userEvent.setup();
-    const onSeleccionar = vi.fn();
-    render(
-      <BuscadorExpedientes
-        expedientes={EXPEDIENTES_DEMO}
-        expedienteActualId={412}
-        onSeleccionar={onSeleccionar}
-      />,
-    );
-
-    expect(screen.getByText(/EXP-2026-000412/)).toBeInTheDocument();
-    expect(screen.getByText(/EXP-2026-000413/)).toBeInTheDocument();
+    renderBuscador();
 
     await user.type(
       screen.getByLabelText(/Buscar expediente por número/i),
-      "000413",
+      "000001",
     );
-    expect(screen.queryByText(/EXP-2026-000412/)).not.toBeInTheDocument();
-    expect(screen.getByText(/EXP-2026-000413/)).toBeInTheDocument();
+
+    expect(screen.getByText(/EXP-2026-000001/)).toBeInTheDocument();
   });
 
-  it("muestra estado vacío sin resultados", async () => {
+  it("presionar Enter con un CUT ausente lo consulta al backend", async () => {
     const user = userEvent.setup();
-    render(
-      <BuscadorExpedientes
-        expedientes={EXPEDIENTES_DEMO}
-        expedienteActualId={412}
-        onSeleccionar={vi.fn()}
-      />,
+    const onCargarPorCut = vi.fn().mockResolvedValue(undefined);
+    renderBuscador({ expedientes: [], onCargarPorCut });
+
+    await user.type(
+      screen.getByLabelText(/Buscar expediente por número/i),
+      "EXP-2026-000001{enter}",
     );
-    await user.type(screen.getByLabelText(/Buscar expediente/i), "ZZZ-999");
-    expect(screen.getByRole("status")).toHaveTextContent(/Sin resultados/);
+
+    await waitFor(() =>
+      expect(onCargarPorCut).toHaveBeenCalledWith("EXP-2026-000001"),
+    );
   });
 
-  it("cargarExpediente + tomarEnRevision: el expediente 413 pasa a EN_REVISION", () => {
-    const { result } = renderHook(() => useWorkflowAcademico());
-    expect(result.current.workflow.idTramite).toBe(412);
+  it("presionar Enter con un N.° numérico carga directo por id", async () => {
+    const user = userEvent.setup();
+    const { onSeleccionar } = renderBuscador({ expedientes: [] });
 
-    act(() => {
-      result.current.cargarExpediente(413);
-    });
-    expect(result.current.workflow.idTramite).toBe(413);
-    expect(result.current.workflow.cut).toBe("EXP-2026-000413");
-    expect(result.current.puedeTomar).toBe(true);
+    await user.type(
+      screen.getByLabelText(/Buscar expediente por número/i),
+      "1{enter}",
+    );
 
-    act(() => {
-      result.current.tomarEnRevision();
-    });
-    expect(result.current.estado).toBe("EN_REVISION");
+    expect(onSeleccionar).toHaveBeenCalledWith(1);
   });
 
-  it("cargarExpediente inexistente reporta error FSM sin romper el visualizador", () => {
-    const { result } = renderHook(() => useWorkflowAcademico());
-    act(() => {
-      result.current.cargarExpediente(999999);
-    });
-    expect(result.current.errorFsm).toMatch(/no encontrado/);
-    expect(result.current.workflow.idTramite).toBe(412);
+  it("muestra el error cuando el backend no encuentra el CUT", async () => {
+    const user = userEvent.setup();
+    const onCargarPorCut = vi
+      .fn()
+      .mockRejectedValue(new Error("Expediente con CUT no encontrado."));
+    renderBuscador({ expedientes: [], onCargarPorCut });
+
+    await user.type(
+      screen.getByLabelText(/Buscar expediente por número/i),
+      "EXP-2026-000999{enter}",
+    );
+
+    expect(
+      await screen.findByRole("alert"),
+    ).toHaveTextContent("Expediente con CUT no encontrado.");
   });
 });

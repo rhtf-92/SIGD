@@ -2,6 +2,7 @@
 // Conforme a SIGD-DOC-ADMIN-SEGURIDAD-AUDITORIA-03 y ENT-M05-03.
 import type { RolCanonicoId } from "../types/rbacRoles";
 import type { FamiliaModulo } from "./taxonomiaModulos";
+import { filtrarModulosActivos } from "./modulosActivos";
 
 export const TODOS_LOS_ROLES: RolCanonicoId[] = [
   "SUPER_ADMIN",
@@ -31,7 +32,7 @@ export interface ModuloSistema {
   enHeader?: boolean;
 }
 
-export const MODULOS: ModuloSistema[] = [
+export const MODULOS: ModuloSistema[] = filtrarModulosActivos([
   {
     id: "registro",
     familia: "ingreso",
@@ -141,7 +142,7 @@ export const MODULOS: ModuloSistema[] = [
     roles: ["DIRECTOR"],
     enHeader: true,
   },
-];
+]);
 
 const ALIAS_ROLES: Record<string, RolCanonicoId> = {
   ADMINISTRADOR: "SUPER_ADMIN",

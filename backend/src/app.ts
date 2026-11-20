@@ -32,6 +32,7 @@ import type { CalendarioLaboralPort } from './domains/rutadoc/sla.types.js';
 import type { ClasificadorCcdPort } from './domains/rutadoc/ccd.types.js';
 import type { DocumentoMetadataPort } from './domains/rutadoc/foliacion.types.js';
 import { crearRouterTramites } from './domains/tramicore/tramites.controller.js';
+import { crearRouterTitulacion } from './domains/titulacion/titulacion.router.js';
 import { crearRouterReportes } from './domains/corelink/reportes.router.js';
 
 // Módulos OrganiCore Maestras, Calendario y Organigrama
@@ -57,6 +58,7 @@ import { crearRouterStorage } from './core/storage/storage.router.js';
 // Módulo Firma Pendientes (#56)
 import { crearRouterFirma as crearRouterFirmaPendientes } from './modules/firma/firma.routes.js';
 
+import { moduloEstaActivo } from './config/modulosActivos.js';
 import { corsMiddleware } from './middleware/cors.middleware.js';
 import { crearAuditoriaAccesoMiddleware } from './middleware/auditoria-acceso.middleware.js';
 import { verificarTokenAcceso } from './core/auth/jwt.service.js';
@@ -193,6 +195,9 @@ export function construirApp(
   app.use('/api/v1', crearRouterCasilla(pool));
   app.use('/api/v1', crearRouterStorage(pool));
   app.use('/api/v1', crearRouterTramites(pool));
+  if (moduloEstaActivo('workflow')) {
+    app.use('/api/v1', crearRouterTitulacion(pool));
+  }
   app.use(
     '/api/v1',
     crearRouterRutaDoc(
@@ -210,8 +215,13 @@ export function construirApp(
       },
     ),
   );
-  app.use('/api/v1', crearRouterReportes(pool, actorProviderReportesEfectivo, opts.mgdCache));
-  app.use('/api/v1/resoluciones', crearRouterResoluciones(pool));
+  if (moduloEstaActivo('reportes-tableros')) {
+    app.use('/api/v1', crearRouterReportes(pool, actorProviderReportesEfectivo, opts.mgdCache));
+  }
+  if (moduloEstaActivo('proyecto-resolucion')) {
+    app.use('/api/v1/resoluciones', crearRouterResoluciones(pool));
+  }
+  // Firma y CVD permanecen activos: son infraestructura compartida.
   app.use('/api/v1/firma', crearFirmaRouter(servicio));
 
   /*

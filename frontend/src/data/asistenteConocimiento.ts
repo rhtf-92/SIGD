@@ -1,3 +1,9 @@
+import {
+  moduloEstaActivo,
+  rutaEstaActiva,
+  type ModuloDesactivable,
+} from "../config/modulosActivos";
+
 export interface EnlaceAyuda {
   etiqueta: string;
   ruta: string;
@@ -35,7 +41,7 @@ export const SUGERENCIAS_INICIALES: string[] = [
 ];
 
 /** Destinos oficiales de la plataforma (manipulación de página por el asistente). */
-export const RUTAS_MODULOS: { ruta: string; etiqueta: string; claves: string[] }[] = [
+const RUTAS_MODULOS_COMPLETAS: { ruta: string; etiqueta: string; claves: string[] }[] = [
   { ruta: "/tramite", etiqueta: "Mesa de Partes Virtual", claves: ["mesa de partes", "mesa virtual", "tramite", "tupa", "solicitud", "radicar", "fut"] },
   { ruta: "/tramite/ventanilla-presencial", etiqueta: "Ventanilla Presencial", claves: ["ventanilla", "presencial", "oficina", "foliado"] },
   { ruta: "/casilla", etiqueta: "Casilla Electrónica", claves: ["casilla", "notificacion", "buzon", "bandeja", "aviso", "resolucion me llego"] },
@@ -52,6 +58,11 @@ export const RUTAS_MODULOS: { ruta: string; etiqueta: string; claves: string[] }
   { ruta: "/login", etiqueta: "Inicio de Sesión", claves: ["ingresar", "iniciar sesion", "entrar", "acceder", "login"] },
   { ruta: "/", etiqueta: "Página Principal", claves: ["inicio", "principal", "home", "portada"] },
 ];
+
+/** El asistente nunca ofrece navegar a módulos desactivados. */
+export const RUTAS_MODULOS = RUTAS_MODULOS_COMPLETAS.filter((ruta) =>
+  rutaEstaActiva(ruta.ruta),
+);
 
 /** Sinónimos → término canónico. Permite entender lenguaje natural. */
 export const SINONIMOS: Record<string, string> = {
@@ -164,7 +175,7 @@ export const PALABRAS_VACIAS = new Set([
 // NOTA: "gracias" NO es palabra vacía: constituye la intención de
 // agradecimiento (tema "gracias") y debe conservarse para su detección.
 
-export const BASE_CONOCIMIENTO: EntradaConocimiento[] = [
+const BASE_CONOCIMIENTO_COMPLETA: EntradaConocimiento[] = [
   {
     id: "saludo",
     titulo: "Saludo institucional",
@@ -503,6 +514,34 @@ export const BASE_CONOCIMIENTO: EntradaConocimiento[] = [
   },
 ];
 
+const MODULO_POR_TEMA: Record<string, ModuloDesactivable> = {
+  "firma-validez-legal": "flujo-validez",
+  titulacion: "workflow",
+  "proyector-resoluciones": "proyecto-resolucion",
+  reportes: "reportes-tableros",
+};
+
+function adaptarEntrada(entrada: EntradaConocimiento): EntradaConocimiento {
+  const enlaces = entrada.enlaces?.filter((enlace) =>
+    rutaEstaActiva(enlace.ruta),
+  );
+  const modulo = MODULO_POR_TEMA[entrada.id];
+  if (!modulo || moduloEstaActivo(modulo)) {
+    return enlaces === entrada.enlaces ? entrada : { ...entrada, enlaces };
+  }
+  return {
+    ...entrada,
+    // Firma sigue disponible aunque el hub "Flujo y Validez Legal" no lo esté.
+    respuesta: entrada.respuesta
+      .replace(/Flujo y Validez Legal/g, "Pasarela de Firma Digital")
+      .concat(`\n\nNota: el módulo «${entrada.titulo}» se encuentra temporalmente desactivado.`),
+    enlaces,
+  };
+}
+
+export const BASE_CONOCIMIENTO: EntradaConocimiento[] =
+  BASE_CONOCIMIENTO_COMPLETA.map(adaptarEntrada);
+
 export interface EnlaceAsistente {
   etiqueta: string;
   to: string;
@@ -533,7 +572,29 @@ const TEMA_ERROR_NPM: TemaAsistente = {
   sugerencias: ["npm run dev me da ENOENT package.json"],
 };
 
-export const TEMAS_ASISTENTE: TemaAsistente[] = [
+function respuestaGuiaModulos(): string {
+  const bloques = [
+    "Guia visual por modulos:\n\n1) INICIO / PRESENTACION\n   - Vista general y accesos segun rol.\n\n2) MESA DE PARTES VIRTUAL\n   - Radicacion TUPA, anexos y obtencion de CUT.\n\n3) CASILLA ELECTRONICA\n   - Notificaciones con validez legal.\n\n4) EXPEDIENTES\n   - Trazabilidad, derivaciones y providencias.\n\n5) VALIDADOR CVD\n   - Verificacion con codigo CVD o QR.",
+  ];
+  if (moduloEstaActivo("flujo-validez")) {
+    bloques.push("6) FLUJO Y VALIDEZ LEGAL\n   - Firma digital y verificacion publica.");
+  }
+  if (
+    moduloEstaActivo("workflow") ||
+    moduloEstaActivo("proyecto-resolucion")
+  ) {
+    bloques.push("7) TITULACION / RESOLUCIONES\n   - Seguimiento y proyeccion de resoluciones.");
+  }
+  bloques.push(
+    `8) ADMINISTRACION${moduloEstaActivo("reportes-tableros") ? " / REPORTES" : ""}\n   - Usuarios, roles, permisos${moduloEstaActivo("reportes-tableros") ? " e indicadores" : ""}.`,
+  );
+  bloques.push(
+    "Para incidencias (bug/pagina congelada): indica modulo, accion realizada y captura si posible. El soporte IA te guia con imagenes explicativas.",
+  );
+  return bloques.join("\n\n");
+}
+
+const TEMAS_ASISTENTE_BASE: TemaAsistente[] = [
   ...BASE_CONOCIMIENTO.map((entrada) => ({
     id: IDS_COMPATIBLES[entrada.id] ?? entrada.id,
     titulo: entrada.titulo,
@@ -555,8 +616,7 @@ export const TEMAS_ASISTENTE: TemaAsistente[] = [
     titulo: "Apartado de Modulos - Guia visual",
     claves: ["modulos", "apartado", "secciones", "inicio", "presentacion", "guia", "imagenes", "explicado"],
     sugerencias: ["muestrame el apartado de modulos", "guia de modulos con imagenes", "explicame cada modulo"],
-    respuesta:
-      "Guia visual por modulos:\n\n1) INICIO / PRESENTACION\n   - Vista general y accesos segun rol.\n\n2) MESA DE PARTES VIRTUAL\n   - Radicacion TUPA, anexos y obtencion de CUT.\n\n3) CASILLA ELECTRONICA\n   - Notificaciones con validez legal.\n\n4) EXPEDIENTES\n   - Trazabilidad, derivaciones y providencias.\n\n5) VALIDADOR CVD\n   - Verificacion con codigo CVD o QR.\n\n6) FLUJO Y VALIDEZ LEGAL\n   - Firma digital y verificacion publica.\n\n7) TITULACION / RESOLUCIONES\n   - Seguimiento y proyeccion de resoluciones.\n\n8) ADMINISTRACION / REPORTES\n   - Usuarios, roles, permisos e indicadores.\n\nPara incidencias (bug/pagina congelada): indica modulo, accion realizada y captura si posible. El soporte IA te guia con imagenes explicativas.",
+    respuesta: respuestaGuiaModulos(),
     enlaces: [
       { etiqueta: "Ir a Inicio", to: "/" },
       { etiqueta: "Mesa de Partes", to: "/tramite" },
@@ -565,6 +625,14 @@ export const TEMAS_ASISTENTE: TemaAsistente[] = [
     ],
   },
 ];
+
+/** Temas del asistente sin enlaces hacia módulos desactivados. */
+export const TEMAS_ASISTENTE: TemaAsistente[] = TEMAS_ASISTENTE_BASE.map(
+  (tema) => ({
+    ...tema,
+    enlaces: tema.enlaces.filter((enlace) => rutaEstaActiva(enlace.to)),
+  }),
+);
 
 export const TEMA_POR_DEFECTO: TemaAsistente =
   TEMAS_ASISTENTE.find((tema) => tema.id === "ayuda-general") ?? {

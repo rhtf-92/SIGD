@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { apiClient } from "../api/client";
+import { apiGetConAuthSilenciosa } from "../api/client";
 import { BITACORA_FIXTURE } from "../data/expedientesFixtures";
+import { ApiHttpError } from "../types/api";
 import type { BitacoraEventoExpediente } from "../types/trazabilidadExpediente";
+import { esSesionLocalDemo } from "../utils/sesionDemo";
 
 const RETARDO_MOCK_MS = 300;
 
@@ -18,10 +20,19 @@ async function obtenerTimelineMock(
 async function obtenerTimelineApi(
   expedienteId: string,
 ): Promise<BitacoraEventoExpediente[]> {
-  const { data } = await apiClient.get<BitacoraEventoExpediente[]>(
-    `/api/v1/expedientes/${expedienteId}/trazabilidad`,
-  );
-  return data;
+  try {
+    // Igual que la bandeja: un 401 aquí no debe cerrar la sesión global.
+    const { data } = await apiGetConAuthSilenciosa<BitacoraEventoExpediente[]>(
+      `/api/v1/expedientes/${expedienteId}/trazabilidad`,
+    );
+    return data;
+  } catch (error) {
+    const errorHttp = error instanceof ApiHttpError ? error.status : 0;
+    if ((errorHttp === 401 || errorHttp === 403) && esSesionLocalDemo()) {
+      return BITACORA_FIXTURE[expedienteId] ?? [];
+    }
+    throw error;
+  }
 }
 
 /**
@@ -29,11 +40,15 @@ async function obtenerTimelineApi(
  * cronológicamente. Modo de solo lectura: no expone ninguna mutación.
  */
 export function useExpedienteTimeline(expedienteId: string | undefined) {
+  // Una sesión demo no puede autenticar RutaDoc: evitar el 401 que provocaría
+  // el logout automático del interceptor al abrir el detalle del expediente.
+  const sinBackend = usarMocks || esSesionLocalDemo();
+
   return useQuery({
     queryKey: ["expedientes", expedienteId, "timeline"],
     queryFn: () =>
       expedienteId
-        ? usarMocks
+        ? sinBackend
           ? obtenerTimelineMock(expedienteId)
           : obtenerTimelineApi(expedienteId)
         : Promise.resolve([]),

@@ -8,7 +8,8 @@ services:
       POSTGRES_PASSWORD: postgres_password
       POSTGRES_DB: sigd_prueba
     ports:
-      - "5434:5432"
+      # Puerto del host configurable; el contenedor siempre escucha en 5432.
+      - "${POSTGRES_PORT:-5434}:5432"
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
@@ -26,8 +27,8 @@ services:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadminpassword
     ports:
-      - "9000:9000"   # API S3
-      - "9001:9001"   # Consola Web
+      - "${MINIO_API_PORT:-9000}:9000"      # API S3
+      - "${MINIO_CONSOLE_PORT:-9002}:9001"  # Consola Web (host 9002 evita conflicto con wslrelay en 9001)
     volumes:
       - miniodata:/data
     healthcheck:
@@ -41,7 +42,7 @@ services:
     image: redis:7-alpine
     container_name: sigd_redis
     ports:
-      - "6379:6379"
+      - "${REDIS_PORT:-6379}:6379"
     volumes:
       - redisdata:/data
     healthcheck:
@@ -78,7 +79,10 @@ services:
       retries: 12
       start_period: 30s
     ports:
-      - "3000:3000"
+      # Si el backend ya corre en el host (npm run dev), cambia BACKEND_PORT en .env
+      # para publicarlo en otro puerto. El contenedor sigue escuchando en 3000 y el
+      # proxy de Vite (VITE_PROXY_TARGET=http://backend:3000) no se ve afectado.
+      - "${BACKEND_PORT:-3000}:3000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -108,8 +112,10 @@ services:
       # contenedor: sin polling, Vite no invalida la caché y el navegador
       # sigue viendo el diseño anterior.
       VITE_WATCH_POLLING: "true"
+      # Evita que Vite intente abrir el navegador dentro del contenedor (xdg-open ENOENT).
+      BROWSER: "none"
     ports:
-      - "5173:5173"
+      - "${FRONTEND_PORT:-5173}:5173"
     depends_on:
       backend:
         condition: service_healthy

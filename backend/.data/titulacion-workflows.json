@@ -1,0 +1,147 @@
+[
+  {
+    "idTramite": 1,
+    "cut": "EXP-2026-000001",
+    "codigoProcedimiento": "PROC-ACA-01",
+    "nombreTramite": "Quiero dar mi examen de ingles y portugues",
+    "programa": "Programa no especificado",
+    "solicitante": {
+      "idPersona": 0,
+      "numeroDocumento": "42657217",
+      "nombres": "Armando",
+      "apellidos": "Macedo Saavedra",
+      "correoElectronico": "armandomacedo@gmail.com"
+    },
+    "estado": "ANULADO",
+    "etapaActualId": 1,
+    "slaDiasTotales": 30,
+    "fechaRegistro": "2026-11-19T13:00:00.000Z",
+    "fechaLimiteSla": "2026-12-31T13:00:00.000Z",
+    "etapas": [
+      {
+        "idEtapa": 1,
+        "orden": 1,
+        "codigo": "ET-01",
+        "nombreEtapa": "Expedito",
+        "unidadOrganica": "Secretaría Académica",
+        "rolResponsable": "responsable",
+        "plazoSlaDias": 5,
+        "descripcion": "Verificación documentaria inicial y conformidad del expediente.",
+        "requisitos": [
+          {
+            "idRequisito": 101,
+            "descripcion": "Solicitud dirigida a Dirección General",
+            "cumplido": true,
+            "fechaCumplimiento": "2026-11-19T20:41:19.984Z"
+          },
+          {
+            "idRequisito": 102,
+            "descripcion": "Documento de identidad vigente",
+            "cumplido": true,
+            "fechaCumplimiento": "2026-11-19T20:41:27.842Z"
+          },
+          {
+            "idRequisito": 103,
+            "descripcion": "Constancia de egresado o récord académico",
+            "cumplido": true,
+            "fechaCumplimiento": "2026-11-19T20:41:30.090Z"
+          }
+        ],
+        "fechaInicio": "2026-11-19T13:00:00.000Z"
+      },
+      {
+        "idEtapa": 2,
+        "orden": 2,
+        "codigo": "ET-02",
+        "nombreEtapa": "Prácticas Preprofesionales (EFSRT)",
+        "unidadOrganica": "Coordinación Académica",
+        "rolResponsable": "responsable",
+        "plazoSlaDias": 5,
+        "descripcion": "Validación de experiencia formativa en situaciones reales de trabajo.",
+        "requisitos": [
+          {
+            "idRequisito": 201,
+            "descripcion": "Informe o constancia de EFSRT",
+            "cumplido": false
+          },
+          {
+            "idRequisito": 202,
+            "descripcion": "Certificados/modulares que acrediten competencias",
+            "cumplido": false
+          }
+        ]
+      },
+      {
+        "idEtapa": 3,
+        "orden": 3,
+        "codigo": "ET-03",
+        "nombreEtapa": "Jurado y Sustentación",
+        "unidadOrganica": "Jefatura de Unidad Académica",
+        "rolResponsable": "responsable",
+        "plazoSlaDias": 7,
+        "descripcion": "Designación de jurado, acto de sustentación y acta de resultados.",
+        "requisitos": [
+          {
+            "idRequisito": 301,
+            "descripcion": "Designación de jurado",
+            "cumplido": false
+          },
+          {
+            "idRequisito": 302,
+            "descripcion": "Acta de sustentación/evaluación",
+            "cumplido": false
+          },
+          {
+            "idRequisito": 303,
+            "descripcion": "Informe o dictamen favorable",
+            "cumplido": false
+          }
+        ]
+      },
+      {
+        "idEtapa": 4,
+        "orden": 4,
+        "codigo": "ET-04",
+        "nombreEtapa": "Emisión de Resolución",
+        "unidadOrganica": "Dirección General",
+        "rolResponsable": "admin",
+        "plazoSlaDias": 5,
+        "descripcion": "Proyección, revisión y emisión del acto resolutivo.",
+        "requisitos": [
+          {
+            "idRequisito": 401,
+            "descripcion": "Proyecto de resolución/directoral",
+            "cumplido": false
+          },
+          {
+            "idRequisito": 402,
+            "descripcion": "Visto bueno de la unidad competente",
+            "cumplido": false
+          }
+        ]
+      },
+      {
+        "idEtapa": 5,
+        "orden": 5,
+        "codigo": "ET-05",
+        "nombreEtapa": "Registro MinEdu",
+        "unidadOrganica": "Secretaría Académica",
+        "rolResponsable": "operador",
+        "plazoSlaDias": 8,
+        "descripcion": "Registro y emisión del documento final para validez oficial.",
+        "requisitos": [
+          {
+            "idRequisito": 501,
+            "descripcion": "Resolución emitida y firmada",
+            "cumplido": false
+          },
+          {
+            "idRequisito": 502,
+            "descripcion": "Datos listos para registro oficial",
+            "cumplido": false
+          }
+        ]
+      }
+    ]
+  }
+]

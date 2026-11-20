@@ -12,11 +12,19 @@ import type {
 interface AcademicWorkflowStepperProps {
   etapas: EtapaWorkflowVisual[];
   estadoTramite: EstadoTramite;
+  onIrAEtapa?: (idEtapa: number) => void;
 }
 
 export default function AcademicWorkflowStepper({
   etapas,
   estadoTramite,
+  onIrAEtapa,
 }: AcademicWorkflowStepperProps) {
-  return <EtapasStepper etapas={etapas} estadoTramite={estadoTramite} />;
+  return (
+    <EtapasStepper
+      etapas={etapas}
+      estadoTramite={estadoTramite}
+      onIrAEtapa={onIrAEtapa}
+    />
+  );
 }

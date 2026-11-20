@@ -67,6 +67,8 @@ El repositorio está estructurado bajo un modelo de monorepo desacoplado que art
 - **Casilla Electrónica y Notificación Fehasciente:** Domicilio digital automático `{DNI}@casilla.iestpsuiza.edu.pe` con consentimiento explícito bajo la Ley N° 29733.
 - **Tableros Directivos Ejecutivos:** Visualización de indicadores de gestión documental del Modelo de Gestión Documental (MGD-PCM): VTEP, TPR, ICL y PEO, con cumplimiento de accesibilidad **WCAG 2.1 AA** y exportadores nativos a PDF y Excel.
 
+> **Módulos desactivados por configuración:** `flujo-validez`, `workflow`, `proyecto-resolucion` y `reportes-tableros` no aparecen en menús ni rutas y sus endpoints no se montan. Firma, visor CVD y validador público se conservan. Para reactivarlos, ajustar `VITE_MODULOS_DESACTIVADOS` (frontend) y `MODULOS_DESACTIVADOS` (backend); usar `none` para activar todos. La lógica está en `frontend/src/config/modulosActivos.ts` y `backend/src/config/modulosActivos.ts`.
+
 ---
 
 ## ⚖️ Marco Legal y Normativo Peruano Vinculante
@@ -400,10 +402,28 @@ El repositorio incluye un archivo [`docker-compose.yml`](./docker-compose.yml) c
    ```
    Los 5 contenedores iniciarán con sus respectivos chequeos de salud:
    - `sigd_postgres`: PostgreSQL 18 en puerto `5432` con base `sigd_prueba`.
-   - `sigd_minio`: API S3 en puerto `9000` y consola web en puerto `9001`.
+   - `sigd_minio`: API S3 en puerto `9000` y consola web en puerto `9002` (el contenedor escucha internamente en `9001`; se publica en `9002` para evitar el conflicto de `wslrelay` con WSL 2).
    - `sigd_redis`: Almacén en memoria en puerto `6379`.
    - `sigd_backend`: Servidor Express 5 en puerto `3000`.
    - `sigd_frontend`: Cliente SPA en puerto `5173`.
+
+   > **⚠️ Conflicto de puertos en Windows:** si `docker compose up` falla con
+   > `ports are not available ... Solo se permite un uso de cada dirección de socket`,
+   > significa que **ya hay otro proceso escuchando ese puerto del host** (por ejemplo,
+   > un `npm run dev` del backend corriendo fuera de Docker). Docker no "cambia" el
+   > puerto: simplemente no puede publicarlo. Para diagnosticarlo:
+   > ```powershell
+   > netstat -ano | findstr :3000
+   > Get-CimInstance Win32_Process -Filter "ProcessId = <PID>" | Select-Object Name, CommandLine
+   > ```
+   > Luego elija una de estas soluciones:
+   > 1. Detener ese proceso (`Stop-Process -Id <PID> -Force`) y ejecutar `docker compose up -d`.
+   > 2. O copiar `.env.example` como `.env` en la raíz y cambiar `BACKEND_PORT=3001`
+   >    (igual para cualquier otro servicio). El puerto interno del contenedor no cambia,
+   >    así que el proxy de Vite y la comunicación entre servicios siguen funcionando.
+   >
+   > **No ejecute simultáneamente** `npm run dev` en el host y `docker compose up` con el
+   > mismo puerto publicado.
 
 ---
 
@@ -504,7 +524,7 @@ Una vez iniciados los servicios, valide su operatividad:
      "version": "1.0.0"
    }
    ```
-3. **Consola Web de MinIO:** Acceda a `http://localhost:9001` con usuario `minioadmin` y contraseña `minioadminpassword` para gestionar los buckets de almacenamiento de expedientes.
+3. **Consola Web de MinIO:** Acceda a `http://localhost:9002` con usuario `minioadmin` y contraseña `minioadminpassword` para gestionar los buckets de almacenamiento de expedientes.
 4. **Verificación de Redis:** Compruebe la conectividad de cache ejecutando `redis-cli ping` (debe responder `PONG`).
 
 ---

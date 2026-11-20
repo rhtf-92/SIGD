@@ -1,5 +1,9 @@
 import { useAuthStore } from "../stores/authStore";
-import axios, { type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
+import axios, {
+  type AxiosRequestConfig,
+  type AxiosResponse,
+  type InternalAxiosRequestConfig,
+} from "axios";
 
 import { env } from "../config/env";
 import {
@@ -59,6 +63,19 @@ apiClient.interceptors.request.use(
   (error: unknown) => Promise.reject(error),
 );
 
+/** Configuración interna que habilita el manejo silencioso del 401. */
+type ConfigConAuthSilenciosa = AxiosRequestConfig & { silentAuth?: boolean };
+
+/**
+ * GET cuyo 401 NO cierra la sesión de forma global: se intenta refrescar el
+ * token igual que en cualquier petición, pero si el refresh falla se delega al
+ * llamador (p. ej. la bandeja de expedientes, que degrada a fixtures locales)
+ * la decisión de qué mostrar, sin borrar `sigd_token`/`sigd_rol`.
+ */
+export function apiGetConAuthSilenciosa<T>(url: string): Promise<AxiosResponse<T>> {
+  return apiClient.get<T>(url, { silentAuth: true } as ConfigConAuthSilenciosa);
+}
+
 // Interceptor de Respuesta: Tratamiento centralizado y tipado RFC 7807 (Problem Details)
 let isRefreshing = false;
 let pendingQueue: Array<{ resolve: (token: string) => void; reject: (err: unknown) => void }> = [];
@@ -76,7 +93,11 @@ apiClient.interceptors.response.use(
   (response: AxiosResponse) => response,
   async (error: unknown) => {
     if (axios.isAxiosError(error) && error.response?.status === 401) {
-      const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
+      const originalRequest = error.config as InternalAxiosRequestConfig & {
+        _retry?: boolean;
+        silentAuth?: boolean;
+      };
+      const authSilenciosa = originalRequest.silentAuth === true;
 
       if (!(originalRequest.url?.includes("/auth/refresh") || originalRequest._retry)) {
         if (isRefreshing) {
@@ -96,7 +117,13 @@ apiClient.interceptors.response.use(
 
         try {
           const refreshToken = useAuthStore.getState().refreshToken;
-          const { data } = await apiClient.post("/api/v1/auth/refresh", { refreshToken });
+          const { data } = await apiClient.post(
+            "/api/v1/auth/refresh",
+            { refreshToken },
+            // Propagar la bandera al refresh evita que un 401 del propio
+            // /auth/refresh termine cerrando la sesión del llamador silencioso.
+            { silentAuth: authSilenciosa } as ConfigConAuthSilenciosa,
+          );
           useAuthStore.getState().setToken(data.accessToken, data.refreshToken);
           procesarCola(null, data.accessToken);
           originalRequest.headers.Authorization = `Bearer ${data.accessToken}`;
@@ -104,10 +131,10 @@ apiClient.interceptors.response.use(
           return apiClient(originalRequest);
         } catch (refreshError) {
           procesarCola(refreshError, null);
-          useAuthStore.getState().logout();
+          if (!authSilenciosa) useAuthStore.getState().logout();
           isRefreshing = false;
         }
-      } else {
+      } else if (!authSilenciosa) {
         useAuthStore.getState().logout();
       }
     }

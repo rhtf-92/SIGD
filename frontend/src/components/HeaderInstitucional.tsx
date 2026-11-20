@@ -17,6 +17,7 @@ import {
 
 import { filtrarModulosPorRol, ROLES_INTERNOS, useSesion } from "../config/accesoModulos";
 import { elementoIconoModulo } from "../config/iconosModulos";
+import { rutaEstaActiva } from "../config/modulosActivos";
 import { useAuthStore } from "../stores/authStore";
 import SelloInstitucional from "./common/SelloInstitucional";
 
@@ -437,25 +438,27 @@ export default function HeaderInstitucional() {
                   { nombre: "Casilla Electrónica", desc: "Notificaciones con validez legal", icon: <UserRound className="h-5 w-5" />, ruta: "/casilla" },
                   { nombre: "Expedientes", desc: "Bandeja y trazabilidad de documentos", icon: <Grid2x2 className="h-5 w-5" />, ruta: "/expedientes" },
                   { nombre: "Validador CVD", desc: "Verificación de firmas digitales", icon: <ShieldCheck className="h-5 w-5" />, ruta: "/validador-cvd" },
-                  { nombre: "Firma Digital", desc: "Flujo de validez legal", icon: <Clock className="h-5 w-5" />, ruta: "/flujo-validez-legal" },
-                  { nombre: "Administración", desc: "Usuarios, roles y reportes", icon: <ChevronDown className="h-5 w-5" />, ruta: "/administracion" },
-                ].map((m) => (
-                  <button
-                    key={m.ruta}
-                    type="button"
-                    onClick={() => { setModal(null); irA(m.ruta); }}
-                    className="flex items-center gap-3 rounded-lg border border-vault-papel-3 bg-white px-4 py-3 text-left text-[12px] font-semibold transition hover:bg-vault-papel hover:border-vault-azul focus:outline-none focus-visible:ring-2 focus-visible:ring-vault-azul"
-                  >
-                    <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-vault-papel text-vault-azul shrink-0">
-                      {m.icon}
-                    </span>
-                    <div>
-                      <p className="text-vault-tinta">{m.nombre}</p>
-                      <p className="text-[10px] text-tinta-500">{m.desc}</p>
-                    </div>
-                    <ArrowRight className="h-4 w-4 text-tinta-400 ml-auto" aria-hidden="true" />
-                  </button>
-                ))}
+                  { nombre: "Firma Digital", desc: "Pasarela de firma digital", icon: <Clock className="h-5 w-5" />, ruta: "/flujo-validez-legal/firma" },
+                  { nombre: "Administración", desc: "Usuarios, roles y permisos", icon: <ChevronDown className="h-5 w-5" />, ruta: "/administracion" },
+                ]
+                  .filter((m) => rutaEstaActiva(m.ruta))
+                  .map((m) => (
+                    <button
+                      key={m.ruta}
+                      type="button"
+                      onClick={() => { setModal(null); irA(m.ruta); }}
+                      className="flex items-center gap-3 rounded-lg border border-vault-papel-3 bg-white px-4 py-3 text-left text-[12px] font-semibold transition hover:bg-vault-papel hover:border-vault-azul focus:outline-none focus-visible:ring-2 focus-visible:ring-vault-azul"
+                    >
+                      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-vault-papel text-vault-azul shrink-0">
+                        {m.icon}
+                      </span>
+                      <div>
+                        <p className="text-vault-tinta">{m.nombre}</p>
+                        <p className="text-[10px] text-tinta-500">{m.desc}</p>
+                      </div>
+                      <ArrowRight className="h-4 w-4 text-tinta-400 ml-auto" aria-hidden="true" />
+                    </button>
+                  ))}
               </div>
               <div className="rounded-lg border border-vault-papel-2 bg-vault-papel/50 px-4 py-3">
                 <p className="text-sm font-semibold text-vault-tinta mb-2">Sobre el sistema</p>

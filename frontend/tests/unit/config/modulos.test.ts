@@ -7,6 +7,7 @@ import {
   normalizarRolCanonico,
   puedeAcceder,
 } from "../../../src/config/modulos";
+import { moduloEstaActivo } from "../../../src/config/modulosActivos";
 
 const ids = (rol: Parameters<typeof modulosParaRol>[0]) =>
   modulosParaRol(rol).map((modulo) => modulo.id);
@@ -33,18 +34,30 @@ describe("Catálogo de módulos por rol (RBAC de navegación)", () => {
     expect(visibles).not.toContain("reportes");
   });
 
-  it("DOCENTE ve flujos académicos y no administración ni reportes", () => {
+  it("DOCENTE solo ve flujos académicos cuando están activos", () => {
     const visibles = ids("DOCENTE");
-    expect(visibles).toContain("titulacion");
-    expect(visibles).toContain("validez-legal");
+    if (moduloEstaActivo("workflow")) {
+      expect(visibles).toContain("titulacion");
+    } else {
+      expect(visibles).not.toContain("titulacion");
+    }
+    if (moduloEstaActivo("flujo-validez")) {
+      expect(visibles).toContain("validez-legal");
+    } else {
+      expect(visibles).not.toContain("validez-legal");
+    }
     expect(visibles).not.toContain("administracion");
     expect(visibles).not.toContain("reportes");
   });
 
-  it("DIRECTOR ve administración y reportes", () => {
+  it("DIRECTOR ve administración y reportes solo si el módulo está activo", () => {
     const visibles = ids("DIRECTOR");
     expect(visibles).toContain("administracion");
-    expect(visibles).toContain("reportes");
+    if (moduloEstaActivo("reportes-tableros")) {
+      expect(visibles).toContain("reportes");
+    } else {
+      expect(visibles).not.toContain("reportes");
+    }
   });
 
   it("SUPER_ADMIN accede a todos los módulos del catálogo", () => {
@@ -75,7 +88,9 @@ describe("Catálogo de módulos por rol (RBAC de navegación)", () => {
       expect(puedeAcceder("ESTUDIANTE", "administracion")).toBe(false);
       expect(puedeAcceder("MESA_PARTES", "ventanilla")).toBe(true);
       expect(puedeAcceder("DOCENTE", "reportes")).toBe(false);
-      expect(puedeAcceder("DIRECTOR", "reportes")).toBe(true);
+      expect(puedeAcceder("DIRECTOR", "reportes")).toBe(
+        moduloEstaActivo("reportes-tableros"),
+      );
     });
 
     it("SUPER_ADMIN accede a cualquier módulo existente", () => {

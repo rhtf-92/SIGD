@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { FamiliaModulo } from "./taxonomiaModulos";
+import { filtrarModulosActivos } from "./modulosActivos";
 
 // Roles canónicos institucionales (igual que LoginPage + authStore)
 export type RolCanonico =
@@ -55,7 +56,7 @@ export interface DefinicionModulo {
 // verificación -> firma -> gobierno.
 // - Sin sesión: solo publico === true.
 // - Con sesión: publico === true O rol incluido en rolesPermitidos.
-export const MODULOS_VISIBLES: DefinicionModulo[] = [
+export const MODULOS_VISIBLES: DefinicionModulo[] = filtrarModulosActivos([
   {
     id: "mesa-virtual",
     familia: "ingreso",
@@ -199,7 +200,7 @@ export const MODULOS_VISIBLES: DefinicionModulo[] = [
     rolesPermitidos: ["SUPER_ADMIN", "DIRECTOR"],
     moduloPermiso: "Auditoría",
   },
-];
+]);
 
 export function leerSesion(): { rol: RolCanonico | null; autenticado: boolean } {
   try {

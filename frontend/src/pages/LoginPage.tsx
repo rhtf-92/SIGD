@@ -4,6 +4,7 @@ import { apiClient } from "../api/client";
 import SelloInstitucional from "../components/common/SelloInstitucional";
 import { BotonIngresar } from "../components/common/AnimacionesSistema";
 import { notificarCambioSesion } from "../config/accesoModulos";
+import { rutaEstaActiva } from "../config/modulosActivos";
 import { permisosIniciales } from "../hooks/useRbacConfig";
 import { useAuthStore } from "../stores/authStore";
 
@@ -14,11 +15,16 @@ const CLAVE_PERMISOS = "sigd_permisos";
 /** Contraseña institucional demo para personal interno (base SIGD). */
 const PASSWORD_DEMO = "123";
 
+/** Si Workflow está desactivado, DOCENTE entra directamente a Expedientes. */
+const DESTINO_DOCENTE = rutaEstaActiva("/flujos/titulacion")
+  ? "/flujos/titulacion"
+  : "/expedientes";
+
 /** Usuario semilla por rol (coincide con migración 08_usuarios_demo.sql en BD SIGD). */
 export const ROLES_CANONICOS = [
   { id: "SUPER_ADMIN", label: "SA", usuario: "superadmin", destino: "/administracion", requierePassword: true },
   { id: "DIRECTOR", label: "Director General", usuario: "director", destino: "/administracion", requierePassword: true },
-  { id: "DOCENTE", label: "Docente", usuario: "docente", destino: "/flujos/titulacion", requierePassword: true },
+  { id: "DOCENTE", label: "Docente", usuario: "docente", destino: DESTINO_DOCENTE, requierePassword: true },
   { id: "MESA_PARTES", label: "Mesa de Partes", usuario: "mesa_partes", destino: "/tramite/ventanilla-presencial", requierePassword: true },
   { id: "ESTUDIANTE", label: "Estudiante", usuario: "estudiante", destino: "/casilla", requierePassword: true },
 ];

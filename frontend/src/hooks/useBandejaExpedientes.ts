@@ -1,29 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { apiClient } from "../api/client";
+import { apiGetConAuthSilenciosa } from "../api/client";
 import { EXPEDIENTES_FIXTURE } from "../data/expedientesFixtures";
 import { ApiHttpError } from "../types/api";
 import type { EstadoFlujoExpediente, ExpedienteSGD } from "../types/expediente";
+import { esSesionLocalDemo } from "../utils/sesionDemo";
 
 /** Retardo de red simulado en modo mock, conforme al estándar de la arquitectura (300 ms). */
 const RETARDO_MOCK_MS = 300;
 
 const usarMocks = import.meta.env.VITE_ENABLE_MOCKS === "true";
-
-/**
- * ¿La sesión actual es una sesión local/demo creada por el fallback del LoginPage
- * (token `demo-jwt-…`) y no un JWT real del backend?
- * Esas sesiones no pueden autenticar los endpoints que exigen un actor
- * (p. ej. GET /api/v1/expedientes de RutaDoc responde 401).
- */
-function esSesionLocalDemo(): boolean {
-  try {
-    const token = window.localStorage.getItem("sigd_token") ?? "";
-    return !token || token.startsWith("demo-jwt-");
-  } catch {
-    return false;
-  }
-}
 
 export interface FiltrosBandejaExpedientes {
   /** Pestaña activa. `undefined` trae todos los expedientes (usado para calcular contadores). */
@@ -39,7 +25,12 @@ async function obtenerExpedientesMock(): Promise<ExpedienteSGD[]> {
 
 async function obtenerExpedientesApi(): Promise<ExpedienteSGD[]> {
   try {
-    const { data } = await apiClient.get<ExpedienteSGD[]>("/api/v1/expedientes");
+    // Petición "silenciosa": si el backend responde 401, el interceptor global
+    // NO ejecuta logout(). El degrade a fixtures se decide aquí abajo, sin
+    // borrar sigd_token/sigd_rol ni redirigir al login.
+    const { data } = await apiGetConAuthSilenciosa<ExpedienteSGD[]>(
+      "/api/v1/expedientes",
+    );
     return data;
   } catch (error) {
     // GET /api/v1/expedientes exige un actor autenticado (RutaDoc). Si la sesión es
@@ -81,9 +72,13 @@ function aplicarFiltros(
  * contadores de las 6 pestañas de la Bandeja Operativa en un único fetch.
  */
 export function useExpedientesBase() {
+  // Una sesión demo (token `demo-jwt-...`, creada cuando el backend no está
+  // disponible) no puede autenticar RutaDoc. Evitamos el viaje de ida y vuelta
+  // al backend para que un 401 nunca ponga en riesgo la sesión local.
+  const sinBackend = usarMocks || esSesionLocalDemo();
   return useQuery({
     queryKey: ["expedientes", "base"],
-    queryFn: usarMocks ? obtenerExpedientesMock : obtenerExpedientesApi,
+    queryFn: sinBackend ? obtenerExpedientesMock : obtenerExpedientesApi,
     staleTime: 30_000,
   });
 }

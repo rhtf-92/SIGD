@@ -61,10 +61,17 @@ export interface CertificadoResolucion {
   cvd: string;
 }
 
+export type CodigoProcedimientoAcademico =
+  | "PROC-ACA-01"
+  | "PROC-ACA-02"
+  | "PROC-ACA-03"
+  | "PROC-ACA-05"
+  | "PROC-ADM-04";
+
 export interface WorkflowAcademico {
   idTramite: number;
   cut: string;
-  codigoProcedimiento: "PROC-ACA-01";
+  codigoProcedimiento: CodigoProcedimientoAcademico;
   nombreTramite: string;
   programa: string;
   solicitante: SolicitanteTramite;

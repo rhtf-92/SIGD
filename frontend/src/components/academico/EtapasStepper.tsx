@@ -18,6 +18,8 @@ export interface EtapasStepperProps {
   etapas: EtapaWorkflowVisual[];
   estadoTramite: EstadoTramite;
   feriadosExtra?: string[];
+  /** ENT-M04-01: al activar un paso se enfoca su tarjeta de detalle. */
+  onIrAEtapa?: (idEtapa: number) => void;
 }
 
 export type EstadoVisualPaso =
@@ -102,6 +104,7 @@ export default function EtapasStepper({
   etapas,
   estadoTramite,
   feriadosExtra = [],
+  onIrAEtapa,
 }: EtapasStepperProps) {
   return (
     <section
@@ -130,6 +133,12 @@ export default function EtapasStepper({
               className="flex min-w-[170px] flex-col items-center gap-2 text-center"
               aria-current={visual === "en_curso" ? "step" : undefined}
             >
+              <button
+                type="button"
+                onClick={() => onIrAEtapa?.(etapa.idEtapa)}
+                aria-label={`Ver detalle de ${etapa.codigo}: ${etapa.nombreEtapa}`}
+                className="flex w-full flex-col items-center gap-2 text-center focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none"
+              >
               <div className="flex w-full items-center">
                 <div
                   className={`grid h-11 w-11 shrink-0 place-items-center rounded-full border-2 ${ESTILOS_PASO[visual]}`}
@@ -167,6 +176,7 @@ export default function EtapasStepper({
                   {dias} d hábil(es) · {ETIQUETA_PERMANENCIA[semaforo]}
                 </p>
               </div>
+              </button>
             </li>
           );
         })}

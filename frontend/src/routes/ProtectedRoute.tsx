@@ -5,6 +5,7 @@ import { Navigate, Outlet, useLocation } from "react-router-dom";
 
 import type { ClavePermiso, MatrizPermisos } from "../types/rbacRoles";
 import { MODULOS_VISIBLES, puedeVerModulo, useSesion } from "../config/accesoModulos";
+import { rutaEstaActiva } from "../config/modulosActivos";
 
 const CLAVE_TOKEN = "sigd_token";
 const CLAVE_ROL = "sigd_rol";
@@ -50,6 +51,12 @@ export default function ProtectedRoute({
   // dentro del módulo con el encabezado en estado "Invitado".
   const { rol, autenticado } = useSesion();
   const token = window.localStorage.getItem(CLAVE_TOKEN);
+
+  // Un módulo desactivado no es accesible ni por URL directa, aunque el rol
+  // tenga permisos almacenados en localStorage.
+  if (!rutaEstaActiva(location.pathname)) {
+    return <Navigate to="/" replace />;
+  }
 
   if (!token || !autenticado) {
     return <Navigate to="/login" replace state={{ from: location }} />;
