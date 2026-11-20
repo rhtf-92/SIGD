@@ -15,6 +15,9 @@ RUN npm run build
 
 # Etapa 3: Producción (Servidor estático Nginx no-root)
 FROM nginxinc/nginx-unprivileged:alpine
+USER root
+RUN apk upgrade --no-cache
+USER 101:101
 # Copiar el build generado en la etapa anterior
 COPY --from=builder /app/dist /usr/share/nginx/html
 # Copiar la configuración SPA
