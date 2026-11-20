@@ -335,7 +335,10 @@ export class RadicacionVirtualService {
         `radicaciones/${documento.hashSha256}/${documento.nombreArchivo}`;
       const separador = ruta.indexOf('/');
       const bucket = separador > 0 ? ruta.slice(0, separador) : bucketPorDefecto;
-      const clave = separador > 0 ? ruta.slice(separador + 1) : ruta;
+      const claveBase = separador > 0 ? ruta.slice(separador + 1) : ruta;
+      // Un mismo PDF puede adjuntarse a varios expedientes. Prefijar la clave
+      // con el expediente evita colisionar con radicaciones anteriores.
+      const clave = `${expedienteId}/${claveBase}`;
 
       await cliente.query(
         `INSERT INTO sigd_doc.documento_adjunto

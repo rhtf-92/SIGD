@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
-import BandejaTabs from "./BandejaTabs";
+import BandejaTabFilter from "./BandejaTabFilter";
 import { type EstadoFlujoExpediente } from "../../types/expediente";
 
 const conteosMock: Record<EstadoFlujoExpediente, number> = {
@@ -22,7 +22,7 @@ describe("T-FE-EXP-05: Suite de pruebas unitarias de Bandeja de Expedientes", ()
 
   it("1. Debe renderizar las 6 pestañas operativas obligatorias", () => {
     render(
-      <BandejaTabs
+      <BandejaTabFilter
         estadoActivo="PENDIENTE"
         onCambiarEstado={onCambiarEstadoMock}
         conteos={conteosMock}
@@ -34,7 +34,7 @@ describe("T-FE-EXP-05: Suite de pruebas unitarias de Bandeja de Expedientes", ()
 
   it("2. Debe contener el contenedor accesible role=tablist con aria-label descriptivo", () => {
     render(
-      <BandejaTabs
+      <BandejaTabFilter
         estadoActivo="PENDIENTE"
         onCambiarEstado={onCambiarEstadoMock}
         conteos={conteosMock}
@@ -49,7 +49,7 @@ describe("T-FE-EXP-05: Suite de pruebas unitarias de Bandeja de Expedientes", ()
 
   it("3. Debe marcar aria-selected=true únicamente en la pestaña activa", () => {
     render(
-      <BandejaTabs
+      <BandejaTabFilter
         estadoActivo="OBSERVADO"
         onCambiarEstado={onCambiarEstadoMock}
         conteos={conteosMock}
@@ -64,7 +64,7 @@ describe("T-FE-EXP-05: Suite de pruebas unitarias de Bandeja de Expedientes", ()
 
   it("4. Debe reflejar dinámicamente los contadores en los badges sin números quemados", () => {
     render(
-      <BandejaTabs
+      <BandejaTabFilter
         estadoActivo="PENDIENTE"
         onCambiarEstado={onCambiarEstadoMock}
         conteos={conteosMock}
@@ -78,7 +78,7 @@ describe("T-FE-EXP-05: Suite de pruebas unitarias de Bandeja de Expedientes", ()
 
   it("5. Debe emitir el cambio al hacer clic en la pestaña OBSERVADO", () => {
     render(
-      <BandejaTabs
+      <BandejaTabFilter
         estadoActivo="PENDIENTE"
         onCambiarEstado={onCambiarEstadoMock}
         conteos={conteosMock}
@@ -93,7 +93,7 @@ describe("T-FE-EXP-05: Suite de pruebas unitarias de Bandeja de Expedientes", ()
 
   it("6. Debe emitir el cambio al hacer clic en la pestaña DERIVADO", () => {
     render(
-      <BandejaTabs
+      <BandejaTabFilter
         estadoActivo="PENDIENTE"
         onCambiarEstado={onCambiarEstadoMock}
         conteos={conteosMock}
@@ -107,7 +107,7 @@ describe("T-FE-EXP-05: Suite de pruebas unitarias de Bandeja de Expedientes", ()
 
   it("7. Debe emitir el cambio al hacer clic en la pestaña ARCHIVADO", () => {
     render(
-      <BandejaTabs
+      <BandejaTabFilter
         estadoActivo="PENDIENTE"
         onCambiarEstado={onCambiarEstadoMock}
         conteos={conteosMock}
@@ -121,7 +121,7 @@ describe("T-FE-EXP-05: Suite de pruebas unitarias de Bandeja de Expedientes", ()
 
   it("8. Debe asignar estilos de resaltado visual a la pestaña activa", () => {
     render(
-      <BandejaTabs
+      <BandejaTabFilter
         estadoActivo="EN_PROCESO"
         onCambiarEstado={onCambiarEstadoMock}
         conteos={conteosMock}
@@ -134,7 +134,7 @@ describe("T-FE-EXP-05: Suite de pruebas unitarias de Bandeja de Expedientes", ()
   it("9. Debe tolerar conteos indefinidos o vacíos mostrando 0 por defecto", () => {
     const conteosVacios = {} as Record<EstadoFlujoExpediente, number>;
     render(
-      <BandejaTabs
+      <BandejaTabFilter
         estadoActivo="PENDIENTE"
         onCambiarEstado={onCambiarEstadoMock}
         conteos={conteosVacios}
@@ -146,7 +146,7 @@ describe("T-FE-EXP-05: Suite de pruebas unitarias de Bandeja de Expedientes", ()
 
   it("10. Cada botón de pestaña debe contar con id y aria-controls vinculados para WAI-ARIA", () => {
     render(
-      <BandejaTabs
+      <BandejaTabFilter
         estadoActivo="PENDIENTE"
         onCambiarEstado={onCambiarEstadoMock}
         conteos={conteosMock}

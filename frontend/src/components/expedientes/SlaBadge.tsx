@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { calcularSlaPorFechaLimite } from "../../utils/slaPorFechaLimite";
 import {
   calculateSlaStatus,
   type SlaStatus,
@@ -46,6 +47,7 @@ const ESTILOS_ESTADO: Record<
 
 export default function SlaBadge({
   fechaIngreso,
+  fechaLimiteAtencion,
   plazoMaximoDiasHabiles = 30,
   fechaReferencia,
   mostrarTooltip = true,
@@ -53,12 +55,23 @@ export default function SlaBadge({
 }: SlaBadgeProps) {
   const slaResult = useMemo(
     () =>
-      calculateSlaStatus(
-        fechaIngreso,
-        fechaReferencia,
-        plazoMaximoDiasHabiles,
-      ),
-    [fechaIngreso, fechaReferencia, plazoMaximoDiasHabiles],
+      fechaLimiteAtencion
+        ? calcularSlaPorFechaLimite(
+            fechaLimiteAtencion,
+            fechaReferencia,
+            plazoMaximoDiasHabiles,
+          )
+        : calculateSlaStatus(
+            fechaIngreso,
+            fechaReferencia,
+            plazoMaximoDiasHabiles,
+          ),
+    [
+      fechaIngreso,
+      fechaLimiteAtencion,
+      fechaReferencia,
+      plazoMaximoDiasHabiles,
+    ],
   );
 
   const {

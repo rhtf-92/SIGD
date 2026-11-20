@@ -11,8 +11,8 @@ export function usePermission(modulo: string, accion: ClavePermiso): boolean {
   if (!crudo) return false;
 
   try {
-    const matriz: Record<string, { modulo: string; [key: string]: boolean }[]> =
-      JSON.parse(crudo);
+    type FilaPermiso = { modulo: string } & Partial<Record<ClavePermiso, boolean>>;
+    const matriz: Record<string, FilaPermiso[]> = JSON.parse(crudo);
     const filas = matriz[usuario.rol];
     if (!filas) return false;
 

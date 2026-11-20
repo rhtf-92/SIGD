@@ -2,78 +2,55 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import BandejaTabFilter from "../../components/expedientes/BandejaTabFilter";
-import ExpedienteTable from "../../components/expedientes/ExpedienteTable";
 import CcdTreeSelector from "../../components/expedientes/CcdTreeSelector";
-import { useBandejaExpedientes, useExpedientesBase } from "../../hooks/useBandejaExpedientes";
+import ExpedienteTable from "../../components/expedientes/ExpedienteTable";
+import { useCcdCatalogo } from "../../hooks/useCcdCatalogo";
+import {
+  aplicarFiltros,
+  useExpedientesBase,
+} from "../../hooks/useBandejaExpedientes";
 import {
   ORDEN_PESTANAS_BANDEJA,
   type EstadoFlujoExpediente,
   type ExpedienteSGD,
 } from "../../types/expediente";
 import type {
+  EstadoRecurso,
   FondoDocumental,
   RutaCcdSeleccionada,
 } from "../../types/ccdArchivistica";
-
-const FONDOS_CCD_INSTITUCIONALES: readonly FondoDocumental[] = [
-  {
-    tipo: "fondo",
-    id: "fondo-iestp",
-    nombre: "IESTP_SUIZA",
-    secciones: [
-      {
-        tipo: "seccion",
-        id: "sec-sa",
-        nombre: "Secretaría Académica",
-        series: [
-          {
-            tipo: "serie",
-            id: "ser-tit",
-            nombre: "Expedientes de Titulación Profesional",
-            codigo: "CCD-SA-TIT",
-          },
-          {
-            tipo: "serie",
-            id: "ser-act",
-            nombre: "Actas de Evaluación y Certificados",
-            codigo: "CCD-SA-ACTA",
-          },
-        ],
-      },
-      {
-        tipo: "seccion",
-        id: "sec-dg",
-        nombre: "Dirección General",
-        series: [
-          {
-            tipo: "serie",
-            id: "ser-res",
-            nombre: "Resoluciones Directorales",
-            codigo: "CCD-DG-RES",
-          },
-        ],
-      },
-    ],
-  },
-];
+import { ApiHttpError } from "../../types/api";
+import { diasHabilesRestantes } from "../../utils/slaPorFechaLimite";
 
 function calcularConteosPorEstado(
-  expedientes: ExpedienteSGD[] | undefined,
+  expedientes: readonly ExpedienteSGD[] | undefined,
 ): Record<EstadoFlujoExpediente, number> {
   const conteos = ORDEN_PESTANAS_BANDEJA.reduce(
     (acc, estado) => ({ ...acc, [estado]: 0 }),
     {} as Record<EstadoFlujoExpediente, number>,
   );
 
-  if (!expedientes) {
-    return conteos;
-  }
-
-  for (const expediente of expedientes) {
-    conteos[expediente.estadoFlujo] += 1;
+  for (const expediente of expedientes ?? []) {
+    if (expediente.estadoFlujo in conteos) {
+      conteos[expediente.estadoFlujo] += 1;
+    }
   }
 
   return conteos;
+}
+
+function filtrarPorCcd(
+  expedientes: readonly ExpedienteSGD[],
+  filtro: RutaCcdSeleccionada | null,
+): ExpedienteSGD[] {
+  if (!filtro) return [...expedientes];
+  return expedientes.filter(
+    (exp) =>
+      exp.clasificacionCCD.codigoSerie === filtro.serie.codigo ||
+      exp.clasificacionCCD.serieDocumental
+        .toLowerCase()
+        .includes(filtro.serie.nombre.toLowerCase()),
+  );
 }
 
 export default function BandejaExpedientesPage() {
@@ -89,40 +66,68 @@ export default function BandejaExpedientesPage() {
     return () => window.clearInterval(interval);
   }, []);
 
-  const { data: expedientesBase } = useExpedientesBase();
-  const { data: expedientesFiltradosApi, isLoading, isError } =
-    useBandejaExpedientes({ estado: estadoActivo, busqueda });
+  const { data: expedientesBase, isLoading, isError, error } = useExpedientesBase();
+  const { data: fondosCcdApi, isLoading: cargandoCcdApi } = useCcdCatalogo();
 
-  // Filtrado compuesto local por serie CCD seleccionada
-  const expedientesVisibles = useMemo(() => {
-    if (!expedientesFiltradosApi) return [];
-    if (!filtroCcd) return expedientesFiltradosApi;
+  const fondosCcd = fondosCcdApi ?? [];
+  const recursoCcd: EstadoRecurso<readonly FondoDocumental[]> = cargandoCcdApi
+    ? { estado: "cargando" }
+    : fondosCcd.length > 0
+      ? { estado: "listo", datos: fondosCcd }
+      : { estado: "vacio" };
 
-    return expedientesFiltradosApi.filter(
-      (exp) =>
-        exp.clasificacionCCD.codigoSerie === filtroCcd.serie.codigo ||
-        exp.clasificacionCCD.serieDocumental.toLowerCase().includes(filtroCcd.serie.nombre.toLowerCase()),
-    );
-  }, [expedientesFiltradosApi, filtroCcd]);
+  const sesionSinAccesoBd =
+    isError &&
+    error instanceof ApiHttpError &&
+    (error.status === 401 || error.status === 403);
 
-  const conteos = useMemo(
-    () => calcularConteosPorEstado(expedientesBase),
-    [expedientesBase],
+  // Un único conjunto filtrado alimenta TABLA, badges y KPIs: así el contador
+  // de cada pestaña siempre coincide con lo que la pestaña mostraría.
+  const expedientesConBusqueda = useMemo(
+    () => aplicarFiltros(expedientesBase, { busqueda }),
+    [expedientesBase, busqueda],
   );
 
-  const volumenActivo = expedientesBase?.length ?? 0;
-  const urgentes =
-    expedientesBase?.filter(
-      (exp) => exp.prioridad === "URGENTE" || exp.prioridad === "MUY_URGENTE",
-    ).length ?? 0;
-  const proximosAVencer =
-    expedientesBase?.filter((exp) => {
-      const diasRestantes = Math.ceil(
-        (new Date(exp.fechaLimiteAtencion).getTime() - ahora) /
-          (1000 * 60 * 60 * 24),
-      );
-      return diasRestantes >= 0 && diasRestantes <= 2;
-    }).length ?? 0;
+  const expedientesParaConteos = useMemo(
+    () => filtrarPorCcd(expedientesConBusqueda, filtroCcd),
+    [expedientesConBusqueda, filtroCcd],
+  );
+
+  const conteos = useMemo(
+    () => calcularConteosPorEstado(expedientesParaConteos),
+    [expedientesParaConteos],
+  );
+
+  const expedientesVisibles = useMemo(
+    () =>
+      expedientesParaConteos.filter(
+        (exp) => exp.estadoFlujo === estadoActivo,
+      ),
+    [expedientesParaConteos, estadoActivo],
+  );
+
+  const activos = useMemo(
+    () => expedientesParaConteos.filter((exp) => exp.estadoFlujo !== "ARCHIVADO"),
+    [expedientesParaConteos],
+  );
+
+  const volumenActivo = activos.length;
+  const urgentes = activos.filter(
+    (exp) => exp.prioridad === "URGENTE" || exp.prioridad === "MUY_URGENTE",
+  ).length;
+  const proximosAVencer = activos.filter((exp) => {
+    const restantes = diasHabilesRestantes(
+      exp.fechaLimiteAtencion,
+      new Date(ahora),
+    );
+    return restantes >= 0 && restantes <= 2;
+  }).length;
+
+  const limpiarFiltros = () => {
+    setBusqueda("");
+    setFiltroCcd(null);
+    setEstadoActivo("PENDIENTE");
+  };
 
   return (
     <main className="min-h-screen bg-slate-100 text-slate-900">
@@ -175,6 +180,7 @@ export default function BandejaExpedientesPage() {
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
               placeholder="Buscar por CUT, solicitante o asunto…"
+              aria-label="Buscar expedientes"
               className="w-full rounded-lg border border-slate-300 px-4 py-2 text-sm focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
             />
           </div>
@@ -219,7 +225,7 @@ export default function BandejaExpedientesPage() {
               </button>
             </div>
             <CcdTreeSelector
-              recurso={{ estado: "listo", datos: FONDOS_CCD_INSTITUCIONALES }}
+              recurso={recursoCcd}
               seleccion={filtroCcd}
               onSeleccionar={(ruta) => {
                 setFiltroCcd(ruta);
@@ -239,22 +245,33 @@ export default function BandejaExpedientesPage() {
         </div>
 
         {/* Tabla Operativa con Semáforo SLA integrado */}
-        {isLoading && (
-          <p className="p-6 text-sm text-slate-500">Cargando expedientes…</p>
-        )}
-        {isError && (
-          <p className="p-6 text-sm text-red-600">
-            Ocurrió un error al cargar los expedientes. Intenta nuevamente.
-          </p>
-        )}
-        {!isLoading && !isError && (
-          <ExpedienteTable
-            expedientes={expedientesVisibles}
-            onVerExpediente={(expediente) =>
-              navigate(`/expedientes/${expediente.id}`)
-            }
-          />
-        )}
+        <section
+          id={`panel-${estadoActivo.toLowerCase()}`}
+          role="tabpanel"
+          aria-labelledby={`tab-${estadoActivo.toLowerCase()}`}
+          tabIndex={0}
+        >
+          {isLoading && (
+            <p className="p-6 text-sm text-slate-500">Cargando expedientes…</p>
+          )}
+          {isError && (
+            <p className="p-6 text-sm text-red-600" role="alert">
+              {sesionSinAccesoBd
+                ? "Tu sesión actual no puede consultar la base de datos. Inicia sesión con un usuario real del backend."
+                : "Ocurrió un error al cargar los expedientes. Intenta nuevamente."}
+            </p>
+          )}
+          {!isLoading && !isError && (
+            <ExpedienteTable
+              expedientes={expedientesVisibles}
+              onVerExpediente={(expediente) =>
+                navigate(`/expedientes/${expediente.id}`)
+              }
+              busqueda={busqueda}
+              onLimpiarFiltros={limpiarFiltros}
+            />
+          )}
+        </section>
       </section>
     </main>
   );

@@ -4,6 +4,10 @@ import SlaBadge from "./SlaBadge";
 interface ExpedienteTableProps {
   expedientes: ExpedienteSGD[];
   onVerExpediente: (expediente: ExpedienteSGD) => void;
+  /** Texto de búsqueda vigente, para explicar un estado vacío. */
+  busqueda?: string;
+  /** Acción para limpiar los filtros desde el estado vacío. */
+  onLimpiarFiltros?: () => void;
 }
 
 const formateadorFecha = new Intl.DateTimeFormat("es-PE", {
@@ -15,11 +19,26 @@ const formateadorFecha = new Intl.DateTimeFormat("es-PE", {
 export default function ExpedienteTable({
   expedientes,
   onVerExpediente,
+  busqueda,
+  onLimpiarFiltros,
 }: ExpedienteTableProps) {
   if (expedientes.length === 0) {
     return (
       <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
-        No hay expedientes en esta pestaña con los filtros aplicados.
+        <p>
+          {busqueda?.trim()
+            ? `No se encontraron expedientes para «${busqueda.trim()}» en esta pestaña.`
+            : "No hay expedientes en esta pestaña con los filtros aplicados."}
+        </p>
+        {onLimpiarFiltros && (
+          <button
+            type="button"
+            onClick={onLimpiarFiltros}
+            className="mt-3 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+          >
+            Limpiar búsqueda y filtros
+          </button>
+        )}
       </div>
     );
   }

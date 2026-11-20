@@ -21,6 +21,7 @@ import { ServicioFirmaService } from './domains/docucore/firma.service.js';
 import { crearRouterIdenticore } from './domains/identicore/identicore.router.js';
 import type { CacheDistribuida } from './domains/identicore/ubigeo.service.js';
 import { crearRouterRutaDoc } from './domains/rutadoc/rutadoc.router.js';
+import { crearRouterBandejaOperativa } from './domains/bandejaOperativa/bandejaOperativa.router.js';
 import type { ObtenerActorRutaDoc } from './domains/rutadoc/rutadoc.controller.js';
 import type {
   FolioCompensationPort,
@@ -198,6 +199,9 @@ export function construirApp(
   if (moduloEstaActivo('workflow')) {
     app.use('/api/v1', crearRouterTitulacion(pool));
   }
+  // La bandeja operativa usa su propio contrato y debe resolverse antes del
+  // router genérico `/expedientes/:id` de RutaDoc.
+  app.use('/api/v1', crearRouterBandejaOperativa(pool));
   app.use(
     '/api/v1',
     crearRouterRutaDoc(

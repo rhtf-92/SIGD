@@ -18,6 +18,7 @@ export default function BandejaTabFilter({
 }: BandejaTabFilterProps) {
   return (
     <div
+      id="tablist-bandeja"
       role="tablist"
       aria-label="Pestañas de la Bandeja Operativa de Expedientes"
       className="flex flex-wrap gap-2 border-b border-slate-200 pb-3"
@@ -30,7 +31,10 @@ export default function BandejaTabFilter({
             key={estado}
             type="button"
             role="tab"
+            id={`tab-${estado.toLowerCase()}`}
             aria-selected={activo}
+            aria-controls={`panel-${estado.toLowerCase()}`}
+            data-testid={`tab-${estado.toLowerCase()}`}
             onClick={() => onCambiarEstado(estado)}
             className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition ${
               activo
@@ -40,6 +44,7 @@ export default function BandejaTabFilter({
           >
             {ETIQUETAS_ESTADO_FLUJO[estado]}
             <span
+              data-testid={`badge-${estado.toLowerCase()}`}
               className={`rounded-full px-2 py-0.5 text-xs font-bold ${
                 activo ? "bg-white/20 text-white" : "bg-white text-slate-600"
               }`}

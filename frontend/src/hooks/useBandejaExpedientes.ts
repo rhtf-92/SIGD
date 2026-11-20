@@ -1,15 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { apiGetConAuthSilenciosa } from "../api/client";
-import { EXPEDIENTES_FIXTURE } from "../data/expedientesFixtures";
-import { ApiHttpError } from "../types/api";
 import type { EstadoFlujoExpediente, ExpedienteSGD } from "../types/expediente";
-import { esSesionLocalDemo } from "../utils/sesionDemo";
-
-/** Retardo de red simulado en modo mock, conforme al estándar de la arquitectura (300 ms). */
-const RETARDO_MOCK_MS = 300;
-
-const usarMocks = import.meta.env.VITE_ENABLE_MOCKS === "true";
 
 export interface FiltrosBandejaExpedientes {
   /** Pestaña activa. `undefined` trae todos los expedientes (usado para calcular contadores). */
@@ -18,37 +10,23 @@ export interface FiltrosBandejaExpedientes {
   busqueda?: string;
 }
 
-async function obtenerExpedientesMock(): Promise<ExpedienteSGD[]> {
-  await new Promise((resolve) => setTimeout(resolve, RETARDO_MOCK_MS));
-  return EXPEDIENTES_FIXTURE;
+/** Envelope real devuelto por GET /api/v1/expedientes/bandeja-operativa. */
+export interface RespuestaBandejaOperativa {
+  elementos: ExpedienteSGD[];
 }
 
 async function obtenerExpedientesApi(): Promise<ExpedienteSGD[]> {
-  try {
-    // Petición "silenciosa": si el backend responde 401, el interceptor global
-    // NO ejecuta logout(). El degrade a fixtures se decide aquí abajo, sin
-    // borrar sigd_token/sigd_rol ni redirigir al login.
-    const { data } = await apiGetConAuthSilenciosa<ExpedienteSGD[]>(
-      "/api/v1/expedientes",
-    );
-    return data;
-  } catch (error) {
-    // GET /api/v1/expedientes exige un actor autenticado (RutaDoc). Si la sesión es
-    // local/demo no hay JWT real, el backend responde 401 y la bandeja se degrada a
-    // los fixtures locales para seguir siendo operativa sin perder el rol de sesión.
-    const errorHttp = error instanceof ApiHttpError ? error.status : 0;
-    if ((errorHttp === 401 || errorHttp === 403) && esSesionLocalDemo()) {
-      return EXPEDIENTES_FIXTURE;
-    }
-    throw error;
-  }
+  const { data } = await apiGetConAuthSilenciosa<RespuestaBandejaOperativa>(
+    "/api/v1/expedientes/bandeja-operativa",
+  );
+  return Array.isArray(data?.elementos) ? data.elementos : [];
 }
 
-function aplicarFiltros(
-  expedientes: ExpedienteSGD[],
+export function aplicarFiltros(
+  expedientes: readonly ExpedienteSGD[] | undefined,
   filtros: FiltrosBandejaExpedientes,
 ): ExpedienteSGD[] {
-  let resultado = expedientes;
+  let resultado: ExpedienteSGD[] = Array.isArray(expedientes) ? [...expedientes] : [];
 
   if (filtros.estado) {
     resultado = resultado.filter((exp) => exp.estadoFlujo === filtros.estado);
@@ -70,16 +48,14 @@ function aplicarFiltros(
 /**
  * Trae la lista completa de expedientes (sin filtrar) para poder calcular los
  * contadores de las 6 pestañas de la Bandeja Operativa en un único fetch.
+ * La fuente es siempre PostgreSQL; no existe degradación a fixtures.
  */
 export function useExpedientesBase() {
-  // Una sesión demo (token `demo-jwt-...`, creada cuando el backend no está
-  // disponible) no puede autenticar RutaDoc. Evitamos el viaje de ida y vuelta
-  // al backend para que un 401 nunca ponga en riesgo la sesión local.
-  const sinBackend = usarMocks || esSesionLocalDemo();
   return useQuery({
     queryKey: ["expedientes", "base"],
-    queryFn: sinBackend ? obtenerExpedientesMock : obtenerExpedientesApi,
+    queryFn: obtenerExpedientesApi,
     staleTime: 30_000,
+    retry: false,
   });
 }
 
