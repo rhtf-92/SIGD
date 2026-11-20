@@ -18,7 +18,7 @@ const RUTAS_CON_LOGO_AMBIENTAL = new Set([
 
 export default function MainLayout({ children }: MainLayoutProps) {
   const { pathname } = useLocation();
-  const reemplazaOrbeConLogo = RUTAS_CON_LOGO_AMBIENTAL.has(pathname);
+  const reemplazaOrbeConLogo = RUTAS_CON_LOGO_AMBIENTAL.has(pathname) && pathname !== "/";
 
   if (pathname === "/login") {
     return (
@@ -32,6 +32,7 @@ export default function MainLayout({ children }: MainLayoutProps) {
   return (
     <AnimatedUniverseBackground
       compact
+      hideOrb={pathname === "/"}
       orbReplacement={reemplazaOrbeConLogo ? <LogoSIGD3D variant="ambient" /> : undefined}
     >
       <div className="sigd-app-shell">

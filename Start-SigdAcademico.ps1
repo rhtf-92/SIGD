@@ -46,7 +46,7 @@ if (-not (Test-Path -LiteralPath $envPath)) {
     'ACADEMIC_S3_PORT=9001'
     'ACADEMIC_S3_UI_PORT=8889'
     'ACADEMIC_BACKEND_PORT=3001'
-    'ACADEMIC_FRONTEND_PORT=5174'
+    'ACADEMIC_FRONTEND_PORT=5173'
   )
   [System.IO.File]::WriteAllLines($envPath, $settings)
   Write-Host 'Credenciales académicas locales generadas en .env.academico (excluido de Git).'

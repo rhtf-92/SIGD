@@ -17,12 +17,14 @@ type UniverseStyle = CSSProperties & {
 interface AnimatedUniverseBackgroundProps {
   children?: ReactNode;
   compact?: boolean;
+  hideOrb?: boolean;
   orbReplacement?: ReactNode;
 }
 
 export default function AnimatedUniverseBackground({
   children,
   compact = false,
+  hideOrb = false,
   orbReplacement,
 }: AnimatedUniverseBackgroundProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -80,14 +82,14 @@ export default function AnimatedUniverseBackground({
       </div>
       {orbReplacement ? (
         <div className="sigd-universe-logo-slot">{orbReplacement}</div>
-      ) : (
+      ) : !hideOrb ? (
         <div className="sigd-universe-orb" aria-hidden="true">
           <span className="sigd-universe-ring sigd-universe-ring--one" />
           <span className="sigd-universe-ring sigd-universe-ring--two" />
           <span className="sigd-universe-ring sigd-universe-ring--three" />
           <span className="sigd-universe-sphere" />
         </div>
-      )}
+      ) : null}
       <div className="sigd-universe-waves" aria-hidden="true"><span /><span /><span /></div>
       <div className="sigd-universe-content">{children}</div>
     </div>

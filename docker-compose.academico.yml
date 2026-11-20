@@ -112,7 +112,7 @@ services:
       DATABASE_URL: postgres://sigd_app:${ACADEMIC_APP_DB_PASSWORD:?}@postgres:5432/sigd_prueba
       AUTH_JWT_SECRET: ${ACADEMIC_JWT_SECRET:?}
       REFIRMA_WEBHOOK_SECRET: ${ACADEMIC_WEBHOOK_SECRET:?}
-      CORS_ORIGIN: http://localhost:${ACADEMIC_FRONTEND_PORT:-5174},http://127.0.0.1:${ACADEMIC_FRONTEND_PORT:-5174}
+      CORS_ORIGIN: http://localhost:${ACADEMIC_FRONTEND_PORT:-5173},http://127.0.0.1:${ACADEMIC_FRONTEND_PORT:-5173}
       S3_ENDPOINT: http://s3:8333
       S3_PUBLIC_ENDPOINT: http://localhost:${ACADEMIC_S3_PORT:-9001}
       S3_REGION: us-east-1
@@ -151,11 +151,11 @@ services:
       - ./frontend:/app
       - academic_frontend_modules:/app/node_modules
     environment:
-      VITE_API_BASE_URL: http://localhost:${ACADEMIC_BACKEND_PORT:-3001}/api/v1
+      VITE_API_BASE_URL: http://localhost:${ACADEMIC_API_TARGET_PORT:-3000}/api/v1
       VITE_ENABLE_MOCKS: "false"
     command: ["npm", "exec", "--", "vite", "--host", "0.0.0.0", "--port", "5173", "--strictPort"]
     ports:
-      - "127.0.0.1:${ACADEMIC_FRONTEND_PORT:-5174}:5173"
+      - "127.0.0.1:${ACADEMIC_FRONTEND_PORT:-5173}:5173"
     depends_on:
       backend:
         condition: service_healthy
