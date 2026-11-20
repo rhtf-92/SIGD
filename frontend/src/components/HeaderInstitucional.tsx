@@ -12,7 +12,7 @@ import {
   Settings,
   X,
 } from "lucide-react";
-import { Link, NavLink } from "react-router-dom";
+import { Link, NavLink, useLocation } from "react-router-dom";
 import sigdLogo from "../assets/LOGO 3.png";
 import { useAuthStore } from "../stores/authStore";
 import { PERMISOS, tienePermiso } from "../auth/permissions";
@@ -27,14 +27,18 @@ const NAVEGACION = [
   { etiqueta: "Administración", ruta: "/administracion", icono: Settings, exacta: false, permiso: PERMISOS.ADMIN_ACCESO },
 ] as const;
 
+const OCULTAR_EN_INICIO = new Set(["/consulta", "/tramite", "/casilla"]);
+
 export default function HeaderInstitucional() {
   const [menuAbierto, setMenuAbierto] = useState(false);
+  const { pathname } = useLocation();
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const logout = useAuthStore((state) => state.logout);
   const permisosUsuario = useAuthStore((state) => state.usuario?.permisos) ?? [];
-  const navegacionVisible = NAVEGACION.filter((elemento) =>
-    !("permiso" in elemento) || tienePermiso(permisosUsuario, elemento.permiso),
-  );
+  const navegacionVisible = NAVEGACION.filter((elemento) => {
+    if (pathname === "/" && OCULTAR_EN_INICIO.has(elemento.ruta)) return false;
+    return !("permiso" in elemento) || tienePermiso(permisosUsuario, elemento.permiso);
+  });
 
   return (
     <header className="sigd-app-header print:hidden">

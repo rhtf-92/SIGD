@@ -1,0 +1,580 @@
+/* ==========================================================================
+   SIGD — Inicio Moderno (Aurora Indigo · Cian · Esmeralda · Violeta)
+   Hero con ilustración de estudiante, tarjetas con acentos modernos y animaciones
+   ========================================================================== */
+
+@keyframes sigd-home-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes sigd-home-aurora-glow {
+  0%,
+  100% {
+    opacity: 0.65;
+    transform: scale(0.96) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04) rotate(4deg);
+  }
+}
+
+@keyframes sigd-home-badge-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+@keyframes sigd-home-sheen {
+  0% {
+    transform: translateX(-160%) skewX(-24deg);
+  }
+  100% {
+    transform: translateX(340%) skewX(-24deg);
+  }
+}
+
+@keyframes sigd-home-live-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.65);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(52, 211, 153, 0);
+  }
+}
+
+/* Split Hero 2 columnas */
+.sigd-home-page {
+  width: min(1320px, calc(100% - 40px));
+  margin: 0 auto;
+  padding: clamp(32px, 5vw, 64px) 0 76px;
+}
+
+.sigd-home-hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(320px, 0.95fr);
+  align-items: center;
+  gap: clamp(28px, 4.5vw, 62px);
+}
+
+.sigd-home-hero-copy {
+  animation: sigd-home-fade-up 520ms cubic-bezier(0.2, 0.85, 0.25, 1) both;
+}
+
+.sigd-home-eyebrow-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.34);
+  background: linear-gradient(120deg, rgba(16, 185, 129, 0.16), rgba(56, 189, 248, 0.14));
+  color: #a7f3d0;
+  font-size: 0.72rem;
+  font-weight: 760;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  backdrop-filter: blur(12px);
+}
+
+.sigd-home-eyebrow-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #34d399;
+  animation: sigd-home-live-pulse 2.2s ease-in-out infinite;
+}
+
+.sigd-home-hero-copy h1 {
+  margin: 18px 0 0;
+  color: #ffffff;
+  font-size: clamp(2.4rem, 4.8vw, 4.4rem);
+  font-weight: 820;
+  letter-spacing: -0.055em;
+  line-height: 1.02;
+  text-wrap: balance;
+}
+
+.sigd-home-hero-copy h1 em {
+  color: transparent;
+  background: linear-gradient(95deg, #a7f3d0 0%, #38bdf8 48%, #a5b4fc 100%);
+  background-clip: text;
+  font-style: normal;
+}
+
+.sigd-home-hero-copy > p {
+  max-width: 580px;
+  margin: 20px 0 0;
+  color: rgba(219, 240, 255, 0.8);
+  font-size: 1rem;
+  line-height: 1.7;
+}
+
+/* Botones CTA del Hero */
+.sigd-home-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 26px;
+}
+
+.sigd-home-btn-primary {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 48px;
+  padding: 0 22px;
+  border-radius: 14px;
+  border: 1px solid rgba(110, 231, 183, 0.48);
+  color: #ffffff;
+  background: linear-gradient(115deg, #0284c7 0%, #06b6d4 46%, #10b981 100%);
+  box-shadow:
+    0 14px 32px rgba(6, 182, 212, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  font-size: 0.88rem;
+  font-weight: 760;
+  text-decoration: none;
+  transition: transform 180ms ease, box-shadow 180ms ease, filter 180ms ease;
+}
+
+.sigd-home-btn-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 48%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.34), transparent);
+  transform: translateX(-160%) skewX(-24deg);
+  pointer-events: none;
+}
+
+.sigd-home-btn-primary:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.07);
+  box-shadow: 0 20px 40px rgba(16, 185, 129, 0.35);
+}
+
+.sigd-home-btn-primary:hover::after {
+  animation: sigd-home-sheen 740ms ease forwards;
+}
+
+.sigd-home-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 20px;
+  border-radius: 14px;
+  border: 1px solid rgba(165, 180, 252, 0.34);
+  background: rgba(30, 41, 95, 0.56);
+  color: #eef2ff;
+  font-size: 0.86rem;
+  font-weight: 700;
+  text-decoration: none;
+  backdrop-filter: blur(14px);
+  transition: transform 180ms ease, border-color 180ms ease, background 180ms ease;
+}
+
+.sigd-home-btn-secondary:hover {
+  transform: translateY(-2px);
+  border-color: rgba(129, 140, 248, 0.68);
+  background: rgba(49, 46, 129, 0.65);
+}
+
+.sigd-home-btn-primary:focus-visible,
+.sigd-home-btn-secondary:focus-visible {
+  outline: 3px solid #a7f3d0;
+  outline-offset: 3px;
+}
+
+/* Chips de capacidades */
+.sigd-home-metrics-modern {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 26px;
+}
+
+.sigd-home-metrics-modern span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(125, 211, 252, 0.2);
+  background: rgba(15, 36, 82, 0.52);
+  color: rgba(214, 240, 255, 0.8);
+  font-size: 0.75rem;
+  backdrop-filter: blur(10px);
+}
+
+.sigd-home-metrics-modern strong {
+  color: #6ee7b7;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+/* Showcase Visual del Estudiante */
+.sigd-home-visual {
+  position: relative;
+  animation: sigd-home-fade-up 620ms 100ms cubic-bezier(0.2, 0.85, 0.25, 1) both;
+}
+
+.sigd-home-visual-aura {
+  position: absolute;
+  inset: -14px;
+  z-index: 0;
+  border-radius: 36px;
+  background:
+    radial-gradient(circle at 20% 20%, rgba(16, 185, 129, 0.34), transparent 52%),
+    radial-gradient(circle at 82% 28%, rgba(129, 140, 248, 0.38), transparent 54%),
+    radial-gradient(circle at 55% 88%, rgba(6, 182, 212, 0.32), transparent 55%);
+  filter: blur(28px);
+  animation: sigd-home-aurora-glow 7s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.sigd-home-visual-frame {
+  position: relative;
+  z-index: 1;
+  overflow: hidden;
+  border-radius: 28px;
+  border: 1px solid rgba(165, 234, 255, 0.32);
+  background: linear-gradient(145deg, rgba(16, 40, 92, 0.78), rgba(7, 20, 48, 0.9));
+  padding: 10px;
+  box-shadow:
+    0 30px 75px rgba(2, 8, 28, 0.58),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(16px);
+}
+
+.sigd-home-visual-media {
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  aspect-ratio: 4 / 3;
+}
+
+.sigd-home-visual-media img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 600ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.sigd-home-visual-frame:hover .sigd-home-visual-media img {
+  transform: scale(1.035);
+}
+
+.sigd-home-visual-media::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    rgba(6, 17, 42, 0.62) 0%,
+    rgba(6, 17, 42, 0.08) 42%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+/* Insignias flotantes animadas sobre la imagen del estudiante */
+.sigd-home-float-badge {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(165, 243, 252, 0.32);
+  background: rgba(7, 22, 54, 0.82);
+  box-shadow:
+    0 16px 36px rgba(2, 8, 28, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(16px);
+  animation: sigd-home-badge-float 5.2s ease-in-out infinite;
+}
+
+.sigd-home-float-badge--top {
+  top: 18px;
+  right: -12px;
+}
+
+.sigd-home-float-badge--bottom {
+  bottom: 18px;
+  left: -14px;
+  animation-delay: -2.4s;
+}
+
+.sigd-home-float-icon {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+}
+
+.sigd-home-float-icon--emerald {
+  background: rgba(16, 185, 129, 0.2);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+}
+
+.sigd-home-float-icon--violet {
+  background: rgba(129, 140, 248, 0.22);
+  border: 1px solid rgba(165, 180, 252, 0.45);
+  color: #c7d2fe;
+}
+
+.sigd-home-float-badge strong {
+  display: block;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 760;
+  line-height: 1.2;
+}
+
+.sigd-home-float-badge small {
+  display: block;
+  margin-top: 2px;
+  color: rgba(196, 230, 252, 0.76);
+  font-size: 0.68rem;
+}
+
+/* Tarjetas de módulos institucionales con paleta moderna diferenciada */
+.sigd-module-section {
+  margin-top: clamp(50px, 6.5vw, 82px);
+}
+
+.sigd-module-grid--balanced {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+@media (max-width: 980px) {
+  .sigd-module-grid--balanced {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sigd-module-grid--balanced > :nth-child(3):last-child {
+    grid-column: 1 / -1;
+    width: min(100%, calc((100% - 18px) / 2));
+    justify-self: center;
+  }
+}
+
+@media (max-width: 760px) {
+  .sigd-module-grid--balanced {
+    grid-template-columns: 1fr;
+  }
+
+  .sigd-module-grid--balanced > :nth-child(3):last-child {
+    grid-column: auto;
+    width: auto;
+  }
+
+  .sigd-home-cta-row {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .sigd-home-btn-primary,
+  .sigd-home-btn-secondary {
+    width: 100%;
+  }
+}
+
+.sigd-module-card--modern {
+  position: relative;
+  display: flex;
+  min-height: 236px;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 24px;
+  border-radius: 22px;
+  border: 1px solid rgba(148, 210, 255, 0.18);
+  color: #edf6ff;
+  background: linear-gradient(148deg, rgba(16, 36, 84, 0.76), rgba(7, 19, 48, 0.88));
+  box-shadow:
+    0 20px 52px rgba(2, 8, 28, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  text-decoration: none;
+  backdrop-filter: blur(18px);
+  transition: transform 220ms ease, border-color 220ms ease, box-shadow 220ms ease;
+}
+
+.sigd-module-card--modern::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  opacity: 0.85;
+  background: var(--card-accent-bar, linear-gradient(90deg, #06b6d4, #3b82f6));
+}
+
+.sigd-module-card--modern:hover {
+  transform: translateY(-6px);
+  border-color: var(--card-accent-border, rgba(56, 189, 248, 0.5));
+  box-shadow:
+    0 28px 64px rgba(2, 8, 28, 0.48),
+    0 0 28px var(--card-accent-glow, rgba(6, 182, 212, 0.18));
+}
+
+.sigd-module-card--modern.is-primary {
+  border-color: rgba(52, 211, 153, 0.52);
+  background: linear-gradient(148deg, rgba(9, 62, 76, 0.9), rgba(7, 25, 54, 0.94));
+  box-shadow: 0 22px 54px rgba(2, 8, 28, 0.4), 0 0 30px rgba(16, 185, 129, 0.12);
+}
+
+.sigd-module-card--modern.is-primary h3 {
+  font-size: 1.16rem;
+}
+
+.sigd-module-card--modern[data-accent="emerald"] {
+  --card-accent-bar: linear-gradient(90deg, #10b981, #38bdf8);
+  --card-accent-border: rgba(52, 211, 153, 0.55);
+  --card-accent-glow: rgba(16, 185, 129, 0.22);
+  --card-icon-bg: rgba(16, 185, 129, 0.18);
+  --card-icon-border: rgba(52, 211, 153, 0.38);
+  --card-icon-color: #6ee7b7;
+  --card-code-color: #6ee7b7;
+}
+
+.sigd-module-card--modern[data-accent="cyan"] {
+  --card-accent-bar: linear-gradient(90deg, #06b6d4, #60a5fa);
+  --card-accent-border: rgba(56, 189, 248, 0.55);
+  --card-accent-glow: rgba(6, 182, 212, 0.22);
+  --card-icon-bg: rgba(6, 182, 212, 0.18);
+  --card-icon-border: rgba(56, 189, 248, 0.38);
+  --card-icon-color: #7dd3fc;
+  --card-code-color: #7dd3fc;
+}
+
+.sigd-module-card--modern[data-accent="violet"] {
+  --card-accent-bar: linear-gradient(90deg, #818cf8, #38bdf8);
+  --card-accent-border: rgba(165, 180, 252, 0.55);
+  --card-accent-glow: rgba(129, 140, 248, 0.24);
+  --card-icon-bg: rgba(129, 140, 248, 0.2);
+  --card-icon-border: rgba(165, 180, 252, 0.4);
+  --card-icon-color: #c7d2fe;
+  --card-code-color: #c7d2fe;
+}
+
+.sigd-module-card--modern[data-accent="teal"] {
+  --card-accent-bar: linear-gradient(90deg, #2dd4bf, #818cf8);
+  --card-accent-border: rgba(45, 212, 191, 0.55);
+  --card-accent-glow: rgba(45, 212, 191, 0.2);
+  --card-icon-bg: rgba(45, 212, 191, 0.16);
+  --card-icon-border: rgba(45, 212, 191, 0.36);
+  --card-icon-color: #5eead4;
+  --card-code-color: #5eead4;
+}
+
+.sigd-module-card--modern .sigd-module-icon {
+  background: var(--card-icon-bg, rgba(56, 189, 248, 0.18));
+  border-color: var(--card-icon-border, rgba(125, 211, 252, 0.32));
+  color: var(--card-icon-color, #7dd3fc);
+}
+
+.sigd-module-card--modern .sigd-module-code {
+  color: var(--card-code-color, #7dd3fc);
+}
+
+.sigd-module-card--modern h3 {
+  margin: 6px 0 0;
+  color: #ffffff;
+  font-size: 1.08rem;
+  font-weight: 740;
+  letter-spacing: -0.018em;
+}
+
+.sigd-module-card--modern p {
+  margin: 9px 0 20px;
+  color: rgba(226, 240, 250, 0.9);
+  font-size: 0.86rem;
+  line-height: 1.62;
+}
+
+.sigd-module-card--modern .sigd-module-action {
+  color: #d8f3ff;
+  transition: gap 180ms ease, color 180ms ease;
+}
+
+.sigd-module-card--modern:hover .sigd-module-action {
+  gap: 10px;
+  color: #ffffff;
+}
+
+/* Responsivo */
+@media (max-width: 960px) {
+  .sigd-home-hero-grid {
+    grid-template-columns: 1fr;
+    gap: 32px;
+  }
+
+  .sigd-home-float-badge--top {
+    top: 14px;
+    right: 12px;
+  }
+
+  .sigd-home-float-badge--bottom {
+    bottom: 14px;
+    left: 12px;
+  }
+}
+
+@media (max-width: 620px) {
+  .sigd-home-float-badge {
+    padding: 8px 11px;
+    gap: 8px;
+  }
+
+  .sigd-home-float-badge strong {
+    font-size: 0.72rem;
+  }
+
+  .sigd-home-float-badge small {
+    display: none;
+  }
+}
+
+/* Accesibilidad: movimiento reducido */
+@media (prefers-reduced-motion: reduce) {
+  .sigd-home-hero-copy,
+  .sigd-home-visual,
+  .sigd-home-visual-aura,
+  .sigd-home-float-badge,
+  .sigd-home-eyebrow-dot,
+  .sigd-home-btn-primary::after {
+    animation: none !important;
+  }
+
+  .sigd-home-visual-media img,
+  .sigd-module-card--modern,
+  .sigd-home-btn-primary,
+  .sigd-home-btn-secondary {
+    transition: none !important;
+  }
+}

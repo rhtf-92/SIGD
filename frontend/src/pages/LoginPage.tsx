@@ -247,7 +247,7 @@ export default function LoginPage() {
             </p>
 
             <form onSubmit={ingresar} className="sigd-auth__form">
-              <div className="sigd-auth__credentials is-visible">
+              <div className={`sigd-auth__credentials is-visible${error ? ' has-error' : ''}`}>
                 <label className="sigd-auth__field">
                   <span className="sigd-auth__sr-only">Usuario o correo</span>
                   <span className="sigd-auth__control">
