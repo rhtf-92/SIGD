@@ -39,6 +39,11 @@ export interface DtoProveidoPublico {
 export interface DtoConsultaPublica {
   cut: string;
   anioFiscal: number;
+  /** Estado documental de registro almacenado en sigd_tra.expediente.estado. */
+  estadoRegistral: string;
+  /** Estado operativo vigente proyectado por RutaDoc. */
+  estadoOperativo: string;
+  /** Alias compatible del estado operativo para los consumidores existentes. */
   estadoTramite: string;
   tipoTramite: string | null;
   asunto: string;
@@ -60,7 +65,8 @@ export interface DtoConsultaPublica {
 interface FilaConsulta {
   cut: string;
   anio_fiscal: number;
-  estado_tramite: string;
+  estado_registral: string;
+  estado_operativo: string;
   tipo_tramite: string | null;
   asunto: string;
   fecha_envio_real: Date;
@@ -116,7 +122,9 @@ export class ConsultaPublicaService {
       return {
         cut: expediente.cut,
         anioFiscal: expediente.anio_fiscal,
-        estadoTramite: expediente.estado_tramite,
+        estadoRegistral: expediente.estado_registral,
+        estadoOperativo: expediente.estado_operativo,
+        estadoTramite: expediente.estado_operativo,
         tipoTramite: expediente.tipo_tramite,
         asunto: expediente.asunto,
         fechaEnvioReal: expediente.fecha_envio_real.toISOString(),
@@ -146,7 +154,8 @@ export class ConsultaPublicaService {
   private async leerExpediente(cliente: PoolClient, cut: string): Promise<FilaConsulta | undefined> {
     const resultado = await cliente.query<FilaConsulta>(
       `SELECT e.codigo_expediente AS cut, EXTRACT(YEAR FROM COALESCE(e.fecha_envio_real,e.fecha_radicacion))::int AS anio_fiscal,
-       COALESCE(r.estado_nuevo,e.estado) AS estado_tramite, tt.denominacion AS tipo_tramite,t.asunto,
+       e.estado AS estado_registral, COALESCE(r.estado_nuevo,e.estado) AS estado_operativo,
+       tt.denominacion AS tipo_tramite,t.asunto,
        COALESCE(e.fecha_envio_real,e.fecha_radicacion) AS fecha_envio_real,e.fecha_radicacion AS fecha_radicacion_legal,
        e.fuera_de_horario, a.canal_ingreso AS canal_recepcion, COALESCE(e.total_folios,0) AS total_folios,
        NULL AS tipo_documento,p.id_documento AS numero_documento,pn.nombres,pn.apellidos AS apellido_paterno,NULL AS apellido_materno
@@ -227,7 +236,7 @@ export function enmascararNombre(
 ): string | null {
   const componentes = [nombres, apellidoPaterno, apellidoMaterno]
     .filter((valor): valor is string => Boolean(valor && valor.trim()))
-    .map((valor) => valor.trim().split(/\s+/)[0]);
+    .flatMap((valor) => valor.trim().split(/\s+/));
 
   if (componentes.length === 0) return null;
 
