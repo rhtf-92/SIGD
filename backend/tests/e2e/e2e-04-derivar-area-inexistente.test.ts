@@ -1,22 +1,22 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { obtenerAgente, limpiarAmbiente, cerrarAmbiente } from '../helpers/app.helper.js';
 import { obtenerPool } from '../helpers/database.helper.js';
 import { payloadRadicacionValido } from '../helpers/payloads.helper.js';
 
 describe('E2E-04 · Derivación a área inexistente', () => {
-  beforeAll(async () => {
+  beforeEach(async () => {
     await limpiarAmbiente();
   });
 
-  afterAll(async () => {
+  afterEach(async () => {
     await cerrarAmbiente();
   });
 
   it('no deriva y responde 400/404 cuando el área destino no existe', async () => {
     const radicado = await obtenerAgente()
       .post('/api/expedientes')
-      .send(payloadRadicacionValido());
+      .send(await payloadRadicacionValido());
     expect(radicado.status).toBe(201);
 
     const areaInexistente = randomUUID();
@@ -28,7 +28,7 @@ describe('E2E-04 · Derivación a área inexistente', () => {
     expect(respuesta.body.code).toBeDefined();
 
     const movimientos = await obtenerPool().query(
-      'SELECT id FROM sigd_rut.movimiento_tramite WHERE expediente_id = $1',
+      'SELECT id_movimiento FROM sigd_rut.movimiento_tramite WHERE expediente_id = $1',
       [radicado.body.expediente_id],
     );
     expect(movimientos.rowCount).toBe(0);

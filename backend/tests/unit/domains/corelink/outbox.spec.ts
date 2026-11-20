@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { OutboxWorker, type EventoPendiente, type DespachadorEvento } from '../../../../src/audit/outbox-worker.js';
 
-const URL_BASE = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL;
+const URL_BASE = process.env.TEST_DATABASE_URL;
 
 class DespachadorMemoria implements DespachadorEvento {
   public readonly recibidos: EventoPendiente[] = [];
@@ -22,17 +22,21 @@ class DespachadorFallo implements DespachadorEvento {
   }
 }
 
-const suiteDb = URL_BASE ? describe : describe.skip;
-
-suiteDb('OutboxWorker · Entrega at-least-once y concurrencia', () => {
+describe('OutboxWorker · Entrega at-least-once y concurrencia', () => {
   let pool: Pool;
+  let correlacionesLimpieza: string[] = [];
 
   beforeAll(() => {
+    if (!URL_BASE) throw new Error('TEST_DATABASE_URL debe apuntar al PostgreSQL 18 temporal de integración.');
     pool = new Pool({ connectionString: URL_BASE, max: 10 });
   });
 
   afterEach(async () => {
-    await pool.query('DELETE FROM sigd_audit.evento_outbox');
+    if (correlacionesLimpieza.length) {
+      await pool.query('DELETE FROM sigd_audit.evento_outbox WHERE correlation_id = ANY($1::uuid[])',
+        [correlacionesLimpieza]);
+      correlacionesLimpieza = [];
+    }
   });
 
   afterAll(async () => {
@@ -50,6 +54,7 @@ suiteDb('OutboxWorker · Entrega at-least-once y concurrencia', () => {
       );
       correlaciones.push(correlationId);
     }
+    correlacionesLimpieza.push(...correlaciones);
     return correlaciones;
   }
 

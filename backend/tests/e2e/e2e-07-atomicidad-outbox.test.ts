@@ -1,14 +1,14 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { obtenerAgente, limpiarAmbiente, cerrarAmbiente } from '../helpers/app.helper.js';
 import { obtenerPool } from '../helpers/database.helper.js';
 import { payloadRadicacionValido, correlationIdFijo } from '../helpers/payloads.helper.js';
 
 describe('E2E-07 · Atomicidad expediente + evento outbox', () => {
-  beforeAll(async () => {
+  beforeEach(async () => {
     await limpiarAmbiente();
   });
 
-  afterAll(async () => {
+  afterEach(async () => {
     await cerrarAmbiente();
   });
 
@@ -17,7 +17,7 @@ describe('E2E-07 · Atomicidad expediente + evento outbox', () => {
     const respuesta = await obtenerAgente()
       .post('/api/expedientes')
       .set('x-correlation-id', correlation)
-      .send(payloadRadicacionValido());
+      .send(await payloadRadicacionValido());
 
     expect(respuesta.status).toBe(201);
 
