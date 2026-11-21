@@ -18,11 +18,14 @@ export interface Rol {
   descripcion: string;
   alcance: string;
   usuarios: number | null;
+  vigente?: boolean;
+  personalizado?: boolean;
 }
 
 export interface PermisoModulo {
   modulo: string;
   ver: boolean;
+  gestionar?: boolean;
   crear: boolean;
   editar: boolean;
   derivar: boolean;

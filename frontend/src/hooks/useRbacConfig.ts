@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { apiClient } from "../api/client";
+import { useAuthStore } from "../stores/authStore";
 
 import type {
   ClavePermiso,
@@ -10,12 +11,19 @@ import type {
   Rol,
   RoleRBACPayload,
 } from "../types/rbacRoles";
+import { PERMISOS, esSuperAdmin } from "../auth/permissions";
 
 export const MODULOS_SISTEMA = [
   "Expedientes",
   "Documentos",
+  "Reportes",
   "Administración",
   "Auditoría",
+  "Usuarios",
+  "Roles y Permisos",
+  "Organigrama",
+  "Tablas Maestras",
+  "Calendario Laboral",
 ] as const;
 
 export const CLAVE_STORAGE_PERMISOS = "sigd_permisos";
@@ -25,10 +33,18 @@ export const CODIGO_PERMISO_BACKEND: Partial<Record<string, string>> = {
   "Expedientes.derivar": "EXPEDIENTE_DERIVAR",
   "Expedientes.editar": "EXPEDIENTE_RESOLVER",
   "Documentos.editar": "FIRMA_FIRMAR",
-  "Administración.ver": "ADMIN_USUARIOS",
-  "Administración.editar": "ADMIN_USUARIOS",
-  "Auditoría.ver": "REPORTE_LEER",
-  "Auditoría.exportar": "REPORTE_LEER",
+  "Reportes.ver": "REPORTE_LEER",
+  "Administración.ver": PERMISOS.ADMIN_ACCESO,
+  "Auditoría.ver": PERMISOS.AUDITORIA_LEER,
+  "Usuarios.ver": PERMISOS.USUARIOS_LEER,
+  "Usuarios.gestionar": PERMISOS.USUARIOS_GESTIONAR,
+  "Roles y Permisos.ver": PERMISOS.ROLES_LEER,
+  "Organigrama.ver": PERMISOS.ORGANIGRAMA_LEER,
+  "Organigrama.gestionar": PERMISOS.ORGANIGRAMA_GESTIONAR,
+  "Tablas Maestras.ver": PERMISOS.MAESTRAS_LEER,
+  "Tablas Maestras.gestionar": PERMISOS.MAESTRAS_GESTIONAR,
+  "Calendario Laboral.ver": PERMISOS.CALENDARIO_LEER,
+  "Calendario Laboral.gestionar": PERMISOS.CALENDARIO_GESTIONAR,
 };
 
 const ROLES_BACKEND: Record<string, string[]> = {
@@ -39,8 +55,13 @@ const ROLES_BACKEND: Record<string, string[]> = {
   ESTUDIANTE: ["CIUDADANO"],
 };
 
+const CODIGOS_CANONICOS_DB = new Set(Object.values(ROLES_BACKEND).flat());
+
 interface RolBackend {
   codigo: string;
+  nombre?: string;
+  descripcion?: string | null;
+  vigente?: boolean;
   permisos: string[];
   usuarios?: number;
 }
@@ -469,9 +490,29 @@ export const permisosIniciales: MatrizPermisos = {
   ],
 };
 
+const MODULOS_RBAC_NUEVOS = MODULOS_SISTEMA.filter(
+  (modulo) => !["Expedientes", "Documentos", "Administración", "Auditoría"].includes(modulo),
+);
+for (const filas of Object.values(permisosIniciales)) {
+  for (const modulo of MODULOS_RBAC_NUEVOS) {
+    filas.push({
+      modulo,
+      ver: false,
+      gestionar: false,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    });
+  }
+}
+
 // Invariante WORM: el módulo Auditoría jamás admite mutaciones, ni para admin
 export const ACCIONES_INMUTABLES_AUDITORIA: ClavePermiso[] = [
   "crear",
+  "gestionar",
   "editar",
   "derivar",
   "archivar",
@@ -487,6 +528,9 @@ export function useRbacConfig() {
   const [mensaje, setMensaje] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isError, setIsError] = useState(false);
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [codigosPorRol, setCodigosPorRol] = useState<Record<string, string[]>>({});
+  const rolUsuario = useAuthStore((state) => state.usuario?.rol);
 
   const recargar = useCallback(async () => {
     if (
@@ -496,60 +540,69 @@ export function useRbacConfig() {
       return;
     setIsLoading(true);
     setIsError(false);
+    setIsLoaded(false);
     try {
-      const { data } = await apiClient.get<{ roles: RolBackend[] }>(
-        "/api/v1/admin/roles-permisos",
-      );
-      setRoles((actuales) =>
-        actuales.map((rol) => {
+      const { data } = await apiClient.get<{ roles: RolBackend[] }>("/api/v1/admin/roles-permisos", {
+          params: { incluirInactivos: true },
+        });
+      const rolesBackend = data.roles ?? [];
+      const rolesBaseActualizados: Rol[] = rolesIniciales.map((rol) => {
           const codigos = ROLES_BACKEND[rol.id] ?? [rol.id];
-          const asociados = data.roles.filter((item) =>
-            codigos.includes(item.codigo),
-          );
+          const asociados = rolesBackend.filter((item) => codigos.includes(item.codigo));
+          const principal = asociados[0];
           return {
             ...rol,
-            usuarios: asociados.reduce(
-              (total, item) => total + Number(item.usuarios ?? 0),
-              0,
-            ),
+            nombre: principal?.nombre && codigos.length === 1 ? principal.nombre : rol.nombre,
+            descripcion: principal?.descripcion && codigos.length === 1 ? principal.descripcion : rol.descripcion,
+            vigente: asociados.length > 0 ? asociados.some((item) => item.vigente !== false) : true,
+            usuarios: asociados.reduce((total, item) => total + Number(item.usuarios ?? 0), 0),
           };
-        }),
-      );
-      const sincronizados: MatrizPermisos = Object.fromEntries(
-        Object.entries(permisosIniciales).map(([rol, filas]) => [
-          rol,
-          filas.map((fila) => ({ ...fila })),
-        ]),
-      );
-      for (const [rolCanonico, codigos] of Object.entries(ROLES_BACKEND)) {
-        const permisosRol = new Set(
-          data.roles
-            .filter((rol) => codigos.includes(rol.codigo))
-            .flatMap((rol) => rol.permisos),
-        );
-        sincronizados[rolCanonico] = MODULOS_SISTEMA.map((modulo) => {
-          const fila = {
-            modulo,
-            ver: false,
-            crear: false,
-            editar: false,
-            derivar: false,
-            archivar: false,
-            eliminar: false,
-            exportar: false,
-          };
-          for (const clave of Object.keys(fila) as Array<keyof typeof fila>) {
-            if (clave === "modulo") continue;
-            const codigo = CODIGO_PERMISO_BACKEND[`${modulo}.${clave}`];
-            if (codigo) fila[clave] = permisosRol.has(codigo);
-          }
-          return fila;
         });
-      }
-      setPermisos(sincronizados);
-      setPermisosPersistidos(sincronizados);
+        const rolesPersonalizados: Rol[] = rolesBackend
+          .filter((item) => !CODIGOS_CANONICOS_DB.has(item.codigo))
+          .map((item) => ({
+            id: item.codigo,
+            nombre: item.nombre ?? item.codigo,
+            descripcion: item.descripcion ?? "Rol institucional personalizado.",
+            alcance: "Configurado por administración",
+            usuarios: Number(item.usuarios ?? 0),
+            vigente: item.vigente !== false,
+            personalizado: true,
+          }));
+        setRoles([...rolesBaseActualizados, ...rolesPersonalizados]);
+
+        const sincronizados: MatrizPermisos = Object.fromEntries(
+          Object.entries(permisosIniciales).map(([rol, filas]) => [rol, filas.map((fila) => ({ ...fila }))]),
+        );
+        const codigosPorRolActual: Record<string, string[]> = {};
+        const construirFilas = (permisosRol: Set<string>) =>
+          MODULOS_SISTEMA.map((modulo) => {
+            const fila = { modulo, ver: false, gestionar: false, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false };
+            for (const clave of Object.keys(fila) as Array<keyof typeof fila>) {
+              if (clave === "modulo") continue;
+              const codigo = CODIGO_PERMISO_BACKEND[`${modulo}.${clave}`];
+              if (codigo) fila[clave] = permisosRol.has(codigo);
+            }
+            return fila;
+          });
+        for (const [rolCanonico, codigos] of Object.entries(ROLES_BACKEND)) {
+          const permisosBrutos = rolesBackend.filter((rol) => codigos.includes(rol.codigo)).flatMap((rol) => rol.permisos);
+          codigosPorRolActual[rolCanonico] = [...new Set(permisosBrutos)];
+          sincronizados[rolCanonico] = construirFilas(new Set(permisosBrutos));
+        }
+        for (const extra of rolesPersonalizados) {
+          const fuente = rolesBackend.find((item) => item.codigo === extra.id);
+          const permisosBrutos = fuente?.permisos ?? [];
+          codigosPorRolActual[extra.id] = [...new Set(permisosBrutos)];
+          sincronizados[extra.id] = construirFilas(new Set(permisosBrutos));
+        }
+        setCodigosPorRol(codigosPorRolActual);
+        setPermisos(sincronizados);
+        setPermisosPersistidos(sincronizados);
+      setIsLoaded(true);
     } catch {
       setIsError(true);
+      setIsLoaded(false);
       setMensaje("No fue posible cargar la matriz RBAC desde PostgreSQL.");
     } finally {
       setIsLoading(false);
@@ -590,6 +643,13 @@ export function useRbacConfig() {
   }
 
   async function guardarPermisos() {
+    if (!esSuperAdmin(rolUsuario) || !isLoaded) {
+      setIsError(true);
+      setMensaje(!esSuperAdmin(rolUsuario)
+        ? "Solo SUPER_ADMIN puede modificar permisos de roles."
+        : "Carga la matriz desde el servidor antes de guardar cambios.");
+      return;
+    }
     const payload = construirPayload();
     const codigos = Object.values(payload.permissions).flatMap((fila) =>
       (Object.keys(fila) as Array<keyof PermisoModulo>)
@@ -599,16 +659,23 @@ export function useRbacConfig() {
         )
         .filter((codigo): codigo is string => Boolean(codigo)),
     );
+    const codigosRepresentados = new Set(Object.values(CODIGO_PERMISO_BACKEND));
+    const codigosNoRepresentados = (codigosPorRol[payload.roleId] ?? []).filter(
+      (codigo) => !codigosRepresentados.has(codigo),
+    );
+    const permisosGuardar = [...new Set([...codigosNoRepresentados, ...codigos])];
     try {
       await apiClient.put(`/api/v1/admin/roles/${payload.roleId}/permisos`, {
-        permisos: [...new Set(codigos)],
+        permisos: permisosGuardar,
       });
+      setCodigosPorRol((actual) => ({ ...actual, [payload.roleId]: permisosGuardar }));
       setPermisosPersistidos((actual) => ({
         ...actual,
         [payload.roleId]: (permisos[payload.roleId] ?? []).map((fila) => ({
           ...fila,
         })),
       }));
+      setIsError(false);
       setMensaje(`Matriz guardada en PostgreSQL para ${rolActual.nombre}.`);
     } catch {
       const restaurar = permisosPersistidos[payload.roleId];
@@ -617,7 +684,75 @@ export function useRbacConfig() {
           ...actual,
           [payload.roleId]: restaurar.map((fila) => ({ ...fila })),
         }));
+      setIsError(true);
       setMensaje(`No fue posible guardar la matriz de ${rolActual.nombre}.`);
+    }
+  }
+
+  async function crearRol(datos: { codigo: string; nombre: string; descripcion?: string }): Promise<boolean> {
+    if (!esSuperAdmin(rolUsuario)) {
+      setIsError(true);
+      setMensaje("Solo SUPER_ADMIN puede crear roles.");
+      return false;
+    }
+    try {
+      const codigo = datos.codigo.trim().toUpperCase();
+      await apiClient.post("/api/v1/admin/roles", {
+        codigo,
+        nombre: datos.nombre.trim(),
+        descripcion: datos.descripcion?.trim() || null,
+        permisos: [],
+      });
+      await recargar();
+      setRolSeleccionado(codigo);
+      setIsError(false);
+      setMensaje(`Rol ${codigo} creado correctamente.`);
+      return true;
+    } catch (error) {
+      setIsError(true);
+      setMensaje(error instanceof Error ? error.message : "No fue posible crear el rol.");
+      return false;
+    }
+  }
+
+  async function editarRol(codigo: string, datos: { nombre: string; descripcion?: string }): Promise<boolean> {
+    if (!esSuperAdmin(rolUsuario)) {
+      setIsError(true);
+      setMensaje("Solo SUPER_ADMIN puede editar roles.");
+      return false;
+    }
+    try {
+      await apiClient.put(`/api/v1/admin/roles/${codigo}`, {
+        nombre: datos.nombre.trim(),
+        descripcion: datos.descripcion?.trim() || null,
+      });
+      await recargar();
+      setIsError(false);
+      setMensaje(`Rol ${datos.nombre.trim()} actualizado correctamente.`);
+      return true;
+    } catch (error) {
+      setIsError(true);
+      setMensaje(error instanceof Error ? error.message : "No fue posible actualizar el rol.");
+      return false;
+    }
+  }
+
+  async function cambiarVigenciaRol(codigo: string, vigente: boolean): Promise<boolean> {
+    if (!esSuperAdmin(rolUsuario)) {
+      setIsError(true);
+      setMensaje("Solo SUPER_ADMIN puede cambiar la vigencia de roles.");
+      return false;
+    }
+    try {
+      await apiClient.patch(`/api/v1/admin/roles/${codigo}/vigencia`, { vigente });
+      await recargar();
+      setIsError(false);
+      setMensaje(`Rol ${codigo} ${vigente ? "activado" : "desactivado"} correctamente.`);
+      return true;
+    } catch (error) {
+      setIsError(true);
+      setMensaje(error instanceof Error ? error.message : "No fue posible cambiar el estado del rol.");
+      return false;
     }
   }
 
@@ -629,10 +764,15 @@ export function useRbacConfig() {
     permisosRolActual,
     alternarPermiso,
     guardarPermisos,
+    crearRol,
+    editarRol,
+    cambiarVigenciaRol,
     mensaje,
     setMensaje,
     isLoading,
     isError,
+    isLoaded,
+    canEdit: esSuperAdmin(rolUsuario),
     recargar,
   };
 }

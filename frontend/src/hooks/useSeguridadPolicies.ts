@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
 
@@ -15,6 +15,9 @@ export interface IntentoAcceso {
   usuario: string;
   ip: string;
   resultado: "Correcto" | "Fallido" | "Bloqueado";
+}
+export interface SesionActiva {
+  id: string; idUsuario: string; usuario: string; correo: string; ip: string; emitidoEn: string; expiraEn: string;
 }
 export interface PoliticasSeguridad {
   maxIntentosFallidos: number;
@@ -43,6 +46,16 @@ interface IntentoDto {
   ip_origen?: string | null;
   datos_despues: Record<string, unknown>;
 }
+interface SesionDto {
+  id_sesion: string;
+  id_usuario: string;
+  nombre_completo?: string;
+  usuario?: string;
+  correo?: string;
+  ip_origen?: string | null;
+  emitido_en: string;
+  expira_en: string;
+}
 
 function formatoFecha(valor: string): string {
   const fecha = new Date(valor);
@@ -52,9 +65,7 @@ function formatoFecha(valor: string): string {
 export function useSeguridadPolicies() {
   const queryClient = useQueryClient();
 
-  const [maxIntentos, setMaxIntentos] = useState<number>(0);
-  const [minutosBloqueo, setMinutosBloqueo] = useState<number>(0);
-  const [minutosSesion, setMinutosSesion] = useState<number>(0);
+  const [borrador, setBorrador] = useState<Partial<PoliticasDto>>({});
 
   const [mensaje, setMensaje] = useState("");
   const [error, setError] = useState<Error | null>(null);
@@ -88,18 +99,17 @@ export function useSeguridadPolicies() {
         )
       ).data.intentos,
   });
+  const sessionsQuery = useQuery({
+    queryKey: ["admin-active-sessions"],
+    queryFn: async () => (await apiClient.get<{ sesiones?: SesionDto[] }>("/api/v1/admin/seguridad/sesiones", { params: { limite: 50, offset: 0 } })).data?.sesiones ?? [],
+  });
 
-  const dataLoadedRef = useRef(false);
-
-  useEffect(() => {
-    const dto = politicasQuery.data;
-    if (dto && !dataLoadedRef.current) {
-      dataLoadedRef.current = true;
-      setMaxIntentos(dto.max_intentos_fallidos);
-      setMinutosBloqueo(dto.minutos_bloqueo);
-      setMinutosSesion(dto.minutos_sesion);
-    }
-  }, [politicasQuery.data]);
+  const maxIntentos = borrador.max_intentos_fallidos ?? politicasQuery.data?.max_intentos_fallidos ?? MAX_INTENTOS_DEFECTO;
+  const minutosBloqueo = borrador.minutos_bloqueo ?? politicasQuery.data?.minutos_bloqueo ?? MINUTOS_BLOQUEO_DEFECTO;
+  const minutosSesion = borrador.minutos_sesion ?? politicasQuery.data?.minutos_sesion ?? MINUTOS_SESION_DEFECTO;
+  const setMaxIntentos = (value: number) => setBorrador((actual) => ({ ...actual, max_intentos_fallidos: value }));
+  const setMinutosBloqueo = (value: number) => setBorrador((actual) => ({ ...actual, minutos_bloqueo: value }));
+  const setMinutosSesion = (value: number) => setBorrador((actual) => ({ ...actual, minutos_sesion: value }));
 
   const cuentasBloqueadas: CuentaBloqueada[] = (blockedQuery.data ?? []).map(
     (row) => ({
@@ -130,6 +140,15 @@ export function useSeguridadPolicies() {
   const intentosFallidos = intentosIniciales.filter(
     (item) => item.resultado === "Fallido",
   ).length;
+  const sesionesActivas: SesionActiva[] = (sessionsQuery.data ?? []).map((row) => ({
+    id: row.id_sesion,
+    idUsuario: row.id_usuario,
+    usuario: row.nombre_completo ?? row.usuario ?? row.id_usuario,
+    correo: row.correo ?? "",
+    ip: row.ip_origen ?? "No disponible",
+    emitidoEn: formatoFecha(row.emitido_en),
+    expiraEn: formatoFecha(row.expira_en),
+  }));
 
   async function guardarPoliticas(): Promise<boolean> {
     setError(null);
@@ -159,6 +178,7 @@ export function useSeguridadPolicies() {
         minutosBloqueo,
         minutosSesion,
       });
+      setBorrador({});
       await queryClient.invalidateQueries({
         queryKey: ["admin-security-policies"],
       });
@@ -214,11 +234,30 @@ export function useSeguridadPolicies() {
     }
   }
 
+  async function revocarSesion(idSesion: string, justificacion: string): Promise<boolean> {
+    setError(null); setMensaje("");
+    if (justificacion.trim().length < 10) {
+      setError(new Error("La justificación forense debe tener al menos 10 caracteres."));
+      return false;
+    }
+    setIsSaving(true);
+    try {
+      await apiClient.post(`/api/v1/admin/seguridad/sesiones/${idSesion}/revocar`, { justificacion: justificacion.trim() });
+      await queryClient.invalidateQueries({ queryKey: ["admin-active-sessions"] });
+      setMensaje("Sesión revocada y acción registrada en la bitácora.");
+      return true;
+    } catch (cause) {
+      setError(cause instanceof Error ? cause : new Error("No se pudo revocar la sesión."));
+      return false;
+    } finally { setIsSaving(false); }
+  }
+
   async function recargar() {
     await Promise.all([
       politicasQuery.refetch(),
       blockedQuery.refetch(),
       attemptsQuery.refetch(),
+      sessionsQuery.refetch(),
     ]);
   }
 
@@ -231,6 +270,8 @@ export function useSeguridadPolicies() {
     setMinutosSesion,
     cuentasBloqueadas,
     desbloquearCuenta,
+    sesionesActivas,
+    revocarSesion,
     intentosFallidos,
     intentosIniciales,
     guardarPoliticas,
@@ -241,14 +282,16 @@ export function useSeguridadPolicies() {
       politicasQuery.error ??
       blockedQuery.error ??
       attemptsQuery.error ??
+      sessionsQuery.error ??
       null,
     isLoading:
       politicasQuery.isPending ||
       blockedQuery.isPending ||
-      attemptsQuery.isPending,
+      attemptsQuery.isPending ||
+      sessionsQuery.isPending,
     isSaving,
     isError:
-      politicasQuery.isError || blockedQuery.isError || attemptsQuery.isError,
+      politicasQuery.isError || blockedQuery.isError || attemptsQuery.isError || sessionsQuery.isError,
     recargar,
   };
 }

@@ -55,10 +55,25 @@ describe("OrganiCore y Administración con PostgreSQL real", () => {
       areaId: area.id,
       cargoId: cargo.rows[0].cargo_id,
     });
-    expect(creado.roles).toHaveLength(0);
+    expect(creado.roles).toHaveLength(1);
+    expect(creado.roles[0].id).not.toBe(roles.rows.find((rol) => rol.codigo === "ADMINISTRADOR")?.rol_id);
     await usuarios.actualizarUsuario(creado.id, {
       rolesAgregar: roles.rows.map((rol) => rol.rol_id),
+      rolesQuitar: [creado.roles[0].id],
     });
+
+    const creadoConRoles = await usuarios.crearUsuario({
+      tipo: "NATURAL",
+      numeroDocumento: "99166124",
+      nombres: "Prueba",
+      apellidos: "RolesIniciales",
+      correo: "prueba.roles.pr166@iestpsuiza.edu.pe",
+      passwordInicial: "ClaveSegura166!",
+      areaId: area.id,
+      cargoId: cargo.rows[0].cargo_id,
+      rolIds: roles.rows.map((rol) => rol.rol_id),
+    });
+    expect(creadoConRoles.roles).toHaveLength(2);
 
     const app = construirApp(pool);
     const login = await request(app).post("/api/v1/auth/login").send({
