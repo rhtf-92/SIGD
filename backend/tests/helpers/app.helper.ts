@@ -12,28 +12,41 @@ export function obtenerAgente(): Agente {
   return agente;
 }
 
+/**
+ * Vacía las tablas de trabajo de la suite E2E.
+ *
+ * Las migraciones reales protegen con triggers WORM (p. ej. BEFORE TRUNCATE en
+ * sigd_rut.movimiento_compensatorio). Por eso la limpieza se hace en UNA transacción
+ * con `session_replication_role = replica` (SET LOCAL): solo dentro de ella no se
+ * disparan triggers de usuario. No cambia ninguna migración ni el trigger real.
+ * Requiere que el usuario de BD de pruebas sea superusuario (lo es en el contenedor).
+ */
 export async function limpiarAmbiente(pool: Pool = obtenerPool()): Promise<void> {
-  const tablas: Record<string, string[]> = await pool
-    .query(
-      `SELECT schemaname, tablename
-         FROM pg_tables
-        WHERE schemaname IN ('sigd_audit', 'sigd_rut', 'sigd_tra', 'sigd_org')
-          AND tablename IN ('evento_outbox', 'bitacora_auditoria', 'movimiento_tramite',
-                            'asiento_registro', 'expediente', 'tramite', 'area')
-        ORDER BY schemaname, tablename`,
-    )
-    .then((r) => {
-      const porEsquema: Record<string, string[]> = {};
-      for (const fila of r.rows) {
-        (porEsquema[fila.schemaname] ??= []).push(fila.tablename);
-      }
-      return porEsquema;
-    });
+  const { rows } = await pool.query<{ schemaname: string; tablename: string }>(
+    `SELECT schemaname, tablename
+       FROM pg_tables
+      WHERE schemaname IN ('sigd_audit', 'sigd_rut', 'sigd_tra', 'sigd_org')
+        AND tablename IN ('evento_outbox', 'bitacora_auditoria', 'movimiento_tramite',
+                          'movimiento_compensatorio', 'asiento_registro', 'expediente',
+                          'tramite', 'area')
+      ORDER BY schemaname, tablename`,
+  );
 
-  for (const [esquema, lista] of Object.entries(tablas)) {
-    if (lista.length > 0) {
-      await pool.query(`TRUNCATE TABLE ${lista.map((t) => `${esquema}.${t}`).join(', ')} CASCADE`);
-    }
+  if (rows.length === 0) return;
+
+  const lista = rows.map((f) => `${f.schemaname}.${f.tablename}`).join(', ');
+
+  const cliente = await pool.connect();
+  try {
+    await cliente.query('BEGIN');
+    await cliente.query('SET LOCAL session_replication_role = replica');
+    await cliente.query(`TRUNCATE TABLE ${lista} RESTART IDENTITY CASCADE`);
+    await cliente.query('COMMIT');
+  } catch (error) {
+    await cliente.query('ROLLBACK');
+    throw error;
+  } finally {
+    cliente.release();
   }
 }
 
