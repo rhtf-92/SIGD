@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { apiClient } from "../api/client";
 import { notificarCambioSesion } from "../config/accesoModulos";
 import { permisosIniciales } from "../hooks/useRbacConfig";
+import { ApiHttpError } from "../types/api";
 
 export interface UsuarioPerfil {
   id: string;
@@ -18,9 +19,6 @@ interface LoginCredentials {
   password: string;
 }
 
-// Los roles canónicos del frontend (entorno RBAC ENT-M05-03) se expresan con
-// los códigos del backend (migraciones 03/08). Se normaliza para que
-// ProtectedRoute y la matriz `permisosIniciales` encuentren su fila.
 const ROL_CANONICO: Record<string, UsuarioPerfil['rol']> = {
   ADMINISTRADOR: 'SUPER_ADMIN',
   SUPER_ADMIN: 'SUPER_ADMIN',
@@ -36,8 +34,43 @@ const ROL_CANONICO: Record<string, UsuarioPerfil['rol']> = {
 };
 
 function normalizarRol(rol: string): UsuarioPerfil['rol'] {
-  return ROL_CANONICO[rol?.toUpperCase()] ?? 'ESTUDIANTE';
+  const canonico = ROL_CANONICO[rol?.toUpperCase()];
+  if (!canonico && import.meta.env.DEV) {
+    console.warn("Rol desconocido recibido del backend:", rol);
+  }
+  return canonico ?? 'ESTUDIANTE';
 }
+
+/* Decodifica el JWT con padding; un token sin `exp` se considera vencido */
+function tokenVencido(token: string | null): boolean {
+  if (!token) return true;
+  try {
+    const base64 = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const relleno = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+    const payload = JSON.parse(atob(relleno));
+    if (typeof payload.exp !== "number") return true;
+    return payload.exp * 1000 < Date.now();
+  } catch {
+    return true;
+  }
+}
+
+/* Correlation ID con respaldo para contextos sin crypto.randomUUID (HTTP sobre IP, tests) */
+function generarCorrelationId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `login-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+const CLAVES_SESION = ["sigd_token", "token", "sigd_rol", "sigd_permisos"];
+
+function limpiarStorage(storage: Storage | undefined, extra?: string) {
+  if (!storage) return;
+  [...CLAVES_SESION, ...(extra ? [extra] : [])].forEach((k) => storage.removeItem(k));
+}
+
+const esTokenDemo = (valor: unknown) => String(valor ?? "").startsWith("demo-jwt-");
 
 export interface AuthState {
   accessToken: string | null;
@@ -65,14 +98,40 @@ function createStore() {
     try {
       if (typeof window !== "undefined" && window.localStorage) {
         const item = window.localStorage.getItem(STORAGE_KEY);
-        if (item) {
-          const parsed = JSON.parse(item);
-          const state = parsed.state ?? parsed;
+        const parsed = item ? JSON.parse(item) : null;
+        const guardado = parsed?.state ?? parsed;
+
+        /* Limpieza de sesiones demo sin borrar una sesión legítima */
+        const demoEnAuth = esTokenDemo(guardado?.accessToken);
+        const demoEnStorage = ["sigd_token", "token"].some(
+          (k) =>
+            esTokenDemo(window.localStorage.getItem(k)) ||
+            esTokenDemo(window.sessionStorage?.getItem(k))
+        );
+
+        if (demoEnAuth || demoEnStorage) {
+          limpiarStorage(window.sessionStorage);
+          ["sigd_token", "token"].forEach((k) => {
+            if (esTokenDemo(window.localStorage.getItem(k))) {
+              window.localStorage.removeItem(k);
+            }
+          });
+          if (demoEnAuth) {
+            limpiarStorage(window.localStorage, STORAGE_KEY);
+          }
+        }
+
+        if (!demoEnAuth && guardado) {
+          const tieneToken = Boolean(guardado.accessToken && guardado.usuario);
+          const accessVencido = tokenVencido(guardado.accessToken ?? null);
+          const puedeRenovar = Boolean(guardado.refreshToken);
+          const valido = tieneToken && (!accessVencido || puedeRenovar);
+
           return {
-            accessToken: state.accessToken ?? null,
-            refreshToken: state.refreshToken ?? null,
-            usuario: state.usuario ?? null,
-            isAuthenticated: state.isAuthenticated ?? Boolean(state.accessToken),
+            accessToken: valido ? guardado.accessToken : null,
+            refreshToken: valido ? guardado.refreshToken ?? null : null,
+            usuario: valido ? guardado.usuario : null,
+            isAuthenticated: valido,
           };
         }
       }
@@ -114,12 +173,26 @@ function createStore() {
     ...initialPersisted,
     login: async (credentials: LoginCredentials) => {
       const { data } = await apiClient.post("/api/v1/auth/login", credentials);
-      const usuarioCanonico: UsuarioPerfil | null = data.usuario
-        ? {
-            ...(data.usuario as UsuarioPerfil),
-            rol: normalizarRol(data.usuario.rol),
-          }
-        : null;
+
+      /* Respuesta inválida del backend: ApiHttpError 502 completo */
+      if (!data?.accessToken || !data?.usuario) {
+        throw new ApiHttpError({
+          type: "about:blank",
+          title: "Respuesta de login inválida",
+          status: 502,
+          detail: "El servidor respondió con un formato inesperado.",
+          instance: "/api/v1/auth/login",
+          code: "LOGIN_RESPUESTA_INVALIDA",
+          category: "System",
+          correlationId: generarCorrelationId(),
+          retryable: false,
+        });
+      }
+
+      const usuarioCanonico: UsuarioPerfil = {
+        ...(data.usuario as UsuarioPerfil),
+        rol: normalizarRol(data.usuario.rol),
+      };
       set({
         accessToken: data.accessToken,
         refreshToken: data.refreshToken,
@@ -130,33 +203,25 @@ function createStore() {
         if (typeof window !== "undefined" && window.localStorage) {
           window.localStorage.setItem("sigd_token", data.accessToken);
           window.localStorage.setItem("token", data.accessToken);
-          const rolCanonico = usuarioCanonico?.rol ?? "ESTUDIANTE";
-          window.localStorage.setItem("sigd_rol", rolCanonico);
-          if (!window.localStorage.getItem("sigd_permisos")) {
-            window.localStorage.setItem("sigd_permisos", JSON.stringify(permisosIniciales));
-          }
+          window.localStorage.setItem("sigd_rol", usuarioCanonico.rol);
+          window.localStorage.setItem("sigd_permisos", JSON.stringify(permisosIniciales));
         }
-        notificarCambioSesion();
       } catch {
         // Ignore storage errors
       }
+      notificarCambioSesion();
     },
     logout: () => {
       set({ accessToken: null, refreshToken: null, usuario: null, isAuthenticated: false });
       try {
-        if (typeof window !== "undefined" && window.localStorage) {
-          window.localStorage.removeItem("sigd_token");
-          window.localStorage.removeItem("token");
-          window.localStorage.removeItem("sigd_rol");
-          window.localStorage.removeItem("sigd_permisos");
-          window.localStorage.removeItem(STORAGE_KEY);
+        if (typeof window !== "undefined") {
+          limpiarStorage(window.localStorage, STORAGE_KEY);
+          limpiarStorage(window.sessionStorage);
         }
-        notificarCambioSesion();
       } catch {
         // Ignore storage errors
       }
-      // Sin window.location.href: la navegación la hace el llamador con
-      // navigate("/login") para evitar recarga completa de página.
+      notificarCambioSesion();
     },
     setToken: (accessToken: string, refreshToken: string | null = null) => {
       set((s) => ({
@@ -164,15 +229,23 @@ function createStore() {
         refreshToken: refreshToken ?? s.refreshToken,
         isAuthenticated: true,
       }));
+      /* Tras un refresh, mantener rol y permisos sincronizados */
       try {
         if (typeof window !== "undefined" && window.localStorage) {
           window.localStorage.setItem("sigd_token", accessToken);
           window.localStorage.setItem("token", accessToken);
+          const rol = state.usuario?.rol;
+          if (rol) {
+            window.localStorage.setItem("sigd_rol", rol);
+            if (!window.localStorage.getItem("sigd_permisos")) {
+              window.localStorage.setItem("sigd_permisos", JSON.stringify(permisosIniciales));
+            }
+          }
         }
-        notificarCambioSesion();
       } catch {
         // Ignore storage errors
       }
+      notificarCambioSesion();
     },
   };
 
