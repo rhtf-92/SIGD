@@ -1,4 +1,4 @@
-import express, { Express } from 'express';
+import express, { Express, type RequestHandler } from 'express'; // [CAMBIO 1]
 import type { Pool } from 'pg';
 import { contextMiddleware } from './middleware/context-middleware.js';
 import { errorMiddleware } from './middleware/error-middleware.js';
@@ -63,7 +63,9 @@ import { moduloEstaActivo } from './config/modulosActivos.js';
 import { corsMiddleware } from './middleware/cors.middleware.js';
 import { crearAuditoriaAccesoMiddleware } from './middleware/auditoria-acceso.middleware.js';
 import { verificarTokenAcceso } from './core/auth/jwt.service.js';
-import { ETIQUETAS_ROL, ROLES_CANONICOS, normalizarRol } from './shared/domain/roles.js';
+// [CAMBIO 1] Se agrega ROLES_ADMINISTRACION y se quitan ETIQUETAS_ROL / ROLES_CANONICOS (ya no se usan)
+import { ROLES_ADMINISTRACION, normalizarRol } from './shared/domain/roles.js';
+import { requerirAutenticacion, requerirRoles } from './middleware/autorizacion.js'; // [CAMBIO 1]
 
 // Módulo de Auditoría Forense (Logs de Auditoría WORM)
 import { AuditoriaService } from './audit/auditoria.service.js';
@@ -190,6 +192,38 @@ export function construirApp(
   const actorProviderReportesEfectivo =
     opts.actorProviderReportes ?? opts.actorProviderRutaDoc ?? jwtActorProvider;
 
+  /* =========================================================================
+   * [CAMBIO 2] Protección de endpoints de administración y auditoría (JWT + RBAC)
+   * Debe registrarse ANTES de los routers para que el guard se ejecute primero.
+   * ========================================================================= */
+  const soloAdmin = requerirRoles(ROLES_ADMINISTRACION);
+
+  // Lectura: basta con estar autenticado. Escritura: solo administración.
+  const lecturaAutenticadaEscrituraAdmin: RequestHandler = (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      requerirAutenticacion(req, res, next);
+      return;
+    }
+    soloAdmin(req, res, next);
+  };
+
+  app.use('/api/v1/admin/usuarios', soloAdmin);
+  app.use('/api/v1/usuarios', soloAdmin);
+  app.use('/api/v1/admin/tablas-maestras', soloAdmin);
+  app.use('/api/v1/admin/calendario-laboral', lecturaAutenticadaEscrituraAdmin);
+  // Esta ruta reescribe req.url hacia /calendario-laboral, por eso se protege aparte
+  app.use('/api/v1/admin/calendario/feriados', lecturaAutenticadaEscrituraAdmin);
+  app.use('/api/v1/admin/roles-permisos', lecturaAutenticadaEscrituraAdmin);
+  app.use('/api/v1/admin/organigrama', lecturaAutenticadaEscrituraAdmin);
+  app.use('/api/v1/admin/auditoria', soloAdmin);
+  app.use('/api/v1/auditoria/logs', soloAdmin);
+  app.use('/api/v1/auditoria/resumen', soloAdmin);
+  app.use('/api/v1/auditoria/validar-worm', soloAdmin);
+  // Escrituras de auditoría: exigen sesión válida (si el login las llama sin sesión, quita estas 2 líneas)
+  app.use('/api/v1/auditoria/acceso', requerirAutenticacion);
+  app.use('/api/v1/auditoria/accion', requerirAutenticacion);
+  /* ======================================================================= */
+
   app.use('/api', crearRouterReferencia(pool));
   app.use('/api/v1', crearRouterIdenticore(pool, opts.ubigeoCache));
   app.use('/api/v1', crearRouterAuth(pool));
@@ -315,13 +349,9 @@ export function construirApp(
          GROUP BY r.rol_id, r.codigo, r.nombre, r.descripcion`,
       );
       res.json({ roles });
-    } catch {
-      res.json({
-        roles: ROLES_CANONICOS.map((codigo) => ({
-          codigo,
-          nombre: ETIQUETAS_ROL[codigo],
-        })),
-      });
+    } catch (error) {
+      // [CAMBIO 3] Antes devolvía roles falsos; ahora un fallo de BD se reporta como error
+      next(error);
     }
   });
 
@@ -414,6 +444,7 @@ export function construirApp(
     }
   });
 
+  // Públicas a propósito: las puede consultar el formulario de registro antes del login.
   app.get('/api/v1/admin/maestras/sede', (_req, res) => {
     res.json({
       sedes: [
@@ -632,7 +663,7 @@ export function construirApp(
   });
 
   // GET /api/v1/auditoria/validar-worm — integridad criptográfica de la cadena
-  app.get('/api/v1/auditoria/validar-worm', async (req, res, next) => {
+  app.get('/api/v1/auditoria/validar-worm', async (_req, res, next) => {
     try {
       const validacion = await auditoriaService.validarIntegridadWorm();
       res.json(validacion);

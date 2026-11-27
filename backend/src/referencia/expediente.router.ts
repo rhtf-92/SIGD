@@ -4,11 +4,14 @@ import type { Pool } from 'pg';
 import { insertarEvento } from '../audit/evento-outbox.repository.js';
 import { registrarMutacion } from '../audit/bitacora-auditoria.repository.js';
 import { getRequestContext, setUsuarioId } from '../shared/request-context/request-context.js';
+import { ConflictError, NotFoundError } from '../shared/domain/errors/index.js';
+import { extraerTokenBearer, verificarTokenAcceso } from '../core/auth/jwt.service.js';
 import {
-  ForbiddenError,
-  NotFoundError,
-  UnauthorizedError,
-} from '../shared/domain/errors/index.js';
+  requerirAutenticacion,
+  requerirRoles,
+  type RequestConActor,
+} from '../middleware/autorizacion.js';
+import { ROLES_ADMINISTRACION } from '../shared/domain/roles.js';
 
 const esquemaRadicacion = z.object({
   numero: z.string().min(1, 'El campo es obligatorio.'),
@@ -20,31 +23,32 @@ const esquemaRadicacion = z.object({
   area_destino_id: z.string().uuid(),
 });
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function crearRouterReferencia(pool: Pool): Router {
   const router = Router();
 
+  // La identidad para la bitácora sale del JWT firmado, nunca de una cabecera libre.
   router.use((req, _res, next) => {
-    const usuarioId = req.get('x-usuario-id');
-    if (usuarioId) {
-      setUsuarioId(usuarioId);
+    try {
+      const token = extraerTokenBearer(req.headers.authorization);
+      if (token) {
+        setUsuarioId(verificarTokenAcceso(token).sub);
+      } else if (process.env.NODE_ENV === 'test') {
+        const usuarioId = req.get('x-usuario-id');
+        if (usuarioId) setUsuarioId(usuarioId);
+      }
+    } catch {
+      // Token inválido: los guards de cada ruta responderán 401
     }
     next();
   });
 
-  router.get('/protegido', (req, res) => {
-    if (!req.get('x-auth')) {
-      throw new UnauthorizedError();
-    }
+  router.get('/protegido', requerirAutenticacion, (_req, res) => {
     res.json({ ok: true });
   });
 
-  router.post('/accion-admin', (req, res) => {
-    if (!req.get('x-auth')) {
-      throw new UnauthorizedError();
-    }
-    if (req.get('x-rol') !== 'admin') {
-      throw new ForbiddenError();
-    }
+  router.post('/accion-admin', requerirRoles(ROLES_ADMINISTRACION), (_req, res) => {
     res.json({ ok: true });
   });
 
@@ -52,14 +56,18 @@ export function crearRouterReferencia(pool: Pool): Router {
     throw new Error('falla inducida en entorno de pruebas');
   });
 
-  router.post('/areas', async (req, res) => {
-    const esquema = z.object({ nombre: z.string().min(1) });
+  router.post('/areas', requerirRoles(ROLES_ADMINISTRACION), async (req, res) => {
+    // La tabla real exige `codigo` (VARCHAR(20) NOT NULL UNIQUE)
+    const esquema = z.object({
+      codigo: z.string().min(1).max(20),
+      nombre: z.string().min(1),
+    });
     const datos = esquema.parse(req.body);
     const cliente = await pool.connect();
     try {
       const creada = await cliente.query<{ area_id: string }>(
-        `INSERT INTO sigd_org.area (nombre, vigente) VALUES ($1, true) RETURNING area_id`,
-        [datos.nombre],
+        `INSERT INTO sigd_org.area (codigo, nombre, vigente) VALUES ($1, $2, true) RETURNING area_id`,
+        [datos.codigo, datos.nombre],
       );
       res.status(201).json({ area_id: creada.rows[0].area_id });
     } finally {
@@ -67,7 +75,7 @@ export function crearRouterReferencia(pool: Pool): Router {
     }
   });
 
-  router.post('/expedientes', async (req, res) => {
+  router.post('/expedientes', requerirAutenticacion, async (req, res) => {
     const datos = esquemaRadicacion.parse(req.body);
     const cliente = await pool.connect();
     try {
@@ -124,26 +132,75 @@ export function crearRouterReferencia(pool: Pool): Router {
     }
   });
 
-  router.post('/expedientes/derivar', async (req, res) => {
+  router.post('/expedientes/derivar', requerirAutenticacion, async (req, res) => {
     const esquema = z.object({
       expediente_id: z.string().uuid(),
       area_destino_id: z.string().uuid(),
     });
     const datos = esquema.parse(req.body);
+    const actor = (req as RequestConActor).actor;
+    const correlationId = getRequestContext()?.correlation_id;
+
     const cliente = await pool.connect();
     try {
       await cliente.query('BEGIN');
+
+      // 1) El área destino debe existir y estar vigente
       const area = await cliente.query(
         `SELECT area_id FROM sigd_org.area WHERE area_id = $1 AND vigente = true`,
         [datos.area_destino_id],
       );
-      if (!area.rowCount || area.rowCount === 0) {
+      if (!area.rowCount) {
         throw new NotFoundError({ detail: 'El área de destino no existe.' });
       }
 
+      // 2) El expediente debe existir (se bloquea la fila durante la derivación)
+      const expediente = await cliente.query(
+        `SELECT expediente_id FROM sigd_tra.expediente WHERE expediente_id = $1 FOR UPDATE`,
+        [datos.expediente_id],
+      );
+      if (!expediente.rowCount) {
+        throw new NotFoundError({ detail: 'El expediente no existe.' });
+      }
+
+      // 3) Estado actual (sin movimientos = REGISTRADO) y validez de la transición FSM
+      const actual = await cliente.query<{ estado_nuevo: string }>(
+        `SELECT estado_nuevo FROM sigd_rut.estado_actual_expediente WHERE expediente_id = $1`,
+        [datos.expediente_id],
+      );
+      const estadoAnterior = actual.rows[0]?.estado_nuevo ?? 'REGISTRADO';
+
+      const transicion = await cliente.query<{ estado_nuevo: string }>(
+        `SELECT estado_nuevo FROM sigd_rut.transicion_estado_tramite
+          WHERE estado_anterior = $1 AND evento = 'DERIVACION'`,
+        [estadoAnterior],
+      );
+      if (!transicion.rowCount) {
+        throw new ConflictError({
+          detail: `No se puede derivar un expediente en estado ${estadoAnterior}.`,
+        });
+      }
+      const estadoNuevo = transicion.rows[0].estado_nuevo;
+
+      // 4) Movimiento: la secuencia la asigna el trigger de la base de datos
       await cliente.query(
-        `INSERT INTO sigd_rut.movimiento_tramite (expediente_id, area_destino_id, fecha_movimiento)
-         VALUES ($1, $2, now())`,
+        `INSERT INTO sigd_rut.movimiento_tramite
+           (expediente_id, estado_anterior, evento, estado_nuevo,
+            usuario_operador_id, correlation_id, datos)
+         VALUES ($1, $2, 'DERIVACION', $3, $4, $5, $6::jsonb)`,
+        [
+          datos.expediente_id,
+          estadoAnterior,
+          estadoNuevo,
+          actor.id,
+          correlationId && UUID_RE.test(correlationId) ? correlationId : null,
+          JSON.stringify({ areaId: datos.area_destino_id }),
+        ],
+      );
+
+      // 5) El expediente refleja su nueva área
+      await cliente.query(
+        `UPDATE sigd_tra.expediente SET area_destino_id = $2 WHERE expediente_id = $1`,
         [datos.expediente_id, datos.area_destino_id],
       );
 
@@ -151,7 +208,12 @@ export function crearRouterReferencia(pool: Pool): Router {
         esquema: 'sigd_rut',
         tabla: 'movimiento_tramite',
         operacion: 'INSERT',
-        datos_despues: { expediente_id: datos.expediente_id, area_destino_id: datos.area_destino_id },
+        datos_despues: {
+          expediente_id: datos.expediente_id,
+          area_destino_id: datos.area_destino_id,
+          estado_anterior: estadoAnterior,
+          estado_nuevo: estadoNuevo,
+        },
       });
 
       await cliente.query('COMMIT');
