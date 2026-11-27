@@ -162,6 +162,11 @@ describe('TramiCore · Radicacion virtual (#14) y consulta publica (#16)', () =>
     );
     expect(Number(persistido.rows[0].adjuntos)).toBe(1);
     expect(Number(persistido.rows[0].cargos)).toBe(1);
+    const operador = await crearCuentaPrueba(pool, undefined, 'MESA_PARTES');
+    const tokenOperador = await crearSesionPrueba(operador.usuarioId, pool, 'MESA_PARTES');
+    const cargoFisico = await request(app).get(`/api/v1/tramites/ventanilla/cargo/${respuesta.body.cut}`)
+      .set('Authorization', `Bearer ${tokenOperador}`);
+    expect(cargoFisico.status).toBe(404);
 
     // Los datos del solicitante quedan registrados para las notificaciones.
     expect(persistido.rows[0].nombre_solicitante).toBe('Ana Quispe Ramos');

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import CargoDigitalModal from "../../components/tramite/CargoDigitalModal";
 import { PROCEDIMIENTOS_TUPA_2026 } from "../../data/tupaUcayali2026";
@@ -11,6 +11,8 @@ interface VentanillaPresencialResultado {
   cut: string;
   anioFiscal: number;
   fechaRadicacion: string;
+  fechaRadicacionLegal: string;
+  fueraDeHorario: boolean;
   ticketImpresion: string;
   cargo: {
     cut: string;
@@ -21,14 +23,23 @@ interface VentanillaPresencialResultado {
     fechaRecepcion: string;
     hashSha256: string;
     qrSeguimientoUrl: string;
+    operadorNombre: string;
   };
 }
 
+interface TipoTramiteTupa {
+  id: string;
+  codigo: string;
+  denominacion: string;
+  unidad_organica: string;
+  plazo_dias: number;
+  base_legal: string | null;
+}
+
 export default function VentanillaPresencialPage() {
-  const { isAfterCutoff, requiresProjection, legalDate } = useHorarioCorte();
+  const { isAfterCutoff, requiresProjection } = useHorarioCorte();
   const esCorteSuperado = isAfterCutoff || requiresProjection;
   const enJornada = !requiresProjection;
-  const proximoDiaHabil = legalDate;
 
   const [tipoPersona, setTipoPersona] = useState<"NATURAL" | "JURIDICA">("NATURAL");
   const [tipoDoc, setTipoDoc] = useState<"DNI" | "RUC" | "CE">("DNI");
@@ -43,44 +54,118 @@ export default function VentanillaPresencialPage() {
   const [cantidadFolios, setCantidadFolios] = useState(1);
   const [cargoGenerado, setCargoGenerado] = useState<CargoOficialTramite | null>(null);
   const [modalAbierto, setModalAbierto] = useState(false);
+
+  const [tiposTupa, setTiposTupa] = useState<TipoTramiteTupa[]>([]);
+  const [tupaLoadError, setTupaLoadError] = useState(false);
+  const [tupaLoading, setTupaLoading] = useState(true);
+
+  useEffect(() => {
+    apiClient
+      .get<TipoTramiteTupa[]>("/api/v1/tramites/tupa")
+      .then((res) => setTiposTupa(res.data))
+      .catch(() => setTupaLoadError(true))
+      .finally(() => setTupaLoading(false));
+  }, []);
+  const tipoTupaSeleccionado = tiposTupa.find((tipo) => tipo.id === procedimientoTupa);
   const procedimientoSeleccionado = PROCEDIMIENTOS_TUPA_2026.find(
-    (procedimiento) => procedimiento.codigo === procedimientoTupa,
+    (procedimiento) => procedimiento.codigo === tipoTupaSeleccionado?.codigo,
   );
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
 
-    const asuntoFinal = procedimientoSeleccionado
-      ? `TUPA ${procedimientoSeleccionado.codigo}: ${procedimientoSeleccionado.nombre} - ${asunto}`
-      : asunto;
+    // ── Validaciones de cliente ──────────────────────────────────────────────
+    // 1. DNI: exactamente 8 dígitos — sin sustitución silenciosa por valor fijo.
+    if (tipoPersona !== 'NATURAL' || tipoDoc !== 'DNI') {
+      alert("Este formulario admite por ahora personas naturales identificadas con DNI.");
+      return;
+    }
+    if (!/^[0-9]{8}$/.test(numeroDoc)) {
+      alert("El número de DNI debe contener exactamente 8 dígitos numéricos.");
+      return;
+    }
 
-    const dniValido = /^[0-9]{8}$/.test(numeroDoc) ? numeroDoc : "74561238";
+    // 2. Nombre del solicitante — campo obligatorio; no se reemplaza por genérico.
+    if (nombre.trim().length < 3 || nombre.trim().length > 120) {
+      alert("Debe ingresar el nombre del solicitante (entre 3 y 120 caracteres).");
+      return;
+    }
 
+    // 3. Correo — requerido por el contrato HTTP del backend.
+    const REGEX_CORREO = /^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/;
+    if (!REGEX_CORREO.test(correo.trim()) || correo.trim().length > 150) {
+      alert("Debe ingresar un correo electrónico válido para las notificaciones.");
+      return;
+    }
+
+    // 4. El identificador procede del catálogo vigente publicado por el backend.
+    const idTupaUuid = tipoTupaSeleccionado?.id;
+    if (!idTupaUuid) {
+      if (tupaLoadError) {
+        alert(
+          "No se pudo cargar el catálogo TUPA desde el servidor. " +
+          "Verifique la conexión e intente nuevamente.",
+        );
+      } else {
+        alert(
+          "Debe seleccionar un procedimiento TUPA vigente del catálogo.",
+        );
+      }
+      return;
+    }
+
+    // 5. Asunto — no se sustituye silenciosamente.
+    const asuntoIngresado = asunto.trim();
+    if (asuntoIngresado.length < 5) {
+      alert("El asunto debe tener al menos 5 caracteres.");
+      return;
+    }
+    const asuntoFinal = tipoTupaSeleccionado
+      ? `${tipoTupaSeleccionado.codigo}: ${tipoTupaSeleccionado.denominacion} - ${asuntoIngresado}`
+      : asuntoIngresado;
+    if (asuntoFinal.length > 500) {
+      alert("El asunto completo no puede superar 500 caracteres.");
+      return;
+    }
+    if (!Number.isInteger(cantidadFolios) || cantidadFolios < 1 || cantidadFolios > 500) {
+      alert("La cantidad de folios debe ser un entero entre 1 y 500.");
+      return;
+    }
+    if (tipoDocumento !== 'SOLICITUD') {
+      alert("El tipo documental seleccionado no está disponible en este formulario.");
+      return;
+    }
+
+    // ── Envío al backend ─────────────────────────────────────────────────────
     try {
       const res = await apiClient.post<VentanillaPresencialResultado>(
         "/api/v1/tramites/ventanilla-presencial",
         {
-          dniSolicitante: dniValido,
-          datosRemitente: nombre.trim() || "Ciudadano Administrado",
-          asunto: asuntoFinal.trim() || "Solicitud de trámite presencial",
-          foliosTotales: Number(cantidadFolios) || 1,
+          dniSolicitante:    numeroDoc,
+          datosRemitente:    nombre.trim(),
+          nombreSolicitante: nombre.trim(),
+          asunto:            asuntoFinal,
+          foliosTotales:     cantidadFolios,
+          correo:            correo.trim(),
+          idTipoTramiteTupa: idTupaUuid,
         },
       );
 
       const serverData = res.data;
       const cargoServer = serverData.cargo;
-      const fechaRecepcion = cargoServer?.fechaRecepcion || serverData.fechaRadicacion || new Date().toISOString();
+      const fechaRecepcion = cargoServer.fechaRecepcion;
 
       const nuevoCargo: CargoOficialTramite = {
-        codigoExpediente: cargoServer?.cut || serverData.cut,
+        codigoExpediente: cargoServer.cut,
         fechaRecepcionIso: fechaRecepcion,
-        fechaIngresoFormalIso: esCorteSuperado ? proximoDiaHabil : fechaRecepcion,
+        fechaIngresoFormalIso: serverData.fechaRadicacionLegal,
         horaRecepcion: new Date(fechaRecepcion).toLocaleTimeString("es-PE", {
+          timeZone: "America/Lima",
           hour: "2-digit",
           minute: "2-digit",
           second: "2-digit",
         }),
-        operadorVentanillaNombre: "Operador de Mesa de Partes (Ventanilla 1)",
+        operadorVentanillaNombre: cargoServer.operadorNombre,
         sedeInstitucional: "Sede Central - Jr. Tarapacá N° 645, Pucallpa",
         solicitante: {
           tipoPersona,
@@ -92,11 +177,11 @@ export default function VentanillaPresencialPage() {
         },
         asunto: asuntoFinal,
         documentoPrincipalTipo: tipoDocumento,
-        cantidadFolios: Number(cantidadFolios) || 1,
+        cantidadFolios: cantidadFolios,
         hashSha256Recepcion: cargoServer.hashSha256,
         horaCorteAplicada: "16:30",
-        radicadoDiaSiguiente: esCorteSuperado,
-        urlSeguimiento: cargoServer?.qrSeguimientoUrl || `https://sigd.iestpsuiza.edu.pe/tramite?cut=${serverData.cut}`,
+        radicadoDiaSiguiente: serverData.fueraDeHorario,
+        urlSeguimiento: cargoServer.qrSeguimientoUrl,
       };
 
       setCargoGenerado(nuevoCargo);
@@ -170,8 +255,20 @@ export default function VentanillaPresencialPage() {
           >
             <p className="font-bold">Aviso Legal — Horario de Corte LPAG:</p>
             <p className="mt-0.5">
-              Son más de las 16:30 hrs. Los documentos recepcionados se registrarán con la fecha física actual,
-              pero surtirán efectos legales a partir de las 08:00 hrs del día hábil siguiente ({proximoDiaHabil}).
+              La fecha legal de radicación será confirmada por el servidor según el calendario laboral institucional.
+            </p>
+          </div>
+        )}
+
+        {tupaLoadError && (
+          <div
+            role="alert"
+            className="mb-6 rounded-xl border border-red-300 bg-red-50 p-4 text-xs font-medium text-red-900 shadow-sm"
+          >
+            <p className="font-bold">Error al cargar el catálogo TUPA</p>
+            <p className="mt-0.5">
+              No se pudo obtener el catálogo de procedimientos desde el servidor.
+              El formulario no puede enviarse sin el catálogo. Recargue la página o contacte soporte técnico.
             </p>
           </div>
         )}
@@ -204,6 +301,7 @@ export default function VentanillaPresencialPage() {
                 type="radio"
                 name="tipoPersona"
                 checked={tipoPersona === "JURIDICA"}
+                disabled
                 onChange={() => {
                   setTipoPersona("JURIDICA");
                   setTipoDoc("RUC");
@@ -228,7 +326,7 @@ export default function VentanillaPresencialPage() {
                 {tipoPersona === "NATURAL" ? (
                   <>
                     <option value="DNI">DNI (8 dígitos)</option>
-                    <option value="CE">Carné Extranjería (CE)</option>
+                    <option value="CE" disabled>Carné Extranjería (CE) — no disponible en este formulario</option>
                   </>
                 ) : (
                   <option value="RUC">RUC (11 dígitos)</option>
@@ -313,11 +411,10 @@ export default function VentanillaPresencialPage() {
                 }}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-blue-600 focus:outline-none"
               >
-                <option value="">Seleccione un concepto o servicio</option>
-                <option value="NO_TUPA">Trámite no TUPA / documentación general</option>
-                {PROCEDIMIENTOS_TUPA_2026.map((procedimiento) => (
-                  <option key={procedimiento.codigo} value={procedimiento.codigo}>
-                    {procedimiento.codigo} - {procedimiento.nombre}
+                <option value="">{tupaLoading ? 'Cargando catálogo...' : 'Seleccione un procedimiento vigente'}</option>
+                {tiposTupa.map((tipo) => (
+                  <option key={tipo.id} value={tipo.id}>
+                    {tipo.codigo} - {tipo.denominacion}
                   </option>
                 ))}
               </select>
@@ -334,10 +431,10 @@ export default function VentanillaPresencialPage() {
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-blue-600 focus:outline-none"
               >
                 <option value="SOLICITUD">Solicitud Simple / Formato Único</option>
-                <option value="OFICIO">Oficio Institucional</option>
-                <option value="CARTA">Carta / Carta Notarial</option>
-                <option value="EXPEDIENTE_EXTERNO">Expediente Externo</option>
-                <option value="INFORME">Informe Técnico</option>
+                <option value="OFICIO" disabled>Oficio Institucional — no disponible en este formulario</option>
+                <option value="CARTA" disabled>Carta / Carta Notarial — no disponible en este formulario</option>
+                <option value="EXPEDIENTE_EXTERNO" disabled>Expediente Externo — no disponible en este formulario</option>
+                <option value="INFORME" disabled>Informe Técnico — no disponible en este formulario</option>
               </select>
             </div>
 
@@ -358,7 +455,7 @@ export default function VentanillaPresencialPage() {
             </div>
           </div>
 
-          {procedimientoSeleccionado && (
+          {tipoTupaSeleccionado && (
             <section
               aria-labelledby="detalle-tupa-heading"
               className="rounded-lg border border-blue-200 bg-blue-50/60 p-4"
@@ -366,18 +463,26 @@ export default function VentanillaPresencialPage() {
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-blue-200 pb-3">
                 <div>
                   <h3 id="detalle-tupa-heading" className="text-sm font-bold text-slate-900">
-                    TUPA {procedimientoSeleccionado.codigo}: {procedimientoSeleccionado.nombre}
+                    {tipoTupaSeleccionado.codigo}: {tipoTupaSeleccionado.denominacion}
                   </h3>
-                  <p className="mt-1 text-xs text-slate-600">Fuente: TUPA 2026 del IESTP Suiza, Ucayali</p>
+                  <p className="mt-1 text-xs text-slate-600">Fuente: catálogo TUPA vigente del SIGD</p>
                 </div>
-                {procedimientoSeleccionado.derechoPago && (
+                {procedimientoSeleccionado?.derechoPago && (
                   <p className="max-w-xl text-sm font-semibold text-slate-800">
                     Derecho de pago: {procedimientoSeleccionado.derechoPago}
                   </p>
                 )}
               </div>
 
-              {procedimientoSeleccionado.requisitos && (
+              <dl className="mt-3 grid gap-2 text-xs sm:grid-cols-3">
+                <div><dt className="font-bold text-slate-700">Unidad orgánica</dt><dd>{tipoTupaSeleccionado.unidad_organica}</dd></div>
+                <div><dt className="font-bold text-slate-700">Plazo</dt><dd>{tipoTupaSeleccionado.plazo_dias} días</dd></div>
+                {tipoTupaSeleccionado.base_legal && (
+                  <div><dt className="font-bold text-slate-700">Base legal</dt><dd>{tipoTupaSeleccionado.base_legal}</dd></div>
+                )}
+              </dl>
+
+              {procedimientoSeleccionado?.requisitos && (
                 <div className="mt-3">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                     <h4 className="text-xs font-bold uppercase text-slate-700">Requisitos documentarios</h4>
@@ -410,7 +515,7 @@ export default function VentanillaPresencialPage() {
                 </div>
               )}
 
-              {procedimientoSeleccionado.detalleTarifas && (
+              {procedimientoSeleccionado?.detalleTarifas && (
                 <div className="mt-3">
                   <h4 className="mb-2 text-xs font-bold uppercase text-slate-700">Servicios y tarifas</h4>
                   <ul className="grid gap-1 text-sm text-slate-700 sm:grid-cols-2">
@@ -421,20 +526,20 @@ export default function VentanillaPresencialPage() {
                 </div>
               )}
 
-              {(procedimientoSeleccionado.dependencia || procedimientoSeleccionado.autoridad || procedimientoSeleccionado.tiempoMaximo) && (
+              {(procedimientoSeleccionado?.dependencia || procedimientoSeleccionado?.autoridad || procedimientoSeleccionado?.tiempoMaximo) && (
                 <dl className="mt-3 grid gap-2 border-t border-blue-200 pt-3 text-xs sm:grid-cols-3">
-                  {procedimientoSeleccionado.dependencia && (
+                  {procedimientoSeleccionado?.dependencia && (
                     <div><dt className="font-bold text-slate-700">Dependencia</dt><dd className="mt-0.5 text-slate-600">{procedimientoSeleccionado.dependencia}</dd></div>
                   )}
-                  {procedimientoSeleccionado.autoridad && (
+                  {procedimientoSeleccionado?.autoridad && (
                     <div><dt className="font-bold text-slate-700">Autoridad</dt><dd className="mt-0.5 text-slate-600">{procedimientoSeleccionado.autoridad}</dd></div>
                   )}
-                  {procedimientoSeleccionado.tiempoMaximo && (
+                  {procedimientoSeleccionado?.tiempoMaximo && (
                     <div><dt className="font-bold text-slate-700">Tiempo máximo</dt><dd className="mt-0.5 text-slate-600">{procedimientoSeleccionado.tiempoMaximo}</dd></div>
                   )}
                 </dl>
               )}
-              {procedimientoSeleccionado.nota && (
+              {procedimientoSeleccionado?.nota && (
                 <p className="mt-3 text-xs text-slate-600">{procedimientoSeleccionado.nota}</p>
               )}
             </section>

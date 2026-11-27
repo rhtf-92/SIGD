@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import { cuentaActual } from '../../core/auth/cuenta-actual.js';
 import { ForbiddenError } from '../../shared/domain/errors/index.js';
 import { setUsuarioId, setUnidadOrganicaId } from '../../shared/request-context/request-context.js';
@@ -8,21 +7,52 @@ import { z } from 'zod';
 import { ConsultaPublicaService } from './consultaPublica.service.js';
 import { RadicacionVirtualService, type ProveedorFeriados } from './radicacionVirtual.service.js';
 import { VentanillaPresencialService } from './ventanillaPresencial.service.js';
-import { TicketTermicoUtil } from './ticketTermico.util.js';
 import { consultaPublicaParamsSchema, radicacionVirtualSchema } from './tramites.schemas.js';
 import { NotFoundError } from '../../shared/domain/errors/index.js';
 
-const ventanillaPresencialSchema = z
+export const ventanillaPresencialSchema = z
   .object({
     dniSolicitante: z.string().trim().regex(/^[0-9]{8}$/, 'DNI debe contener exactamente 8 dígitos'),
     datosRemitente: z.string().trim().min(3).max(200),
     asunto: z.string().trim().min(5).max(500),
     foliosTotales: z.coerce.number().int().positive(),
     correo: z.string().trim().toLowerCase().email().max(150),
-    idTipoTramiteTupa: z.string().trim().uuid(),
+    idTipoTramiteTupa: z.string().trim()
+      .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+        'El tipo de trámite TUPA debe tener formato UUID.')
+      .refine((valor) => valor.toLowerCase() !== '00000000-0000-0000-0000-000000000000',
+        'El tipo de trámite TUPA no puede ser el UUID nulo.'),
     nombreSolicitante: z.string().trim().min(2).max(120).optional(),
   })
   .strict();
+
+export async function consultarCargoFisico(pool: Pool, cutSolicitado: string) {
+  const cut = cutSolicitado.trim().toUpperCase();
+  const query = `
+    SELECT c.contenido, c.hash_sha256, c.ticket_texto
+      FROM sigd_tra.cargo_fisico c
+      JOIN sigd_tra.expediente e USING (expediente_id)
+      JOIN sigd_tra.tramite t USING (expediente_id)
+      JOIN sigd_tra.asiento_registro a ON a.id_asiento = c.id_asiento AND a.expediente_id = e.expediente_id
+     WHERE e.codigo_expediente = $1
+       AND e.estado <> 'ANULADO'
+       AND t.estado <> 'ANULADO'
+       AND a.canal_ingreso = 'MESA_PRESENCIAL' AND a.anulado = FALSE
+     LIMIT 1;
+  `;
+
+  const resultado = await pool.query(query, [cut]);
+  const asiento = resultado.rows[0];
+  if (!asiento) {
+    throw new NotFoundError({ detail: `No se encontró cargo físico registrado para el CUT ${cut}.` });
+  }
+
+  return {
+    ...JSON.parse(asiento.contenido),
+    hashSha256: asiento.hash_sha256,
+    ticketTermicoTexto: asiento.ticket_texto,
+  };
+}
 
 /**
  * Endpoints del dominio TramiCore (Grupo 2 - OE2)
@@ -39,8 +69,18 @@ export function crearRouterTramites(
 ): Router {
   const router = Router();
   const radicacionService = new RadicacionVirtualService(pool, obtenerFeriados);
-  const ventanillaService = new VentanillaPresencialService(pool);
+  const ventanillaService = new VentanillaPresencialService(pool, obtenerFeriados);
   const consultaService = new ConsultaPublicaService(pool);
+  // Roles canónicos existentes. La sesión y el perfil activo se revalidan en BD.
+  async function operadorVentanilla(req: Request) {
+    const cuenta = await cuentaActual(pool, req);
+    if (!cuenta.roles.some((rol: string) => rol === 'MESA_PARTES' || rol === 'SUPER_ADMIN')) {
+      throw new ForbiddenError();
+    }
+    setUsuarioId(cuenta.id_usuario);
+    setUnidadOrganicaId(cuenta.area_id);
+    return cuenta;
+  }
 
   // #14 — Radicación virtual (Mesa de Partes Virtual 24x7)
   router.post('/tramites/radicacion-virtual', async (req: Request, res: Response) => {
@@ -66,8 +106,11 @@ export function crearRouterTramites(
 
   // #15 — Radicación física en Ventanilla Presencial
   router.post('/tramites/ventanilla-presencial', async (req: Request, res: Response) => {
+    const operador = await operadorVentanilla(req);
     const datos = ventanillaPresencialSchema.parse(req.body);
-    const resultado = await ventanillaService.registrarExpedienteVentanilla(datos);
+    const resultado = await ventanillaService.registrarExpedienteVentanilla({
+      ...datos, idOperadorVentanilla: operador.id_usuario,
+    });
     res.status(201).json(resultado);
   });
 
@@ -103,53 +146,8 @@ export function crearRouterTramites(
 
   // #20 — Cargo de recepción física para impresión térmica
   router.get('/tramites/ventanilla/cargo/:cut', async (req: Request, res: Response) => {
-    const cut = String(req.params.cut).trim().toUpperCase();
-
-    const query = `
-      SELECT e.codigo_expediente AS cut,
-             e.nombre_solicitante,
-             t.asunto,
-             e.total_folios,
-             e.fecha_envio_real,
-             p.id_documento AS numero_documento
-        FROM sigd_tra.expediente e
-        JOIN sigd_tra.tramite t USING (expediente_id)
-        LEFT JOIN sigd_auth.persona p ON p.id_persona = e.solicitante_id
-       WHERE e.codigo_expediente = $1
-       LIMIT 1;
-    `;
-
-    const resultado = await pool.query(query, [cut]);
-    const asiento = resultado.rows[0];
-
-    if (!asiento) {
-      throw new NotFoundError({
-        detail: `No se encontró cargo físico registrado para el CUT ${cut}.`,
-      });
-    }
-
-    const hashSha256 = crypto.createHash('sha256').update(asiento.cut).digest('hex');
-    const qrUrlSeguimiento = `https://sigd.iestp-suiza.edu.pe/api/v1/tramites/consulta-publica/${encodeURIComponent(asiento.cut)}`;
-
-    const ticketImpresion = TicketTermicoUtil.generarTicketVentanilla({
-      cut: asiento.cut,
-      timestamp: new Date(asiento.fecha_envio_real),
-      folios: Number(asiento.total_folios),
-      hashSha256,
-      qrUrlSeguimiento,
-    });
-
-    res.status(200).json({
-      cut: asiento.cut,
-      remitente: asiento.nombre_solicitante,
-      dni: asiento.numero_documento,
-      asunto: asiento.asunto,
-      folios: Number(asiento.total_folios),
-      fechaRecepcion: asiento.fecha_envio_real,
-      hashSha256,
-      qrSeguimientoUrl: qrUrlSeguimiento,
-      ticketTermicoTexto: ticketImpresion,
-    });
+    await operadorVentanilla(req);
+    res.status(200).json(await consultarCargoFisico(pool, String(req.params.cut)));
   });
 
   return router;

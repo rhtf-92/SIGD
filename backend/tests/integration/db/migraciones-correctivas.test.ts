@@ -718,9 +718,9 @@ describe('migraciones correctivas (22, 23, 24): PostgreSQL 18 efímero, aislado,
     await cluster.conBaseTemporalAislada(async ({ cliente, crearPool }) => {
       const pool = crearPool();
 
-      // 1) Aplicar los 26 archivos SQL canónicos del repositorio, incluida la migración 25, sin exclusiones.
+      // 1) Aplicar los 27 archivos SQL canónicos, incluida la recepción presencial incremental.
       const aplicadas = await ejecutarMigraciones(pool);
-      expect(aplicadas).toHaveLength(26);
+      expect(aplicadas).toHaveLength(27);
       expect(aplicadas).toContain('19_sigd_admin_rbac_permissions.sql');
       expect(aplicadas).toContain('23_sigd_superadmin_hardening.sql');
 
@@ -1033,9 +1033,9 @@ describe('migraciones correctivas (22, 23, 24): PostgreSQL 18 efímero, aislado,
     await cluster.conBaseTemporalAislada(async ({ cliente, crearPool }) => {
       const pool = crearPool();
 
-      // Ejecutar los 26 archivos del pipeline canónico, incluidas 06_sigd_rut, 07_sigd_reportes, 11_sigd_mgd_contract y 25_sigd_admin_rbac_y_sedes.
+      // Ejecutar los 27 archivos canónicos, incluida 26_sigd_recepcion_presencial, sin exclusiones.
       const aplicadas = await ejecutarMigraciones(pool);
-      expect(aplicadas).toHaveLength(26);
+      expect(aplicadas).toHaveLength(27);
 
       // Reproducir además el escenario MGD del PR #200 (18_5 IF NOT EXISTS + re-aplicación idempotente del contrato MGD) junto con 22, 23 y 24.
       await cliente.query(`

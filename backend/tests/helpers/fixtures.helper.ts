@@ -48,11 +48,11 @@ export async function crearCuentaPrueba(
   return { ...persona, usuarioId, areaId };
 }
 
-export async function crearSesionPrueba(usuarioId: string, pool: Pool = obtenerPool()): Promise<string> {
+export async function crearSesionPrueba(usuarioId: string, pool: Pool = obtenerPool(), rol = 'ESTUDIANTE'): Promise<string> {
   const sid = randomBytes(32).toString('hex');
   await pool.query(`INSERT INTO sigd_auth.sesion_usuario (id_usuario, refresh_token, expira_en)
     VALUES ($1, $2, now() + interval '1 hour')`, [usuarioId, sid]);
-  return firmarTokenAcceso({ sub: usuarioId, sid, roles: ['ESTUDIANTE'] });
+  return firmarTokenAcceso({ sub: usuarioId, sid, roles: [rol] });
 }
 
 export async function crearTipoTramitePrueba(pool: Pool = obtenerPool()): Promise<string> {

@@ -76,10 +76,11 @@ jobs:
       - name: Escaneo de Seguridad de Imagen (Trivy)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
+          version: "v0.76.2"
           image-ref: "${{ env.SMOKE_BACKEND_IMAGE }}"
           format: "table"
           exit-code: "1"
-          ignore-unfixed: true
+          ignore-unfixed: false
           vuln-type: "os,library"
           severity: "CRITICAL,HIGH"
 
@@ -87,10 +88,11 @@ jobs:
         if: ${{ !cancelled() && steps.images.outcome == 'success' }}
         uses: aquasecurity/trivy-action@v0.36.0
         with:
+          version: "v0.76.2"
           image-ref: "${{ env.SMOKE_FRONTEND_IMAGE }}"
           format: "table"
           exit-code: "1"
-          ignore-unfixed: true
+          ignore-unfixed: false
           vuln-type: "os,library"
           severity: "CRITICAL,HIGH"
 
@@ -99,13 +101,33 @@ jobs:
         run: |
           set -euo pipefail
           project="sigd-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          compose=(docker compose -p "$project" -f docker-compose.smoke.yml)
+          frontend_origin="http://127.0.0.1:${SMOKE_FRONTEND_HOST_PORT}"
+          backend_url="http://127.0.0.1:${SMOKE_BACKEND_HOST_PORT}"
+          cors_override="${RUNNER_TEMP}/sigd-smoke-cors.yml"
+          printf 'services:\n  backend:\n    environment:\n      CORS_ORIGIN: "%s"\n' "$frontend_origin" > "$cors_override"
+          compose=(docker compose -p "$project" -f docker-compose.smoke.yml -f "$cors_override")
           cleanup() { "${compose[@]}" down --remove-orphans; }
           trap cleanup EXIT
           "${compose[@]}" up -d postgres s3 redis --wait --wait-timeout 90
           "${compose[@]}" up -d backend frontend --wait --wait-timeout 120
-          curl --fail --show-error --retry 10 --retry-connrefused --retry-delay 2 http://127.0.0.1:3000/ready
-          curl --fail --show-error http://127.0.0.1:8080/login
+          curl --fail --show-error --retry 10 --retry-connrefused --retry-delay 2 "$backend_url/ready"
+          curl --fail --show-error "$frontend_origin/login"
+          preflight=$(curl --silent --show-error --fail --max-time 10 --request OPTIONS \
+            --header "Origin: $frontend_origin" \
+            --header 'Access-Control-Request-Method: POST' \
+            --header 'Access-Control-Request-Headers: content-type' \
+            --dump-header - --output /dev/null --write-out '%{http_code}\n' \
+            "$backend_url/api/v1/auth/login")
+          if ! printf '%s\n' "$preflight" | awk -v origin="$frontend_origin" '
+            { sub(/\r$/, "") }
+            tolower($1) == "access-control-allow-origin:" { origins++; origin_ok = (NF == 2 && $2 == origin) }
+            tolower($1) == "access-control-allow-credentials:" { credentials++; credentials_ok = (NF == 2 && $2 == "true") }
+            END { exit !($0 == "204" && origins == 1 && origin_ok && credentials == 1 && credentials_ok) }
+          '; then
+            printf 'Preflight CORS inválido para %s:\n%s\n' "$frontend_origin" "$preflight" >&2
+            exit 1
+          fi
+          printf 'Preflight CORS correcto para %s (HTTP 204)\n' "$frontend_origin"
           "${compose[@]}" ps
 
   frontend:

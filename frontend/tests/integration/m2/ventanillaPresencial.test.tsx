@@ -9,16 +9,29 @@ import CargoDigitalModal from "../../../src/components/tramite/CargoDigitalModal
 import type { CargoOficialTramite } from "../../../src/types/cargoOficial";
 import { apiClient } from "@/api/client";
 
+const TUPA_ID = "00000000-0000-0000-0000-000000000001";
+const catalogoTupa = [{
+  id: TUPA_ID,
+  codigo: "TUPA-01",
+  denominacion: "Emisión de Certificado de Estudios Oficial",
+  unidad_organica: "Secretaría Académica",
+  plazo_dias: 7,
+  base_legal: "RVM N° 277-2019-MINEDU",
+}];
+
 const mockRespuestaVentanilla = {
   data: {
     expedienteId: "00000000-0000-0000-0000-000000000001",
     cut: "EXP-2026-000155",
     anioFiscal: 2026,
     fechaRadicacion: "2026-09-23T10:30:00.000Z",
+    fechaRadicacionLegal: "2026-09-23T10:30:00.000Z",
+    fueraDeHorario: false,
     ticketImpresion: "TICKET",
     cargo: {
       cut: "EXP-2026-000155",
       remitente: "Sergio Serruche",
+      operadorNombre: "Operador de prueba autenticado",
       dni: "74561238",
       asunto: "Solicitud de convalidación académica",
       folios: 1,
@@ -55,10 +68,11 @@ const cargoMuestra: CargoOficialTramite = {
 
 describe("Suite de Pruebas de Ventanilla Presencial y Ticket Cargo CUT (ENT-M02-05)", () => {
   beforeEach(() => {
+    vi.spyOn(apiClient, "get").mockResolvedValue({ data: catalogoTupa } as never);
     vi.spyOn(apiClient, "post").mockResolvedValue(mockRespuestaVentanilla as any);
   });
 
-  it("renderiza el formulario de ventanilla presencial con campos obligatorios y conmutador de persona", () => {
+  it("renderiza el formulario con el TUPA vigente del backend y sin opción NO_TUPA", async () => {
     render(
       <MemoryRouter>
         <VentanillaPresencialPage />
@@ -71,13 +85,14 @@ describe("Suite de Pruebas de Ventanilla Presencial y Ticket Cargo CUT (ENT-M02-
     expect(screen.getByLabelText(/Persona Natural/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Persona Jurídica/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Número de Documento \*/i)).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: /Trámite no TUPA \/ documentación general/i })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: /BIE-18 - Servicio de empadre/i })).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: /TUPA-01 - Emisión de Certificado/i })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Trámite no TUPA/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /BIE-18/i })).not.toBeInTheDocument();
     expect(screen.getByLabelText(/Cantidad de Folios Físicos \*/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /✓ Registrar y Emitir Cargo CUT/i })).toBeInTheDocument();
   });
 
-  it("muestra requisitos, tarifas y datos del procedimiento TUPA seleccionado", async () => {
+  it("muestra los datos del procedimiento publicado por el backend", async () => {
     const user = userEvent.setup();
 
     render(
@@ -86,11 +101,11 @@ describe("Suite de Pruebas de Ventanilla Presencial y Ticket Cargo CUT (ENT-M02-
       </MemoryRouter>,
     );
 
-    await user.selectOptions(screen.getByLabelText(/Procedimiento TUPA 2026/i), "ACA-02");
+    await screen.findByRole("option", { name: /TUPA-01 - Emisión de Certificado/i });
+    await user.selectOptions(screen.getByLabelText(/Procedimiento TUPA 2026/i), TUPA_ID);
 
-    expect(screen.getByText(/TUPA ACA-02: Constancia de no adeudar para fines de titulación/i)).toBeInTheDocument();
-    expect(screen.getByText(/S\/. 16\.50/i)).toBeInTheDocument();
-    expect(screen.getByText(/Fuente: TUPA 2026 del IESTP Suiza, Ucayali/i)).toBeInTheDocument();
+    expect(screen.getByText(/TUPA-01: Emisión de Certificado de Estudios Oficial/i)).toBeInTheDocument();
+    expect(screen.getByText(/Fuente: catálogo TUPA vigente del SIGD/i)).toBeInTheDocument();
   });
 
   it("CargoDigitalModal: renderiza el ticket térmico con CUT, QR y datos del solicitante", () => {
@@ -123,7 +138,8 @@ describe("Suite de Pruebas de Ventanilla Presencial y Ticket Cargo CUT (ENT-M02-
     await user.type(screen.getByLabelText(/Apellidos y Nombres \*/i), "Sergio Serruche");
     await user.type(screen.getByLabelText(/Correo Electrónico para Notificación \*/i), "sergio@correo.pe");
     await user.type(screen.getByLabelText(/Teléfono \/ Celular de Contacto \*/i), "961234567");
-    await user.selectOptions(screen.getByLabelText(/Procedimiento TUPA 2026/i), "ACA-25");
+    await screen.findByRole("option", { name: /TUPA-01 - Emisión de Certificado/i });
+    await user.selectOptions(screen.getByLabelText(/Procedimiento TUPA 2026/i), TUPA_ID);
     await user.type(screen.getByLabelText(/Asunto \/ Petitorio Concreto \*/i), "Solicitud de convalidación académica");
 
     const botonRegistrar = screen.getByRole("button", { name: /✓ Registrar y Emitir Cargo CUT/i });
@@ -133,5 +149,43 @@ describe("Suite de Pruebas de Ventanilla Presencial y Ticket Cargo CUT (ENT-M02-
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     expect(screen.getByText(/Sergio Serruche/i)).toBeInTheDocument();
     expect(screen.getByText(/EXP-2026-/i)).toBeInTheDocument();
+    expect(apiClient.post).toHaveBeenCalledWith(
+      "/api/v1/tramites/ventanilla-presencial",
+      expect.objectContaining({
+        dniSolicitante: "74561238",
+        datosRemitente: "Sergio Serruche",
+        correo: "sergio@correo.pe",
+        idTipoTramiteTupa: TUPA_ID,
+        foliosTotales: 1,
+        asunto: "TUPA-01: Emisión de Certificado de Estudios Oficial - Solicitud de convalidación académica",
+      }),
+    );
+  });
+
+  it("rechaza un DNI inválido sin sustituirlo ni llamar al backend", async () => {
+    const user = userEvent.setup();
+    const alerta = vi.spyOn(window, "alert").mockImplementation(() => {});
+    render(<MemoryRouter><VentanillaPresencialPage /></MemoryRouter>);
+
+    await screen.findByRole("option", { name: /TUPA-01 - Emisión de Certificado/i });
+    await user.type(screen.getByLabelText(/Número de Documento \*/i), "123");
+    await user.type(screen.getByLabelText(/Apellidos y Nombres \*/i), "Sergio Serruche");
+    await user.type(screen.getByLabelText(/Correo Electrónico para Notificación \*/i), "sergio@correo.pe");
+    await user.type(screen.getByLabelText(/Teléfono \/ Celular de Contacto \*/i), "961234567");
+    await user.selectOptions(screen.getByLabelText(/Procedimiento TUPA 2026/i), TUPA_ID);
+    await user.type(screen.getByLabelText(/Asunto \/ Petitorio Concreto \*/i), "Solicitud de certificado");
+    await user.click(screen.getByRole("button", { name: /Registrar y Emitir Cargo CUT/i }));
+
+    expect(alerta).toHaveBeenCalledWith(expect.stringContaining("8 dígitos"));
+    expect(apiClient.post).not.toHaveBeenCalled();
+  });
+
+  it("no presenta códigos locales como radicables si falla el catálogo oficial", async () => {
+    vi.mocked(apiClient.get).mockRejectedValueOnce(new Error("Catálogo no disponible"));
+    render(<MemoryRouter><VentanillaPresencialPage /></MemoryRouter>);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Error al cargar el catálogo TUPA");
+    expect(screen.queryByRole("option", { name: /ACA-|BIE-/ })).not.toBeInTheDocument();
+    expect(apiClient.post).not.toHaveBeenCalled();
   });
 });
