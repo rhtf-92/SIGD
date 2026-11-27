@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { reintentar } from '../../utils/backoff.util.js';
 import type { ConfiguracionS3 } from '../../config/s3.config.js';
 
-export type MetodoS3 = 'GET' | 'PUT';
+export type MetodoS3 = 'GET' | 'PUT' | 'HEAD';
 
 export interface OpcionesPresign {
   metodo?: MetodoS3;
@@ -67,14 +67,9 @@ export function generarUrlPresigned(
   const uri = config.forcePathStyle ? ruta : `/${codificarSegmentoRuta(clave)}`;
 
   // Cabeceras que el cliente DEBE reenviar exactamente para que la firma valide.
-  // Solo `host` (que el navegador siempre envia) y `content-type`, que el cliente
-  // declara al subir el archivo.
-  //
-  // `x-amz-date` y `x-amz-content-sha256` quedan deliberadamente FUERA de
-  // SignedHeaders: ambas viajan ya en la cadena de consulta (X-Amz-Date) y en el
-  // hash del payload canonico (UNSIGNED-PAYLOAD), de modo que exigirlas como
-  // cabecera obligaba al cliente a construirlas y toda carga presigned fallaba
-  // con "There were headers present in the request which were not signed".
+  // Solo `host` y `content-type` (si se declara al subir el archivo).
+  // `x-amz-date` y `x-amz-content-sha256` quedan FUERA de SignedHeaders: viajan
+  // en la query (X-Amz-Date) y en el payload canónico (UNSIGNED-PAYLOAD).
   const cabecerasFirmadas: Record<string, string> = {
     host,
   };
@@ -122,7 +117,8 @@ export async function headObject(
   config: ConfiguracionS3,
   opciones: { signal?: AbortSignal; intentos?: number } = {},
 ): Promise<ResultadoHeadObject> {
-  const url = generarUrlPresigned(clave, config, { metodo: 'GET', expiraSegundos: 60 });
+  // El método firmado debe coincidir con el que se ejecuta (HEAD)
+  const url = generarUrlPresigned(clave, config, { metodo: 'HEAD', expiraSegundos: 60 });
 
   return reintentar(
     async () => {
@@ -163,23 +159,68 @@ export async function headObject(
 }
 
 /**
+ * Lee los primeros bytes del objeto con una petición Range firmada como GET.
+ * `Range` no es cabecera firmada, así que no invalida la firma.
+ */
+export async function leerPrimerosBytes(
+  clave: string,
+  config: ConfiguracionS3,
+  cantidad = 5,
+): Promise<Buffer> {
+  const url = generarUrlPresigned(clave, config, { metodo: 'GET', expiraSegundos: 60 });
+  const control = new AbortController();
+  const temporizador = setTimeout(() => control.abort(), 5000);
+  try {
+    const respuesta = await fetch(url, {
+      method: 'GET',
+      headers: { Range: `bytes=0-${cantidad - 1}` },
+      signal: control.signal,
+    });
+    if (!respuesta.ok && respuesta.status !== 206) {
+      throw new Error(`S3 respondió ${respuesta.status} al leer ${clave}`);
+    }
+    return Buffer.from(await respuesta.arrayBuffer()).subarray(0, cantidad);
+  } finally {
+    clearTimeout(temporizador);
+  }
+}
+
+/**
+ * Descarga el objeto completo y calcula su SHA-256.
+ * Úsese solo tras validar el tamaño con headObject (límite de 25 MB).
+ */
+export async function calcularSha256Objeto(
+  clave: string,
+  config: ConfiguracionS3,
+): Promise<string> {
+  const url = generarUrlPresigned(clave, config, { metodo: 'GET', expiraSegundos: 60 });
+  const control = new AbortController();
+  const temporizador = setTimeout(() => control.abort(), 30_000);
+  try {
+    const respuesta = await fetch(url, { signal: control.signal });
+    if (!respuesta.ok) {
+      throw new Error(`S3 respondió ${respuesta.status} al leer ${clave}`);
+    }
+    const buffer = Buffer.from(await respuesta.arrayBuffer());
+    return crypto.createHash('sha256').update(buffer).digest('hex');
+  } finally {
+    clearTimeout(temporizador);
+  }
+}
+
+/**
  * Crea el bucket de almacenamiento si no existe.
  *
- * MinIO arranca con el almacen vacio, a diferencia de AWS S3 o el Ceph de
- * produccion. Sin este paso, toda carga presigned falla con `NoSuchBucket` y el
- * modulo de tramite queda inutilizable en desarrollo.
+ * MinIO arranca con el almacén vacío, a diferencia de AWS S3 o el Ceph de
+ * producción. Sin este paso, toda carga presigned falla con `NoSuchBucket`.
  *
- * Es idempotente y nunca falla el arranque: si el almacen no esta disponible,
- * se registra el motivo y la plataforma sigue operando con PostgreSQL, que es
- * su fuente de verdad.
+ * Es idempotente y nunca falla el arranque: si el almacén no está disponible,
+ * se registra el motivo y la plataforma sigue operando con PostgreSQL.
  */
 export async function asegurarBucket(
   config: ConfiguracionS3,
   opciones: { senal?: AbortSignal } = {},
 ): Promise<boolean> {
-  // Se usa el SDK oficial en lugar de firmar a mano: la firma de CreateBucket
-  // difiere de la de objeto (no lleva payload ni SignedHeaders de contenido) y
-  // hacerlo a mano era una fuente de errores fragile.
   const { S3Client, CreateBucketCommand, HeadBucketCommand } = await import('@aws-sdk/client-s3');
 
   const cliente = new S3Client({
@@ -193,7 +234,7 @@ export async function asegurarBucket(
     await cliente.send(new HeadBucketCommand({ Bucket: config.bucket }), { abortSignal: opciones.senal });
     return true;
   } catch {
-    // El bucket no existe todavia: se crea.
+    // El bucket no existe todavía: se crea.
   }
 
   try {

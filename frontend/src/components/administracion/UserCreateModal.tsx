@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { apiClient } from "../../api/client";
-import { crearUsuario } from "../../services/adminUsuariosService";
+import { crearUsuario, extraerInvalidParams } from "../../services/adminUsuariosService";
 
 interface Props {
   onClose: () => void;
@@ -48,8 +48,20 @@ const ROLES_CANONICOS_CONFIG: Omit<RolOpcion, "rolId">[] = [
   },
 ];
 
+interface FormState {
+  nombres: string;
+  apellidoPaterno: string;
+  apellidoMaterno: string;
+  dni: string;
+  correo: string;
+  username: string;
+  password: string;
+  telefono: string;
+  rolClave: string;
+}
+
 export default function UserCreateModal({ onClose, onCreated }: Props) {
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<FormState>({
     nombres: "",
     apellidoPaterno: "",
     apellidoMaterno: "",
@@ -111,7 +123,9 @@ export default function UserCreateModal({ onClose, onCreated }: Props) {
 
     try {
       await crearUsuario({
-        tipoDocumentoId: 21,
+        // `sigd_auth.tipos_documento` siembra DNI con id_tipo_documento = 1
+        // (migraciones/02_sigd_auth.sql y 10_seed_institucional.sql).
+        tipoDocumentoId: 1,
         numeroDocumento: form.dni,
         nombres: form.nombres,
         apellidoPaterno: form.apellidoPaterno,
@@ -125,18 +139,24 @@ export default function UserCreateModal({ onClose, onCreated }: Props) {
       });
       onCreated();
       onClose();
-    } catch (err: any) {
-      setError(err?.message ?? "Error al crear usuario");
+    } catch (err: unknown) {
+      const params = extraerInvalidParams(err);
+      setError(
+        params.length
+          ? params.map((p) => p.reason).join(" ")
+          : err instanceof Error ? err.message : "Error al crear usuario",
+      );
     } finally {
       setLoading(false);
     }
   }
 
-  const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }));
+  const set = (k: keyof FormState, v: string) =>
+    setForm((f) => ({ ...f, [k]: v }));
 
   const campo = (
     label: string,
-    key: string,
+    key: keyof FormState,
     placeholder: string,
     tipo = "text",
     requerido = true
@@ -149,7 +169,7 @@ export default function UserCreateModal({ onClose, onCreated }: Props) {
       <input
         type={tipo}
         placeholder={placeholder}
-        value={(form as any)[key]}
+        value={form[key]}
         onChange={(e) => set(key, e.target.value)}
         required={requerido}
         className="border border-slate-300 rounded-lg px-3 py-2 text-sm outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition"
@@ -163,7 +183,7 @@ export default function UserCreateModal({ onClose, onCreated }: Props) {
         <div className="bg-gradient-to-r from-blue-700 to-blue-500 px-6 py-4">
           <h3 className="text-xl font-bold text-white">Nuevo usuario institucional</h3>
           <p className="text-xs text-blue-100 mt-1">
-            Complete los datos. El correo debe ser @iestpsuiza.edu.pe. Contraseña mínimo 8 caracteres.
+            Complete los datos. El correo debe ser @iestp-suiza.edu.pe. Contraseña mínimo 8 caracteres.
           </p>
         </div>
         <form className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-6" onSubmit={submit}>
@@ -171,7 +191,7 @@ export default function UserCreateModal({ onClose, onCreated }: Props) {
           {campo("Apellido paterno", "apellidoPaterno", "Ej. Pérez")}
           {campo("Apellido materno (opcional)", "apellidoMaterno", "Ej. García", "text", false)}
           {campo("DNI (8 dígitos)", "dni", "12345678")}
-          {campo("Correo institucional", "correo", "usuario@iestpsuiza.edu.pe", "email")}
+          {campo("Correo institucional", "correo", "usuario@iestp-suiza.edu.pe", "email")}
           {campo("Usuario (login)", "username", "jperez")}
           {campo("Contraseña inicial", "password", "Mínimo 8 caracteres", "password")}
           {campo("Teléfono (opcional)", "telefono", "999999999", "text", false)}

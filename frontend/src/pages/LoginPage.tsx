@@ -18,18 +18,20 @@ export const DESTINO_POR_ROL: Record<string, string> = {
   ESTUDIANTE: "/casilla",
 };
 
-/* Bloqueo visual tras intentos fallidos (la protección real es el backend) */
-const MAX_INTENTOS = 5;
-const BLOQUEO_MS = 30_000;
+/* Debe coincidir con el backend (auth.router.ts: 5 fallos / 15 min → bloqueo 15 min).
+   El backend es la protección real; esto solo evita peticiones inútiles. */
+const BLOQUEO_RESPALDO_S = 15 * 60;
 
-/* [1] Se quitó la rama 429 (el backend de login no la emite).
-   Vuelve a agregarla cuando implementes rate limiting en el backend. */
+function formatearEspera(segundos: number): string {
+  if (segundos >= 60) return `${Math.ceil(segundos / 60)} min`;
+  return `${segundos} s`;
+}
+
 function mensajeDeError(err: unknown): string {
   if (err instanceof ApiHttpError) {
     const ref = err.correlationId ? ` (ref: ${err.correlationId})` : "";
     const detalle = `${err.problemDetails?.detail ?? ""} ${err.message ?? ""}`.toLowerCase();
 
-    // client.ts convierte los errores de red en status 500 con "Network Error"
     if (detalle.includes("network error") || detalle.includes("timeout")) {
       return "No se pudo conectar con el servidor. Inténtelo más tarde.";
     }
@@ -37,12 +39,22 @@ function mensajeDeError(err: unknown): string {
     if (err.status === 403) {
       return "Su cuenta está deshabilitada o sin acceso. Contacte al administrador.";
     }
+    if (err.status === 429) {
+      return "Demasiados intentos fallidos. Espere antes de volver a intentar.";
+    }
     if (err.status >= 500) {
       return `El servicio no está disponible temporalmente.${ref}`;
     }
     return `No se pudo iniciar sesión.${ref}`;
   }
   return "No se pudo conectar con el servidor. Inténtelo más tarde.";
+}
+
+/** Segundos de espera que indica el servidor; si no los expone, el valor de respaldo. */
+function segundosDeEspera(err: ApiHttpError): number {
+  const candidato = (err as unknown as { retryAfter?: number | string }).retryAfter;
+  const n = Number(candidato);
+  return Number.isFinite(n) && n > 0 ? Math.ceil(n) : BLOQUEO_RESPALDO_S;
 }
 
 export default function LoginPage() {
@@ -59,37 +71,33 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [cargando, setCargando] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
-
-  /* [2] aria-invalid solo cuando las credenciales son incorrectas (401) */
   const [credencialesInvalidas, setCredencialesInvalidas] = useState(false);
 
-  /* Bloqueo temporal con cuenta regresiva */
-  const [intentos, setIntentos] = useState(0);
+  /* Bloqueo: lo decide el backend (429); aquí solo se refleja con cuenta regresiva */
   const [bloqueadoHasta, setBloqueadoHasta] = useState<number | null>(null);
   const [ahora, setAhora] = useState(() => Date.now());
 
   const passwordRef = useRef<HTMLInputElement>(null);
 
-  /* Ruta que el usuario quería visitar (ProtectedRoute debe enviar state.from).
-     Se ignora /login para evitar bucles. */
   const origenCrudo = (location.state as { from?: { pathname?: string } } | null)?.from
     ?.pathname;
   const origen = origenCrudo && origenCrudo !== "/login" ? origenCrudo : undefined;
 
-  /* [3] Redirección única: la hace solo este efecto (login correcto o sesión previa) */
   useEffect(() => {
     if (estaAutenticado && rolActivo) {
       navigate(origen || DESTINO_POR_ROL[rolActivo] || "/casilla", { replace: true });
     }
   }, [estaAutenticado, rolActivo, origen, navigate]);
 
-  /* Cuenta regresiva del bloqueo */
   useEffect(() => {
     if (!bloqueadoHasta) return;
     const id = setInterval(() => {
       const t = Date.now();
       setAhora(t);
-      if (t >= bloqueadoHasta) setBloqueadoHasta(null);
+      if (t >= bloqueadoHasta) {
+        setBloqueadoHasta(null);
+        setError("");
+      }
     }, 1000);
     return () => clearInterval(id);
   }, [bloqueadoHasta]);
@@ -113,9 +121,8 @@ export default function LoginPage() {
 
     setCargando(true);
     try {
-      logout(); // limpia cualquier sesión anterior antes de intentar
+      logout();
       await loginStore({ identificador: identificador.trim(), password });
-      setIntentos(0);
       setBloqueadoHasta(null);
       // La navegación la hace el useEffect de arriba
     } catch (err) {
@@ -125,17 +132,12 @@ export default function LoginPage() {
         setCredencialesInvalidas(true);
         setPassword("");
         passwordRef.current?.focus();
+      }
 
-        const n = intentos + 1;
-        if (n >= MAX_INTENTOS) {
-          const hasta = Date.now() + BLOQUEO_MS;
-          setBloqueadoHasta(hasta);
-          setAhora(Date.now());
-          setIntentos(0);
-          setError(`Demasiados intentos fallidos. Espere ${BLOQUEO_MS / 1000} segundos.`);
-        } else {
-          setIntentos(n);
-        }
+      if (err instanceof ApiHttpError && err.status === 429) {
+        const t = Date.now();
+        setAhora(t);
+        setBloqueadoHasta(t + segundosDeEspera(err) * 1000);
       }
     } finally {
       setCargando(false);
@@ -271,7 +273,7 @@ export default function LoginPage() {
               onClick={() => {}}
             >
               {bloqueado
-                ? `Espere ${segundosRestantes} s`
+                ? `Espere ${formatearEspera(segundosRestantes)}`
                 : cargando
                 ? "Verificando…"
                 : "Ingresar al sistema"}

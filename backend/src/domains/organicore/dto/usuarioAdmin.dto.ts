@@ -25,7 +25,7 @@ export const estadoUsuarioSchema = z.enum([
  * Correo institucional obligatorio.
  *
  * Válido:
- * usuario@iestpsuiza.edu.pe
+ * usuario@iestp-suiza.edu.pe
  *
  * No válidos:
  * usuario@gmail.com
