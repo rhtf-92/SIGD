@@ -4,6 +4,8 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { apiClient } from "../api/client";
+import { ApiHttpError } from "../types/api";
+import { listarCatalogoAdministrativo, type CatalogoInstitucional } from "../services/catalogoInstitucionalService";
 import type {
   AreaOrganica,
   EstadoRegistro,
@@ -12,6 +14,7 @@ import type {
 } from "../types/tablasMaestras";
 
 export const TIPOS_TABLA: TipoTabla[] = [
+  "Catálogos Institucionales",
   "Sedes",
   "Áreas",
   "Tipos documentales",
@@ -28,7 +31,7 @@ export const ORGANIGRAMA_MATERIALIZED_PATH = [
 
 export function useTablasMaestras() {
   const [registros, setRegistros] = useState<RegistroMaestro[]>([]);
-  const [tipoActivo, setTipoActivo] = useState<TipoTabla>("Sedes");
+  const [tipoActivo, setTipoActivo] = useState<TipoTabla>("Catálogos Institucionales");
   const [busqueda, setBusqueda] = useState("");
   const [mostrarFormulario, setMostrarFormulario] = useState(false);
   const [codigo, setCodigo] = useState("");
@@ -36,6 +39,9 @@ export function useTablasMaestras() {
   const [detalle, setDetalle] = useState("");
   const [mensaje, setMensaje] = useState("");
   const [cargando, setCargando] = useState(false);
+  const [catalogo, setCatalogo] = useState<CatalogoInstitucional[]>([]);
+  const [catalogoCargando, setCatalogoCargando] = useState(false);
+  const [catalogoError, setCatalogoError] = useState<string | null>(null);
 
   const [areasOrganicas, setAreasOrganicas] = useState<AreaOrganica[]>(ORGANIGRAMA_MATERIALIZED_PATH);
 
@@ -83,6 +89,7 @@ export function useTablasMaestras() {
   /* ------------------------------------------------------------------ */
 
   const cargarRegistros = async (tipo: TipoTabla) => {
+    if (tipo === "Catálogos Institucionales") return;
     setCargando(true);
     try {
       const { data } = await apiClient.get<RegistroMaestro[]>(
@@ -106,8 +113,30 @@ export function useTablasMaestras() {
     }
   };
 
+  async function recargarCatalogo() {
+    setCatalogoCargando(true);
+    setCatalogoError(null);
+    try {
+      setCatalogo(await listarCatalogoAdministrativo());
+    } catch (error) {
+      if (error instanceof ApiHttpError && error.status === 401) {
+        setCatalogoError("La sesión expiró. Inicie sesión nuevamente.");
+      } else if (error instanceof ApiHttpError && error.status === 403) {
+        setCatalogoError("Su cuenta no tiene permiso para administrar el catálogo institucional.");
+      } else {
+        setCatalogoError(error instanceof Error ? error.message : "No se pudo cargar el catálogo institucional.");
+      }
+    } finally {
+      setCatalogoCargando(false);
+    }
+  }
+
   useEffect(() => {
-    cargarRegistros(tipoActivo);
+    if (tipoActivo === "Catálogos Institucionales") {
+      void recargarCatalogo();
+    } else {
+      void cargarRegistros(tipoActivo);
+    }
   }, [tipoActivo]);
 
   /* ------------------------------------------------------------------ */
@@ -132,6 +161,7 @@ export function useTablasMaestras() {
     setBusqueda("");
     setMostrarFormulario(false);
     setMensaje("");
+    setCatalogoError(null);
   }
 
   /* ------------------------------------------------------------------ */
@@ -237,6 +267,10 @@ export function useTablasMaestras() {
     crearRegistro,
     alternarEstado,
     cargando,
+    catalogo,
+    catalogoCargando,
+    catalogoError,
+    recargarCatalogo,
   };
 }
 

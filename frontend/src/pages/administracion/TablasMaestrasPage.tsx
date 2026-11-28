@@ -1,5 +1,6 @@
 import AdminPageHeader from "../../components/administracion/AdminPageHeader";
 import OrganigramaTreeView from "../../components/administracion/OrganigramaTreeView";
+import CatalogoTupaCompleto from "../../components/administracion/CatalogoTupaCompleto";
 import { useTablasMaestras } from "../../hooks/useTablasMaestras";
 
 export default function TablasMaestrasPage() {
@@ -24,6 +25,14 @@ export default function TablasMaestrasPage() {
     crearRegistro,
     alternarEstado,
   } = useTablasMaestras();
+
+  if (tipoActivo === "Catálogos Institucionales") {
+    return <main className="min-h-screen bg-slate-100 text-slate-900"><AdminPageHeader title="Tablas Maestras" description="Catálogos institucionales versionados e independientes en PostgreSQL." />
+      <section className="mx-auto max-w-7xl px-6 py-8">
+        <div className="mb-6 flex flex-wrap gap-2">{tipos.map((tipo) => <button key={tipo} type="button" onClick={() => cambiarTipo(tipo)} className={`rounded-lg px-4 py-2 text-sm font-semibold ${tipoActivo === tipo ? "bg-blue-700 text-white" : "border border-slate-300 bg-white text-slate-700"}`}>{tipo}</button>)}</div>
+        <CatalogoTupaCompleto />
+      </section></main>;
+  }
 
   return (
     <main className="min-h-screen bg-slate-100 text-slate-900">
