@@ -9,6 +9,9 @@ import { Link } from "react-router-dom";
 import NotificationList from "../../components/casilla/NotificacionList";
 import NotificacionDetailModal from "../../components/casilla/NotificacionDetailModal";
 import { useCasilla } from "../../hooks/useCasilla";
+import { useAuthStore } from "../../stores/authStore";
+import { inicialesNombre } from "../../utils/iniciales";
+import { ETIQUETA_ROL } from "../../utils/etiquetaRol";
 
 export default function CasillaElectronicaPage() {
   const {
@@ -36,6 +39,16 @@ export default function CasillaElectronicaPage() {
     generarAcuse,
     isGenerandoAcuse,
   } = useCasilla();
+
+  const usuario = useAuthStore((state) => state.usuario);
+
+  const nombreMostrar = usuario?.nombreCompleto || "Titular de casilla";
+  const inicialesMostrar = inicialesNombre(nombreMostrar);
+  const correoMostrar = usuario?.correo || "Sin correo vinculado";
+  const rolEtiqueta = usuario?.rol ? ETIQUETA_ROL[usuario.rol] : "Administrado";
+  const dniEnSesion = (usuario as any)?.dni || (usuario as any)?.numeroDocumento || "";
+  const dniSesionMatch = String(dniEnSesion).match(/(\d{8})/);
+  const docBadge = usuario && dniSesionMatch ? `DNI ${dniSesionMatch[1]}` : rolEtiqueta;
 
   return (
     <main className="min-h-screen bg-slate-100 text-slate-900">
@@ -69,19 +82,19 @@ export default function CasillaElectronicaPage() {
             <div className="flex items-center gap-3.5">
               <div className="flex items-center gap-3.5 rounded-2xl border border-blue-200 bg-gradient-to-r from-blue-50/70 to-indigo-50/50 p-3.5 shadow-xs">
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-700 font-bold text-white shadow-sm">
-                  SP
+                  {inicialesMostrar}
                 </div>
                 <div className="text-xs">
                   <div className="flex items-center gap-1.5">
                     <p className="font-bold text-slate-900">
-                      Sergio Serruche Panduro
+                      {nombreMostrar}
                     </p>
                     <span className="rounded bg-blue-100 px-1.5 py-0.2 text-[10px] font-bold text-blue-800">
-                      DNI 74561238
+                      {docBadge}
                     </span>
                   </div>
                   <p className="font-mono text-[11px] text-blue-700 font-semibold mt-0.5">
-                    74561238@casilla.iestpsuiza.edu.pe
+                    {correoMostrar}
                   </p>
                   <div className="mt-0.5 flex items-center gap-1 text-[10px] text-slate-500">
                     <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" />

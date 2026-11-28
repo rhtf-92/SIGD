@@ -10,6 +10,8 @@ import { ejecutarMigraciones } from './db/migrate.js';
 import { OutboxWorker } from './audit/outbox-worker.js';
 import { crearDespachadorPorDefecto } from './audit/despachador-notificaciones.js';
 import { BridgeNotificacion } from './core/realtime/bridge-notificacion.js';
+import { asegurarBucket } from './core/storage/s3-storage.service.js';
+import { obtenerConfiguracionS3 } from './config/s3.config.js';
 
 const databaseUrl =
   process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/sigd_prueba';
@@ -21,6 +23,11 @@ const busSse = new BusSse();
 if (process.env.MIGRATE_ON_BOOT !== 'false') {
   await ejecutarMigraciones(pool);
 }
+
+// El almacenamiento de objetos arranca vacio en MinIO: sin crear el bucket, toda
+// carga presigned responde NoSuchBucket y el modulo de tramite no opera.
+const bucketListo = await asegurarBucket(obtenerConfiguracionS3());
+console.log(bucketListo ? '[S3] Bucket de expedientes disponible.' : '[S3] Bucket no disponible; se operara solo con PostgreSQL.');
 
 const app = construirApp(pool, busSse);
 const servidor = app.listen(port, () => {
@@ -63,12 +70,19 @@ const apagar = (senal: string): void => {
 };
 
 // En desarrollo, iniciar concurrentemente el servidor Vite del Frontend en el puerto 5173
+// Se puede desactivar con SKIP_FRONTEND_AUTOSTART=true (útil cuando el orquestador
+// raíz ya lanza `frontend` por separado con `concurrently` y así evitar doble Vite).
+const SKIP_FRONTEND_AUTOSTART =
+  (process.env.SKIP_FRONTEND_AUTOSTART ?? '').toLowerCase() === 'true' ||
+  process.env.SKIP_FRONTEND_AUTOSTART === '1';
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const frontendDir = path.resolve(__dirname, '../../frontend');
 const viteBin = path.resolve(frontendDir, 'node_modules/vite/bin/vite.js');
 
 let viteProc: ReturnType<typeof spawn> | null = null;
+if (!SKIP_FRONTEND_AUTOSTART) {
 try {
   viteProc = spawn(process.execPath, [viteBin, '--port', '5173', '--host', '0.0.0.0'], {
     cwd: frontendDir,
@@ -98,6 +112,7 @@ try {
 } catch (e) {
   console.error('[Frontend Vite] Excepción al lanzar proceso:', e);
 }
+} // fin if (!SKIP_FRONTEND_AUTOSTART)
 
 process.on('SIGINT', () => {
   if (viteProc) viteProc.kill();
