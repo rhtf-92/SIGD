@@ -26,6 +26,8 @@ export interface ApiProblemDetails {
   correlationId: string;
   invalidParams?: InvalidParamDetail[];
   retryable: boolean;
+  /** Segundos de espera indicados por el servidor (cabecera Retry-After, p. ej. en 429). */
+  retryAfter?: number;
 }
 
 /**

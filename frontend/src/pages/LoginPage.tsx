@@ -52,9 +52,8 @@ function mensajeDeError(err: unknown): string {
 
 /** Segundos de espera que indica el servidor; si no los expone, el valor de respaldo. */
 function segundosDeEspera(err: ApiHttpError): number {
-  const candidato = (err as unknown as { retryAfter?: number | string }).retryAfter;
-  const n = Number(candidato);
-  return Number.isFinite(n) && n > 0 ? Math.ceil(n) : BLOQUEO_RESPALDO_S;
+  const n = err.problemDetails.retryAfter;
+  return typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.ceil(n) : BLOQUEO_RESPALDO_S;
 }
 
 export default function LoginPage() {

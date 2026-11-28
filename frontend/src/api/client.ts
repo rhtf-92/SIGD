@@ -99,7 +99,15 @@ apiClient.interceptors.response.use(
       };
       const authSilenciosa = originalRequest.silentAuth === true;
 
-      if (!(originalRequest.url?.includes("/auth/refresh") || originalRequest._retry)) {
+      // /auth/login y /auth/refresh nunca disparan el flujo de refresh:
+      // un 401 del login significa "credenciales incorrectas", no "token vencido".
+      if (
+        !(
+          originalRequest.url?.includes("/auth/refresh") ||
+          originalRequest.url?.includes("/auth/login") ||
+          originalRequest._retry
+        )
+      ) {
         if (isRefreshing) {
           return new Promise((resolve, reject) => {
             pendingQueue.push({
@@ -177,6 +185,11 @@ apiClient.interceptors.response.use(
         (typeof responseData?.code === "string" && responseData.code) ||
         `ERR_HTTP_${status}`;
 
+      // Retry-After (segundos), p. ej. en un 429 del limitador de intentos
+      const retryAfterNum = Number(error.response?.headers?.["retry-after"]);
+      const retryAfter =
+        Number.isFinite(retryAfterNum) && retryAfterNum > 0 ? Math.ceil(retryAfterNum) : undefined;
+
       const retryable =
         typeof responseData?.retryable === "boolean"
           ? responseData.retryable
@@ -199,6 +212,7 @@ apiClient.interceptors.response.use(
             ? (responseData.invalid_params as ApiProblemDetails["invalidParams"])
             : undefined,
         retryable,
+        retryAfter,
       };
 
       return Promise.reject(new ApiHttpError(problemDetails));
