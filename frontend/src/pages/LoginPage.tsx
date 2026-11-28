@@ -1,23 +1,25 @@
 import {
   useRef,
   useState,
-  type CSSProperties,
   type FormEvent,
-  type PointerEvent,
 } from 'react';
 import {
-  ArrowLeft,
   ArrowRight,
+  BarChart3,
   Eye,
   EyeOff,
+  FileText,
+  House,
+  Layers,
   LockKeyhole,
+  LogIn,
   ShieldCheck,
-  Sparkles,
   UserRound,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import sigdLogoHeader from '../assets/sigd-logo-header.png';
-import LogoSIGD3D from '../components/common/LogoSIGD3D';
+import campusLogin from '../assets/campus-iestp-suiza-login.png';
+import '../styles/login-institucional.css';
 import { useAuthStore, type RolInstitucional, type UsuarioPerfil } from '../stores/authStore';
 
 const NOMBRE_ROL: Record<RolInstitucional, string> = {
@@ -28,12 +30,11 @@ const NOMBRE_ROL: Record<RolInstitucional, string> = {
   ESTUDIANTE: 'Estudiante',
 };
 
-const ESTRELLAS = [
-  [5, 15, 1.5, 0.2], [13, 37, 1, 1.6], [20, 8, 2, 2.4], [28, 68, 1.5, 0.8],
-  [37, 21, 1, 3.1], [45, 85, 2, 1.2], [54, 10, 1.5, 2.8], [62, 47, 1, 0.4],
-  [70, 19, 2, 1.9], [78, 72, 1.5, 3.3], [86, 34, 1, 0.9], [94, 12, 2, 2.1],
-  [8, 84, 1, 2.7], [18, 56, 2, 0.5], [35, 44, 1.5, 1.7], [50, 63, 1, 3.5],
-  [65, 91, 1.5, 1.1], [74, 53, 1, 2.5], [88, 86, 2, 0.7], [96, 62, 1, 1.4],
+const FUNCIONES_SIGD = [
+  { label: 'Gestión documental', Icon: FileText },
+  { label: 'Procesos institucionales', Icon: Layers },
+  { label: 'Reportes y estadísticas', Icon: BarChart3 },
+  { label: 'Seguridad y trazabilidad', Icon: ShieldCheck },
 ] as const;
 
 const DESTINO_POR_ROL: Record<UsuarioPerfil['rol'], string> = {
@@ -78,13 +79,6 @@ function mensajeDeError(error: unknown): string {
   return 'Correo o contraseña incorrectos';
 }
 
-type EscenaStyle = CSSProperties & {
-  '--auth-x'?: string;
-  '--auth-y'?: string;
-  '--auth-rx'?: string;
-  '--auth-ry'?: string;
-};
-
 export default function LoginPage() {
   const navigate = useNavigate();
   const login = useAuthStore((state) => state.login);
@@ -92,7 +86,6 @@ export default function LoginPage() {
   const selectionToken = useAuthStore((state) => state.selectionToken);
   const rolesDisponibles = useAuthStore((state) => state.rolesDisponibles);
   const usuarioPendiente = useAuthStore((state) => state.usuarioPendiente);
-  const escenaRef = useRef<HTMLElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const [identificador, setIdentificador] = useState('');
   const [password, setPassword] = useState('');
@@ -173,91 +166,82 @@ export default function LoginPage() {
     window.requestAnimationFrame(() => passwordRef.current?.focus());
   }
 
-  function actualizarPerspectiva(event: PointerEvent<HTMLElement>) {
-    if (event.pointerType === 'touch') return;
-    const escena = escenaRef.current;
-    if (!escena) return;
-
-    const rect = escena.getBoundingClientRect();
-    const x = (event.clientX - rect.left) / rect.width;
-    const y = (event.clientY - rect.top) / rect.height;
-    escena.style.setProperty('--auth-x', `${(x * 100).toFixed(2)}%`);
-    escena.style.setProperty('--auth-y', `${(y * 100).toFixed(2)}%`);
-    escena.style.setProperty('--auth-ry', `${((x - 0.5) * 10).toFixed(2)}deg`);
-    escena.style.setProperty('--auth-rx', `${((0.5 - y) * 8).toFixed(2)}deg`);
-  }
-
-  function reiniciarPerspectiva() {
-    const escena = escenaRef.current;
-    if (!escena) return;
-    escena.style.setProperty('--auth-x', '50%');
-    escena.style.setProperty('--auth-y', '50%');
-    escena.style.setProperty('--auth-rx', '0deg');
-    escena.style.setProperty('--auth-ry', '0deg');
-  }
-
-  const escenaStyle: EscenaStyle = {
-    '--auth-x': '50%',
-    '--auth-y': '50%',
-    '--auth-rx': '0deg',
-    '--auth-ry': '0deg',
-  };
-
   return (
-    <main
-      ref={escenaRef}
-      className="sigd-auth"
-      style={escenaStyle}
-      onPointerMove={actualizarPerspectiva}
-      onPointerLeave={reiniciarPerspectiva}
-    >
-      <div className="sigd-auth__aurora" aria-hidden="true" />
-      <div className="sigd-auth__grid" aria-hidden="true" />
-      <div className="sigd-auth__stars" aria-hidden="true">
-        {ESTRELLAS.map(([left, top, size, delay]) => (
-          <span
-            key={`${left}-${top}`}
-            style={{
-              left: `${left}%`, top: `${top}%`, width: `${size}px`, height: `${size}px`,
-              animationDelay: `${delay}s`,
-            }}
-          />
-        ))}
-      </div>
-
-      <nav className="sigd-auth__nav" aria-label="Navegación de acceso">
-        <Link to="/" className="sigd-auth__brand" aria-label="SIGD SUIZA, ir al inicio">
-          <img src={sigdLogoHeader} alt="" />
-          <span>
-            <strong>SIGD SUIZA</strong>
-            <small>Sistema Integrado de Gestión Documental</small>
-          </span>
-        </Link>
-        <div className="sigd-auth__nav-actions">
-          <Link to="/">Inicio</Link>
-          <span><ShieldCheck aria-hidden="true" size={16} /> Acceso seguro</span>
-        </div>
-      </nav>
-
+    <main className="sigd-auth sigd-auth--master">
       <div className="sigd-auth__layout">
         <section className="sigd-auth__hero" aria-labelledby="sigd-auth-hero-title">
-          <div className="sigd-auth__copy">
-            <span className="sigd-auth__eyebrow"><Sparkles aria-hidden="true" size={15} /> Ecosistema documental</span>
-            <h1 id="sigd-auth-hero-title">Tu gestión institucional, <em>conectada.</em></h1>
-            <p>
-              Centraliza documentos, procesos y seguimiento académico en una plataforma
-              segura, trazable y diseñada para la comunidad SUIZA.
-            </p>
+          <img
+            className="sigd-auth__campus-photo"
+            src={campusLogin}
+            alt="Comunidad del IESTP Suiza frente al ingreso de la institución"
+            fetchPriority="high"
+          />
+          <div className="sigd-auth__hero-content">
+            <div className="sigd-auth__copy">
+              <h1 id="sigd-auth-hero-title">
+                <span>Gestión documental</span>
+                <strong>institucional, segura y eficiente</strong>
+              </h1>
+              <p>
+                Centraliza documentos, procesos y seguimiento académico en un entorno digital confiable.
+              </p>
+            </div>
           </div>
-
-          <LogoSIGD3D variant="login" showHint />
+          <svg className="sigd-auth__hero-waves" viewBox="0 0 1000 180" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="sigd-hero-wave" x1="0" x2="1" y1="0" y2="1">
+                <stop offset="0" stopColor="#0874dc" />
+                <stop offset="1" stopColor="#082b63" />
+              </linearGradient>
+            </defs>
+            <path className="sigd-auth__wave-fill" d="M0 124 C250 116 388 170 600 138 C770 112 888 54 1000 18 L1000 180 L0 180Z" />
+            <path className="sigd-auth__wave-blue" d="M0 124 C250 116 388 170 600 138 C770 112 888 54 1000 18" />
+            <path className="sigd-auth__wave-gold" d="M210 180 C410 151 514 150 664 126 C813 101 913 50 1000 18" />
+          </svg>
         </section>
 
         <section className="sigd-auth__access" aria-labelledby="sigd-auth-title">
-          <div className="sigd-auth__card">
-            <Link to="/" className="sigd-auth__back"><ArrowLeft aria-hidden="true" size={17} /> Volver al inicio</Link>
-            <span className="sigd-auth__tag"><Sparkles aria-hidden="true" size={14} /> Acceso institucional</span>
+          <svg className="sigd-auth__divider" viewBox="0 0 900 1000" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="sigd-panel-fill" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stopColor="#fffdf9" />
+                <stop offset="1" stopColor="#fffefb" />
+              </linearGradient>
+            </defs>
+            <path className="sigd-auth__divider-fill" d="M160 0 C118 134 67 304 56 472 C45 654 67 824 76 1000 L900 1000 L900 0Z" />
+            <path className="sigd-auth__divider-blue" d="M146 0 C104 134 53 304 42 472 C31 654 53 824 62 1000" />
+            <path className="sigd-auth__divider-gold" d="M160 0 C118 134 67 304 56 472 C45 654 67 824 76 1000" />
+          </svg>
+
+          <svg className="sigd-auth__architecture" viewBox="0 0 260 340" fill="none" aria-hidden="true">
+            <path d="M8 108 130 14l122 94M22 103h216M34 104v218h192V104M20 151h220M34 218h192M34 282h192" />
+            <path d="M52 166h28v38H52zM111 166h38v38h-38zM178 166h27v38h-27zM54 232h25v36H54zM115 230h31v44h-31zM179 232h25v36h-25z" />
+            <path d="M124 284h30v38h-30zM18 322h224M8 108h244" />
+          </svg>
+          <div className="sigd-auth__top-accent" aria-hidden="true" />
+
+          <nav className="sigd-auth__model-nav" aria-label="Navegación principal">
+            <Link to="/" className="sigd-auth__model-link">
+              <House aria-hidden="true" size={22} /> Inicio
+            </Link>
+            <Link to="/login" className="sigd-auth__model-link sigd-auth__model-link--secure" aria-current="page">
+              <ShieldCheck aria-hidden="true" size={21} /> Acceso seguro
+            </Link>
+          </nav>
+
+          <header className="sigd-auth__panel-header">
+            <Link to="/" className="sigd-auth__brand" aria-label="SIGD SUIZA, ir al inicio">
+              <img src={sigdLogoHeader} alt="" />
+              <span>
+                <strong>SIGD <em>SUIZA</em></strong>
+                <small>Sistema Integrado de Gestión Documental</small>
+              </span>
+            </Link>
+          </header>
+
+          <div className="sigd-auth__login">
             <h2 id="sigd-auth-title">Iniciar sesión</h2>
+            <span className="sigd-auth__gold-rule" aria-hidden="true" />
             <p className="sigd-auth__intro">
               Ingresa tus credenciales institucionales para acceder al sistema.
             </p>
@@ -265,12 +249,11 @@ export default function LoginPage() {
             <form onSubmit={ingresar} className="sigd-auth__form">
               <div className="sigd-auth__credentials is-visible">
                 <label className="sigd-auth__field">
-                  <span>Usuario o correo</span>
+                  <span className="sigd-auth__sr-only">Usuario o correo</span>
                   <span className="sigd-auth__control">
-                    <UserRound aria-hidden="true" size={18} />
+                    <UserRound aria-hidden="true" size={30} />
                     <input
                       required
-                      autoFocus
                       autoComplete="username"
                       value={identificador}
                       onChange={(event) => setIdentificador(event.target.value)}
@@ -281,9 +264,9 @@ export default function LoginPage() {
                 </label>
 
                 <label className="sigd-auth__field">
-                  <span>Contraseña</span>
+                  <span className="sigd-auth__sr-only">Contraseña</span>
                   <span className="sigd-auth__control">
-                    <LockKeyhole aria-hidden="true" size={18} />
+                    <LockKeyhole aria-hidden="true" size={30} />
                     <input
                       ref={passwordRef}
                       required
@@ -302,24 +285,37 @@ export default function LoginPage() {
                       aria-pressed={mostrarPassword}
                       disabled={busy}
                     >
-                      {mostrarPassword ? <EyeOff aria-hidden="true" size={18} /> : <Eye aria-hidden="true" size={18} />}
+                      {mostrarPassword ? <Eye aria-hidden="true" size={24} /> : <EyeOff aria-hidden="true" size={24} />}
                     </button>
                   </span>
                 </label>
 
                 {error && <p className="sigd-auth__error" role="alert">{error}</p>}
 
-                <button type="submit" disabled={busy} className="sigd-auth__submit">
-                  {busy ? <><span className="sigd-auth__spinner" aria-hidden="true" /> Validando acceso…</> : <>Ingresar al sistema <ArrowRight aria-hidden="true" size={19} /></>}
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="sigd-auth__submit"
+                  aria-label={busy ? 'Validando acceso' : 'Ingresar al sistema'}
+                >
+                  {busy
+                    ? <><span className="sigd-auth__spinner" aria-hidden="true" /> Validando acceso…</>
+                    : <><LogIn aria-hidden="true" size={32} /> Iniciar sesión</>}
                 </button>
               </div>
             </form>
-
-            <div className="sigd-auth__security">
-              <ShieldCheck aria-hidden="true" size={19} />
-              <span><strong>Conexión protegida</strong><small>La autorización final se valida de forma segura en el servidor.</small></span>
-            </div>
           </div>
+
+          <div className="sigd-auth__features" aria-label="Servicios disponibles en SIGD">
+            {FUNCIONES_SIGD.map(({ label, Icon }) => (
+              <div className="sigd-auth__feature" key={label}>
+                <Icon aria-hidden="true" size={42} strokeWidth={1.8} />
+                <strong>{label}</strong>
+              </div>
+            ))}
+          </div>
+
+          <footer className="sigd-auth__footer">© {new Date().getFullYear()} SIGD SUIZA – Gestión documental institucional</footer>
         </section>
       </div>
 
@@ -382,7 +378,6 @@ export default function LoginPage() {
         </div>
       ) : null}
 
-      <footer className="sigd-auth__footer">© {new Date().getFullYear()} SIGD SUIZA · Gestión documental institucional</footer>
     </main>
   );
 }
