@@ -1,7 +1,7 @@
 /**
  * Paridad SQL <-> TypeScript del calendario institucional de MGD.
  *
- * Las vistas materializadas de `docs/00_corelink/07_vistas_materializadas_mgd.sql`
+ * Las funciones de la migración canónica `11_sigd_mgd_contract.sql`
  * calculan TPR, TRO y los tramos de permanencia con `fn_mgd_horas_habiles` y
  * `fn_mgd_dias_habiles_entre`, ambas en SQL. El endpoint de reportes, en cambio,
  * recalcula esas magnitudes en TypeScript (`horasHabilesEntre` /
@@ -25,20 +25,18 @@
  *      las especificaciones numéricas de zona (convención POSIX). La jornada
  *      08:00-16:30 se leía como 03:00-11:30 UTC.
  *
- * Requisitos: un PostgreSQL alcanzable en `DATABASE_URL` con el DDL de
- * `07_vistas_materializadas_mgd.sql` aplicado (esquemas `sigd_tra`, `sigd_rut`,
- * `sigd_org`). Si `DATABASE_URL` no está definida la suite se omite, igual que
- * la suite e2e de tramites.
+ * Requisito: PostgreSQL 18 efímero preparado por el setup de integración con
+ * todas las migraciones canónicas aplicadas.
  */
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
 import {
   diasHabilesEntre,
   horasHabilesEntre,
 } from '../../../../src/domains/corelink/mgdAnalytics.service.js';
 
-const url = process.env.DATABASE_URL;
-const describeSiHayBase = url ? describe : describe.skip;
+const url = process.env.TEST_DATABASE_URL;
+let pool: Pool;
 
 const DIAS = 86_400_000;
 const FERIADOS = ['2026-09-24', '2026-10-12', '2026-11-02'];
@@ -46,24 +44,26 @@ const INSTANTES_PRUEBA = 90;
 const VENTANA_MAXIMA_DIAS = 30;
 const TOLERANCIA_HORAS = 1e-4;
 
-describeSiHayBase('mgd: el espejo en TypeScript coincide con las funciones SQL', () => {
+describe('mgd: el espejo en TypeScript coincide con las funciones SQL', () => {
+  beforeAll(async () => {
+    if (!url) throw new Error('TEST_DATABASE_URL no configurada por el setup PostgreSQL 18 aislado.');
+    pool = new Pool({ connectionString: url });
+    // El setup ya aplicó la migración canónica 11_sigd_mgd_contract.sql.
+    // El SQL documental de CoreLink conserva columnas BIGINT anteriores a MGD.
+  }, 120_000);
+
+  afterAll(async () => { await pool?.end(); });
+
   it('las funciones están instaladas', async () => {
-    const pool = new Pool({ connectionString: url });
-    try {
-      const { rows } = await pool.query<{ instalada: boolean }>(
+    const { rows } = await pool.query<{ instalada: boolean }>(
         `SELECT to_regprocedure('sigd_tra.fn_mgd_horas_habiles(timestamptz,timestamptz,date[])') IS NOT NULL
             AND to_regprocedure('sigd_tra.fn_mgd_dias_habiles_entre(timestamptz,timestamptz,date[])') IS NOT NULL
             AS instalada`,
       );
-      expect(rows[0]?.instalada).toBe(true);
-    } finally {
-      await pool.end();
-    }
+    expect(rows[0]?.instalada).toBe(true);
   }, 60_000);
 
   it('horas y días hábiles coinciden en ventanas cruzando fines de semana y feriados', async () => {
-    const pool = new Pool({ connectionString: url });
-    try {
       const base = Date.UTC(2026, 8, 1, 0, 0, 0);
       const instantes: Date[] = [];
       let semilla = 42;
@@ -101,8 +101,5 @@ describeSiHayBase('mgd: el espejo en TypeScript coincide con las funciones SQL',
       for (const linea of diferencias) console.log(`[mgd-crosscheck] ${linea}`);
       expect(comparaciones).toBeGreaterThan(1000);
       expect(diferencias).toEqual([]);
-    } finally {
-      await pool.end();
-    }
   }, 600_000);
 });

@@ -222,8 +222,36 @@ describe('guardas de aislamiento para bases temporales destructivas', () => {
         expectedToken: '11111111-1111-1111-1111-111111111111',
         allowedHost: '127.0.0.1',
         allowedPort: 59999,
+        expectedServerPort: 59999,
         env: {},
       }),
     ).rejects.toThrow(/marcador criptográfico/i);
+  });
+
+  // Dobles de metadatos únicamente: estas pruebas no abren conexiones ni crean tablas.
+  it.each([
+    { hostPort: 32770, serverPort: 5432 },
+    { hostPort: 59999, serverPort: 59999 },
+  ])('valida el puerto interno $serverPort independientemente del host $hostPort', async ({ hostPort, serverPort }) => {
+    const db = 'sigd_tmp_0123456789abcdef0123';
+    const token = '11111111-1111-1111-1111-111111111111';
+    const cliente = {
+      query: async (sql: string) => ({ rows: sql.includes('current_database()')
+        ? [{ db, port: serverPort }] : [{ token, db_name: db }] }),
+    } as unknown as Parameters<typeof asegurarBaseTemporalAislada>[0];
+    await expect(asegurarBaseTemporalAislada(cliente, {
+      expectedDbName: db, expectedToken: token, allowedHost: '127.0.0.1',
+      allowedPort: hostPort, expectedServerPort: serverPort, env: {},
+    })).resolves.toBeUndefined();
+  });
+
+  it.each([5433, null])('rechaza el puerto interno inesperado %s incluso con el puerto del host permitido', async (port) => {
+    const db = 'sigd_tmp_0123456789abcdef0123';
+    const cliente = { query: async () => ({ rows: [{ db, port }] }) } as unknown as
+      Parameters<typeof asegurarBaseTemporalAislada>[0];
+    await expect(asegurarBaseTemporalAislada(cliente, {
+      expectedDbName: db, expectedToken: '11111111-1111-1111-1111-111111111111',
+      allowedHost: '127.0.0.1', allowedPort: 32770, expectedServerPort: 5432, env: {},
+    })).rejects.toThrow(/puerto interno esperado/i);
   });
 });

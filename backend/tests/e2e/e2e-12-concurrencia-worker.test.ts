@@ -1,6 +1,5 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { obtenerPool, cerrarPool } from '../helpers/database.helper.js';
-import { Pool } from 'pg';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { obtenerPool, cerrarPool, prepararBaseE2e } from '../helpers/database.helper.js';
 import { randomUUID } from 'node:crypto';
 
 class DespachadorContador {
@@ -28,17 +27,9 @@ class DespachadorLento {
 }
 
 describe('Concurrencia · OutboxWorker', () => {
-  let pool: Pool;
+  beforeEach(prepararBaseE2e);
 
-  beforeAll(async () => {
-    pool = obtenerPool();
-    await pool.query('DELETE FROM sigd_audit.evento_outbox');
-  });
-
-  afterAll(async () => {
-    await pool.query('DELETE FROM sigd_audit.evento_outbox');
-    await cerrarPool();
-  });
+  afterEach(cerrarPool);
 
   it('dos workers concurrentes no despachan el mismo evento', async () => {
     const poolA = obtenerPool();

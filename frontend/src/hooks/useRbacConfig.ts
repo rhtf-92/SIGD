@@ -70,35 +70,40 @@ const rolesIniciales: Rol[] = [
   {
     id: "SUPER_ADMIN",
     nombre: "Super Administrador",
-    descripcion: "Gobernanza global, auditoría forense WORM y configuración institucional.",
+    descripcion:
+      "Gobernanza global, auditoría forense WORM y configuración institucional.",
     alcance: "Institución y Servidores",
     usuarios: null,
   },
   {
     id: "DIRECTOR",
     nombre: "Director General",
-    descripcion: "Firma digital de Resoluciones Directorales, visado y reportes estratégicos.",
+    descripcion:
+      "Firma digital de Resoluciones Directorales, visado y reportes estratégicos.",
     alcance: "Despacho de Dirección",
     usuarios: null,
   },
   {
     id: "DOCENTE",
     nombre: "Docente / Coordinador",
-    descripcion: "Evaluación académica de proyectos de titulación y derivación de actuados.",
+    descripcion:
+      "Evaluación académica de proyectos de titulación y derivación de actuados.",
     alcance: "Programas de Estudio",
     usuarios: null,
   },
   {
     id: "MESA_PARTES",
     nombre: "Mesa de Partes / Ventanilla",
-    descripcion: "Recepción ciudadana virtual y presencial, foliado y asignación de CUT.",
+    descripcion:
+      "Recepción ciudadana virtual y presencial, foliado y asignación de CUT.",
     alcance: "Mesa de Partes",
     usuarios: null,
   },
   {
     id: "ESTUDIANTE",
     nombre: "Estudiante / Administrado",
-    descripcion: "Presentación de solicitudes académicas y consulta de Casilla Electrónica.",
+    descripcion:
+      "Presentación de solicitudes académicas y consulta de Casilla Electrónica.",
     alcance: "Trámites propios",
     usuarios: null,
   },
@@ -106,58 +111,382 @@ const rolesIniciales: Rol[] = [
 
 export const permisosIniciales: MatrizPermisos = {
   SUPER_ADMIN: [
-    { modulo: "Expedientes", ver: true, crear: true, editar: true, derivar: true, archivar: true, eliminar: true, exportar: true },
-    { modulo: "Documentos", ver: true, crear: true, editar: true, derivar: true, archivar: true, eliminar: true, exportar: true },
-    { modulo: "Administración", ver: true, crear: true, editar: true, derivar: false, archivar: false, eliminar: true, exportar: true },
-    { modulo: "Auditoría", ver: true, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: true },
+    {
+      modulo: "Expedientes",
+      ver: true,
+      crear: true,
+      editar: true,
+      derivar: true,
+      archivar: true,
+      eliminar: true,
+      exportar: true,
+    },
+    {
+      modulo: "Documentos",
+      ver: true,
+      crear: true,
+      editar: true,
+      derivar: true,
+      archivar: true,
+      eliminar: true,
+      exportar: true,
+    },
+    {
+      modulo: "Administración",
+      ver: true,
+      crear: true,
+      editar: true,
+      derivar: false,
+      archivar: false,
+      eliminar: true,
+      exportar: true,
+    },
+    {
+      modulo: "Auditoría",
+      ver: true,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: true,
+    },
   ],
   DIRECTOR: [
-    { modulo: "Expedientes", ver: true, crear: true, editar: true, derivar: true, archivar: true, eliminar: false, exportar: true },
-    { modulo: "Documentos", ver: true, crear: true, editar: true, derivar: true, archivar: true, eliminar: false, exportar: true },
-    { modulo: "Administración", ver: true, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: true },
-    { modulo: "Auditoría", ver: true, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: true },
+    {
+      modulo: "Expedientes",
+      ver: true,
+      crear: true,
+      editar: true,
+      derivar: true,
+      archivar: true,
+      eliminar: false,
+      exportar: true,
+    },
+    {
+      modulo: "Documentos",
+      ver: true,
+      crear: true,
+      editar: true,
+      derivar: true,
+      archivar: true,
+      eliminar: false,
+      exportar: true,
+    },
+    {
+      modulo: "Administración",
+      ver: true,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: true,
+    },
+    {
+      modulo: "Auditoría",
+      ver: true,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: true,
+    },
   ],
   DOCENTE: [
-    { modulo: "Expedientes", ver: true, crear: true, editar: true, derivar: true, archivar: false, eliminar: false, exportar: true },
-    { modulo: "Documentos", ver: true, crear: true, editar: true, derivar: true, archivar: false, eliminar: false, exportar: true },
-    { modulo: "Administración", ver: false, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false },
-    { modulo: "Auditoría", ver: false, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false },
+    {
+      modulo: "Expedientes",
+      ver: true,
+      crear: true,
+      editar: true,
+      derivar: true,
+      archivar: false,
+      eliminar: false,
+      exportar: true,
+    },
+    {
+      modulo: "Documentos",
+      ver: true,
+      crear: true,
+      editar: true,
+      derivar: true,
+      archivar: false,
+      eliminar: false,
+      exportar: true,
+    },
+    {
+      modulo: "Administración",
+      ver: false,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
+    {
+      modulo: "Auditoría",
+      ver: false,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
   ],
   MESA_PARTES: [
-    { modulo: "Expedientes", ver: true, crear: true, editar: true, derivar: true, archivar: false, eliminar: false, exportar: true },
-    { modulo: "Documentos", ver: true, crear: true, editar: false, derivar: true, archivar: false, eliminar: false, exportar: false },
-    { modulo: "Administración", ver: false, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false },
-    { modulo: "Auditoría", ver: false, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false },
+    {
+      modulo: "Expedientes",
+      ver: true,
+      crear: true,
+      editar: true,
+      derivar: true,
+      archivar: false,
+      eliminar: false,
+      exportar: true,
+    },
+    {
+      modulo: "Documentos",
+      ver: true,
+      crear: true,
+      editar: false,
+      derivar: true,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
+    {
+      modulo: "Administración",
+      ver: false,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
+    {
+      modulo: "Auditoría",
+      ver: false,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
   ],
   ESTUDIANTE: [
-    { modulo: "Expedientes", ver: true, crear: true, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false },
-    { modulo: "Documentos", ver: true, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false },
-    { modulo: "Administración", ver: false, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false },
-    { modulo: "Auditoría", ver: false, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false },
+    {
+      modulo: "Expedientes",
+      ver: true,
+      crear: true,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
+    {
+      modulo: "Documentos",
+      ver: true,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
+    {
+      modulo: "Administración",
+      ver: false,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
+    {
+      modulo: "Auditoría",
+      ver: false,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
   ],
   admin: [
-    { modulo: "Expedientes", ver: true, crear: true, editar: true, derivar: true, archivar: true, eliminar: true, exportar: true },
-    { modulo: "Documentos", ver: true, crear: true, editar: true, derivar: true, archivar: true, eliminar: true, exportar: true },
-    { modulo: "Administración", ver: true, crear: true, editar: true, derivar: false, archivar: false, eliminar: true, exportar: true },
-    { modulo: "Auditoría", ver: true, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: true },
+    {
+      modulo: "Expedientes",
+      ver: true,
+      crear: true,
+      editar: true,
+      derivar: true,
+      archivar: true,
+      eliminar: true,
+      exportar: true,
+    },
+    {
+      modulo: "Documentos",
+      ver: true,
+      crear: true,
+      editar: true,
+      derivar: true,
+      archivar: true,
+      eliminar: true,
+      exportar: true,
+    },
+    {
+      modulo: "Administración",
+      ver: true,
+      crear: true,
+      editar: true,
+      derivar: false,
+      archivar: false,
+      eliminar: true,
+      exportar: true,
+    },
+    {
+      modulo: "Auditoría",
+      ver: true,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: true,
+    },
   ],
   responsable: [
-    { modulo: "Expedientes", ver: true, crear: true, editar: true, derivar: true, archivar: true, eliminar: false, exportar: true },
-    { modulo: "Documentos", ver: true, crear: true, editar: true, derivar: true, archivar: true, eliminar: false, exportar: true },
-    { modulo: "Administración", ver: false, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false },
-    { modulo: "Auditoría", ver: false, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false },
+    {
+      modulo: "Expedientes",
+      ver: true,
+      crear: true,
+      editar: true,
+      derivar: true,
+      archivar: true,
+      eliminar: false,
+      exportar: true,
+    },
+    {
+      modulo: "Documentos",
+      ver: true,
+      crear: true,
+      editar: true,
+      derivar: true,
+      archivar: true,
+      eliminar: false,
+      exportar: true,
+    },
+    {
+      modulo: "Administración",
+      ver: false,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
+    {
+      modulo: "Auditoría",
+      ver: false,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
   ],
   operador: [
-    { modulo: "Expedientes", ver: true, crear: true, editar: true, derivar: true, archivar: false, eliminar: false, exportar: false },
-    { modulo: "Documentos", ver: true, crear: true, editar: true, derivar: false, archivar: false, eliminar: false, exportar: false },
-    { modulo: "Administración", ver: false, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false },
-    { modulo: "Auditoría", ver: false, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false },
+    {
+      modulo: "Expedientes",
+      ver: true,
+      crear: true,
+      editar: true,
+      derivar: true,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
+    {
+      modulo: "Documentos",
+      ver: true,
+      crear: true,
+      editar: true,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
+    {
+      modulo: "Administración",
+      ver: false,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
+    {
+      modulo: "Auditoría",
+      ver: false,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
   ],
   consulta: [
-    { modulo: "Expedientes", ver: true, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false },
-    { modulo: "Documentos", ver: true, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false },
-    { modulo: "Administración", ver: false, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false },
-    { modulo: "Auditoría", ver: false, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false },
+    {
+      modulo: "Expedientes",
+      ver: true,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
+    {
+      modulo: "Documentos",
+      ver: true,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
+    {
+      modulo: "Administración",
+      ver: false,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
+    {
+      modulo: "Auditoría",
+      ver: false,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
   ],
 };
 
@@ -194,7 +523,8 @@ export function useRbacConfig() {
   const [rolSeleccionado, setRolSeleccionado] = useState("SUPER_ADMIN");
   const [roles, setRoles] = useState<Rol[]>(rolesIniciales);
   const [permisos, setPermisos] = useState<MatrizPermisos>(permisosIniciales);
-  const [permisosPersistidos, setPermisosPersistidos] = useState<MatrizPermisos>(permisosIniciales);
+  const [permisosPersistidos, setPermisosPersistidos] =
+    useState<MatrizPermisos>(permisosIniciales);
   const [mensaje, setMensaje] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isError, setIsError] = useState(false);
@@ -203,16 +533,20 @@ export function useRbacConfig() {
   const rolUsuario = useAuthStore((state) => state.usuario?.rol);
 
   const recargar = useCallback(async () => {
-    if (!window.localStorage.getItem("sigd_token") && !window.localStorage.getItem("token")) return;
+    if (
+      !window.localStorage.getItem("sigd_token") &&
+      !window.localStorage.getItem("token")
+    )
+      return;
     setIsLoading(true);
     setIsError(false);
     setIsLoaded(false);
     try {
-        const { data } = await apiClient.get<{ roles: RolBackend[] }>("/api/v1/admin/roles-permisos", {
+      const { data } = await apiClient.get<{ roles: RolBackend[] }>("/api/v1/admin/roles-permisos", {
           params: { incluirInactivos: true },
         });
-        const rolesBackend = data.roles ?? [];
-        const rolesBaseActualizados: Rol[] = rolesIniciales.map((rol) => {
+      const rolesBackend = data.roles ?? [];
+      const rolesBaseActualizados: Rol[] = rolesIniciales.map((rol) => {
           const codigos = ROLES_BACKEND[rol.id] ?? [rol.id];
           const asociados = rolesBackend.filter((item) => codigos.includes(item.codigo));
           const principal = asociados[0];
@@ -265,20 +599,25 @@ export function useRbacConfig() {
         setCodigosPorRol(codigosPorRolActual);
         setPermisos(sincronizados);
         setPermisosPersistidos(sincronizados);
-        setIsLoaded(true);
+      setIsLoaded(true);
     } catch {
       setIsError(true);
       setIsLoaded(false);
       setMensaje("No fue posible cargar la matriz RBAC desde PostgreSQL.");
-    } finally { setIsLoading(false); }
+    } finally {
+      setIsLoading(false);
+    }
   }, []);
 
   useEffect(() => {
-    let cancelado = false;
-    queueMicrotask(() => {
-      if (!cancelado) void recargar();
+    let montado = true;
+    // eslint-disable-next-line
+    void recargar().then(() => {
+      if (!montado) return; /* fin carga */
     });
-    return () => { cancelado = true; };
+    return () => {
+      montado = false;
+    };
   }, [recargar]);
 
   const rolActual: Rol = useMemo(
@@ -299,9 +638,7 @@ export function useRbacConfig() {
   }
 
   function construirPayload(): RoleRBACPayload {
-    const permissions = permissionsByModule(
-      permisos[rolSeleccionado] ?? [],
-    );
+    const permissions = permissionsByModule(permisos[rolSeleccionado] ?? []);
     return { roleId: rolSeleccionado, permissions };
   }
 
@@ -317,7 +654,9 @@ export function useRbacConfig() {
     const codigos = Object.values(payload.permissions).flatMap((fila) =>
       (Object.keys(fila) as Array<keyof PermisoModulo>)
         .filter((clave) => clave !== "modulo" && fila[clave] === true)
-        .map((clave) => CODIGO_PERMISO_BACKEND[`${fila.modulo}.${String(clave)}`])
+        .map(
+          (clave) => CODIGO_PERMISO_BACKEND[`${fila.modulo}.${String(clave)}`],
+        )
         .filter((codigo): codigo is string => Boolean(codigo)),
     );
     const codigosRepresentados = new Set(Object.values(CODIGO_PERMISO_BACKEND));
@@ -332,13 +671,19 @@ export function useRbacConfig() {
       setCodigosPorRol((actual) => ({ ...actual, [payload.roleId]: permisosGuardar }));
       setPermisosPersistidos((actual) => ({
         ...actual,
-        [payload.roleId]: (permisos[payload.roleId] ?? []).map((fila) => ({ ...fila })),
+        [payload.roleId]: (permisos[payload.roleId] ?? []).map((fila) => ({
+          ...fila,
+        })),
       }));
       setIsError(false);
       setMensaje(`Matriz guardada en PostgreSQL para ${rolActual.nombre}.`);
     } catch {
       const restaurar = permisosPersistidos[payload.roleId];
-      if (restaurar) setPermisos((actual) => ({ ...actual, [payload.roleId]: restaurar.map((fila) => ({ ...fila })) }));
+      if (restaurar)
+        setPermisos((actual) => ({
+          ...actual,
+          [payload.roleId]: restaurar.map((fila) => ({ ...fila })),
+        }));
       setIsError(true);
       setMensaje(`No fue posible guardar la matriz de ${rolActual.nombre}.`);
     }

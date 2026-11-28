@@ -1,55 +1,40 @@
-import { Pool } from 'pg';
-import { describe, expect, it, beforeAll, afterAll } from 'vitest';
+import type { Pool } from 'pg';
+import { randomUUID } from 'node:crypto';
+import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
 import { construirApp } from '../../../../src/app.js';
 import { calcularHorarioCorte } from '../../../../src/domains/tramicore/horarioCorte.util.js';
+import { limpiarAmbiente, cerrarAmbiente } from '../../../helpers/app.helper.js';
+import { obtenerPool } from '../../../helpers/database.helper.js';
+import { crearCuentaPrueba, crearSesionPrueba, crearTipoTramitePrueba, crearCargaConfirmadaPrueba } from '../../../helpers/fixtures.helper.js';
 
 /**
  * Verificacion de extremo a extremo de los endpoints #14 y #16 sobre la base de
- * datos real. Corre solo si `TEST_DATABASE_URL` apunta a una base que tenga
- * instalado `05_esquema_sigd_tra_v6.3.sql` y los stubs de los dominios externos.
+ * datos real, con el contrato MGD/RutaDoc completo y una base aislada por prueba.
+ * La falta del setup es un error; nunca se omite la suite ni se usa una base externa.
  */
 
-const url = process.env.TEST_DATABASE_URL;
-const describeE2e = url ? describe : describe.skip;
-
-describeE2e('TramiCore · Radicacion virtual (#14) y consulta publica (#16)', () => {
+describe('TramiCore · Radicacion virtual (#14) y consulta publica (#16)', () => {
   let pool: Pool;
   let app: Express;
-  let idPersona: number;
+  let idPersona: string;
   let idTipoTramite: string;
-  /** CUT de la radicacion exitosa, reutilizado por la consulta publica. */
-  let cutRadicable: string;
+  let accessToken: string;
+  let documentoConfirmado: Awaited<ReturnType<typeof crearCargaConfirmadaPrueba>>;
 
-  beforeAll(async () => {
-    pool = new Pool({ connectionString: url, max: 10 });
+  beforeEach(async () => {
+    await limpiarAmbiente();
+    pool = obtenerPool();
     app = construirApp(pool);
-
-    const documento = await pool.query(
-      `INSERT INTO sigd_auth.tipos_documento (codigo, nombre) VALUES ('DNI', 'DNI')
-       ON CONFLICT (codigo) DO UPDATE SET nombre = EXCLUDED.nombre
-       RETURNING id`,
-    );
-    const persona = await pool.query(
-      `INSERT INTO sigd_auth.persona
-         (tipo_documento_id, numero_documento, nombres, apellido_paterno, apellido_materno)
-       VALUES ($1, '45872315', 'Ana', 'Quispe', 'Ramos') RETURNING id`,
-      [documento.rows[0].id],
-    );
-    idPersona = persona.rows[0].id;
-
-    const tupa = await pool.query(
-      `INSERT INTO sigd_doc.tipo_tramite_tupa (id_tipo_tramite_tupa, codigo_tupa, denominacion, es_tupa)
-       VALUES (gen_random_uuid(), 'TD-001', 'Solicitud de certificado estudiantil', TRUE)
-       RETURNING id_tipo_tramite_tupa`,
-    );
-    idTipoTramite = tupa.rows[0].id_tipo_tramite_tupa;
+    const cuenta = await crearCuentaPrueba(pool, '45872315');
+    idPersona = cuenta.personaId;
+    idTipoTramite = await crearTipoTramitePrueba(pool);
+    accessToken = await crearSesionPrueba(cuenta.usuarioId, pool);
+    documentoConfirmado = await crearCargaConfirmadaPrueba(cuenta.usuarioId, 'c'.repeat(64), pool);
   });
 
-  afterAll(async () => {
-    await pool?.end();
-  });
+  afterEach(cerrarAmbiente);
 
   const cuerpoValido = (hash: string) => ({
     asunto: 'Solicitud de certificado de estudios SUPERIOR',
@@ -60,9 +45,7 @@ describeE2e('TramiCore · Radicacion virtual (#14) y consulta publica (#16)', ()
     totalFolios: 3,
     documentos: [
       {
-        nombreArchivo: 'certificado.pdf',
-        contentType: 'application/pdf',
-        tamanoBytes: 245_760,
+        ...documentoConfirmado,
         hashSha256: hash,
       },
     ],
@@ -71,7 +54,8 @@ describeE2e('TramiCore · Radicacion virtual (#14) y consulta publica (#16)', ()
   it('Rechaza la radicacion sin ningun archivo cargado', async () => {
     const respuesta = await request(app)
       .post('/api/v1/tramites/radicacion-virtual')
-      .send({ ...cuerpoValido('a'.repeat(64)), documentos: [] });
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ ...cuerpoValido('c'.repeat(64)), documentos: [] });
 
     expect(respuesta.status).toBe(400);
     expect(respuesta.body.code).toBe('VALIDATION_ERROR');
@@ -80,11 +64,13 @@ describeE2e('TramiCore · Radicacion virtual (#14) y consulta publica (#16)', ()
   it('Rechaza un asunto en blanco y un hash de longitud incorrecta', async () => {
     const sinAsunto = await request(app)
       .post('/api/v1/tramites/radicacion-virtual')
-      .send({ ...cuerpoValido('a'.repeat(64)), asunto: '   ' });
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ ...cuerpoValido('c'.repeat(64)), asunto: '   ' });
     expect(sinAsunto.status).toBe(400);
 
     const hashCorto = await request(app)
       .post('/api/v1/tramites/radicacion-virtual')
+      .set('Authorization', `Bearer ${accessToken}`)
       .send(cuerpoValido('abc'));
     expect(hashCorto.status).toBe(400);
   });
@@ -100,14 +86,16 @@ describeE2e('TramiCore · Radicacion virtual (#14) y consulta publica (#16)', ()
     for (const correo of correos) {
       const respuesta = await request(app)
         .post('/api/v1/tramites/radicacion-virtual')
-        .send({ ...cuerpoValido('e'.repeat(64)), correo });
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ ...cuerpoValido('c'.repeat(64)), correo });
       expect(respuesta.status, `correo "${correo}" debio ser rechazado`).toBe(400);
     }
 
     for (const nombre of ['', '   ', 'A']) {
       const respuesta = await request(app)
         .post('/api/v1/tramites/radicacion-virtual')
-        .send({ ...cuerpoValido('e'.repeat(64)), nombreSolicitante: nombre });
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ ...cuerpoValido('c'.repeat(64)), nombreSolicitante: nombre });
       expect(respuesta.status, `nombre "${nombre}" debio ser rechazado`).toBe(400);
     }
   });
@@ -115,21 +103,24 @@ describeE2e('TramiCore · Radicacion virtual (#14) y consulta publica (#16)', ()
   it('Exige nombre y correo: sin ellos la radicacion no prospera', async () => {
     const sinCorreo = await request(app)
       .post('/api/v1/tramites/radicacion-virtual')
-      .send((({ correo: _omitido, ...resto }) => resto)(cuerpoValido('f'.repeat(64))));
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send((({ correo: _omitido, ...resto }) => resto)(cuerpoValido('c'.repeat(64))));
     expect(sinCorreo.status).toBe(400);
 
     const sinNombre = await request(app)
       .post('/api/v1/tramites/radicacion-virtual')
-      .send((({ nombreSolicitante: _omitido, ...resto }) => resto)(cuerpoValido('f'.repeat(64))));
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send((({ nombreSolicitante: _omitido, ...resto }) => resto)(cuerpoValido('c'.repeat(64))));
     expect(sinNombre.status).toBe(400);
   });
 
   it('Rechaza un tipo de tramite que no existe en el catalogo TUPA', async () => {
     const respuesta = await request(app)
       .post('/api/v1/tramites/radicacion-virtual')
+      .set('Authorization', `Bearer ${accessToken}`)
       .send({
-        ...cuerpoValido('b'.repeat(64)),
-        idTipoTramiteTupa: '00000000-0000-0000-0000-000000000000',
+        ...cuerpoValido('c'.repeat(64)),
+        idTipoTramiteTupa: randomUUID(),
       });
     expect(respuesta.status).toBe(400);
   });
@@ -137,9 +128,10 @@ describeE2e('TramiCore · Radicacion virtual (#14) y consulta publica (#16)', ()
   it('Radica un expediente y emite el cargo digital', async () => {
     const respuesta = await request(app)
       .post('/api/v1/tramites/radicacion-virtual')
+      .set('Authorization', `Bearer ${accessToken}`)
       .send(cuerpoValido('c'.repeat(64)));
 
-    expect(respuesta.status).toBe(201);
+    expect(respuesta.status, JSON.stringify(respuesta.body)).toBe(201);
     expect(respuesta.body.cut).toMatch(/^EXP-\d{4}-\d{6}$/);
     expect(respuesta.body.expedienteId).toMatch(/^[0-9a-f-]{36}$/);
     // `diferidoPorCorte` depende de la hora en que corre la suite, asi que solo
@@ -155,32 +147,41 @@ describeE2e('TramiCore · Radicacion virtual (#14) y consulta publica (#16)', ()
 
     // La cabecera, el adjunto y el cargo deben existir juntos.
     const persistido = await pool.query(
-      `SELECT e.cut,
+      `SELECT e.codigo_expediente AS cut,
               e.nombre_solicitante,
               e.correo_notificacion,
               e.fecha_envio_real,
-              e.fecha_radicacion_legal,
-              (SELECT count(*) FROM sigd_tra.documento_adjunto da
+              e.fecha_radicacion AS fecha_radicacion_legal,
+              (SELECT count(*) FROM sigd_doc.documento_adjunto da
                 WHERE da.expediente_id = e.expediente_id) AS adjuntos,
               (SELECT count(*) FROM sigd_tra.cargo_digital cd
                 WHERE cd.expediente_id = e.expediente_id) AS cargos
          FROM sigd_tra.expediente e
-        WHERE e.cut = $1`,
+        WHERE e.codigo_expediente = $1`,
       [respuesta.body.cut],
     );
     expect(Number(persistido.rows[0].adjuntos)).toBe(1);
     expect(Number(persistido.rows[0].cargos)).toBe(1);
+    const operador = await crearCuentaPrueba(pool, undefined, 'MESA_PARTES');
+    const tokenOperador = await crearSesionPrueba(operador.usuarioId, pool, 'MESA_PARTES');
+    const cargoFisico = await request(app).get(`/api/v1/tramites/ventanilla/cargo/${respuesta.body.cut}`)
+      .set('Authorization', `Bearer ${tokenOperador}`);
+    expect(cargoFisico.status).toBe(404);
 
     // Los datos del solicitante quedan registrados para las notificaciones.
     expect(persistido.rows[0].nombre_solicitante).toBe('Ana Quispe Ramos');
     expect(persistido.rows[0].correo_notificacion).toBe(
       'ana.quispe@estudiante.iestpsuiza.edu.pe',
     );
-
-    cutRadicable = respuesta.body.cut as string;
   });
 
   it('Consulta el expediente por CUT enmascarando los datos del administrado', async () => {
+    const radicado = await request(app)
+      .post('/api/v1/tramites/radicacion-virtual')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send(cuerpoValido('c'.repeat(64)));
+    expect(radicado.status, JSON.stringify(radicado.body)).toBe(201);
+    const cutRadicable = radicado.body.cut as string;
     expect(cutRadicable).toMatch(/^EXP-\d{4}-\d{6}$/);
     const respuesta = await request(app).get(
       `/api/v1/tramites/consulta-publica/${cutRadicable}`,
@@ -188,7 +189,9 @@ describeE2e('TramiCore · Radicacion virtual (#14) y consulta publica (#16)', ()
 
     expect(respuesta.status).toBe(200);
     expect(respuesta.body.cut).toBe(cutRadicable);
-    expect(respuesta.body.estadoTramite).toBe('REGISTRADO');
+    expect(respuesta.body.estadoRegistral).toBe('REGISTRADO');
+    expect(respuesta.body.estadoOperativo).toBe('RECEPCIONADO');
+    expect(respuesta.body.estadoTramite).toBe('RECEPCIONADO');
     expect(respuesta.body.asunto).toContain('certificado');
 
     // DNI 45872315 -> 45***315, nunca el valor integro.
@@ -230,10 +233,12 @@ describeE2e('TramiCore · Radicacion virtual (#14) y consulta publica (#16)', ()
     // Tipo MIME no admitido: falla la validacion, luego no debe quedar nada.
     const respuesta = await request(app)
       .post('/api/v1/tramites/radicacion-virtual')
+      .set('Authorization', `Bearer ${accessToken}`)
       .send({
-        ...cuerpoValido('d'.repeat(64)),
+        ...cuerpoValido('c'.repeat(64)),
         documentos: [
           {
+            storagePath: documentoConfirmado.storagePath,
             nombreArchivo: 'malicioso.exe',
             contentType: 'application/x-msdownload',
             tamanoBytes: 1024,

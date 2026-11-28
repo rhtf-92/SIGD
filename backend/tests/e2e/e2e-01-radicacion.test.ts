@@ -1,19 +1,19 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { obtenerAgente, limpiarAmbiente, cerrarAmbiente } from '../helpers/app.helper.js';
 import { obtenerPool } from '../helpers/database.helper.js';
 import { payloadRadicacionValido } from '../helpers/payloads.helper.js';
 
 describe('E2E-01 · Radicación exitosa en Mesa de Partes', () => {
-  beforeAll(async () => {
+  beforeEach(async () => {
     await limpiarAmbiente();
   });
 
-  afterAll(async () => {
+  afterEach(async () => {
     await cerrarAmbiente();
   });
 
   it('persiste el expediente y asigna correlation_id', async () => {
-    const payload = payloadRadicacionValido();
+    const payload = await payloadRadicacionValido();
     const respuesta = await obtenerAgente().post('/api/expedientes').send(payload);
 
     expect(respuesta.status).toBe(201);

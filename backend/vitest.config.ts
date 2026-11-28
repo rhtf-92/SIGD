@@ -3,7 +3,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     include: ['tests/e2e/**/*.test.ts'],
-    globalSetup: ['./tests/setup/global-setup.ts'],
+    globalSetup: ['./tests/setup/e2e-global-setup.ts'],
     fileParallelism: false,
     testTimeout: 30_000,
     hookTimeout: 60_000,
@@ -14,6 +14,8 @@ export default defineConfig({
     // y el valor por defecto en produccion sigue siendo `false`.
     env: {
       ALLOW_HEADER_IDENTITY: 'true',
+      AUTH_JWT_SECRET: 'sigd-e2e-only-secret-not-for-production-2026',
+      REDIS_URL: '',
     },
     // §6.3 del plan: umbrales de fallo de cobertura con @vitest/coverage-v8.
     coverage: {

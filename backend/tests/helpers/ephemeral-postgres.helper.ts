@@ -11,6 +11,7 @@ const PREFIJO_DB_TEMPORAL = /^sigd_tmp_[0-9a-f]{16,}$/;
 
 const VARIABLES_URL_EXTERNAS = [
   'DATABASE_URL',
+  'TEST_DATABASE_URL',
   'MIGRATOR_DATABASE_URL',
   'MIGRATION_TEST_DATABASE_URL',
 ] as const;
@@ -33,7 +34,10 @@ export interface ContextoAislamientoTemporal {
   readonly expectedDbName: string;
   readonly expectedToken: string;
   readonly allowedHost: string;
+  /** Puerto publicado en el host, utilizado para conectar y detectar colisiones. */
   readonly allowedPort: number;
+  /** Puerto que escucha PostgreSQL dentro de su propio entorno. */
+  readonly expectedServerPort: number;
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -111,8 +115,11 @@ export async function asegurarBaseTemporalAislada(
     );
   }
 
-  if (!Number.isInteger(contexto.allowedPort) || contexto.allowedPort <= 0) {
+  if (!Number.isInteger(contexto.allowedPort) || contexto.allowedPort <= 0 || contexto.allowedPort > 65535) {
     throw new Error(`Operación rechazada: puerto efímero inválido (${contexto.allowedPort}).`);
+  }
+  if (!Number.isInteger(contexto.expectedServerPort) || contexto.expectedServerPort <= 0 || contexto.expectedServerPort > 65535) {
+    throw new Error(`Operación rechazada: puerto interno inválido (${contexto.expectedServerPort}).`);
   }
 
   verificarNoColisionaConUrlsExternas(
@@ -133,9 +140,9 @@ export async function asegurarBaseTemporalAislada(
       `Operación rechazada: la sesión apunta a "${filaMeta?.db ?? 'desconocida'}" en lugar de la base temporal "${contexto.expectedDbName}".`,
     );
   }
-  if (filaMeta.port !== null && Number(filaMeta.port) !== contexto.allowedPort) {
+  if (filaMeta.port === null || Number(filaMeta.port) !== contexto.expectedServerPort) {
     throw new Error(
-      `Operación rechazada: el servidor reporta el puerto ${filaMeta.port}, distinto del puerto efímero aislado ${contexto.allowedPort}.`,
+      `Operación rechazada: el servidor reporta el puerto ${filaMeta.port}, distinto del puerto interno esperado ${contexto.expectedServerPort} (host: ${contexto.allowedPort}).`,
     );
   }
 
@@ -238,6 +245,7 @@ interface BackendEfimeroInterno {
   readonly modo: 'testcontainers' | 'local-ephemeral-initdb';
   readonly host: string;
   readonly port: number;
+  readonly serverPort: number;
   readonly user: string;
   readonly password: string;
   detener(): Promise<void>;
@@ -258,6 +266,7 @@ async function iniciarBackendEfimero(): Promise<BackendEfimeroInterno> {
       modo: 'testcontainers',
       host: contenedor.getHost(),
       port: contenedor.getPort(),
+      serverPort: 5432,
       user: contenedor.getUsername(),
       password: contenedor.getPassword(),
       detener: async () => {
@@ -347,6 +356,7 @@ async function iniciarBackendEfimero(): Promise<BackendEfimeroInterno> {
       modo: 'local-ephemeral-initdb',
       host: '127.0.0.1',
       port: puerto,
+      serverPort: puerto,
       user: 'postgres',
       password,
       detener: async () => {
@@ -447,6 +457,7 @@ export async function iniciarClusterPostgresEfimero(): Promise<ClusterPostgresEf
         expectedToken: isolationToken,
         allowedHost: backend.host,
         allowedPort: backend.port,
+        expectedServerPort: backend.serverPort,
       };
 
       try {

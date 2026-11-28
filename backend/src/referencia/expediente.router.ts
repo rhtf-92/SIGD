@@ -4,6 +4,8 @@ import type { Pool } from 'pg';
 import { insertarEvento } from '../audit/evento-outbox.repository.js';
 import { registrarMutacion } from '../audit/bitacora-auditoria.repository.js';
 import { getRequestContext, setUsuarioId } from '../shared/request-context/request-context.js';
+import { derivarExpediente } from '../domains/rutadoc/derivaciones.service.js';
+import type { DerivarExpedienteDTO } from '../domains/rutadoc/dto/derivarExpediente.dto.js';
 import {
   ForbiddenError,
   NotFoundError,
@@ -141,17 +143,44 @@ export function crearRouterReferencia(pool: Pool): Router {
         throw new NotFoundError({ detail: 'El área de destino no existe.' });
       }
 
-      await cliente.query(
-        `INSERT INTO sigd_rut.movimiento_tramite (expediente_id, area_destino_id, fecha_movimiento)
-         VALUES ($1, $2, now())`,
-        [datos.expediente_id, datos.area_destino_id],
+      // RutaDoc es quien valida la FSM, asigna actor UUID, escribe el movimiento
+      // canónico y publica el evento outbox usando esta misma transacción.
+      const derivacion: DerivarExpedienteDTO = {
+        destinos: [{ area_destino_id: datos.area_destino_id, es_copia: false }],
+        proveido: 'Derivación para atención del área de destino.',
+      };
+      await derivarExpediente(cliente, datos.expediente_id, derivacion);
+
+      const movimiento = await cliente.query<{
+        id_movimiento: string;
+        estado_anterior: string;
+        estado_nuevo: string;
+        datos: Record<string, unknown>;
+      }>(
+        `SELECT id_movimiento, estado_anterior, estado_nuevo, datos
+           FROM sigd_rut.movimiento_tramite
+          WHERE expediente_id = $1::uuid
+            AND evento = 'DERIVACION'
+            AND correlation_id = $2::uuid
+          ORDER BY secuencia DESC
+          LIMIT 1`,
+        [datos.expediente_id, getRequestContext()?.correlation_id],
       );
+      if (!movimiento.rows[0]) {
+        throw new Error('RutaDoc no devolvió el movimiento de derivación de esta solicitud.');
+      }
 
       await registrarMutacion(cliente, {
         esquema: 'sigd_rut',
         tabla: 'movimiento_tramite',
         operacion: 'INSERT',
-        datos_despues: { expediente_id: datos.expediente_id, area_destino_id: datos.area_destino_id },
+        datos_despues: {
+          expediente_id: datos.expediente_id,
+          id_movimiento: movimiento.rows[0].id_movimiento,
+          estado_anterior: movimiento.rows[0].estado_anterior,
+          estado_nuevo: movimiento.rows[0].estado_nuevo,
+          datos: movimiento.rows[0].datos,
+        },
       });
 
       await cliente.query('COMMIT');

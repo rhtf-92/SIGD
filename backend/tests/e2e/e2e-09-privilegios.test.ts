@@ -1,12 +1,12 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { obtenerAgente, limpiarAmbiente, cerrarAmbiente } from '../helpers/app.helper.js';
 
 describe('E2E-09 · Privilegios insuficientes (operador → acción de administrador)', () => {
-  beforeAll(async () => {
+  beforeEach(async () => {
     await limpiarAmbiente();
   });
 
-  afterAll(async () => {
+  afterEach(async () => {
     await cerrarAmbiente();
   });
 

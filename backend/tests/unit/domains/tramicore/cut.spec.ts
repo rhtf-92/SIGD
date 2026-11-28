@@ -14,22 +14,12 @@ import {
  *   1. Cero duplicidad de CUT bajo concurrencia forzada (100 llamadas).
  *   2. El CUT cumple estrictamente `^EXP-\d{4}-\d{6}$`.
  *
- * El caso de concurrencia se ejecuta contra la base de datos real cuando existe
- * `TEST_DATABASE_URL`, porque la garantia de unicidad es del motor y no del
- * proceso de Node. Sin esa variable se corre una simulacion atomica equivalente
- * (contador sin espera en el punto de incremento, igual que `nextval()`), que
- * sirve para detectar regresiones de logica sin depender de infraestructura.
+ * La concurrencia contra PostgreSQL se prueba en tests/integration/domains/tramicore.
+ * Esta suite conserva la simulacion atomica para comprobar la logica del servicio.
  */
 
 const ANIO = 2026;
 const TOTAL_LLAMADAS = 100;
-
-/**
- * Conexiones simultaneas contra PostgreSQL. El servidor de pruebas declara
- * `max_connections = 100` y ya consume parte de ese cupo con conexiones del
- * sistema, asi que 100 dedicated excederian el limite.
- */
-const CONEXIONES_CONCURRENTES = 20;
 
 /**
  * Pool simulado que replica la semantica de `sigd_tra.fn_generar_cut`: el
@@ -119,67 +109,4 @@ describe('T-BE-TC-01 · Generador de CUT EXP-YYYY-XXXXXX', () => {
     });
   });
 
-  describe('Concurrencia contra PostgreSQL real', () => {
-    const url = process.env.TEST_DATABASE_URL;
-
-    it.runIf(url)('Emite 100 CUTs unicos desde fn_generar_cut', async () => {
-      // El servidor de pruebas admite `max_connections = 100` y ya tiene
-      // conexiones del sistema abiertas, asi que no se pueden abrir 100
-      // conexiones dedicated. Se disparan las 100 llamadas de forma concurrente
-      // sobre un pool acotado: las 100 promesas quedan en vuelo a la vez y
-      // PostgreSQL las resuelve en paralelo, que es la condicion que importa
-      // para que `nextval()` no sufra serializacion.
-      const pool = new Pool({ connectionString: url, max: CONEXIONES_CONCURRENTES });
-      try {
-        const servicio = new CutService(pool);
-
-        const resultados = await Promise.all(
-          Array.from({ length: TOTAL_LLAMADAS }, () => servicio.generar(ANIO)),
-        );
-
-        const cuts = resultados.map((r) => r.cut);
-        expect(cuts).toHaveLength(TOTAL_LLAMADAS);
-        expect(new Set(cuts).size).toBe(TOTAL_LLAMADAS);
-        expect(cuts.every((cut) => REGEX_CUT.test(cut))).toBe(true);
-      } finally {
-        await pool.end();
-      }
-    });
-
-    it.runIf(url)('No repite correlativo entre conexiones y transacciones distintas', async () => {
-      // Cada conexion abre su propia transaccion: si el correlativo se tomara
-      // con `SELECT MAX() + 1` o con una tabla de control mal bloqueada, la
-      // separacion entre transacciones es justo lo que expone la colision.
-      const pool = new Pool({ connectionString: url, max: CONEXIONES_CONCURRENTES });
-      try {
-        const servicio = new CutService(pool);
-        const rondas = Math.ceil(TOTAL_LLAMADAS / CONEXIONES_CONCURRENTES);
-
-        const cortes = await Promise.all(
-          Array.from({ length: CONEXIONES_CONCURRENTES }, async () => {
-            const cliente = await pool.connect();
-            const asignado: string[] = [];
-            try {
-              for (let i = 0; i < rondas; i += 1) {
-                await cliente.query('BEGIN');
-                const { cut } = await servicio.generar(ANIO, cliente);
-                await cliente.query('COMMIT');
-                asignado.push(cut);
-              }
-            } finally {
-              cliente.release();
-            }
-            return asignado;
-          }),
-        );
-
-        const todos = cortes.flat();
-        expect(todos).toHaveLength(CONEXIONES_CONCURRENTES * rondas);
-        expect(new Set(todos).size).toBe(todos.length);
-        expect(todos.every((cut) => REGEX_CUT.test(cut))).toBe(true);
-      } finally {
-        await pool.end();
-      }
-    });
-  });
 });

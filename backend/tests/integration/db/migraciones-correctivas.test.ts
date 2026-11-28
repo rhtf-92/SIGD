@@ -7,6 +7,7 @@ import type { Client } from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { construirApp } from '../../../src/app.js';
+import { verificarTokenAcceso } from '../../../src/core/auth/jwt.service.js';
 import { ejecutarMigraciones, listarMigracionesAplicadas } from '../../../src/db/migrate.js';
 import { OrganigramaService } from '../../../src/domains/organicore/organigrama.service.js';
 import { TablasMaestrasService } from '../../../src/domains/organicore/tablasMaestras.service.js';
@@ -717,9 +718,9 @@ describe('migraciones correctivas (22, 23, 24): PostgreSQL 18 efímero, aislado,
     await cluster.conBaseTemporalAislada(async ({ cliente, crearPool }) => {
       const pool = crearPool();
 
-      // 1) Aplicar las 25 migraciones reales del repositorio (01..19 + 22, 23, 24) sin exclusiones.
+      // 1) Aplicar los 27 archivos SQL canónicos, incluida la recepción presencial incremental.
       const aplicadas = await ejecutarMigraciones(pool);
-      expect(aplicadas).toHaveLength(25);
+      expect(aplicadas).toHaveLength(27);
       expect(aplicadas).toContain('19_sigd_admin_rbac_permissions.sql');
       expect(aplicadas).toContain('23_sigd_superadmin_hardening.sql');
 
@@ -811,15 +812,31 @@ describe('migraciones correctivas (22, 23, 24): PostgreSQL 18 efímero, aislado,
         password: 'ClaveAdminRelevo2026!',
       });
       expect(loginAdmin.status).toBe(200);
-      expect(loginAdmin.body.accessToken).toBeTruthy();
-      expect(loginAdmin.body.usuario?.rol).toBe('SUPER_ADMIN');
-      expect(loginAdmin.body.usuario?.permisos).toEqual(
+      expect(loginAdmin.body.requiresRoleSelection).toBe(true);
+      expect(loginAdmin.body.rolesDisponibles).toEqual(expect.arrayContaining(['DOCENTE', 'SUPER_ADMIN']));
+      expect(loginAdmin.body.accessToken).toBeUndefined();
+      expect(loginAdmin.body.selectionToken).toEqual(expect.any(String));
+
+      const seleccionAdmin = await request(app).post('/api/v1/auth/select-role').send({
+        selectionToken: loginAdmin.body.selectionToken,
+        rol: 'SUPER_ADMIN',
+      });
+      expect(seleccionAdmin.status).toBe(200);
+      expect(seleccionAdmin.body.requiresRoleSelection).toBe(false);
+      expect(seleccionAdmin.body.accessToken).toBeTruthy();
+      expect(verificarTokenAcceso(seleccionAdmin.body.accessToken)).toMatchObject({
+        sub: adminNominal.id,
+        rolActivo: 'SUPER_ADMIN',
+        roles: ['SUPER_ADMIN'],
+      });
+      expect(seleccionAdmin.body.usuario?.rol).toBe('SUPER_ADMIN');
+      expect(seleccionAdmin.body.usuario?.permisos).toEqual(
         expect.arrayContaining(['admin:acceso', 'usuarios:leer', 'usuarios:gestionar']),
       );
 
       const listadoUsuarios = await request(app)
         .get('/api/v1/admin/usuarios')
-        .set('Authorization', `Bearer ${loginAdmin.body.accessToken}`);
+        .set('Authorization', `Bearer ${seleccionAdmin.body.accessToken}`);
       expect(listadoUsuarios.status).toBe(200);
     });
   });
@@ -1016,9 +1033,9 @@ describe('migraciones correctivas (22, 23, 24): PostgreSQL 18 efímero, aislado,
     await cluster.conBaseTemporalAislada(async ({ cliente, crearPool }) => {
       const pool = crearPool();
 
-      // Ejecutar pipeline completo (01..19 + 22..24), que incluye 06_sigd_rut, 07_sigd_reportes y 11_sigd_mgd_contract.
+      // Ejecutar los 27 archivos canónicos, incluida 26_sigd_recepcion_presencial, sin exclusiones.
       const aplicadas = await ejecutarMigraciones(pool);
-      expect(aplicadas).toHaveLength(25);
+      expect(aplicadas).toHaveLength(27);
 
       // Reproducir además el escenario MGD del PR #200 (18_5 IF NOT EXISTS + re-aplicación idempotente del contrato MGD) junto con 22, 23 y 24.
       await cliente.query(`

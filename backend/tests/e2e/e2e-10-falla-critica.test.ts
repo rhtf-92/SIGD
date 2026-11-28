@@ -1,12 +1,12 @@
-import { describe, it, expect, afterAll, beforeAll } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { obtenerAgente, limpiarAmbiente, cerrarAmbiente } from '../helpers/app.helper.js';
 
 describe('E2E-10 · Falla crítica inducida (errores 500 seguros)', () => {
-  beforeAll(async () => {
+  beforeEach(async () => {
     await limpiarAmbiente();
   });
 
-  afterAll(async () => {
+  afterEach(async () => {
     await cerrarAmbiente();
   });
 

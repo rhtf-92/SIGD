@@ -49,9 +49,10 @@ describe('contrato de arranque con Docker Compose', () => {
     expect(compose).not.toContain('_node_modules:/app/node_modules');
   });
 
-  it('conecta el backend a PostgreSQL por la red interna sin depender de otra .env', () => {
-    expect(compose).toContain('@postgres:5432/${POSTGRES_DB:?POSTGRES_DB es obligatorio}');
-    expect(compose).not.toContain('DATABASE_URL: ${DATABASE_URL:');
+  it('exige una URL explícita para el rol de aplicación sin reutilizar el superusuario bootstrap', () => {
+    expect(compose).toContain('DATABASE_URL: ${DATABASE_URL:?DATABASE_URL debe usar el rol de aplicación}');
+    expect(compose).not.toContain('DATABASE_URL: postgresql://${POSTGRES_USER:');
+    expect(envExample()).toContain('# Cuenta de runtime con permisos mínimos. No usar POSTGRES_USER.');
   });
 
   it('dirige el proxy de Vite al servicio backend dentro de Docker', () => {

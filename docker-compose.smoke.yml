@@ -1,0 +1,120 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: sigd_smoke
+      POSTGRES_PASSWORD: smoke-only-postgres-password
+      POSTGRES_DB: sigd_smoke
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  s3:
+    image: chrislusf/seaweedfs:4.17@sha256:186de7ef977a20343ee9a5544073f081976a29e2d29ecf8379891e7bf177fbe9
+    command: mini -dir=/data
+    environment:
+      AWS_ACCESS_KEY_ID: sigd_smoke_access
+      AWS_SECRET_ACCESS_KEY: smoke-only-s3-secret
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8888/ || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrator:
+    image: ${SMOKE_BACKEND_IMAGE:-sigd-backend:smoke}
+    build:
+      context: ./backend
+      target: production
+    command: ["node", "dist/src/db/migrate-cli.js", "--apply"]
+    environment:
+      MIGRATOR_DATABASE_URL: postgres://sigd_smoke:smoke-only-postgres-password@postgres:5432/sigd_smoke
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  s3-init:
+    image: ${SMOKE_BACKEND_IMAGE:-sigd-backend:smoke}
+    build:
+      context: ./backend
+      target: production
+    entrypoint: ["node", "--input-type=module", "-e"]
+    command:
+      - "import { S3Client, CreateBucketCommand } from '@aws-sdk/client-s3'; const s3 = new S3Client({ endpoint: process.env.S3_ENDPOINT, region: process.env.S3_REGION, forcePathStyle: true, credentials: { accessKeyId: process.env.S3_ACCESS_KEY, secretAccessKey: process.env.S3_SECRET_KEY } }); await s3.send(new CreateBucketCommand({ Bucket: process.env.S3_BUCKET })); s3.destroy();"
+    environment:
+      S3_ENDPOINT: http://s3:8333
+      S3_REGION: us-east-1
+      S3_BUCKET: sigd-smoke
+      S3_ACCESS_KEY: sigd_smoke_access
+      S3_SECRET_KEY: smoke-only-s3-secret
+    depends_on:
+      s3:
+        condition: service_healthy
+
+  backend:
+    image: ${SMOKE_BACKEND_IMAGE:-sigd-backend:smoke}
+    build:
+      context: ./backend
+      target: production
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_URL: postgres://sigd_smoke:smoke-only-postgres-password@postgres:5432/sigd_smoke
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://s3:8333
+      S3_REGION: us-east-1
+      S3_BUCKET: sigd-smoke
+      S3_ACCESS_KEY: sigd_smoke_access
+      S3_SECRET_KEY: smoke-only-s3-secret
+      AUTH_JWT_SECRET: smoke-only-jwt-secret-with-more-than-thirty-two-characters
+      MIGRATE_ON_BOOT: "false"
+      MGD_REFRESH_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${SMOKE_BACKEND_HOST_PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+      s3-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  frontend:
+    image: ${SMOKE_FRONTEND_IMAGE:-sigd-frontend:smoke}
+    build:
+      context: ./frontend
+    ports:
+      - "127.0.0.1:${SMOKE_FRONTEND_HOST_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/login"]
+      interval: 5s
+      timeout: 5s
+      retries: 20

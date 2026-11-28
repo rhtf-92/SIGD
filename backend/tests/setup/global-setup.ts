@@ -1,111 +1,57 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { Client } from 'pg';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { Pool } from 'pg';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
+import { ejecutarMigraciones } from '../../src/db/migrate.js';
 
-const ON_ERROR_STOP = 'ON_ERROR_STOP=1';
-
+/**
+ * Todas las suites de integración usan un PostgreSQL 18 recién creado por
+ * esta ejecución. No se leen DATABASE_URL ni bases locales como fallback.
+ */
 export default async function globalSetup(): Promise<() => Promise<void>> {
-  const imagen = process.env.TESTCONTAINERS_IMAGE ?? 'postgres:18-alpine';
-  const passwordTemporal = randomBytes(32).toString('base64url');
-  const databaseUrlAnterior = process.env.TEST_DATABASE_URL;
-  const container = await new PostgreSqlContainer(imagen)
-    .withDatabase('sigd_prueba')
+  if (process.env.MIGRATIONS_DIR || process.env.MIGRATIONS_EXCLUDE?.trim() ||
+      process.env.USE_SCHEMA_FIXTURES === 'true') {
+    throw new Error('Integración exige migraciones canónicas completas, sin fixtures de esquema ni exclusiones.');
+  }
+
+  const database = `sigd_tmp_${randomBytes(10).toString('hex')}`;
+  const password = randomBytes(32).toString('base64url');
+  const testUrlAnterior = process.env.TEST_DATABASE_URL;
+  const container = await new PostgreSqlContainer('postgres:18-alpine')
+    .withDatabase(database)
     .withUsername('postgres')
-    .withPassword(passwordTemporal)
+    .withPassword(password)
     .start();
 
-  const databaseUrl =
-    'postgres://postgres:' +
-    passwordTemporal +
-    '@' +
-    container.getHost() +
-    ':' +
-    container.getPort() +
-    '/sigd_prueba';
-  process.env.TEST_DATABASE_URL = databaseUrl;
-
+  const connectionString = container.getConnectionUri();
+  const pool = new Pool({ connectionString, application_name: 'sigd-integration-test' });
   try {
-    await ejecutarMigraciones(databaseUrl);
+    const identidad = await pool.query<{ database: string; puerto: number; version: string }>(
+      'SELECT current_database() AS database, inet_server_port() AS puerto, current_setting(\'server_version_num\') AS version',
+    );
+    const servidor = identidad.rows[0];
+    if (servidor.database !== database || servidor.puerto !== 5432 || !servidor.version.startsWith('18')) {
+      throw new Error('La suite de integración no recibió su PostgreSQL 18 temporal esperado.');
+    }
+
+    await pool.query('CREATE EXTENSION IF NOT EXISTS pgcrypto');
+    await pool.query(`CREATE TABLE public._sigd_integration_identity (
+      token uuid PRIMARY KEY, database_name text NOT NULL
+    )`);
+    await pool.query('INSERT INTO public._sigd_integration_identity VALUES ($1::uuid, $2)',
+      [randomUUID(), database]);
+    process.env.TEST_DATABASE_URL = connectionString;
+    await ejecutarMigraciones(pool);
+    return async () => {
+      await pool.end();
+      if (testUrlAnterior === undefined) delete process.env.TEST_DATABASE_URL;
+      else process.env.TEST_DATABASE_URL = testUrlAnterior;
+      await container.stop();
+    };
   } catch (error) {
-    restaurarDatabaseUrlDePrueba(databaseUrlAnterior);
+    await pool.end().catch(() => undefined);
+    if (testUrlAnterior === undefined) delete process.env.TEST_DATABASE_URL;
+    else process.env.TEST_DATABASE_URL = testUrlAnterior;
     await container.stop();
-    throw error;
-  }
-
-  return async () => {
-    restaurarDatabaseUrlDePrueba(databaseUrlAnterior);
-    await container.stop();
-  };
-}
-
-function restaurarDatabaseUrlDePrueba(valorAnterior: string | undefined): void {
-  if (valorAnterior === undefined) {
-    delete process.env.TEST_DATABASE_URL;
-    return;
-  }
-  process.env.TEST_DATABASE_URL = valorAnterior;
-}
-
-function directorioSetup(): string {
-  return path.dirname(fileURLToPath(import.meta.url));
-}
-
-async function ejecutarMigraciones(databaseUrl: string): Promise<void> {
-  const raizProyecto = path.resolve(directorioSetup(), '../..');
-  const rutaDdlDocs = existsSync(path.resolve(raizProyecto, 'docs/00_corelink/06_sigd_audit_esquema_ddl.sql'))
-    ? path.resolve(raizProyecto, 'docs/00_corelink/06_sigd_audit_esquema_ddl.sql')
-    : path.resolve(raizProyecto, 'docs/corelink/06_sigd_audit_esquema_ddl.sql');
-  const archivoDdlAudit = existsSync(rutaDdlDocs)
-    ? rutaDdlDocs
-    : path.resolve(raizProyecto, '../06_sigd_audit_esquema_ddl.sql');
-  const dirMigraciones = process.env.MIGRATIONS_DIR
-    ? path.resolve(raizProyecto, process.env.MIGRATIONS_DIR)
-    : path.join(raizProyecto, 'migraciones');
-  const fixture = path.join(raizProyecto, 'tests', 'fixtures', '01_schema_fixtures_test.sql');
-
-  const cliente = new Client({ connectionString: databaseUrl });
-  await cliente.connect();
-  try {
-    await cliente.query('CREATE EXTENSION IF NOT EXISTS pgcrypto');
-
-    // Los fixtures mínimos tienen contratos heredados (por ejemplo `cuenta_usuario.id`)
-    // incompatibles con las migraciones canónicas (`id_usuario`). Solo se cargan en
-    // suites antiguas que los soliciten explícitamente; la suite DB valida DDL real.
-    if (process.env.USE_SCHEMA_FIXTURES === 'true') {
-      await aplicarSql(cliente, fixture);
-    }
-    if (process.env.USE_SCHEMA_FIXTURES === 'true' && existsSync(archivoDdlAudit)) {
-      await aplicarSql(cliente, archivoDdlAudit);
-    }
-
-    if (existsSync(dirMigraciones)) {
-      // Todas las migraciones canónicas (incluyendo RutaDoc, Reportes y MGD)
-      // se aplican por defecto; se puede excluir alguna solo vía MIGRATIONS_EXCLUDE.
-      const exclusionesConfiguradas = process.env.MIGRATIONS_EXCLUDE ?? '';
-      const excluidas = new Set(exclusionesConfiguradas.split(',').map((item) => item.trim()).filter(Boolean));
-      const archivos = readdirSync(dirMigraciones)
-        .filter((f) => f.endsWith('.sql'))
-        .filter((f) => !excluidas.has(f))
-        .sort();
-      for (const archivo of archivos) {
-        await aplicarSql(cliente, path.join(dirMigraciones, archivo));
-      }
-    }
-  } finally {
-    await cliente.end();
-  }
-}
-
-async function aplicarSql(cliente: Client, ruta: string): Promise<void> {
-  const sql = readFileSync(ruta, 'utf8').trim();
-  if (!sql) return;
-  try {
-    await cliente.query(sql);
-  } catch (error) {
-    console.error(`[MIGRACION] Falló al aplicar ${ruta} (${ON_ERROR_STOP}):`, error);
     throw error;
   }
 }

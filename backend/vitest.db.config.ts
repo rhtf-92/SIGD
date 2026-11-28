@@ -14,5 +14,8 @@ export default defineConfig({
     testTimeout: 30_000,
     hookTimeout: 120_000,
     pool: 'forks',
+    env: {
+      ALLOW_HEADER_IDENTITY: 'true',
+    },
   },
 });

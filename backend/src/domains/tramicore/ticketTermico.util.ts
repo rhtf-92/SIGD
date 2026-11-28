@@ -15,7 +15,7 @@ export class TicketTermicoUtil {
       "           MESA DE PARTES FISICA          ",
       separador,
       `CUT: ${datos.cut}`,
-      `FECHA/HORA: ${datos.timestamp.toLocaleString('es-PE')}`,
+      `FECHA/HORA: ${datos.timestamp.toLocaleString('es-PE', { timeZone: 'America/Lima' })}`,
       `NRO. FOLIOS: ${datos.folios}`,
       separador,
       "HASH DE SEGURIDAD (SHA-256):",
