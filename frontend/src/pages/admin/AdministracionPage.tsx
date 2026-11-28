@@ -46,7 +46,7 @@ const modulos = [
   {
     titulo: "Tablas Maestras",
     descripcion:
-      "Configura sedes, áreas, organigrama y tipos documentales institucionales.",
+      "Configura sedes, áreas, organigrama, tipos documentales y catálogo TUPA.",
     ruta: "/administracion/tablas-maestras",
     icono: (
       <>
