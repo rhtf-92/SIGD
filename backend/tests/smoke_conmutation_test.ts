@@ -26,6 +26,9 @@ interface TestAssertion {
 
 const assertions: TestAssertion[] = [];
 
+const SMOKE_USER_ID = '00000000-0000-4000-8000-000000000055';
+const SMOKE_SESSION_ID = 'smoke-session-refresh-token-00000001';
+
 function assert(category: string, name: string, condition: boolean, errorMsg?: string) {
   if (!condition) {
     console.error(`  [FAIL] ${category} > ${name}: ${errorMsg || 'Condition failed'}`);
@@ -50,6 +53,26 @@ async function runSmokeTests() {
 
   const fakePool = {
     query: async (sql: string, params?: unknown[]) => {
+      // SSE revalidates both the persisted session and the user's active roles.
+      // Model those two authorization queries so this smoke test uses the same
+      // authenticated-session contract as production instead of a bare JWT.
+      if (sql.includes('FROM sigd_auth.sesion_usuario s')) {
+        return {
+          rows: [{
+            id_usuario: params?.[1] ?? SMOKE_USER_ID,
+            activo: true,
+            revocado_en: null,
+            expira_en: new Date(Date.now() + 60 * 60 * 1000),
+          }],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes('FROM sigd_org.usuario_rol ur')) {
+        return {
+          rows: [{ rol_codigo: 'ADMINISTRADOR', permiso_codigo: null }],
+          rowCount: 1,
+        };
+      }
       // Return realistic structure if querying firma_digital_documento
       if (typeof sql === 'string' && sql.includes('firma_digital_documento')) {
         return {
@@ -216,7 +239,11 @@ async function runSmokeTests() {
     assert('CoreLink', 'Unauthenticated SSE stream is rejected with HTTP 401', unauthSseRes.status === 401);
 
     // 2) Authenticated request with Bearer JWT connects with 200 text/event-stream
-    const testToken = firmarTokenAcceso({ sub: 'admin-smoke-test-user', roles: ['SUPER_ADMIN'] });
+    const testToken = firmarTokenAcceso({
+      sub: SMOKE_USER_ID,
+      sid: SMOKE_SESSION_ID,
+      roles: ['SUPER_ADMIN'],
+    });
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 2000);
 
