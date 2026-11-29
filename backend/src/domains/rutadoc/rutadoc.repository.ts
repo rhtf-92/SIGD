@@ -176,17 +176,19 @@ export class RepositorioPostgresRutaDoc implements RepositorioRutaDoc {
     }
   }
 
-  async obtener(idExpediente: string): Promise<ExpedienteDetalle | null> {
+    async obtener(idExpediente: string): Promise<ExpedienteDetalle | null> {
     const fila = await this.pool.query<FilaDetalle>(`
-      SELECT e.id_expediente::text, e.codigo_expediente AS cut, t.asunto,
-             e.creado_en AS fecha_radicacion,
+      SELECT e.expediente_id::text AS id_expediente,
+             e.codigo_expediente AS cut,
+             COALESCE(e.asunto, t.asunto, '(sin asunto)') AS asunto,
+             e.fecha_radicacion AS fecha_radicacion,
              COALESCE(ultimo.estado_nuevo, 'REGISTRADO') AS estado_actual,
              ultimo.area_actual_id,
-             t.fk_remitente::text AS solicitante_id,
+             e.solicitante_id::text AS solicitante_id,
              ultimo.id_movimiento::text, ultimo.evento, ultimo.fecha_hora,
              ultimo.usuario_operador_id::text
       ${BASE}
-      WHERE e.id_expediente = $1::bigint`, [idExpediente]);
+      WHERE e.expediente_id = $1::uuid`, [idExpediente]);
     if (fila.rowCount === 0) return null;
 
     const dato = fila.rows[0];
@@ -196,9 +198,9 @@ export class RepositorioPostgresRutaDoc implements RepositorioRutaDoc {
     if (existeFoliacion.rows[0].existe) {
       const folios = await this.pool.query<{ cantidad: number; total: number }>(`
         SELECT count(DISTINCT id_documento)::integer AS cantidad,
-               COALESCE(sum(total_folios), 0)::integer AS total
+               COALESCE(sum(folio_fin - folio_inicio + 1), 0)::integer AS total
           FROM sigd_tra.expediente_documento_folio
-         WHERE id_expediente = $1::bigint`, [idExpediente]);
+         WHERE expediente_id = $1::uuid`, [idExpediente]);
       resumenDocumentos = {
         cantidadDocumentos: folios.rows[0].cantidad,
         totalFolios: folios.rows[0].total,
