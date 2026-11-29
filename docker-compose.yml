@@ -4,16 +4,16 @@ services:
     image: postgres:18-alpine
     container_name: sigd_postgres
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres_password
-      POSTGRES_DB: sigd_prueba
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD en el archivo .env}
+      POSTGRES_DB: ${POSTGRES_DB:-sigd_prueba}
     ports:
       # Puerto del host configurable; el contenedor siempre escucha en 5432.
       - "${POSTGRES_PORT:-5434}:5432"
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d sigd_prueba"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-sigd_prueba}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -24,8 +24,8 @@ services:
     container_name: sigd_minio
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadminpassword
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Defina MINIO_ROOT_USER en el archivo .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Defina MINIO_ROOT_PASSWORD en el archivo .env}
     ports:
       - "${MINIO_API_PORT:-9000}:9000"      # API S3
       - "${MINIO_CONSOLE_PORT:-9002}:9001"  # Consola Web (host 9002 evita conflicto con wslrelay en 9001)
@@ -63,13 +63,20 @@ services:
       PORT: 3000
       NODE_ENV: development
       SKIP_FRONTEND_AUTOSTART: "true"
-      DATABASE_URL: postgres://postgres:postgres_password@postgres:5432/sigd_prueba
+      # Misma BD y credenciales que el servicio postgres (una sola fuente: .env)
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-sigd_prueba}
+      # Obligatorio: mínimo 32 caracteres. Genérelo con: openssl rand -hex 32
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Defina AUTH_JWT_SECRET (min. 32 caracteres) en el archivo .env}
       S3_ENDPOINT: http://minio:9000
-      S3_ACCESS_KEY: minioadmin
-      S3_SECRET_KEY: minioadminpassword
-      S3_BUCKET: sigd-expedientes
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      S3_BUCKET: ${S3_BUCKET:-sigd-expedientes}
       REDIS_URL: redis://redis:6379
-      OUTBOX_POLL_INTERVAL_MS: 5000
+      # El código lee OUTBOX_POLL_MS; se mantiene el nombre antiguo por compatibilidad
+      OUTBOX_POLL_MS: ${OUTBOX_POLL_MS:-5000}
+      OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_MS:-5000}
+      # Cuántos proxies hay delante del backend (0 = ninguno). Afecta al límite de intentos de login.
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}
       # El binario nativo de argon2 no es compatible con musl/Alpine.
       ARGON2_DISABLE_NATIVE: "true"
     healthcheck:
