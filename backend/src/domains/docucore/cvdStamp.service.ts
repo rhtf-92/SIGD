@@ -21,8 +21,7 @@ export class CvdStampService {
 
     const urlPortal = this.portalPublico.replace(/\/$/, '');
     const urlValidacion =
-      `${urlPortal}/api/v1/validador-cvd/verificar/` +
-      encodeURIComponent(cvd);
+      `${urlPortal}/validador-cvd?cvd=${encodeURIComponent(cvd)}`;
 
     const qrDataUrl = await QRCode.toDataURL(urlValidacion, {
       errorCorrectionLevel: 'H',
@@ -67,6 +66,10 @@ export class CvdStampService {
         height: 58,
       });
     }
+
+    // Metadatos no comprimidos para extraccion automatica confiable del CVD.
+    pdf.setSubject(`CVD:${cvd}`);
+    pdf.setKeywords([cvd]);
 
     return Buffer.from(await pdf.save());
   }

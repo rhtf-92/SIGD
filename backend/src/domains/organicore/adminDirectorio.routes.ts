@@ -3,6 +3,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import type { Pool, PoolClient } from 'pg';
 import { resolverIdentidad } from '../../core/auth/auth.guard.js';
 import { Argon2Service } from '../identicore/argon2.service.js';
+import { registrarAuditoriaSistema } from './seguridadAuditoria.routes.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const USUARIO_RE = /^[A-Za-z0-9._-]{3,50}$/;
@@ -228,6 +229,16 @@ export function crearAdminDirectorioRouter(pool: Pool): Router {
         );
       }
       await cliente.query('COMMIT');
+      await registrarAuditoriaSistema(pool, {
+        esquema: 'sigd_auth',
+        tabla: 'cuenta_usuario',
+        operacion: 'INSERT',
+        usuarioId: String(res.locals['idAdmin'] ?? ''),
+        datosAntes: null,
+        datosDespues: { idUsuario, usuario, rolId },
+        ipOrigen: req.ip,
+        userAgent: req.get('user-agent'),
+      }).catch(() => undefined);
     } catch (error) {
       await revertir(cliente);
       throw error;
@@ -363,6 +374,20 @@ export function crearAdminDirectorioRouter(pool: Pool): Router {
         );
       }
       await cliente.query('COMMIT');
+      await registrarAuditoriaSistema(pool, {
+        esquema: 'sigd_auth',
+        tabla: 'cuenta_usuario',
+        operacion: 'UPDATE',
+        usuarioId: idAdmin || null,
+        datosAntes: { idUsuario: id, activo: actual['activo'], rolId: actual['rolId'] ?? null },
+        datosDespues: {
+          idUsuario: id,
+          activo: activo ?? actual['activo'],
+          rolId: rolId ?? (actual['rolId'] ?? null),
+        },
+        ipOrigen: req.ip,
+        userAgent: req.get('user-agent'),
+      }).catch(() => undefined);
     } catch (error) {
       await revertir(cliente);
       throw error;
@@ -539,6 +564,16 @@ export function crearAdminDirectorioRouter(pool: Pool): Router {
         );
       }
       await cliente.query('COMMIT');
+      await registrarAuditoriaSistema(pool, {
+        esquema: 'sigd_org',
+        tabla: 'rol_permiso',
+        operacion: 'UPDATE',
+        usuarioId: String(res.locals['idAdmin'] ?? ''),
+        datosAntes: { rolId },
+        datosDespues: { rolId, totalPermisos: permisoIds.length },
+        ipOrigen: req.ip,
+        userAgent: req.get('user-agent'),
+      }).catch(() => undefined);
     } catch (error) {
       await revertir(cliente);
       throw error;

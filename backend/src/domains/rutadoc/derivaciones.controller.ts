@@ -1,10 +1,26 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { DerivarExpedienteSchema } from './dto/derivarExpediente.dto.js';
 import { AtenderExpedienteSchema } from './dto/atenderExpediente.dto.js';
 import { ArchivarExpedienteSchema } from './dto/archivarExpediente.dto.js';
 import { derivarExpediente, atenderExpediente, archivarExpediente } from './derivaciones.service.js';
-import { NotFoundError, ValidationError } from '../../shared/domain/errors/index.js';
+import { exigirPagoValidadoParaAvanzar } from '../tesoreria/tesoreria.service.js';
+import { getRequestContext } from '../../shared/request-context/request-context.js';
+import { NotFoundError, UnauthorizedError, ValidationError } from '../../shared/domain/errors/index.js';
+import { emitirNotificacionCasillaPorExpediente } from '../identicore/casillaNotificacion.service.js';
+
+async function exigirPagoConSavepoint(cliente: PoolClient, expedienteId: string): Promise<void> {
+  try {
+    await cliente.query('SAVEPOINT sp_tes_pago');
+    await exigirPagoValidadoParaAvanzar(cliente, expedienteId);
+    await cliente.query('RELEASE SAVEPOINT sp_tes_pago');
+  } catch (error) {
+    await cliente.query('ROLLBACK TO SAVEPOINT sp_tes_pago').catch(() => undefined);
+    if ((error as { code?: string } | null)?.code !== '42P01') {
+      throw error;
+    }
+  }
+}
 
 export function crearRouterDerivaciones(pool: Pool): Router {
   const router = Router();
@@ -28,6 +44,29 @@ export function crearRouterDerivaciones(pool: Pool): Router {
 
         // 4. Confirmar transacción
         await cliente.query('COMMIT');
+
+        // 5. Notificar en Casilla Electrónica del administrado (no bloqueante)
+        const destinoPrincipal = datos.destinos.find((d) => !d.es_copia) ?? datos.destinos[0];
+        if (destinoPrincipal) {
+          pool
+            .query<{ nombre: string }>(`SELECT nombre FROM sigd_org.area WHERE area_id = $1::uuid LIMIT 1`, [
+              destinoPrincipal.area_destino_id,
+            ])
+            .then((r) => r.rows[0]?.nombre ?? 'Unidad Orgánica competente')
+            .catch(() => 'Unidad Orgánica competente')
+            .then((nombreArea) =>
+              emitirNotificacionCasillaPorExpediente(pool, {
+                expedienteId,
+                tipoCategoria: 'OFICIO',
+                tipoActo: 'Derivación de Trámite',
+                prioridad: 'NORMAL',
+                asunto: `Su expediente fue derivado a ${nombreArea}`,
+                unidadEmisora: nombreArea,
+                resumenLegal: `El expediente ha sido derivado a ${nombreArea} para su evaluación. Proveído: ${datos.proveido}`,
+              }),
+            )
+            .catch(() => undefined);
+        }
 
         res.status(200).json({
           ok: true,
@@ -58,6 +97,7 @@ export function crearRouterDerivaciones(pool: Pool): Router {
       const cliente = await pool.connect();
       try {
         await cliente.query('BEGIN');
+        await exigirPagoConSavepoint(cliente, expedienteId);
         await atenderExpediente(cliente, expedienteId, datos);
         await cliente.query('COMMIT');
         res.status(200).json({
@@ -84,6 +124,7 @@ export function crearRouterDerivaciones(pool: Pool): Router {
       const cliente = await pool.connect();
       try {
         await cliente.query('BEGIN');
+        await exigirPagoConSavepoint(cliente, expedienteId);
         await archivarExpediente(cliente, expedienteId, datos);
         await cliente.query('COMMIT');
         res.status(200).json({
@@ -106,10 +147,26 @@ export function crearRouterDerivaciones(pool: Pool): Router {
   const handlerAcumular = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const expedientePrincipalId = String(req.params.id);
-      const accesorioId = req.body.expedienteAccesorioId || (Array.isArray(req.body.conexos) && req.body.conexos[0]?.id) || req.body.accesorioId;
-      const actoResolutivo = req.body.actoResolutivo || req.body.motivo || 'Acumulación de expedientes conexos conforme al Art. 160 LPAG';
+      const conexosLista: string[] = Array.isArray(req.body.expedientesConexos)
+        ? req.body.expedientesConexos
+            .map((c: unknown) =>
+              typeof c === 'string'
+                ? c
+                : c && typeof c === 'object' && 'id' in c
+                  ? String((c as { id: unknown }).id)
+                  : '',
+            )
+            .filter(Boolean)
+        : [];
+      const accesorioUnico = req.body.expedienteAccesorioId || req.body.accesorioId;
+      const accesorios =
+        conexosLista.length > 0 ? conexosLista : accesorioUnico ? [String(accesorioUnico)] : [];
+      const actoResolutivo =
+        req.body.actoResolutivo ||
+        req.body.motivo ||
+        'Acumulación de expedientes conexos conforme al Art. 160 LPAG';
 
-      if (!accesorioId) {
+      if (accesorios.length === 0) {
         throw new ValidationError({
           message: 'Parámetros inválidos para acumulación.',
           invalidParams: [
@@ -121,18 +178,26 @@ export function crearRouterDerivaciones(pool: Pool): Router {
       const cliente = await pool.connect();
       try {
         await cliente.query('BEGIN');
-        const resultado = await cliente.query<{ id_acumulacion: string }>(
-          'SELECT sigd_tra.acumular_expediente($1::uuid, $2::uuid, $3::text) AS id_acumulacion',
-          [expedientePrincipalId, accesorioId, actoResolutivo],
-        );
+        await exigirPagoConSavepoint(cliente, expedientePrincipalId);
+        let idAcumulacion: string | undefined;
+        for (const accId of accesorios) {
+          if (accId !== expedientePrincipalId) {
+            await exigirPagoConSavepoint(cliente, accId);
+          }
+          const resultado = await cliente.query<{ id_acumulacion: string }>(
+            'SELECT sigd_tra.acumular_expediente($1::uuid, $2::uuid, $3::text) AS id_acumulacion',
+            [expedientePrincipalId, accId, actoResolutivo],
+          );
+          idAcumulacion = resultado.rows[0]?.id_acumulacion ?? idAcumulacion;
+        }
         await cliente.query('COMMIT');
 
         res.status(200).json({
           ok: true,
           mensaje: 'Expediente acumulado formalmente según Art. 160 LPAG.',
-          idAcumulacion: resultado.rows[0]?.id_acumulacion,
+          idAcumulacion,
           expedientePrincipalId,
-          expedienteAccesorioId: accesorioId,
+          expedienteAccesorioId: accesorios[0],
         });
       } catch (error: any) {
         await cliente.query('ROLLBACK').catch(() => {});
@@ -156,20 +221,95 @@ export function crearRouterDerivaciones(pool: Pool): Router {
     try {
       const expedienteId = String(req.params.id);
       const motivo = req.body.motivo || req.body.observacion || 'Expediente observado por requisitos pendientes';
+      const usuarioActorId = getRequestContext()?.usuario_id;
+      if (!usuarioActorId) {
+        throw new UnauthorizedError({ detail: 'No se encontró usuario en el contexto para observar.' });
+      }
 
       const cliente = await pool.connect();
       try {
         await cliente.query('BEGIN');
-        const resultado = await cliente.query(
+        await exigirPagoConSavepoint(cliente, expedienteId);
+
+        const resEstado = await cliente.query<{ estado_nuevo: string; area_actual_id: string | null }>(
+          `SELECT estado_nuevo, area_actual_id FROM sigd_rut.estado_actual_expediente WHERE expediente_id = $1::uuid`,
+          [expedienteId],
+        );
+        let estadoActual: string;
+        let areaActualId: string | null;
+        if (resEstado.rowCount && resEstado.rows[0]) {
+          estadoActual = resEstado.rows[0].estado_nuevo;
+          areaActualId = resEstado.rows[0].area_actual_id;
+        } else {
+          const resExp = await cliente.query<{ estado: string; area_destino_id: string | null }>(
+            `SELECT estado, area_destino_id FROM sigd_tra.expediente WHERE expediente_id = $1::uuid`,
+            [expedienteId],
+          );
+          if (!resExp.rowCount || !resExp.rows[0]) {
+            throw new NotFoundError({ detail: `El expediente con ID ${expedienteId} no existe.` });
+          }
+          estadoActual = resExp.rows[0].estado || 'REGISTRADO';
+          areaActualId = resExp.rows[0].area_destino_id;
+        }
+
+        if (estadoActual === 'REGISTRADO') {
+          await cliente.query(
+            `INSERT INTO sigd_rut.movimiento_tramite (expediente_id, estado_anterior, evento, estado_nuevo, usuario_operador_id, datos)
+             VALUES ($1::uuid, 'REGISTRADO', 'RECEPCION', 'RECEPCIONADO', $2::uuid, $3::jsonb)`,
+            [expedienteId, usuarioActorId, JSON.stringify({ areaId: areaActualId, resumen: 'Recepción previa a observación' })],
+          );
+          estadoActual = 'RECEPCIONADO';
+        }
+        if (estadoActual === 'RECEPCIONADO') {
+          await cliente.query(
+            `INSERT INTO sigd_rut.movimiento_tramite (expediente_id, estado_anterior, evento, estado_nuevo, usuario_operador_id, datos)
+             VALUES ($1::uuid, 'RECEPCIONADO', 'INICIAR_CALIFICACION', 'EN_CALIFICACION', $2::uuid, $3::jsonb)`,
+            [expedienteId, usuarioActorId, JSON.stringify({ areaId: areaActualId, resumen: 'Calificación previa a observación' })],
+          );
+          estadoActual = 'EN_CALIFICACION';
+        }
+        if (estadoActual === 'DERIVADO') {
+          await cliente.query(
+            `INSERT INTO sigd_rut.movimiento_tramite (expediente_id, estado_anterior, evento, estado_nuevo, usuario_operador_id, datos)
+             VALUES ($1::uuid, 'DERIVADO', 'RECEPCION', 'EN_REVISION', $2::uuid, $3::jsonb)`,
+            [expedienteId, usuarioActorId, JSON.stringify({ areaId: areaActualId, resumen: 'Recepción en área previa a observación' })],
+          );
+          estadoActual = 'EN_REVISION';
+        }
+        if (estadoActual === 'SUBSANADO') {
+          await cliente.query(
+            `INSERT INTO sigd_rut.movimiento_tramite (expediente_id, estado_anterior, evento, estado_nuevo, usuario_operador_id, datos)
+             VALUES ($1::uuid, 'SUBSANADO', 'INICIAR_REVISION', 'EN_REVISION', $2::uuid, $3::jsonb)`,
+            [expedienteId, usuarioActorId, JSON.stringify({ areaId: areaActualId, resumen: 'Revisión previa a nueva observación' })],
+          );
+          estadoActual = 'EN_REVISION';
+        }
+
+        if (estadoActual !== 'OBSERVADO') {
+          await cliente.query(
+            `INSERT INTO sigd_rut.movimiento_tramite (expediente_id, estado_anterior, evento, estado_nuevo, usuario_operador_id, datos)
+             VALUES ($1::uuid, $2, 'OBSERVACION', 'OBSERVADO', $3::uuid, $4::jsonb)`,
+            [expedienteId, estadoActual, usuarioActorId, JSON.stringify({ areaId: areaActualId, resumen: motivo })],
+          );
+        }
+
+        await cliente.query(
           `UPDATE sigd_tra.expediente SET estado = 'OBSERVADO' WHERE expediente_id = $1::uuid`,
           [expedienteId],
         );
 
-        if (resultado.rowCount === 0) {
-          throw new NotFoundError({ detail: `El expediente con ID ${expedienteId} no existe.` });
-        }
-
         await cliente.query('COMMIT');
+
+        void emitirNotificacionCasillaPorExpediente(pool, {
+          expedienteId,
+          tipoCategoria: 'NOTIFICACION_OBSERVACION',
+          tipoActo: 'Notificación de Observación',
+          prioridad: 'ALTA',
+          asunto: 'Expediente observado — Requiere subsanación de requisitos',
+          unidadEmisora: 'Mesa de Partes / Área Evaluadora',
+          resumenLegal: motivo,
+          plazoImpugnacionDiasHabiles: 2,
+        }).catch(() => undefined);
 
         res.status(200).json({
           ok: true,
@@ -198,27 +338,76 @@ export function crearRouterDerivaciones(pool: Pool): Router {
     try {
       const expedienteId = String(req.params.id);
       const motivo = req.body.motivo || req.body.detalle || 'Subsanación de observaciones presentada por el administrado';
+      const usuarioActorId = getRequestContext()?.usuario_id;
+      if (!usuarioActorId) {
+        throw new UnauthorizedError({ detail: 'No se encontró usuario en el contexto para subsanar.' });
+      }
 
       const cliente = await pool.connect();
       try {
         await cliente.query('BEGIN');
-        const resultado = await cliente.query(
-          `UPDATE sigd_tra.expediente SET estado = 'EN_TRAMITE' WHERE expediente_id = $1::uuid`,
+        await exigirPagoConSavepoint(cliente, expedienteId);
+
+        const resEstado = await cliente.query<{ estado_nuevo: string; area_actual_id: string | null }>(
+          `SELECT estado_nuevo, area_actual_id FROM sigd_rut.estado_actual_expediente WHERE expediente_id = $1::uuid`,
+          [expedienteId],
+        );
+        let estadoActual: string;
+        let areaActualId: string | null;
+        if (resEstado.rowCount && resEstado.rows[0]) {
+          estadoActual = resEstado.rows[0].estado_nuevo;
+          areaActualId = resEstado.rows[0].area_actual_id;
+        } else {
+          const resExp = await cliente.query<{ estado: string; area_destino_id: string | null }>(
+            `SELECT estado, area_destino_id FROM sigd_tra.expediente WHERE expediente_id = $1::uuid`,
+            [expedienteId],
+          );
+          if (!resExp.rowCount || !resExp.rows[0]) {
+            throw new NotFoundError({ detail: `El expediente con ID ${expedienteId} no existe.` });
+          }
+          estadoActual = resExp.rows[0].estado || 'REGISTRADO';
+          areaActualId = resExp.rows[0].area_destino_id;
+        }
+
+        if (estadoActual === 'OBSERVADO') {
+          await cliente.query(
+            `INSERT INTO sigd_rut.movimiento_tramite (expediente_id, estado_anterior, evento, estado_nuevo, usuario_operador_id, datos)
+             VALUES ($1::uuid, 'OBSERVADO', 'CORRECCION', 'SUBSANADO', $2::uuid, $3::jsonb)`,
+            [expedienteId, usuarioActorId, JSON.stringify({ areaId: areaActualId, resumen: motivo })],
+          );
+          estadoActual = 'SUBSANADO';
+        }
+        if (estadoActual === 'SUBSANADO') {
+          await cliente.query(
+            `INSERT INTO sigd_rut.movimiento_tramite (expediente_id, estado_anterior, evento, estado_nuevo, usuario_operador_id, datos)
+             VALUES ($1::uuid, 'SUBSANADO', 'INICIAR_REVISION', 'EN_REVISION', $2::uuid, $3::jsonb)`,
+            [expedienteId, usuarioActorId, JSON.stringify({ areaId: areaActualId, resumen: 'Revisión tras subsanación' })],
+          );
+        }
+
+        await cliente.query(
+          `UPDATE sigd_tra.expediente SET estado = 'EN_REVISION' WHERE expediente_id = $1::uuid`,
           [expedienteId],
         );
 
-        if (resultado.rowCount === 0) {
-          throw new NotFoundError({ detail: `El expediente con ID ${expedienteId} no existe.` });
-        }
-
         await cliente.query('COMMIT');
+
+        void emitirNotificacionCasillaPorExpediente(pool, {
+          expedienteId,
+          tipoCategoria: 'CONSTANCIA',
+          tipoActo: 'Constancia de Subsanación',
+          prioridad: 'NORMAL',
+          asunto: 'Subsanación de observaciones registrada',
+          unidadEmisora: 'Mesa de Partes Digital — IESTP Suiza',
+          resumenLegal: motivo,
+        }).catch(() => undefined);
 
         res.status(200).json({
           ok: true,
           mensaje: 'Subsanación registrada exitosamente.',
           expedienteId,
           motivo,
-          estado: 'EN_TRAMITE',
+          estado: 'EN_REVISION',
         });
       } catch (error) {
         await cliente.query('ROLLBACK').catch(() => {});

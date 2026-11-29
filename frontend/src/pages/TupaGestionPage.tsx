@@ -190,6 +190,7 @@ interface ModalEditarTramiteProps {
   uitVersion: number;
   token: string;
   esBorrador: boolean;
+  esVigente?: boolean;
   onCerrar: () => void;
   onGuardado: () => Promise<void>;
   onError: (msg: string) => void;
@@ -201,10 +202,12 @@ function ModalEditarTramite({
   uitVersion,
   token,
   esBorrador,
+  esVigente = false,
   onCerrar,
   onGuardado,
   onError,
 }: ModalEditarTramiteProps) {
+  const puedeEditar = esBorrador || esVigente;
   const [tabActiva, setTabActiva] = useState<"GENERAL" | "CALIFICACION" | "PAGOS" | "LEGAL" | "REQUISITOS">("GENERAL");
 
   // Form State
@@ -235,6 +238,7 @@ function ModalEditarTramite({
   const [baseLegal, setBaseLegal] = useState(tramite.base_legal ?? "");
   const [recursos, setRecursos] = useState(tramite.recursos ?? "");
   const [observaciones, setObservaciones] = useState(tramite.observaciones ?? "");
+  const [requiereAdjuntos, setRequiereAdjuntos] = useState(tramite.requiere_adjuntos !== false);
 
   // Requisitos State
   const [requisitosList, setRequisitosList] = useState<TupaRequisito[]>(tramite.requisitos ?? []);
@@ -268,10 +272,10 @@ function ModalEditarTramite({
 
   async function handleGuardarParametros(e: FormEvent) {
     e.preventDefault();
-    if (!esBorrador) return;
+    if (!puedeEditar) return;
     setGuardando(true);
     try {
-      await tupaApi.actualizarTramite(token, versionId, tramite.tramite_version_id, {
+      const datosComunes = {
         codigo: codigo.trim(),
         denominacion: denominacion.trim(),
         rubro: rubro.trim(),
@@ -289,7 +293,17 @@ function ModalEditarTramite({
         base_legal: baseLegal.trim() || null,
         recursos: recursos.trim() || null,
         observaciones: observaciones.trim() || null,
-      });
+        requiere_adjuntos: requiereAdjuntos,
+      };
+
+      if (esBorrador) {
+        await tupaApi.actualizarTramite(token, versionId, tramite.tramite_version_id, datosComunes);
+      } else {
+        await tupaApi.actualizarTramiteVigente(token, tramite.tramite_version_id, {
+          ...datosComunes,
+          requisitos: requisitosList.map((r, idx) => ({ orden: idx + 1, texto: r.texto })),
+        });
+      }
 
       await onGuardado();
       onCerrar();
@@ -302,12 +316,22 @@ function ModalEditarTramite({
 
   async function agregarRequisito() {
     const texto = nuevoRequisitoTexto.trim();
-    if (!texto || !esBorrador) return;
+    if (!texto || !puedeEditar) return;
     setGuardando(true);
     try {
-      const nuevoOrden = Math.max(0, ...requisitosList.map((r) => r.orden)) + 1;
-      const res = await tupaApi.agregarRequisito(token, versionId, tramite.tramite_version_id, nuevoOrden, texto);
-      setRequisitosList((prev) => [...prev, res.requisito]);
+      if (esBorrador) {
+        const nuevoOrden = Math.max(0, ...requisitosList.map((r) => r.orden)) + 1;
+        const res = await tupaApi.agregarRequisito(token, versionId, tramite.tramite_version_id, nuevoOrden, texto);
+        setRequisitosList((prev) => [...prev, res.requisito]);
+      } else {
+        const actualizado = await tupaApi.actualizarTramiteVigente(token, tramite.tramite_version_id, {
+          requisitos: [
+            ...requisitosList.map((r, idx) => ({ orden: idx + 1, texto: r.texto })),
+            { orden: requisitosList.length + 1, texto },
+          ],
+        });
+        setRequisitosList(actualizado.requisitos ?? []);
+      }
       setNuevoRequisitoTexto("");
       await onGuardado();
     } catch (err) {
@@ -318,13 +342,21 @@ function ModalEditarTramite({
   }
 
   async function eliminarRequisito(requisitoId: string) {
-    if (!esBorrador) return;
+    if (!puedeEditar) return;
     const confirm = window.confirm("¿Seguro que deseas eliminar este requisito del trámite?");
     if (!confirm) return;
     setGuardando(true);
     try {
-      await tupaApi.eliminarRequisito(token, versionId, tramite.tramite_version_id, requisitoId);
-      setRequisitosList((prev) => prev.filter((r) => r.requisito_id !== requisitoId));
+      if (esBorrador) {
+        await tupaApi.eliminarRequisito(token, versionId, tramite.tramite_version_id, requisitoId);
+        setRequisitosList((prev) => prev.filter((r) => r.requisito_id !== requisitoId));
+      } else {
+        const restantes = requisitosList.filter((r) => r.requisito_id !== requisitoId);
+        const actualizado = await tupaApi.actualizarTramiteVigente(token, tramite.tramite_version_id, {
+          requisitos: restantes.map((r, idx) => ({ orden: idx + 1, texto: r.texto })),
+        });
+        setRequisitosList(actualizado.requisitos ?? []);
+      }
       await onGuardado();
     } catch (err) {
       onError(mensajeError(err));
@@ -334,15 +366,25 @@ function ModalEditarTramite({
   }
 
   async function actualizarTextoRequisito(req: TupaRequisito, nuevoTexto: string) {
-    if (!esBorrador || nuevoTexto.trim() === req.texto) return;
+    if (!puedeEditar || !nuevoTexto.trim() || nuevoTexto.trim() === req.texto) return;
     setGuardando(true);
     try {
-      await tupaApi.actualizarRequisito(token, versionId, tramite.tramite_version_id, req.requisito_id, {
-        texto: nuevoTexto.trim(),
-      });
-      setRequisitosList((prev) =>
-        prev.map((r) => (r.requisito_id === req.requisito_id ? { ...r, texto: nuevoTexto.trim() } : r))
-      );
+      if (esBorrador) {
+        await tupaApi.actualizarRequisito(token, versionId, tramite.tramite_version_id, req.requisito_id, {
+          texto: nuevoTexto.trim(),
+        });
+        setRequisitosList((prev) =>
+          prev.map((r) => (r.requisito_id === req.requisito_id ? { ...r, texto: nuevoTexto.trim() } : r))
+        );
+      } else {
+        const actualizado = await tupaApi.actualizarTramiteVigente(token, tramite.tramite_version_id, {
+          requisitos: requisitosList.map((r, idx) => ({
+            orden: idx + 1,
+            texto: r.requisito_id === req.requisito_id ? nuevoTexto.trim() : r.texto,
+          })),
+        });
+        setRequisitosList(actualizado.requisitos ?? []);
+      }
       await onGuardado();
     } catch (err) {
       onError(mensajeError(err));
@@ -364,8 +406,8 @@ function ModalEditarTramite({
               <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
                 {tramite.rubro}
               </span>
-              <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${esBorrador ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"}`}>
-                {esBorrador ? "Edición Habilitada (Borrador)" : "Solo Lectura (Oficial)"}
+              <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${esBorrador ? "bg-amber-100 text-amber-800" : esVigente ? "bg-blue-100 text-blue-800" : "bg-emerald-100 text-emerald-800"}`}>
+                {esBorrador ? "Edición Habilitada (Borrador)" : esVigente ? "Edición Directa (TUPA Vigente)" : "Solo Lectura (Histórico)"}
               </span>
             </div>
             <h3 className="mt-1.5 text-lg font-bold text-slate-900 line-clamp-1">
@@ -432,7 +474,7 @@ function ModalEditarTramite({
                     <input
                       type="text"
                       required
-                      disabled={!esBorrador}
+                      disabled={!puedeEditar}
                       maxLength={30}
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
                       value={codigo}
@@ -446,7 +488,7 @@ function ModalEditarTramite({
                     <input
                       type="text"
                       required
-                      disabled={!esBorrador}
+                      disabled={!puedeEditar}
                       maxLength={200}
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
                       value={rubro}
@@ -461,7 +503,7 @@ function ModalEditarTramite({
                   <textarea
                     rows={2}
                     required
-                    disabled={!esBorrador}
+                    disabled={!puedeEditar}
                     maxLength={300}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
                     value={denominacion}
@@ -474,7 +516,7 @@ function ModalEditarTramite({
                   Descripción y Alcance del Procedimiento
                   <textarea
                     rows={3}
-                    disabled={!esBorrador}
+                    disabled={!puedeEditar}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
                     value={descripcion}
                     onChange={(e) => setDescripcion(e.target.value)}
@@ -491,7 +533,7 @@ function ModalEditarTramite({
                   <label className="block text-xs font-semibold text-slate-700">
                     Calificación del Procedimiento *
                     <select
-                      disabled={!esBorrador}
+                      disabled={!puedeEditar}
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
                       value={calificacion}
                       onChange={(e) =>
@@ -509,7 +551,7 @@ function ModalEditarTramite({
                   <label className="block text-xs font-semibold text-slate-700">
                     Silencio Administrativo *
                     <select
-                      disabled={!esBorrador}
+                      disabled={!puedeEditar}
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
                       value={silencioAdministrativo}
                       onChange={(e) =>
@@ -532,7 +574,7 @@ function ModalEditarTramite({
                       type="number"
                       min="1"
                       max="32767"
-                      disabled={!esBorrador}
+                      disabled={!puedeEditar}
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
                       value={plazoDiasHabiles}
                       onChange={(e) => manejarCambioDias(e.target.value)}
@@ -545,7 +587,7 @@ function ModalEditarTramite({
                     <input
                       type="text"
                       required
-                      disabled={!esBorrador}
+                      disabled={!puedeEditar}
                       maxLength={300}
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
                       value={plazoTexto}
@@ -568,7 +610,7 @@ function ModalEditarTramite({
                       step="0.01"
                       min="0"
                       max="99999999.99"
-                      disabled={!esBorrador}
+                      disabled={!puedeEditar}
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
                       value={derechoMonto}
                       onChange={(e) => manejarCambioMonto(e.target.value)}
@@ -583,7 +625,7 @@ function ModalEditarTramite({
                       step="0.01"
                       min="0"
                       max="9999.99"
-                      disabled={!esBorrador}
+                      disabled={!puedeEditar}
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
                       value={derechoPorcentajeUit}
                       onChange={(e) => setDerechoPorcentajeUit(e.target.value)}
@@ -595,7 +637,7 @@ function ModalEditarTramite({
                     Texto del Derecho de Pago
                     <input
                       type="text"
-                      disabled={!esBorrador}
+                      disabled={!puedeEditar}
                       maxLength={2000}
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
                       value={derechoTexto}
@@ -609,7 +651,7 @@ function ModalEditarTramite({
                   Lugar o Cuenta de Pago
                   <input
                     type="text"
-                    disabled={!esBorrador}
+                    disabled={!puedeEditar}
                     maxLength={60}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
                     value={cuentaPago}
@@ -628,7 +670,7 @@ function ModalEditarTramite({
                     Unidad que Recibe el Trámite
                     <input
                       type="text"
-                      disabled={!esBorrador}
+                      disabled={!puedeEditar}
                       maxLength={200}
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
                       value={unidadRecibe}
@@ -641,7 +683,7 @@ function ModalEditarTramite({
                     Autoridad que Resuelve
                     <input
                       type="text"
-                      disabled={!esBorrador}
+                      disabled={!puedeEditar}
                       maxLength={200}
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
                       value={autoridadResuelve}
@@ -655,7 +697,7 @@ function ModalEditarTramite({
                   Base Legal
                   <textarea
                     rows={2}
-                    disabled={!esBorrador}
+                    disabled={!puedeEditar}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
                     value={baseLegal}
                     onChange={(e) => setBaseLegal(e.target.value)}
@@ -668,7 +710,7 @@ function ModalEditarTramite({
                     Recursos Impugnatorios
                     <textarea
                       rows={2}
-                      disabled={!esBorrador}
+                      disabled={!puedeEditar}
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
                       value={recursos}
                       onChange={(e) => setRecursos(e.target.value)}
@@ -680,7 +722,7 @@ function ModalEditarTramite({
                     Observaciones Adicionales
                     <textarea
                       rows={2}
-                      disabled={!esBorrador}
+                      disabled={!puedeEditar}
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
                       value={observaciones}
                       onChange={(e) => setObservaciones(e.target.value)}
@@ -688,6 +730,17 @@ function ModalEditarTramite({
                     />
                   </label>
                 </div>
+
+                <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={!puedeEditar}
+                    checked={requiereAdjuntos}
+                    onChange={(e) => setRequiereAdjuntos(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                  />
+                  Exige documentos PDF y folios adjuntos obligatorios en Mesa de Partes
+                </label>
               </div>
             )}
 
@@ -717,7 +770,7 @@ function ModalEditarTramite({
                         <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-100 font-mono text-[10px] font-bold text-blue-800">
                           {req.orden ?? idx + 1}
                         </span>
-                        {esBorrador ? (
+                        {puedeEditar ? (
                           <div className="flex flex-1 items-center gap-2">
                             <input
                               type="text"
@@ -742,7 +795,7 @@ function ModalEditarTramite({
                   </ul>
                 )}
 
-                {esBorrador && (
+                {puedeEditar && (
                   <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50/50 p-3">
                     <label className="block text-xs font-semibold text-blue-900">
                       + Agregar Nuevo Requisito
@@ -784,9 +837,9 @@ function ModalEditarTramite({
             onClick={onCerrar}
             className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
           >
-            {esBorrador ? "Cancelar" : "Cerrar Ficha"}
+            {puedeEditar ? "Cancelar" : "Cerrar Ficha"}
           </button>
-          {esBorrador && (
+          {puedeEditar && (
             <button
               type="submit"
               form="form-editar-tramite"
@@ -1978,6 +2031,7 @@ export default function TupaGestionPage() {
                       <div className="space-y-3">
                         {tramitesFiltrados.map((t) => {
                           const esEditable = versionSeleccionada.estado === "BORRADOR";
+                          const puedeEditarFicha = esEditable || versionSeleccionada.estado === "VIGENTE";
                           return (
                             <article
                               key={t.tramite_version_id}
@@ -2034,12 +2088,12 @@ export default function TupaGestionPage() {
                                     type="button"
                                     onClick={() => setTramiteParaEditar(t)}
                                     className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                                      esEditable
+                                      puedeEditarFicha
                                         ? "bg-blue-700 text-white hover:bg-blue-800 shadow-xs"
                                         : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                                     }`}
                                   >
-                                    {esEditable ? "✏️ Editar Parámetros Completos" : "Ver Ficha Completa"}
+                                    {puedeEditarFicha ? "✏️ Editar Parámetros Completos" : "Ver Ficha Completa"}
                                   </button>
 
                                   {esEditable && (
@@ -2305,6 +2359,7 @@ export default function TupaGestionPage() {
           uitVersion={Number(versionSeleccionada.uit_vigente ?? 5500)}
           token={tokenActivo!}
           esBorrador={versionSeleccionada.estado === "BORRADOR"}
+          esVigente={versionSeleccionada.estado === "VIGENTE"}
           onCerrar={() => setTramiteParaEditar(null)}
           onGuardado={async () => {
             const fichas = await tupaApi.tramitesVersion(tokenActivo!, versionSeleccionada.version_id);

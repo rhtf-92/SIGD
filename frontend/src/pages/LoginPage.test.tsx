@@ -77,7 +77,7 @@ describe("LoginPage", () => {
     expect(loginMock).not.toHaveBeenCalled();
   });
 
-  it("inicia sesión y vuelve a la ruta protegida solicitada", async () => {
+  it("inicia sesión y redirige directo a inicio incluso si había ruta previa", async () => {
     const user = userEvent.setup();
     renderLogin({
       pathname: "/login",
@@ -89,9 +89,7 @@ describe("LoginPage", () => {
     await user.click(screen.getByRole("button", { name: "Iniciar sesión" }));
 
     await waitFor(() =>
-      expect(screen.getByLabelText("ruta actual")).toHaveTextContent(
-        "/casilla",
-      ),
+      expect(screen.getByLabelText("ruta actual")).toHaveTextContent(/^\/$/),
     );
     expect(loginMock).toHaveBeenCalledWith({
       identificador: "usuario-prueba",
@@ -99,17 +97,32 @@ describe("LoginPage", () => {
     });
   });
 
-  it("redirige a Casilla si no hay una ruta previa", async () => {
-    const user = userEvent.setup();
-    renderLogin();
-    await user.type(screen.getByLabelText("Usuario o correo"), "usuario-prueba");
-    await user.type(screen.getByLabelText("Contraseña"), "dato-no-real");
-    await user.click(screen.getByRole("button", { name: "Iniciar sesión" }));
+  it.each(["ADMINISTRADOR", "MESA_PARTES", "CIUDADANO"] as const)(
+    "redirige directo a inicio al iniciar sesión con rol %s",
+    async (rolPrueba) => {
+      const user = userEvent.setup();
+      loginMock.mockImplementationOnce(async () => {
+        useAuthStore.setState({
+          isAuthenticated: true,
+          usuario: {
+            id: "usr-1",
+            nombreCompleto: "Usuario Prueba",
+            correo: "prueba@iestpsuiza.edu.pe",
+            rol: rolPrueba,
+          },
+        });
+      });
 
-    await waitFor(() =>
-      expect(screen.getByLabelText("ruta actual")).toHaveTextContent("/casilla"),
-    );
-  });
+      renderLogin();
+      await user.type(screen.getByLabelText("Usuario o correo"), "usuario-prueba");
+      await user.type(screen.getByLabelText("Contraseña"), "dato-no-real");
+      await user.click(screen.getByRole("button", { name: "Iniciar sesión" }));
+
+      await waitFor(() =>
+        expect(screen.getByLabelText("ruta actual")).toHaveTextContent(/^\/$/),
+      );
+    },
+  );
 
   it("muestra un mensaje simple para credenciales inválidas", async () => {
     const user = userEvent.setup();
@@ -215,7 +228,7 @@ describe("LoginPage", () => {
     expect(screen.getByRole("button", { name: "Ingresando..." })).toBeDisabled();
     resolver();
     await waitFor(() =>
-      expect(screen.getByLabelText("ruta actual")).toHaveTextContent("/casilla"),
+      expect(screen.getByLabelText("ruta actual")).toHaveTextContent(/^\/$/),
     );
   });
 

@@ -46,8 +46,35 @@ interface TipoTramiteCatalogo {
   codigo: string;
   denominacion: string;
   unidad_organica?: string | null;
+  derecho_monto?: number | string | null;
+  es_gratuito?: boolean;
   total_requisitos?: number;
   requiere_documentos?: boolean;
+  requiere_adjuntos?: boolean;
+}
+
+function admiteExencionTramite(t?: TipoTramiteCatalogo | null): boolean {
+  if (!t) return false;
+  if (t.requiere_documentos === false || t.requiere_adjuntos === false) return true;
+  if (
+    t.requiere_documentos === undefined &&
+    t.requiere_adjuntos === undefined &&
+    t.total_requisitos === 0
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function formatearCostoTramite(t: TipoTramiteCatalogo): string {
+  if (t.es_gratuito) return 'Gratuito';
+  if (t.derecho_monto === undefined || t.derecho_monto === null || t.derecho_monto === '') {
+    return '';
+  }
+  const monto = Number(t.derecho_monto);
+  if (!Number.isFinite(monto)) return '';
+  if (monto <= 0) return 'Gratuito';
+  return `S/ ${monto.toFixed(2)}`;
 }
 
 const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
@@ -92,7 +119,31 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
     };
   }, []);
 
-  const esSinDocumentos = Boolean(data.noRequiereDocumentos);
+  const tramiteSeleccionado = useMemo(
+    () => tiposTramite.find((t) => t.id === data.tipoTramiteId) ?? null,
+    [tiposTramite, data.tipoTramiteId],
+  );
+  const permiteExencionDocumentos = admiteExencionTramite(tramiteSeleccionado);
+  const esSinDocumentos = permiteExencionDocumentos && Boolean(data.noRequiereDocumentos);
+
+  useEffect(() => {
+    if (!tramiteSeleccionado) return;
+    if (!permiteExencionDocumentos && data.noRequiereDocumentos) {
+      dispatch({
+        type: 'UPDATE_DOCUMENTOS',
+        payload: {
+          noRequiereDocumentos: false,
+          numeroFolios: data.numeroFolios > 0 ? data.numeroFolios : 1,
+        },
+      });
+    }
+  }, [
+    tramiteSeleccionado,
+    permiteExencionDocumentos,
+    data.noRequiereDocumentos,
+    data.numeroFolios,
+    dispatch,
+  ]);
 
   // ===========================================================================
   // VALIDACIÓN REACTIVA EN TIEMPO REAL
@@ -114,7 +165,7 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
     }
 
     // 3. Cantidad de Folios
-    if (!data.noRequiereDocumentos) {
+    if (!esSinDocumentos) {
       if (!data.numeroFolios || data.numeroFolios < 1) {
         errs.numeroFolios = 'La cantidad de folios debe ser al menos 1 folio útil.';
       } else if (data.numeroFolios > 500) {
@@ -134,7 +185,7 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
     }
 
     return errs;
-  }, [data]);
+  }, [data, esSinDocumentos]);
 
   const isValid = Object.keys(errors).length === 0;
 
@@ -151,22 +202,20 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
 
   const handleSelectTramite = (nuevoId: string) => {
     const tramiteEncontrado = tiposTramite.find((t) => t.id === nuevoId);
-    const esTramiteSinRequisitos = Boolean(
-      tramiteEncontrado &&
-      tramiteEncontrado.total_requisitos !== undefined &&
-      tramiteEncontrado.total_requisitos === 0
-    );
+    const esTramiteSinRequisitos = admiteExencionTramite(tramiteEncontrado);
 
     dispatch({
       type: 'UPDATE_DOCUMENTOS',
       payload: {
         tipoTramiteId: nuevoId,
         noRequiereDocumentos: esTramiteSinRequisitos,
+        numeroFolios: esTramiteSinRequisitos ? 0 : (data.numeroFolios > 0 ? data.numeroFolios : 1),
       },
     });
   };
 
   const handleToggleNoRequiereDocumentos = (checked: boolean) => {
+    if (!permiteExencionDocumentos) return;
     dispatch({
       type: 'UPDATE_DOCUMENTOS',
       payload: {
@@ -321,12 +370,15 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
             ) : errorTipos ? (
               <option disabled>{errorTipos}</option>
             ) : (
-              tiposTramite.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.codigo} — {t.denominacion}
-                  {t.unidad_organica ? ` (${t.unidad_organica})` : ''}
-                </option>
-              ))
+              tiposTramite.map((t) => {
+                const costo = formatearCostoTramite(t);
+                return (
+                  <option key={t.id} value={t.id}>
+                    {t.codigo} — {t.denominacion}
+                    {costo ? ` — ${costo}` : ''}
+                  </option>
+                );
+              })
             )}
           </select>
           {cargandoTipos && (
@@ -367,21 +419,34 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
           </div>
         )}
 
-        {/* Casilla interactiva para indicar que no requiere documentos */}
+        {/* Casilla interactiva solo disponible cuando el TUPA admite exención */}
         <div>
-          <label className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs font-semibold text-slate-700 hover:bg-slate-100/80 cursor-pointer transition">
+          <label
+            className={`flex items-center gap-2.5 rounded-lg border p-3 text-xs font-semibold transition ${
+              permiteExencionDocumentos
+                ? 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100/80 cursor-pointer'
+                : 'border-slate-200 bg-slate-100/80 text-slate-400 cursor-not-allowed opacity-75'
+            }`}
+          >
             <input
               type="checkbox"
               id={`${formId}-noRequiereDocumentos`}
               checked={esSinDocumentos}
               onChange={(e) => handleToggleNoRequiereDocumentos(e.target.checked)}
-              disabled={isSubmitting}
-              className="h-4 w-4 rounded border-slate-300 text-[#006EC7] focus:ring-[#006EC7]"
+              disabled={isSubmitting || !permiteExencionDocumentos}
+              className="h-4 w-4 rounded border-slate-300 text-[#006EC7] focus:ring-[#006EC7] disabled:cursor-not-allowed"
             />
             <span>
               Trámite exento de requisitos documentales o PDFs adjuntos (solicitud o declaración directa)
             </span>
           </label>
+          {!permiteExencionDocumentos && (
+            <p className="mt-1 text-[11px] text-slate-500">
+              {tramiteSeleccionado
+                ? 'Este procedimiento exige documentación sustentatoria en PDF y folios según el TUPA vigente; no puede marcarse como exento.'
+                : 'Seleccione primero un procedimiento TUPA para validar si admite exención documental.'}
+            </p>
+          )}
         </div>
 
         {/* 2. Asunto / Petitorio Sucinto */}

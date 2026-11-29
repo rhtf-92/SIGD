@@ -41,6 +41,59 @@ describe('T-FE-MPV-17: Pruebas de Integración de Componentes - TramiteWizard', 
   beforeEach(() => {
     sessionStorage.clear();
     vi.restoreAllMocks();
+    vi.spyOn(apiClient, 'get').mockImplementation(async (url: string) => {
+      if (url === '/api/v1/tramites/tipos') {
+        return {
+          data: [
+            {
+              id: '11111111-1111-4111-8111-111111111111',
+              codigo: '01',
+              denominacion: 'Certificado de estudios',
+              derecho_monto: 11,
+              es_gratuito: false,
+              total_requisitos: 3,
+              requiere_documentos: true,
+              requiere_adjuntos: true,
+            },
+            {
+              id: '22222222-2222-4222-8222-222222222222',
+              codigo: '02',
+              denominacion: 'Constancia de egresado',
+              derecho_monto: 5,
+              es_gratuito: false,
+              total_requisitos: 2,
+              requiere_documentos: true,
+              requiere_adjuntos: true,
+            },
+            {
+              id: '33333333-3333-4333-8333-333333333333',
+              codigo: '03',
+              denominacion: 'Constancia sin adjuntos',
+              derecho_monto: 0,
+              es_gratuito: true,
+              total_requisitos: 0,
+              requiere_documentos: false,
+              requiere_adjuntos: false,
+            },
+          ],
+        } as never;
+      }
+      if (url.includes('/liquidacion')) {
+        return {
+          data: {
+            tramiteVersionId: '11111111-1111-4111-8111-111111111111',
+            codigo: '01',
+            denominacion: 'Certificado de estudios',
+            monto: 11,
+            moneda: 'PEN',
+            requierePago: true,
+            esGratuito: false,
+            mediosPagoActivos: [],
+          },
+        } as never;
+      }
+      return { data: {} } as never;
+    });
   });
 
   afterEach(() => {
@@ -158,7 +211,10 @@ describe('T-FE-MPV-17: Pruebas de Integración de Componentes - TramiteWizard', 
   it('Test 1: Renderizado inicial en Paso 1 con foco en el primer campo', () => {
     renderWizard();
 
-    // Verifica que el asistente renderiza el encabezado del Paso 1
+    // Verifica que el asistente renderiza el encabezado del Paso 1 sin exigir login previo
+    expect(
+      screen.queryByText(/Para presentar un trámite debe iniciar sesión/i)
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole('heading', { name: /Identificación del Solicitante/i })
     ).toBeInTheDocument();
@@ -633,18 +689,21 @@ describe('T-FE-MPV-17: Pruebas de Integración de Componentes - TramiteWizard', 
     });
 
     const select = screen.getByLabelText(/Procedimiento Institucional/i) as HTMLSelectElement;
-    await user.selectOptions(select, select.options[1].value);
+    await user.selectOptions(select, '33333333-3333-4333-8333-333333333333');
 
     await user.type(
       screen.getByLabelText(/Asunto o Petitorio Sucinto \*/i),
       'Solicitud de trámite directo sin folios ni documentación sustentatoria en PDF'
     );
 
-    // Marcar checkbox de trámite exento de requisitos documentales
+    // Verificar checkbox de trámite exento de requisitos documentales (marcado automáticamente según TUPA)
     const checkExento = screen.getByLabelText(
       /Trámite exento de requisitos documentales o PDFs adjuntos/i
-    );
-    await user.click(checkExento);
+    ) as HTMLInputElement;
+    await waitFor(() => {
+      expect(checkExento).not.toBeDisabled();
+      expect(checkExento).toBeChecked();
+    });
 
     // Verificar que el botón Siguiente está habilitado SIN haber cargado ningún PDF
     const btnSiguientePaso2 = screen.getByRole('button', { name: /^Siguiente/i });
@@ -666,10 +725,15 @@ describe('T-FE-MPV-17: Pruebas de Integración de Componentes - TramiteWizard', 
     const btnRadicar = await screen.findByRole('button', { name: /Radicar Trámite/i });
     await user.click(btnRadicar);
 
-    // Verificar que el payload enviado al backend tiene totalFolios: 0 y documentos: []
+    // Verificar que el payload enviado al backend tiene totalFolios: 0, documentos: [] y datos completos del solicitante
     expect(spyPost).toHaveBeenCalledWith(
       '/api/v1/tramites/radicacion-virtual',
       expect.objectContaining({
+        tipoDocumento: 'DNI',
+        numeroDocumento: '74123456',
+        nombres: 'María Elena',
+        apellidos: 'Vargas Paredes',
+        telefono: '961987654',
         totalFolios: 0,
         documentos: [],
       })

@@ -1,0 +1,46 @@
+# ==============================================================================
+# Dockerfile.cloud — Imagen unificada de producción (Render.com / Cloud PaaS)
+# Compila Frontend React + Backend TypeScript y los sirve en un único puerto.
+# ==============================================================================
+
+FROM node:20-alpine AS frontend-build
+WORKDIR /src/frontend
+COPY frontend/package*.json ./
+RUN npm ci
+COPY frontend/ ./
+ARG VITE_API_BASE_URL=/
+ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
+ENV VITE_ENABLE_MOCKS=false
+RUN npm run build
+
+FROM node:20-alpine AS backend-build
+WORKDIR /src/backend
+RUN apk add --no-cache python3 make g++
+COPY backend/package*.json ./
+RUN npm ci
+COPY backend/ ./
+RUN npm run build && npm prune --omit=dev
+
+FROM node:20-alpine AS runtime
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV PORT=3000
+ENV SERVE_FRONTEND_DIST=true
+ENV FRONTEND_DIST_DIR=/app/frontend/dist
+ENV SIGD_DISABLE_VITE=true
+ENV ARGON2_FORCE_FALLBACK=true
+ENV MIGRATE_ON_BOOT=true
+
+COPY --from=backend-build /src/backend/package*.json ./
+COPY --from=backend-build /src/backend/node_modules ./node_modules
+COPY --from=backend-build /src/backend/dist ./dist
+COPY --from=backend-build /src/backend/migraciones ./migraciones
+COPY --from=frontend-build /src/frontend/dist ./frontend/dist
+
+EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+CMD ["node", "dist/src/server.js"]

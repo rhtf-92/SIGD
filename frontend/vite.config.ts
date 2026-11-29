@@ -13,6 +13,11 @@ export default defineConfig({
     },
   },
   server: {
+    watch: {
+      usePolling: true,
+      interval: 1500,
+      ignored: ["**/node_modules/**", "**/.git/**", "**/dist/**", "**/coverage/**"],
+    },
     proxy: {
       "/api": {
         target: "http://localhost:3000",

@@ -308,17 +308,20 @@ textarea {
 }
 
 .header-sigd {
-  background: linear-gradient(105deg, var(--sigd-blue-900), var(--sigd-blue-950));
+  background: rgb(255 255 255 / 96%);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid #e2e8f0;
+  color: #0f172a;
 }
 
 .header-accent-stripe {
-  height: 0.25rem;
+  height: 0.125rem;
   width: 100%;
   background: linear-gradient(
     to right,
-    var(--sigd-accent-blue),
-    var(--sigd-accent-pink),
-    var(--sigd-accent-yellow)
+    #1976d2,
+    #0284c7,
+    #e58435
   );
 }
 
@@ -327,28 +330,31 @@ textarea {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--sigd-space-2);
+  gap: 0.25rem;
 }
 
 .header-nav-link {
-  min-height: 2.5rem;
+  min-height: 2.25rem;
   border: 1px solid transparent;
   border-radius: var(--sigd-radius-sm);
-  padding: 0.55rem 0.8rem;
-  color: var(--sigd-on-brand);
+  padding: 0.45rem 0.7rem;
+  color: #1e293b;
   font-size: 0.8125rem;
-  font-weight: 650;
-  transition: background-color 160ms ease, border-color 160ms ease;
+  font-weight: 600;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+  cursor: pointer;
 }
 
 .header-nav-link:hover,
 .header-nav-link.header-nav-active {
-  border-color: rgb(255 255 255 / 30%);
-  background: rgb(255 255 255 / 18%);
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
 }
 
 .header-menu-toggle {
   display: none;
+  color: #1e293b;
 }
 
 .sigd-home {
@@ -1557,11 +1563,11 @@ textarea {
     min-height: 2.5rem;
     align-items: center;
     justify-content: center;
-    border: 1px solid rgb(255 255 255 / 45%);
+    border: 1px solid #cbd5e1;
     border-radius: var(--sigd-radius-sm);
-    background: rgb(255 255 255 / 10%);
+    background: #f8fafc;
     padding: 0.5rem 0.75rem;
-    color: #fff;
+    color: #1e293b;
     font-size: 0.8125rem;
     font-weight: 700;
   }

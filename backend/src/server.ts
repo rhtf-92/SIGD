@@ -7,6 +7,7 @@ import { construirApp } from './app.js';
 import { API_PREFIX } from './config/rutas.js';
 import { BusSse, HEARTBEAT_SEGUNDOS } from './modules/corelink/sseStream.service.js';
 import { ejecutarMigraciones } from './db/migrate.js';
+import { asegurarDatosInicialesCloud } from './db/bootstrapCloud.js';
 import { OutboxWorker } from './audit/outbox-worker.js';
 import { crearDespachadorPorDefecto } from './audit/despachador-notificaciones.js';
 import { BridgeNotificacion } from './core/realtime/bridge-notificacion.js';
@@ -20,6 +21,10 @@ const busSse = new BusSse();
 
 if (process.env.MIGRATE_ON_BOOT !== 'false') {
   await ejecutarMigraciones(pool);
+}
+
+if (process.env.SEED_CLOUD_DEMO_USERS === 'true') {
+  await asegurarDatosInicialesCloud(pool);
 }
 
 const app = construirApp(pool, busSse);

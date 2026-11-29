@@ -5,6 +5,9 @@ import HomePage from "../pages/HomePage";
 import NotFoundPage from "../pages/NotFoundPage";
 
 import AtencionPage from "../pages/administracion/AtencionPage";
+import FirmaDniePage from "../pages/administracion/FirmaDniePage";
+import GestionCvdPage from "../pages/administracion/GestionCvdPage";
+import TesoreriaCajaPage from "../pages/administracion/TesoreriaCajaPage";
 import DashboardEjecutivoPage from "../pages/DashboardEjecutivoPage";
 import FlujoValidezLegalPage from "../pages/flujos/FlujoValidezLegalPage";
 import PasarelaFirmaPage from "../pages/flujos/PasarelaFirmaPage";
@@ -106,6 +109,36 @@ export default function AppRouter() {
           </ProtectedRoute>
         }
       />
+      <Route
+        path="/administracion/tesoreria/caja"
+        element={
+          <ProtectedRoute
+            requiredRoles={["ADMINISTRADOR", "DIRECTOR", "MESA_PARTES"]}
+          >
+            <TesoreriaCajaPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/administracion/cvd"
+        element={
+          <ProtectedRoute
+            requiredRoles={["ADMINISTRADOR", "DIRECTOR", "SECRETARIO", "ESPECIALISTA"]}
+          >
+            <GestionCvdPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/administracion/firma-dnie"
+        element={
+          <ProtectedRoute
+            requiredRoles={["ADMINISTRADOR", "DIRECTOR", "SECRETARIO", "ESPECIALISTA"]}
+          >
+            <FirmaDniePage />
+          </ProtectedRoute>
+        }
+      />
       <Route path="/flujo-validez-legal" element={<FlujoValidezLegalPage />} />
       <Route path="/flujos/titulacion" element={<WorkflowAcademicoPage />} />
       <Route
@@ -157,8 +190,22 @@ export default function AppRouter() {
         }
       />
 
-      <Route path="/reportes" element={<DashboardEjecutivoPage />} />
-      <Route path="/reportes/dashboard" element={<DashboardEjecutivoPage />} />
+      <Route
+        path="/reportes"
+        element={
+          <ProtectedRoute requiredRoles={["ADMINISTRADOR", "DIRECTOR"]}>
+            <DashboardEjecutivoPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/reportes/dashboard"
+        element={
+          <ProtectedRoute requiredRoles={["ADMINISTRADOR", "DIRECTOR"]}>
+            <DashboardEjecutivoPage />
+          </ProtectedRoute>
+        }
+      />
 
       <Route path="*" element={<NotFoundPage />} />
 

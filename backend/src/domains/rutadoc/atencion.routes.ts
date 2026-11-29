@@ -1,6 +1,9 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import type { Pool } from 'pg';
 import { resolverIdentidad } from '../../core/auth/auth.guard.js';
+import { AppError } from '../../shared/domain/errors/index.js';
+import { exigirPagoValidadoParaAvanzar } from '../tesoreria/tesoreria.service.js';
+import { emitirNotificacionCasillaPorExpediente } from '../identicore/casillaNotificacion.service.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ROLES_INTERNOS = ['ADMINISTRADOR', 'DIRECTOR', 'SECRETARIO', 'ESPECIALISTA', 'MESA_PARTES'];
@@ -63,6 +66,21 @@ export function crearAtencionRouter(pool: Pool): Router {
           enviarError(res, 404, 'NO_ENCONTRADO', 'El expediente no existe.');
           return;
         }
+        try {
+          await cliente.query('SAVEPOINT sp_tes_pago');
+          await exigirPagoValidadoParaAvanzar(cliente, id);
+          await cliente.query('RELEASE SAVEPOINT sp_tes_pago');
+        } catch (errorPago) {
+          await cliente.query('ROLLBACK TO SAVEPOINT sp_tes_pago').catch(() => undefined);
+          if (errorPago instanceof AppError && errorPago.status === 409) {
+            await cliente.query('ROLLBACK');
+            enviarError(res, 409, errorPago.code, errorPago.detail);
+            return;
+          }
+          if ((errorPago as { code?: string } | null)?.code !== '42P01') {
+            throw errorPago;
+          }
+        }
         const act = await cliente.query<{ estado_nuevo: string }>(
           'SELECT estado_nuevo FROM sigd_rut.estado_actual_expediente WHERE expediente_id = $1',
           [id],
@@ -86,6 +104,61 @@ export function crearAtencionRouter(pool: Pool): Router {
           [id, anterior, evento, nuevo, res.locals['idOperador'], resumen],
         );
         await cliente.query('COMMIT');
+
+        if (['OBSERVACION', 'DERIVACION', 'FIRMA', 'CIERRE'].includes(evento)) {
+          const mapaEvento: Record<
+            string,
+            {
+              tipoCategoria: 'NOTIFICACION_OBSERVACION' | 'OFICIO' | 'RESOLUCION';
+              tipoActo: string;
+              prioridad: 'ALTA' | 'NORMAL';
+              asunto: string;
+              plazo?: number;
+            }
+          > = {
+            OBSERVACION: {
+              tipoCategoria: 'NOTIFICACION_OBSERVACION',
+              tipoActo: 'Notificación de Observación',
+              prioridad: 'ALTA',
+              asunto: 'Expediente observado — Requiere subsanación',
+              plazo: 2,
+            },
+            DERIVACION: {
+              tipoCategoria: 'OFICIO',
+              tipoActo: 'Derivación de Trámite',
+              prioridad: 'NORMAL',
+              asunto: 'Actualización de derivación de expediente',
+            },
+            FIRMA: {
+              tipoCategoria: 'RESOLUCION',
+              tipoActo: 'Documento Firmado Digitalmente',
+              prioridad: 'NORMAL',
+              asunto: 'Su expediente cuenta con documento firmado digitalmente',
+              plazo: 15,
+            },
+            CIERRE: {
+              tipoCategoria: 'RESOLUCION',
+              tipoActo: 'Cierre y Atención de Expediente',
+              prioridad: 'NORMAL',
+              asunto: 'Expediente atendido y concluido',
+              plazo: 15,
+            },
+          };
+          const cfg = mapaEvento[evento];
+          if (cfg) {
+            void emitirNotificacionCasillaPorExpediente(pool, {
+              expedienteId: id,
+              tipoCategoria: cfg.tipoCategoria,
+              tipoActo: cfg.tipoActo,
+              prioridad: cfg.prioridad,
+              asunto: cfg.asunto,
+              unidadEmisora: 'Atención de Trámites — IESTP Suiza',
+              resumenLegal: resumen,
+              plazoImpugnacionDiasHabiles: cfg.plazo ?? null,
+            }).catch(() => undefined);
+          }
+        }
+
         res.status(201).json({
           idMovimiento: ins.rows[0]?.id_movimiento,
           secuencia: Number(ins.rows[0]?.secuencia),
@@ -130,7 +203,37 @@ export function crearAtencionRouter(pool: Pool): Router {
             ORDER BY evento`,
           [fila.estado],
         );
-        res.json({ expedienteId: fila.expediente_id, cut, estado: fila.estado, transiciones: t.rows });
+        let pago: {
+          ordenPagoId: string;
+          codigoOrden: string;
+          estado: string;
+          montoRequerido: number;
+        } | null = null;
+        try {
+          const pRes = await pool.query<{
+            orden_pago_id: string;
+            codigo_orden: string;
+            estado: string;
+            monto_requerido: string | number;
+          }>(
+            `SELECT orden_pago_id, codigo_orden, estado, monto_requerido
+               FROM sigd_tes.orden_pago
+              WHERE expediente_id = $1::uuid
+              LIMIT 1`,
+            [fila.expediente_id],
+          );
+          if (pRes.rows[0]) {
+            pago = {
+              ordenPagoId: pRes.rows[0].orden_pago_id,
+              codigoOrden: pRes.rows[0].codigo_orden,
+              estado: pRes.rows[0].estado,
+              montoRequerido: Number(pRes.rows[0].monto_requerido),
+            };
+          }
+        } catch {
+          // Si sigd_tes aún no existe, se omite sin romper atención.
+        }
+        res.json({ expedienteId: fila.expediente_id, cut, estado: fila.estado, transiciones: t.rows, pago });
       } catch (error) {
         console.error('[atencion]', error instanceof Error ? error.message : error);
         enviarError(res, 500, 'ERROR_INTERNO', 'No se pudo buscar el expediente.');

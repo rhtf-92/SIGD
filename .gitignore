@@ -28,11 +28,15 @@ venv/
 
 # --- Variables de Entorno y Secretos (Seguridad y LPDP Ley N° 29733) ---
 .env
+.env.prod
 .env.local
 .env.development.local
 .env.test.local
 .env.production.local
 .env.*.local
+dnie-agent/bin/
+dnie-agent/obj/
+respaldo_*.sql
 *.pem
 *.key
 *.cert

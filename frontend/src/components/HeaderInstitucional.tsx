@@ -8,32 +8,32 @@ function getRolBadge(rol?: string) {
     case "MESA_PARTES":
       return {
         label: "Mesa de Partes",
-        className: "bg-emerald-600/80 text-white border border-emerald-400/40",
+        className: "bg-[#e58435] text-white border border-amber-500/30 shadow-xs",
       };
     case "ADMINISTRADOR":
       return {
         label: "Administrador",
-        className: "bg-purple-600/80 text-white border border-purple-400/40",
+        className: "bg-[#e58435] text-white border border-amber-500/30 shadow-xs",
       };
     case "DIRECTOR":
       return {
         label: "Director",
-        className: "bg-amber-600/80 text-white border border-amber-400/40",
+        className: "bg-[#e58435] text-white border border-amber-500/30 shadow-xs",
       };
     case "SECRETARIO":
       return {
         label: "Secretario",
-        className: "bg-indigo-600/80 text-white border border-indigo-400/40",
+        className: "bg-[#e58435] text-white border border-amber-500/30 shadow-xs",
       };
     case "ESPECIALISTA":
       return {
         label: "Especialista",
-        className: "bg-cyan-600/80 text-white border border-cyan-400/40",
+        className: "bg-[#e58435] text-white border border-amber-500/30 shadow-xs",
       };
     case "CIUDADANO":
       return {
         label: "Ciudadano",
-        className: "bg-blue-600/80 text-white border border-blue-400/40",
+        className: "bg-[#1976d2] text-white border border-blue-600/30 shadow-xs",
       };
     default:
       return null;
@@ -50,37 +50,34 @@ export default function HeaderInstitucional() {
   const rolBadge = getRolBadge(rol);
 
   return (
-    <header className="header-sigd bg-gradient-to-r from-blue-800 to-blue-900 text-white shadow-md print:hidden">
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
+    <header className="header-sigd sticky top-0 z-40 shadow-xs print:hidden">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
         <div
-          className="flex cursor-pointer items-center gap-3"
+          className="flex cursor-pointer items-center gap-3 shrink-0"
           onClick={() => navigate("/")}
         >
           <img
             alt="Escudo del Instituto Suiza"
-            className="sigd-brand-logo"
+            className="sigd-brand-logo rounded-full border border-slate-200 bg-white p-0.5 shadow-xs"
             height={44}
             src="/img/logo.jpg"
             width={44}
           />
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-sm font-black tracking-wider uppercase text-white">
+              <span className="text-base font-black tracking-wide uppercase text-[#0f294a]">
                 SIGD SUIZA
               </span>
-              <span className="rounded bg-blue-600/60 px-1.5 py-0.2 font-mono text-[10px] font-bold text-blue-100">
-                v1.0
-              </span>
             </div>
-            <p className="text-xs text-blue-100 font-medium">
-              Instituto de Educación Superior Tecnológico Público "Suiza"
+            <p className="text-[11px] leading-tight text-slate-600 font-medium max-w-[16rem]">
+              Instituto de Educación Superior Tecnológico Público &quot;Suiza&quot;
             </p>
           </div>
         </div>
 
         <button
           type="button"
-          className="header-menu-toggle"
+          className="header-menu-toggle rounded-md border border-slate-300 p-2 text-slate-700 hover:bg-slate-100"
           aria-label={menuAbierto ? "Cerrar menú" : "Abrir menú"}
           aria-expanded={menuAbierto}
           onClick={() => setMenuAbierto((abierto) => !abierto)}
@@ -89,20 +86,8 @@ export default function HeaderInstitucional() {
             {menuAbierto ? <path d="M6 6l12 12M18 6 6 18" /> : <path d="M3 6h18M3 12h18M3 18h18" />}
           </svg>
         </button>
-        <nav className={`header-nav text-xs font-semibold ${menuAbierto ? "" : "header-nav-collapsed"}`}>
-          {isAuthenticated && (
-            <div className="flex items-center gap-2 pr-1">
-              <span className="hidden text-blue-100 sm:inline">
-                {usuario?.nombreCompleto ?? "Sesión iniciada"}
-              </span>
-              {rolBadge && (
-                <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${rolBadge.className}`}>
-                  {rolBadge.label}
-                </span>
-              )}
-            </div>
-          )}
 
+        <nav className={`header-nav text-xs font-semibold ${menuAbierto ? "" : "header-nav-collapsed"}`}>
           {/* Menú adaptativo según rol */}
           {isAuthenticated && rol === "MESA_PARTES" ? (
             <>
@@ -126,6 +111,13 @@ export default function HeaderInstitucional() {
                 className={`header-nav-link ${location.pathname === "/administracion/atencion" ? "header-nav-active" : ""}`}
               >
                 Atención de Trámites
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate("/administracion/tesoreria/caja")}
+                className={`header-nav-link ${location.pathname === "/administracion/tesoreria/caja" ? "header-nav-active" : ""}`}
+              >
+                Caja y Pagos
               </button>
               <button
                 type="button"
@@ -232,6 +224,14 @@ export default function HeaderInstitucional() {
             </>
           )}
 
+          <button
+            type="button"
+            onClick={() => navigate("/validador-cvd")}
+            className={`header-nav-link ${location.pathname === "/validador-cvd" ? "header-nav-active" : ""}`}
+          >
+            Validar CVD
+          </button>
+
           {(location.pathname === "/casilla" || location.pathname === "/casilla-electronica") && (
             <CasillaBadgeRealtime />
           )}
@@ -240,10 +240,23 @@ export default function HeaderInstitucional() {
             <button
               type="button"
               onClick={logout}
-              className="header-nav-link text-red-200 hover:text-white"
+              className="header-nav-link text-red-700 hover:bg-red-50 hover:text-red-800"
             >
               Cerrar sesión
             </button>
+          )}
+
+          {isAuthenticated && (
+            <div className="flex items-center gap-2 pl-1">
+              <span className="hidden text-xs font-medium text-slate-600 xl:inline">
+                {usuario?.nombreCompleto ?? "Sesión iniciada"}
+              </span>
+              {rolBadge && (
+                <span className={`rounded-lg px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wide ${rolBadge.className}`}>
+                  {rolBadge.label}
+                </span>
+              )}
+            </div>
           )}
         </nav>
       </div>

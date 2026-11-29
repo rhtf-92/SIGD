@@ -12,6 +12,8 @@ export type EstadoRegistro = "Activo" | "Inactivo";
 
 export interface RegistroMaestro {
   id: number;
+  backendId?: string;
+  areaPadreId?: string | null;
   tipo: TipoTabla;
   codigo: string;
   nombre: string;

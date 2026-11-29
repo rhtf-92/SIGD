@@ -86,12 +86,14 @@ describe("casillaService", () => {
     expect(http.get).toHaveBeenCalledWith(CASILLA_ENDPOINTS.ESTADISTICAS);
   });
 
-  it("genera descargas de documento y acuse", () => {
+  it("genera descargas de documento y acuse", async () => {
     const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test");
     const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
-    casillaService.descargarDocumento(notificacion);
-    casillaService.descargarDocumento({
+    http.get.mockResolvedValue({ data: new Blob(["%PDF-1.7"], { type: "application/pdf" }) });
+
+    await casillaService.descargarDocumento(notificacion);
+    await casillaService.descargarDocumento({
       ...notificacion,
       actoAdministrativo: {
         ...notificacion.actoAdministrativo,
@@ -99,7 +101,14 @@ describe("casillaService", () => {
         textoCompleto: "",
       },
     });
-    casillaService.descargarAcuse(acuse);
+    await casillaService.descargarAcuse(acuse);
+
+    expect(http.get).toHaveBeenCalledWith(CASILLA_ENDPOINTS.DESCARGAR_DOCUMENTO(notificacion.id), {
+      responseType: "blob",
+    });
+    expect(http.get).toHaveBeenCalledWith(CASILLA_ENDPOINTS.DESCARGAR_ACUSE(acuse.idNotificacion), {
+      responseType: "blob",
+    });
     expect(createObjectURL).toHaveBeenCalledTimes(3);
     expect(revokeObjectURL).toHaveBeenCalledTimes(3);
     expect(click).toHaveBeenCalledTimes(3);

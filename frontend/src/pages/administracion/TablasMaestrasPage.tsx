@@ -1,3 +1,4 @@
+import { useState, type FormEvent } from "react";
 import {
   Activity,
   ArrowRightLeft,
@@ -15,7 +16,7 @@ import {
 import AdminPageHeader from "../../components/administracion/AdminPageHeader";
 import OrganigramaTreeView from "../../components/administracion/OrganigramaTreeView";
 import { useTablasMaestras } from "../../hooks/useTablasMaestras";
-import type { TipoTabla } from "../../types/tablasMaestras";
+import type { RegistroMaestro, TipoTabla } from "../../types/tablasMaestras";
 
 const ICONOS_TIPO: Record<TipoTabla, React.ReactNode> = {
   "Tipos documentales": <FileText className="h-4 w-4" />,
@@ -42,8 +43,10 @@ export default function TablasMaestrasPage() {
   const {
     tipos,
     registros,
+    todosRegistros,
     areasOrganicas,
     tipoActivo,
+    esCatalogoEditable,
     cambiarTipo,
     busqueda,
     setBusqueda,
@@ -61,9 +64,46 @@ export default function TablasMaestrasPage() {
     setTamanoMb,
     mensaje,
     setMensaje,
+    error,
+    guardando,
     crearRegistro,
+    editarArea,
     alternarEstado,
   } = useTablasMaestras();
+
+  const [areaEditando, setAreaEditando] = useState<RegistroMaestro | null>(null);
+  const [editCodigo, setEditCodigo] = useState("");
+  const [editNombre, setEditNombre] = useState("");
+  const [editPadreId, setEditPadreId] = useState("");
+
+  function abrirModalEditarArea(registro: RegistroMaestro) {
+    setMensaje("");
+    setAreaEditando(registro);
+    setEditCodigo(registro.codigo);
+    setEditNombre(registro.nombre);
+    setEditPadreId(registro.areaPadreId ?? "");
+  }
+
+  async function guardarEdicionArea(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault();
+    if (!areaEditando) return;
+    const ok = await editarArea(areaEditando.id, {
+      codigo: editCodigo,
+      nombre: editNombre,
+      areaPadreId: editPadreId.trim() ? editPadreId.trim() : null,
+    });
+    if (ok) {
+      setAreaEditando(null);
+    }
+  }
+
+  const areasPadreDisponibles = todosRegistros.filter(
+    (r) =>
+      r.tipo === "Áreas y Organigrama" &&
+      r.estado === "Activo" &&
+      Boolean(r.backendId) &&
+      r.id !== areaEditando?.id,
+  );
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900">
@@ -93,7 +133,7 @@ export default function TablasMaestrasPage() {
           </span>
         </div>
 
-        {/* Notificación de Éxito / Acción */}
+        {/* Notificación de Éxito / Error */}
         {mensaje && (
           <div
             role="status"
@@ -101,6 +141,14 @@ export default function TablasMaestrasPage() {
           >
             <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
             <span>{mensaje}</span>
+          </div>
+        )}
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 shadow-sm"
+          >
+            {error}
           </div>
         )}
 
@@ -173,18 +221,24 @@ export default function TablasMaestrasPage() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setMostrarFormulario((actual) => !actual)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-800 transition"
-            >
-              <Plus className="h-4 w-4" />
-              {mostrarFormulario ? "Ocultar formulario" : "Nuevo registro"}
-            </button>
+            {esCatalogoEditable ? (
+              <button
+                type="button"
+                onClick={() => setMostrarFormulario((actual) => !actual)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-800 transition"
+              >
+                <Plus className="h-4 w-4" />
+                {mostrarFormulario ? "Ocultar formulario" : "Nuevo registro"}
+              </button>
+            ) : (
+              <span className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">
+                Catálogo normativo FSM (solo lectura)
+              </span>
+            )}
           </div>
 
           {/* Formulario de Alta de Nuevo Registro Paramétrico */}
-          {mostrarFormulario && (
+          {esCatalogoEditable && mostrarFormulario && (
             <div className="mt-5 border-t border-slate-200 pt-5 space-y-4">
               <div className="grid gap-4 md:grid-cols-3">
                 <div>
@@ -252,10 +306,11 @@ export default function TablasMaestrasPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={crearRegistro}
-                  className="rounded-lg bg-blue-700 px-4 py-1.5 text-xs font-bold text-white hover:bg-blue-800 shadow-sm"
+                  disabled={guardando}
+                  onClick={() => void crearRegistro()}
+                  className="rounded-lg bg-blue-700 px-4 py-1.5 text-xs font-bold text-white hover:bg-blue-800 shadow-sm disabled:opacity-60"
                 >
-                  Guardar registro
+                  {guardando ? "Guardando..." : "Guardar registro"}
                 </button>
               </div>
             </div>
@@ -379,20 +434,37 @@ export default function TablasMaestrasPage() {
                         </td>
 
                         <td className="px-6 py-3.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMensaje("");
-                              alternarEstado(registro.id);
-                            }}
-                            className={`rounded-lg border px-3 py-1 text-xs font-semibold transition ${
-                              esActivo
-                                ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
-                                : "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                            }`}
-                          >
-                            {esActivo ? "Inactivar" : "Activar"}
-                          </button>
+                          {esCatalogoEditable ? (
+                            <div className="inline-flex items-center justify-end gap-2">
+                              {tipoActivo === "Áreas y Organigrama" && (
+                                <button
+                                  type="button"
+                                  disabled={guardando}
+                                  onClick={() => abrirModalEditarArea(registro)}
+                                  className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-60"
+                                >
+                                  Editar
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={guardando}
+                                onClick={() => {
+                                  setMensaje("");
+                                  void alternarEstado(registro.id);
+                                }}
+                                className={`rounded-lg border px-3 py-1 text-xs font-semibold transition disabled:opacity-60 ${
+                                  esActivo
+                                    ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                                    : "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                                }`}
+                              >
+                                {esActivo ? "Inactivar" : "Activar"}
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">Normativo</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -403,6 +475,91 @@ export default function TablasMaestrasPage() {
           </div>
         </section>
       </section>
+
+      {areaEditando && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Editar área ${areaEditando.codigo}`}
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
+              <div>
+                <p className="font-mono text-xs font-bold text-blue-700">{areaEditando.codigo}</p>
+                <h2 className="mt-0.5 text-base font-bold text-slate-900">Editar Área Orgánica</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAreaEditando(null)}
+                className="rounded px-2 py-0.5 text-lg font-bold text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Cerrar modal de área"
+              >
+                ×
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void guardarEdicionArea(e)} className="mt-4 space-y-4 text-sm">
+              <label className="block text-xs font-bold text-slate-700">
+                Código del área
+                <input
+                  type="text"
+                  required
+                  maxLength={30}
+                  value={editCodigo}
+                  onChange={(e) => setEditCodigo(e.target.value.toUpperCase())}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm uppercase focus:border-blue-500 focus:outline-none"
+                />
+              </label>
+
+              <label className="block text-xs font-bold text-slate-700">
+                Denominación del área
+                <input
+                  type="text"
+                  required
+                  maxLength={160}
+                  value={editNombre}
+                  onChange={(e) => setEditNombre(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                />
+              </label>
+
+              <label className="block text-xs font-bold text-slate-700">
+                Área superior (padre)
+                <select
+                  value={editPadreId}
+                  onChange={(e) => setEditPadreId(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                >
+                  <option value="">Ninguna (Nivel raíz)</option>
+                  {areasPadreDisponibles.map((padre) => (
+                    <option key={padre.backendId} value={padre.backendId}>
+                      {padre.codigo} — {padre.nombre}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setAreaEditando(null)}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardando}
+                  className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-50"
+                >
+                  {guardando ? "Guardando..." : "Guardar cambios"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

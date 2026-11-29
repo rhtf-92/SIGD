@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { NotFoundError } from '../../shared/domain/errors/index.js';
+import { TesoreriaService, type PagoPublicoDto } from '../tesoreria/tesoreria.service.js';
 import type { ConsultaPublicaParams } from './tramites.schemas.js';
 
 /**
@@ -44,6 +45,7 @@ export interface DtoConsultaPublica {
   };
   documentos: DtoDocumentoPublico[];
   proveidos: DtoProveidoPublico[];
+  pago?: PagoPublicoDto | null;
   mensajeLegal: string;
 }
 
@@ -95,9 +97,10 @@ export class ConsultaPublicaService {
         });
       }
 
-      const [documentos, proveidos] = await Promise.all([
+      const [documentos, proveidos, pago] = await Promise.all([
         this.leerDocumentos(cliente, params.cut),
         this.leerProveidosPublicos(cliente, params.cut),
+        this.leerPagoPublico(cliente, params.cut),
       ]);
 
       const fechaEnvioReal = expediente.fecha_ingreso ?? expediente.fecha_radicacion;
@@ -126,6 +129,7 @@ export class ConsultaPublicaService {
         },
         documentos,
         proveidos,
+        pago,
         mensajeLegal:
           'Informacion publica pursuant a la Ley N° 29733. Los datos personales han sido ' +
           'enmascarados conforme al principio de minimizacion.',
@@ -195,6 +199,17 @@ export class ConsultaPublicaService {
       fechaEmision: fila.fecha_hora.toISOString(),
       resumen: fila.evento.replace(/_/g, ' ') + ' - estado: ' + fila.estado_nuevo.replace(/_/g, ' '),
     }));
+  }
+
+  private async leerPagoPublico(cliente: PoolClient, cut: string): Promise<PagoPublicoDto | null> {
+    try {
+      return await new TesoreriaService(this.pool).obtenerPagoPublicoPorCut(cliente, cut);
+    } catch (error) {
+      if ((error as { code?: string } | null)?.code === '42P01') {
+        return null;
+      }
+      throw error;
+    }
   }
 }
 

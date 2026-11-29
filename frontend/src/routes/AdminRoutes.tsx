@@ -8,6 +8,7 @@ import CalendarioLaboralPage from "../pages/administracion/CalendarioLaboralPage
 import RolesPermisosDirectorioPage from "../pages/administracion/RolesPermisosDirectorioPage";
 import SeguridadPage from "../pages/administracion/SeguridadPage";
 import TablasMaestrasPage from "../pages/administracion/TablasMaestrasPage";
+import TesoreriaConfigPage from "../pages/administracion/TesoreriaConfigPage";
 import UsuariosDirectorioPage from "../pages/administracion/UsuariosDirectorioPage";
 import ProtectedRoute from "./ProtectedRoute";
 
@@ -36,6 +37,14 @@ export default function AdminRoutes() {
       <Route path="tablas-maestras" element={<TablasMaestrasPage />} />
       <Route path="calendario-laboral" element={<CalendarioLaboralPage />} />
       <Route path="seguridad" element={<SeguridadPage />} />
+      <Route
+        path="tesoreria"
+        element={
+          <ProtectedRoute requiredRoles={["ADMINISTRADOR"]}>
+            <TesoreriaConfigPage />
+          </ProtectedRoute>
+        }
+      />
     </>
   );
 }

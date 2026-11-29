@@ -1,0 +1,351 @@
+import crypto from 'node:crypto';
+import {
+  PDFArray,
+  PDFDict,
+  PDFDocument,
+  PDFHexString,
+  PDFName,
+  PDFNumber,
+  PDFString,
+  StandardFonts,
+  rgb,
+} from 'pdf-lib';
+
+const SIGNATURE_PLACEHOLDER_HEX_LEN = 16384; // 8 KiB hex = espacio amplio para cadena CMS + certificados RENIEC
+
+export interface MetadatosSelloDnie {
+  cvd: string;
+  firmanteNombre: string;
+  firmanteCargo: string;
+  firmanteDni?: string | null;
+  motivoFirma?: string;
+  ubicacion?: string;
+  fechaIso: string;
+}
+
+export interface PdfPreparadoPades {
+  pdfPreparado: Buffer;
+  bytesToSign: Buffer;
+  byteRange: [number, number, number, number];
+  contentsStart: number;
+  contentsEnd: number;
+  sha256ByteRange: string;
+}
+
+export interface ResultadoInyeccionCms {
+  pdfFirmado: Buffer;
+  sha256PdfFirmado: string;
+}
+
+export interface InfoCertificadoX509 {
+  subject: string;
+  issuer: string;
+  commonName: string;
+  issuerCn: string;
+  dni: string | null;
+  serialNumber: string;
+  fingerprint256: string;
+  validFrom: string;
+  validTo: string;
+}
+
+function sanitizarWinAnsi(texto: string): string {
+  return texto
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[^\x20-\x7E\xA0-\xFF]/g, ' ');
+}
+
+function formatearFechaPdf(fechaIso: string): string {
+  const fecha = new Date(fechaIso);
+  const d = Number.isNaN(fecha.getTime()) ? new Date() : fecha;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    `D:${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}` +
+    `${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}+00'00'`
+  );
+}
+
+/**
+ * Estampa un sello visual discreto de firma DNIe y agrega el campo criptográfico
+ * AcroForm `/Sig` con `/SubFilter /adbe.pkcs7.detached`, `/ByteRange` calculado y
+ * marcador `/Contents` listo para inyectar la firma CMS/PKCS#7 real.
+ */
+export async function prepararPdfParaFirmaDnie(
+  pdfConCvd: Buffer,
+  meta: MetadatosSelloDnie,
+): Promise<PdfPreparadoPades> {
+  const pdf = await PDFDocument.load(pdfConCvd, { ignoreEncryption: false });
+  const paginas = pdf.getPages();
+  const primeraPagina = paginas[0];
+  if (!primeraPagina) {
+    throw new Error('El documento PDF no contiene páginas.');
+  }
+
+  const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const fontRegular = await pdf.embedFont(StandardFonts.Helvetica);
+
+  // Sello visual en esquina inferior izquierda (evita la franja derecha donde va el QR CVD)
+  const selloX = 42;
+  const selloY = 26;
+  const selloW = 315;
+  const selloH = 52;
+
+  primeraPagina.drawRectangle({
+    x: selloX,
+    y: selloY,
+    width: selloW,
+    height: selloH,
+    color: rgb(0.95, 0.98, 1),
+    borderColor: rgb(0.11, 0.35, 0.68),
+    borderWidth: 0.9,
+    opacity: 0.95,
+  });
+  primeraPagina.drawText('FIRMADO DIGITALMENTE CON DNIe (LEY N° 27269)', {
+    x: selloX + 8,
+    y: selloY + 38,
+    size: 7.2,
+    font: fontBold,
+    color: rgb(0.07, 0.23, 0.5),
+  });
+  primeraPagina.drawText(
+    sanitizarWinAnsi(`Firmante: ${meta.firmanteNombre} | ${meta.firmanteCargo}`).slice(0, 68),
+    {
+      x: selloX + 8,
+      y: selloY + 25,
+      size: 7,
+      font: fontRegular,
+      color: rgb(0.12, 0.16, 0.22),
+    },
+  );
+  const dniEtiqueta = meta.firmanteDni ? `DNI: ${meta.firmanteDni}` : 'Certificado X.509';
+  primeraPagina.drawText(
+    sanitizarWinAnsi(`${dniEtiqueta} | CVD: ${meta.cvd}`).slice(0, 68),
+    {
+      x: selloX + 8,
+      y: selloY + 14,
+      size: 6.7,
+      font: fontRegular,
+      color: rgb(0.22, 0.28, 0.36),
+    },
+  );
+  primeraPagina.drawText(sanitizarWinAnsi(`Fecha UTC: ${meta.fechaIso}`), {
+    x: selloX + 8,
+    y: selloY + 4,
+    size: 6.5,
+    font: fontRegular,
+    color: rgb(0.3, 0.36, 0.44),
+  });
+
+  // Diccionario de firma estándar ISO 32000-1 (/adbe.pkcs7.detached)
+  const contenidoHexPlaceholder = '0'.repeat(SIGNATURE_PLACEHOLDER_HEX_LEN);
+  const byteRangePlaceholder = pdf.context.obj([
+    PDFNumber.of(0),
+    PDFName.of('**********'),
+    PDFName.of('**********'),
+    PDFName.of('**********'),
+  ]);
+
+  const sigDict = pdf.context.obj({
+    Type: PDFName.of('Sig'),
+    Filter: PDFName.of('Adobe.PPKLite'),
+    SubFilter: PDFName.of('adbe.pkcs7.detached'),
+    ByteRange: byteRangePlaceholder,
+    Contents: PDFHexString.of(contenidoHexPlaceholder),
+    Reason: PDFString.of(sanitizarWinAnsi(meta.motivoFirma || 'Firma Digital Institucional con DNIe')),
+    Location: PDFString.of(sanitizarWinAnsi(meta.ubicacion || 'Pucallpa - IESTP Suiza')),
+    Name: PDFString.of(sanitizarWinAnsi(meta.firmanteNombre)),
+    M: PDFString.of(formatearFechaPdf(meta.fechaIso)),
+  });
+  const sigRef = pdf.context.register(sigDict);
+
+  const widgetDict = pdf.context.obj({
+    Type: PDFName.of('Annot'),
+    Subtype: PDFName.of('Widget'),
+    FT: PDFName.of('Sig'),
+    Rect: [selloX, selloY, selloX + selloW, selloY + selloH],
+    V: sigRef,
+    T: PDFString.of(`FirmaDNIe_${meta.cvd}`),
+    F: 132,
+    P: primeraPagina.ref,
+  });
+  const widgetRef = pdf.context.register(widgetDict);
+
+  const annotsExistentes = primeraPagina.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+  if (annotsExistentes) {
+    annotsExistentes.push(widgetRef);
+  } else {
+    primeraPagina.node.set(PDFName.of('Annots'), pdf.context.obj([widgetRef]));
+  }
+
+  const acroFormExistente = pdf.catalog.lookupMaybe(PDFName.of('AcroForm'), PDFDict);
+  if (acroFormExistente) {
+    const fieldsExistentes = acroFormExistente.lookupMaybe(PDFName.of('Fields'), PDFArray);
+    if (fieldsExistentes) {
+      fieldsExistentes.push(widgetRef);
+    } else {
+      acroFormExistente.set(PDFName.of('Fields'), pdf.context.obj([widgetRef]));
+    }
+    acroFormExistente.set(PDFName.of('SigFlags'), PDFNumber.of(3));
+  } else {
+    const acroForm = pdf.context.obj({
+      Fields: [widgetRef],
+      SigFlags: 3,
+    });
+    pdf.catalog.set(PDFName.of('AcroForm'), pdf.context.register(acroForm));
+  }
+
+  // useObjectStreams: false evita comprimir el diccionario /Sig y garantiza offsets exactos.
+  const rawBytes = await pdf.save({ useObjectStreams: false });
+  const pdfBuf = Buffer.from(rawBytes);
+
+  const placeholderNeedle = Buffer.from(`<${contenidoHexPlaceholder}>`, 'ascii');
+  const contentsStart = pdfBuf.indexOf(placeholderNeedle);
+  if (contentsStart === -1) {
+    throw new Error('No se pudo localizar el marcador /Contents en el PDF preparado.');
+  }
+  const contentsEnd = contentsStart + placeholderNeedle.length;
+
+  const byteRange: [number, number, number, number] = [
+    0,
+    contentsStart,
+    contentsEnd,
+    pdfBuf.length - contentsEnd,
+  ];
+
+  // Reemplazar /ByteRange in-place conservando la longitud exacta para no alterar offsets.
+  const pdfText = pdfBuf.toString('latin1');
+  const brMatch = /\/ByteRange\s*\[\s*0\s+\/\*{10}\s+\/\*{10}\s+\/\*{10}\s*\]/.exec(pdfText);
+  if (!brMatch) {
+    throw new Error('No se pudo localizar el marcador /ByteRange en el PDF preparado.');
+  }
+  const brReemplazo = `/ByteRange [0 ${byteRange[1]} ${byteRange[2]} ${byteRange[3]}]`;
+  if (brReemplazo.length > brMatch[0].length) {
+    throw new Error('El /ByteRange calculado supera el ancho reservado.');
+  }
+  const brPadded = brReemplazo.padEnd(brMatch[0].length, ' ');
+  pdfBuf.write(brPadded, brMatch.index, 'ascii');
+
+  const bytesToSign = Buffer.concat([
+    pdfBuf.subarray(0, contentsStart),
+    pdfBuf.subarray(contentsEnd),
+  ]);
+  const sha256ByteRange = crypto.createHash('sha256').update(bytesToSign).digest('hex').toLowerCase();
+
+  return {
+    pdfPreparado: pdfBuf,
+    bytesToSign,
+    byteRange,
+    contentsStart,
+    contentsEnd,
+    sha256ByteRange,
+  };
+}
+
+/**
+ * Inserta la firma CMS/PKCS#7 en el hueco `/Contents` del PDF preparado sin
+ * modificar ningún otro byte ni alterar el `ByteRange`.
+ */
+export function inyectarFirmaCmsEnPdf(
+  pdfPreparado: Buffer,
+  contentsStart: number,
+  contentsEnd: number,
+  signatureHex: string,
+): ResultadoInyeccionCms {
+  const hexLimpio = signatureHex.trim().toLowerCase();
+  if (!hexLimpio || hexLimpio.length % 2 !== 0 || !/^[0-9a-f]+$/.test(hexLimpio)) {
+    throw new Error('La firma CMS no tiene formato hexadecimal válido.');
+  }
+
+  const maxHexLen = contentsEnd - contentsStart - 2;
+  if (hexLimpio.length > maxHexLen) {
+    throw new Error(
+      `La firma CMS (${hexLimpio.length / 2} bytes) excede la capacidad reservada (${maxHexLen / 2} bytes).`,
+    );
+  }
+
+  const pdfFirmado = Buffer.from(pdfPreparado);
+  const padded = hexLimpio.padEnd(maxHexLen, '0');
+  pdfFirmado.write(padded, contentsStart + 1, 'ascii');
+
+  const sha256PdfFirmado = crypto.createHash('sha256').update(pdfFirmado).digest('hex').toLowerCase();
+  return {
+    pdfFirmado,
+    sha256PdfFirmado,
+  };
+}
+
+function extraerCampoSubject(subject: string, clave: string): string | null {
+  const regex = new RegExp(`(?:^|[\\n,])\\s*${clave}\\s*=\\s*([^\\n,]+)`, 'i');
+  const m = regex.exec(subject);
+  return m?.[1]?.trim() ?? null;
+}
+
+function extraerDniDeSubject(subject: string): string | null {
+  const serial = /(?:SERIALNUMBER|OID\.2\.5\.4\.5)\s*=\s*(?:DNI[:\s-]*)?(\d{8})\b/i.exec(subject);
+  if (serial?.[1]) return serial[1];
+  const dni = /\bDNI[:\s-]*(\d{8})\b/i.exec(subject);
+  if (dni?.[1]) return dni[1];
+  const aislado = /(?<!\d)(\d{8})(?!\d)/.exec(subject);
+  return aislado?.[1] ?? null;
+}
+
+/**
+ * Verifica que el certificado X.509 esté vigente, tenga formato válido y que
+ * la firma CMS/PKCS#7 (`SignedData`) contenga el digest SHA-256 exacto del
+ * `ByteRange` del documento preparado.
+ */
+export function verificarCertificadoYFirmaDnie(params: {
+  certificatePem: string;
+  signatureHex: string;
+  sha256ByteRange: string;
+}): InfoCertificadoX509 {
+  const cert = new crypto.X509Certificate(params.certificatePem.trim());
+
+  const ahora = Date.now();
+  const validFromMs = new Date(cert.validFrom).getTime();
+  const validToMs = new Date(cert.validTo).getTime();
+  if (Number.isNaN(validFromMs) || Number.isNaN(validToMs) || ahora < validFromMs || ahora > validToMs) {
+    throw new Error('El certificado digital utilizado está expirado o aún no se encuentra vigente.');
+  }
+
+  const hexLimpio = params.signatureHex.trim().toLowerCase();
+  if (!hexLimpio || hexLimpio.length % 2 !== 0 || !/^[0-9a-f]+$/.test(hexLimpio)) {
+    throw new Error('La estructura de firma CMS no es hexadecimal válida.');
+  }
+
+  const cmsDer = Buffer.from(hexLimpio, 'hex');
+  if (cmsDer.length < 32 || cmsDer[0] !== 0x30) {
+    throw new Error('La firma CMS recibida no corresponde a una estructura ASN.1 DER válida.');
+  }
+
+  // OID 1.2.840.113549.1.7.2 (pkcs7-signedData) en DER
+  const oidSignedData = Buffer.from('06092a864886f70d010702', 'hex');
+  if (!cmsDer.includes(oidSignedData)) {
+    throw new Error('La firma recibida no contiene un contenedor PKCS#7 / CMS SignedData válido.');
+  }
+
+  // Verificar vinculación criptográfica con el hash SHA-256 exacto del ByteRange del servidor
+  const digestBytes = Buffer.from(params.sha256ByteRange.trim().toLowerCase(), 'hex');
+  if (digestBytes.length !== 32 || !cmsDer.includes(digestBytes)) {
+    throw new Error(
+      'El CMS firmado no corresponde al resumen SHA-256 exacto del documento preparado en esta sesión.',
+    );
+  }
+
+  const commonName = extraerCampoSubject(cert.subject, 'CN') ?? cert.subject;
+  const issuerCn = extraerCampoSubject(cert.issuer, 'CN') ?? cert.issuer;
+
+  return {
+    subject: cert.subject,
+    issuer: cert.issuer,
+    commonName,
+    issuerCn,
+    dni: extraerDniDeSubject(cert.subject),
+    serialNumber: cert.serialNumber,
+    fingerprint256: cert.fingerprint256,
+    validFrom: cert.validFrom,
+    validTo: cert.validTo,
+  };
+}

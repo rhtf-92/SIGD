@@ -40,7 +40,7 @@ export function crearRouterTramites(
   // #14 — Radicación virtual (Mesa de Partes Virtual 24x7)
   router.post('/tramites/radicacion-virtual', async (req: Request, res: Response) => {
     const datos = radicacionVirtualSchema.parse(req.body);
-    const { idUsuario, idPersona } = await obtenerPersonaAutenticada(pool, req);
+    const { idUsuario, idPersona } = await obtenerPersonaAutenticadaOpcional(pool, req);
     const radicacion = await radicacionService.radicar(datos, idPersona, idUsuario);
     res.status(201).json({
       expedienteId: radicacion.expedienteId,
@@ -53,6 +53,7 @@ export function crearRouterTramites(
       qrSeguimientoUrl: radicacion.cargoDigital.qrContenido,
       cargoDigital: radicacion.cargoDigital,
       mensajeLegal: radicacion.mensajeLegal,
+      pago: radicacion.pago ?? null,
     });
   });
 
@@ -148,10 +149,13 @@ export function crearRouterTramites(
   return router;
 }
 
-async function obtenerPersonaAutenticada(pool: Pool, req: Request): Promise<{ idUsuario: string; idPersona: string }> {
+async function obtenerPersonaAutenticadaOpcional(
+  pool: Pool,
+  req: Request,
+): Promise<{ idUsuario: string | null; idPersona: string | null }> {
   const token = extraerTokenBearer(req.get('authorization'));
   if (!token) {
-    throw new UnauthorizedError({ detail: 'Token de acceso no proporcionado.' });
+    return { idUsuario: null, idPersona: null };
   }
   let claims: { sub: string };
   try {

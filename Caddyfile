@@ -1,0 +1,4 @@
+{$SIGD_DOMAIN:localhost} {
+    encode gzip zstd
+    reverse_proxy frontend:80
+}

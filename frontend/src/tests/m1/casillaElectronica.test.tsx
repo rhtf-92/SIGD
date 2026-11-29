@@ -231,7 +231,7 @@ describe("detalle y acuse de notificación", () => {
 
   it("muestra el acuse emitido y llama a su descarga", async () => {
     const service = await import("../../services/casillaService");
-    const download = vi.spyOn(service.casillaService, "descargarAcuse").mockImplementation(() => undefined);
+    const download = vi.spyOn(service.casillaService, "descargarAcuse").mockResolvedValue(undefined);
     const clipboardWrite = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -258,7 +258,7 @@ describe("detalle y acuse de notificación", () => {
 
   it("permite solicitar un acuse pendiente y representa la operación en curso", async () => {
     const service = await import("../../services/casillaService");
-    const download = vi.spyOn(service.casillaService, "descargarDocumento").mockImplementation(() => undefined);
+    const download = vi.spyOn(service.casillaService, "descargarDocumento").mockResolvedValue(undefined);
     const clipboardWrite = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,

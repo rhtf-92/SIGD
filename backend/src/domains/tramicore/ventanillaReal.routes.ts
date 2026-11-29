@@ -3,6 +3,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import type { Pool } from 'pg';
 import { resolverIdentidad } from '../../core/auth/auth.guard.js';
 import { ValidationError } from '../../shared/domain/errors/index.js';
+import { TesoreriaService, type OrdenPagoResumen } from '../tesoreria/tesoreria.service.js';
 import { calcularHorarioCorte } from './horarioCorte.util.js';
 import { crearProveedorFeriados } from './radicacionVirtual.service.js';
 import { TicketTermicoUtil } from './ticketTermico.util.js';
@@ -25,6 +26,7 @@ function exigirInterno(req: Request, res: Response, next: NextFunction): void {
       enviarError(res, 403, 'SIN_PERMISO', 'Se requiere un rol interno.');
       return;
     }
+    res.locals['idOperador'] = identidad.idUsuario;
   } catch {
     enviarError(res, 401, 'NO_AUTENTICADO', 'Debe iniciar sesion.');
     return;
@@ -139,6 +141,23 @@ export function crearRouterVentanillaReal(pool: Pool): Router {
           [fila.expediente_id, horario.envioReal, asunto, personaId],
         );
 
+        let pago: OrdenPagoResumen | null = null;
+        try {
+          await cliente.query('SAVEPOINT sp_tes_orden');
+          const idOperador = typeof res.locals['idOperador'] === 'string' ? res.locals['idOperador'] : null;
+          pago = await new TesoreriaService(pool).crearOrdenPagoParaExpediente(cliente, {
+            expedienteId: fila.expediente_id,
+            tramiteVersionId: idTramite,
+            actorId: idOperador,
+          });
+          await cliente.query('RELEASE SAVEPOINT sp_tes_orden');
+        } catch (error) {
+          await cliente.query('ROLLBACK TO SAVEPOINT sp_tes_orden').catch(() => undefined);
+          if ((error as { code?: string } | null)?.code !== '42P01') {
+            throw error;
+          }
+        }
+
         await cliente.query('COMMIT');
 
         const hashSha256 = createHash('sha256')
@@ -169,6 +188,7 @@ export function crearRouterVentanillaReal(pool: Pool): Router {
             hashSha256,
             qrSeguimientoUrl,
           },
+          pago,
         });
       } catch (error) {
         await cliente.query('ROLLBACK');

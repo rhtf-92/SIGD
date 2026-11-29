@@ -40,18 +40,26 @@ export interface RepositorioRutaDoc {
 const BASE = `
   FROM sigd_tra.expediente e
   LEFT JOIN sigd_tra.tramite t ON t.expediente_id = e.expediente_id
+  LEFT JOIN LATERAL (
+    SELECT asunto
+      FROM sigd_tra.asiento_registro
+     WHERE expediente_id = e.expediente_id
+       AND anulado = FALSE
+     ORDER BY fecha_ingreso DESC
+     LIMIT 1
+  ) ar ON TRUE
   LEFT JOIN sigd_rut.estado_actual_expediente ultimo
     ON ultimo.expediente_id = e.expediente_id`;
 
 const FILTROS = `
-  WHERE ($1::text IS NULL OR position(lower($1::text) in lower(e.codigo_expediente || ' ' || COALESCE(t.asunto, ''))) > 0)
+  WHERE ($1::text IS NULL OR position(lower($1::text) in lower(e.codigo_expediente || ' ' || COALESCE(ar.asunto, t.asunto, ''))) > 0)
     AND ($2::text IS NULL OR COALESCE(ultimo.area_actual_id::text, e.area_destino_id::text) = $2::text)
     AND ($3::date IS NULL OR e.fecha_radicacion >= ($3::date::timestamp AT TIME ZONE 'UTC'))
     AND ($4::date IS NULL OR e.fecha_radicacion < (($4::date + 1)::timestamp AT TIME ZONE 'UTC'))`;
 
 export const SQL_LISTAR_RUTADOC = `
   SELECT e.expediente_id::text AS id_expediente, e.codigo_expediente AS cut,
-         COALESCE(t.asunto, 'Trámite ' || e.codigo_expediente) AS asunto,
+         COALESCE(ar.asunto, t.asunto, 'Trámite ' || e.codigo_expediente) AS asunto,
          e.fecha_radicacion,
          COALESCE(ultimo.estado_nuevo, e.estado, 'REGISTRADO') AS estado_actual,
          COALESCE(ultimo.area_actual_id::text, e.area_destino_id::text) AS area_actual_id
@@ -186,9 +194,10 @@ export class RepositorioPostgresRutaDoc implements RepositorioRutaDoc {
       SELECT
         e.expediente_id::text AS id,
         e.codigo_expediente AS "codigoExpediente",
-        COALESCE(t.asunto, 'Trámite ' || e.codigo_expediente) AS asunto,
+        COALESCE(ar.asunto, t.asunto, 'Trámite ' || e.codigo_expediente) AS asunto,
         jsonb_build_object(
           'tipoPersona', COALESCE(p.tipo, 'NATURAL'),
+          'tipoDocumento', CASE WHEN p.tipo = 'JURIDICA' THEN 'RUC' WHEN e.dni_solicitante IS NOT NULL THEN 'DNI' ELSE 'DOC' END,
           'numeroDocumento', COALESCE(e.dni_solicitante, p.id_documento, '00000000'),
           'nombreOrazonSocial', COALESCE(
             NULLIF(pn.nombre_completo, ''),
@@ -204,7 +213,11 @@ export class RepositorioPostgresRutaDoc implements RepositorioRutaDoc {
         ) AS "clasificacionCCD",
         jsonb_build_object(
           'palabrasClave', jsonb_build_array(e.codigo_expediente, COALESCE(a.codigo, 'ARE_MPV')),
-          'numeroFolios', 1
+          'numeroFolios', 1,
+          'tipoDocumentoPrincipal', COALESCE(tv.denominacion, td.nombre, 'SOLICITUD'),
+          'canalIngreso', COALESCE(ar.canal_ingreso, 'MESA_VIRTUAL'),
+          'creadorNombre', COALESCE(NULLIF(pn.nombre_completo, ''), pj.razon_social, 'Mesa de Partes'),
+          'responsableAsignadoNombre', COALESCE(a.nombre, 'Mesa de Partes y Ventanilla')
         ) AS metadatos,
         COALESCE(
           CASE WHEN ultimo.area_actual_id ~ '^[0-9a-f-]{36}$' THEN ultimo.area_actual_id ELSE NULL END,
@@ -227,12 +240,22 @@ export class RepositorioPostgresRutaDoc implements RepositorioRutaDoc {
         END AS "estadoFlujo",
         'NORMAL' AS prioridad,
         e.fecha_radicacion AS "fechaIngreso",
-        COALESCE(ultimo.fecha_hora, e.actualizado_en, e.fecha_radicacion) AS "fechaUltimoMovimiento",
+        COALESCE(ultimo.fecha_hora, t.actualizado_en, e.fecha_radicacion) AS "fechaUltimoMovimiento",
         COALESCE(e.fecha_limite, e.fecha_radicacion + interval '30 days') AS "fechaLimiteAtencion",
         '[]'::jsonb AS "versionesDocumentos",
         1 AS "cantidadFolios"
       FROM sigd_tra.expediente e
       LEFT JOIN sigd_tra.tramite t ON t.expediente_id = e.expediente_id
+      LEFT JOIN sigd_tupa.tramite_version tv ON tv.tramite_version_id = e.tramite_version_id
+      LEFT JOIN sigd_doc.tipo_documento td ON td.tipo_documental_id = e.tipo_documental_id
+      LEFT JOIN LATERAL (
+        SELECT asunto, canal_ingreso
+          FROM sigd_tra.asiento_registro
+         WHERE expediente_id = e.expediente_id
+           AND anulado = FALSE
+         ORDER BY fecha_ingreso DESC
+         LIMIT 1
+      ) ar ON TRUE
       LEFT JOIN sigd_rut.estado_actual_expediente ultimo ON ultimo.expediente_id = e.expediente_id
       LEFT JOIN sigd_org.area a ON a.area_id = COALESCE(
         CASE WHEN ultimo.area_actual_id ~ '^[0-9a-f-]{36}$' THEN ultimo.area_actual_id::uuid ELSE NULL END,
@@ -256,7 +279,7 @@ export class RepositorioPostgresRutaDoc implements RepositorioRutaDoc {
   async obtener(idExpediente: string): Promise<ExpedienteDetalle | null> {
     const fila = await this.pool.query<FilaDetalle>(`
       SELECT e.expediente_id::text AS id_expediente, e.codigo_expediente AS cut,
-             COALESCE(t.asunto, 'Trámite ' || e.codigo_expediente) AS asunto,
+             COALESCE(ar.asunto, t.asunto, 'Trámite ' || e.codigo_expediente) AS asunto,
              e.fecha_radicacion,
              COALESCE(ultimo.estado_nuevo, e.estado, 'REGISTRADO') AS estado_actual,
              COALESCE(ultimo.area_actual_id::text, e.area_destino_id::text) AS area_actual_id,
@@ -273,8 +296,8 @@ export class RepositorioPostgresRutaDoc implements RepositorioRutaDoc {
       `SELECT to_regclass('sigd_tra.expediente_documento_folio')::text AS existe`);
     if (existeFoliacion.rows[0].existe) {
       const folios = await this.pool.query<{ cantidad: number; total: number }>(`
-        SELECT count(DISTINCT documento_id)::integer AS cantidad,
-               COALESCE(sum(folio_hasta - folio_desde + 1), 0)::integer AS total
+        SELECT count(DISTINCT id_documento)::integer AS cantidad,
+               COALESCE(sum(folio_fin - folio_inicio + 1), 0)::integer AS total
           FROM sigd_tra.expediente_documento_folio
          WHERE expediente_id = $1::uuid`, [idExpediente]);
       resumenDocumentos = {

@@ -104,6 +104,17 @@ export const radicacionVirtualSchema = z
         (valor) => valor.trim().length >= 2,
         'El nombre del solicitante no puede estar compuesto solo de espacios.',
       ),
+    tipoDocumento: z.enum(['DNI', 'CE', 'RUC', 'PASAPORTE']).optional(),
+    numeroDocumento: z
+      .string()
+      .trim()
+      .min(6, 'El número de documento debe tener al menos 6 caracteres.')
+      .max(20, 'El número de documento no puede superar los 20 caracteres.')
+      .optional(),
+    nombres: z.string().trim().min(2).max(120).optional(),
+    apellidos: z.string().trim().max(120).optional(),
+    telefono: z.string().trim().max(20).optional(),
+    direccion: z.string().trim().max(250).optional(),
     correo: z
       .string()
       .trim()

@@ -16,12 +16,13 @@
     "test:watch": "vitest"
   },
   "engines": {
-    "node": ">=24.19.0 <25"
+    "node": ">=20"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.9.1",
     "@tanstack/react-query": "^5.83.0",
     "axios": "^1.11.0",
+    "jsqr": "^1.4.0",
     "lucide-react": "^1.46.0",
     "qrcode.react": "^4.2.0",
     "react": "^19.1.1",

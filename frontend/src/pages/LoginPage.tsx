@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { permisosIniciales } from "../hooks/useRbacConfig";
 import { env } from "../config/env";
 import { useAuthStore } from "../stores/authStore";
@@ -10,17 +10,16 @@ const CLAVE_ROL = "sigd_rol";
 const CLAVE_PERMISOS = "sigd_permisos";
 
 export const ROLES_CANONICOS = [
-  { id: "ADMINISTRADOR", label: "ADMINISTRADOR - Administrador", destino: "/administracion" },
-  { id: "DIRECTOR", label: "DIRECTOR - Director", destino: "/administracion" },
-  { id: "SECRETARIO", label: "SECRETARIO - Secretario", destino: "/administracion/atencion" },
-  { id: "ESPECIALISTA", label: "ESPECIALISTA - Especialista", destino: "/administracion/atencion" },
-  { id: "MESA_PARTES", label: "MESA_PARTES - Mesa de Partes", destino: "/expedientes" },
-  { id: "CIUDADANO", label: "CIUDADANO - Ciudadano", destino: "/casilla" },
+  { id: "ADMINISTRADOR", label: "ADMINISTRADOR - Administrador", destino: "/" },
+  { id: "DIRECTOR", label: "DIRECTOR - Director", destino: "/" },
+  { id: "SECRETARIO", label: "SECRETARIO - Secretario", destino: "/" },
+  { id: "ESPECIALISTA", label: "ESPECIALISTA - Especialista", destino: "/" },
+  { id: "MESA_PARTES", label: "MESA_PARTES - Mesa de Partes", destino: "/" },
+  { id: "CIUDADANO", label: "CIUDADANO - Ciudadano", destino: "/" },
 ];
 
 export default function LoginPage() {
   const navigate = useNavigate();
-  const location = useLocation();
   const login = useAuthStore((state) => state.login);
   const setToken = useAuthStore((state) => state.setToken);
   const [identificador, setIdentificador] = useState("");
@@ -28,15 +27,6 @@ export default function LoginPage() {
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState("");
   const [rol, setRol] = useState("ADMINISTRADOR");
-
-  function rutaDestino(): string {
-    const desde = location.state?.from as
-      | { pathname?: string; search?: string; hash?: string }
-      | undefined;
-    return desde?.pathname
-      ? `${desde.pathname}${desde.search ?? ""}${desde.hash ?? ""}`
-      : "/casilla";
-  }
 
   async function iniciarSesion(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -49,18 +39,7 @@ export default function LoginPage() {
     setCargando(true);
     try {
       await login({ identificador: identificador.trim(), password });
-      const rolSesion = String(useAuthStore.getState().usuario?.rol ?? "");
-      const destinoPorRol =
-        rolSesion === "ADMINISTRADOR" || rolSesion === "DIRECTOR"
-          ? "/administracion"
-          : rolSesion === "MESA_PARTES"
-            ? "/expedientes"
-            : rolSesion === "SECRETARIO" || rolSesion === "ESPECIALISTA"
-              ? "/administracion/atencion"
-              : rolSesion === "CIUDADANO"
-                ? "/casilla"
-                : null;
-      navigate(!location.state?.from && destinoPorRol ? destinoPorRol : rutaDestino(), { replace: true });
+      navigate("/", { replace: true });
     } catch (cause) {
       const status =
         cause instanceof ApiHttpError
@@ -109,9 +88,7 @@ export default function LoginPage() {
     setToken(tokenDemo);
     window.localStorage.setItem(CLAVE_ROL, rol);
     window.localStorage.setItem(CLAVE_PERMISOS, JSON.stringify(permisosIniciales));
-    const encontrado = ROLES_CANONICOS.find((item) => item.id === rol);
-    const destino = encontrado ? encontrado.destino : "/administracion";
-    navigate(destino, { replace: true });
+    navigate("/", { replace: true });
   }
 
   return (

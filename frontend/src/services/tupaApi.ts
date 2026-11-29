@@ -42,6 +42,7 @@ export interface TupaTramite {
   recursos: string | null;
   base_legal: string | null;
   observaciones: string | null;
+  requiere_adjuntos?: boolean;
   requisitos: TupaRequisito[];
 }
 
@@ -304,6 +305,20 @@ export const tupaApi = {
       responseType: "blob",
     });
     return data;
+  },
+  async actualizarTramiteVigente(
+    token: string,
+    tramiteId: string,
+    datos: Partial<Omit<TupaTramite, "tramite_version_id" | "requisitos">> & {
+      requisitos?: Array<{ orden?: number; texto: string }>;
+    },
+  ) {
+    const { data } = await http.patch<{ tramite: TupaTramite }>(
+      `${endpoint}/vigente/tramites/${encodeURIComponent(tramiteId)}`,
+      datos,
+      { headers: authorization(token) },
+    );
+    return data.tramite;
   },
 };
 

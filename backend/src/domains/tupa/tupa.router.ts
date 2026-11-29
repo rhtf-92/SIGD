@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { extraerTokenBearer, verificarTokenAcceso } from '../../core/auth/jwt.service.js';
 import { validarMagicBytes } from '../../core/storage/s3-storage.service.js';
 import { AppError, ForbiddenError, NotFoundError, UnauthorizedError } from '../../shared/domain/errors/index.js';
+import { registrarAuditoriaSistema } from '../organicore/seguridadAuditoria.routes.js';
 import { crearAlmacenResolucionTupa } from './tupa.resolucion-storage.js';
 import { exigirPdfParaPublicar, exigirVersionBorrador } from './tupa.rules.js';
 
@@ -66,6 +67,7 @@ const tramiteSchema = z.object({
   recursos: z.string().nullable().optional(),
   base_legal: z.string().nullable().optional(),
   observaciones: z.string().nullable().optional(),
+  requiere_adjuntos: z.boolean().optional(),
 });
 const requisitoSchema = z.object({
   orden: z.number().int().min(1).max(32767),
@@ -90,6 +92,7 @@ const columnasTramite = [
   'recursos',
   'base_legal',
   'observaciones',
+  'requiere_adjuntos',
 ] as const;
 
 type CampoTramite = (typeof columnasTramite)[number];
@@ -121,6 +124,19 @@ function exigirAdministrador(req: Request, _res: Response, next: (error?: unknow
     if (!roles.some((rol) => ['ADMINISTRADOR', 'SUPERADMINISTRADOR', 'SUPER_ADMINISTRADOR', 'SUPER_ADMIN'].includes(rol))) {
       throw new ForbiddenError({ detail: 'La gestión de versiones TUPA requiere el rol administrador.' });
     }
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
+function exigirAdminODirector(req: Request, res: Response, next: (error?: unknown) => void): void {
+  try {
+    const { id, roles } = obtenerIdUsuario(req);
+    if (!roles.some((rol) => ['ADMINISTRADOR', 'DIRECTOR', 'SUPERADMINISTRADOR', 'SUPER_ADMINISTRADOR', 'SUPER_ADMIN'].includes(rol))) {
+      throw new ForbiddenError({ detail: 'La corrección de trámites del TUPA vigente requiere rol Administrador o Director.' });
+    }
+    res.locals['usuarioEdicionId'] = id;
     next();
   } catch (error) {
     next(error);
@@ -260,6 +276,118 @@ export function crearRouterTupa(pool: Pool): Router {
     );
     if (!resultado.rows[0]) throw new NotFoundError({ detail: 'No existe ese código en el TUPA vigente.' });
     res.json({ tramite: resultado.rows[0] });
+  });
+
+  const actualizarTramiteVigenteSchema = tramiteSchema.partial().extend({
+    requisitos: z
+      .array(
+        z.object({
+          orden: z.number().int().positive().max(32_767).optional(),
+          texto: z.string().trim().min(1, 'El texto del requisito es obligatorio.').max(1_000),
+        }),
+      )
+      .optional(),
+  });
+
+  router.patch('/tupa/vigente/tramites/:tramiteId', exigirAdminODirector, async (req, res) => {
+    const tramiteId = validarUuid(req.params.tramiteId, 'de trámite');
+    const datos = parsearCuerpo(actualizarTramiteVigenteSchema, req.body);
+    const { requisitos, ...camposTramite } = datos;
+
+    if (
+      'plazo_texto' in camposTramite &&
+      (!camposTramite.plazo_texto || !camposTramite.plazo_texto.trim())
+    ) {
+      camposTramite.plazo_texto = camposTramite.plazo_dias_habiles
+        ? `${camposTramite.plazo_dias_habiles} días hábiles`
+        : 'No especificado';
+    }
+
+    const presentes = columnasTramite.filter((columna) => Object.hasOwn(camposTramite, columna));
+    if (presentes.length === 0 && requisitos === undefined) {
+      throw new AppError({
+        status: 400,
+        code: 'EMPTY_UPDATE',
+        message: 'Debe enviar al menos un campo o requisito para actualizar.',
+      });
+    }
+
+    const usuarioId =
+      typeof res.locals['usuarioEdicionId'] === 'string'
+        ? res.locals['usuarioEdicionId']
+        : null;
+
+    const actualizado = await transaccion(pool, async (client) => {
+      await client.query(`SELECT set_config('sigd.tupa_correccion_vigente', 'on', true)`);
+
+      const previoRes = await client.query(
+        `SELECT t.*
+           FROM sigd_tupa.tramite_version t
+           JOIN sigd_tupa.version v ON v.version_id = t.version_id
+          WHERE t.tramite_version_id = $1
+            AND v.estado = 'VIGENTE'
+          FOR UPDATE OF t`,
+        [tramiteId],
+      );
+      const previo = previoRes.rows[0];
+      if (!previo) {
+        throw new NotFoundError({ detail: 'El trámite no pertenece al TUPA vigente.' });
+      }
+
+      let tramiteFila = previo;
+      if (presentes.length > 0) {
+        const cambio = construirCamposUpdate(camposTramite, 2);
+        const updRes = await client.query(
+          `UPDATE sigd_tupa.tramite_version
+              SET ${cambio.fragmento}
+            WHERE tramite_version_id = $1
+            RETURNING *`,
+          [tramiteId, ...cambio.valores],
+        );
+        if (!updRes.rows[0]) {
+          throw new NotFoundError({ detail: 'No se encontró el trámite a actualizar.' });
+        }
+        tramiteFila = updRes.rows[0];
+      }
+
+      if (requisitos !== undefined) {
+        await client.query(
+          'DELETE FROM sigd_tupa.tramite_requisito WHERE tramite_version_id = $1',
+          [tramiteId],
+        );
+        for (let idx = 0; idx < requisitos.length; idx += 1) {
+          const reqItem = requisitos[idx]!;
+          await client.query(
+            `INSERT INTO sigd_tupa.tramite_requisito (tramite_version_id, orden, texto)
+             VALUES ($1, $2, $3)`,
+            [tramiteId, idx + 1, reqItem.texto.trim()],
+          );
+        }
+      }
+
+      const reqsRes = await client.query(
+        `SELECT requisito_id, orden, texto
+           FROM sigd_tupa.tramite_requisito
+          WHERE tramite_version_id = $1
+          ORDER BY orden ASC`,
+        [tramiteId],
+      );
+
+      await registrarAuditoriaSistema(client, {
+        esquema: 'sigd_tupa',
+        tabla: 'tramite_version',
+        operacion: 'UPDATE',
+        usuarioId,
+        datosAntes: previo,
+        datosDespues: { ...tramiteFila, requisitos: reqsRes.rows },
+        ipOrigen: req.ip,
+        userAgent: req.get('user-agent'),
+      }).catch(() => undefined);
+
+      return { ...tramiteFila, requisitos: reqsRes.rows };
+    });
+
+    res.json({ tramite: actualizado });
   });
 
   router.use('/tupa/versiones', exigirAdministrador);

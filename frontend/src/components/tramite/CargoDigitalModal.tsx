@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import QrCodeView from "../common/QrCodeView";
+import { etiquetaEstadoPago } from "../../services/tesoreriaService";
 import type { CargoOficialTramite } from "../../types/cargoOficial";
 import type { CargoDigitalResponse } from "../../types/tramiteWizardState";
 
@@ -123,6 +124,10 @@ function formatoLima(fechaISO: string | null | undefined): string {
     window.location.href = "/casilla";
   }
 
+  function handleConsultarSeguimiento() {
+    window.location.href = `/consulta/${encodeURIComponent(codigoCut)}`;
+  }
+
   return (
     <div
       role="dialog"
@@ -210,6 +215,12 @@ function formatoLima(fechaISO: string | null | undefined): string {
               <span className="font-bold">Operador:</span>{" "}
               {operador}
             </p>
+            {isDigitalResponse && cargo.pago ? (
+              <p>
+                <span className="font-bold">Tesorería:</span>{" "}
+                {cargo.pago.codigoOrden} · S/ {cargo.pago.montoRequerido.toFixed(2)} ({etiquetaEstadoPago(cargo.pago.estado)})
+              </p>
+            ) : null}
           </div>
 
           {/* Notificación de Horario de Corte LPAG */}
@@ -248,6 +259,13 @@ function formatoLima(fechaISO: string | null | undefined): string {
             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
           >
             Descargar Cargo Digital (PDF)
+          </button>
+          <button
+            type="button"
+            onClick={handleConsultarSeguimiento}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+          >
+            Consultar seguimiento
           </button>
           <button
             type="button"

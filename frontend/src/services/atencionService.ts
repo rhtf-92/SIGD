@@ -13,6 +13,12 @@ export interface ExpedienteAtencion {
   cut: string;
   estado: string;
   transiciones: TransicionAtencion[];
+  pago?: {
+    ordenPagoId: string;
+    codigoOrden: string;
+    estado: string;
+    montoRequerido: number;
+  } | null;
 }
 
 export interface MovimientoAtencion {

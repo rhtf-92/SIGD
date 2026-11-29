@@ -27,6 +27,9 @@ import type {
 } from '../../../types/tramiteWizardState';
 import QrCodeView from '../../common/QrCodeView';
 import { apiClient } from '../../../api/client';
+import { ApiHttpError } from '../../../types/api';
+import { etiquetaEstadoPago, obtenerLiquidacionTramite } from '../../../services/tesoreriaService';
+import type { LiquidacionTramiteDto, OrdenPagoResumen } from '../../../types/tesoreria';
 
 interface RadicacionVirtualResponse {
   expedienteId: string;
@@ -43,6 +46,7 @@ interface RadicacionVirtualResponse {
     qrContenido: string;
   };
   mensajeLegal: string;
+  pago?: OrdenPagoResumen | null;
 }
 
 interface TipoTramiteCatalogo {
@@ -84,6 +88,7 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
 
   const [tiposTramite, setTiposTramite] = useState<TipoTramiteCatalogo[]>([]);
   const [cargandoTipos, setCargandoTipos] = useState(true);
+  const [liquidacion, setLiquidacion] = useState<LiquidacionTramiteDto | null>(null);
 
   const textoTipoTramite = (() => {
     if (cargandoTipos || !documentos.tipoTramiteId) return 'Procedimiento seleccionado';
@@ -121,16 +126,39 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
   useEffect(() => {
     let ignorar = false;
     (async () => {
-      const res = await apiClient.get<TipoTramiteCatalogo[]>('/api/v1/tramites/tipos');
-      if (!ignorar) {
-        setTiposTramite(res.data);
-        setCargandoTipos(false);
+      try {
+        const res = await apiClient.get<TipoTramiteCatalogo[]>('/api/v1/tramites/tipos');
+        if (!ignorar) {
+          setTiposTramite(res.data);
+          setCargandoTipos(false);
+        }
+      } catch {
+        if (!ignorar) setCargandoTipos(false);
       }
     })();
     return () => {
       ignorar = true;
     };
   }, []);
+
+  useEffect(() => {
+    let ignorar = false;
+    const idTramite = documentos.tipoTramiteId;
+    if (!idTramite || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idTramite)) {
+      setLiquidacion(null);
+      return;
+    }
+    obtenerLiquidacionTramite(idTramite)
+      .then((liq) => {
+        if (!ignorar) setLiquidacion(liq);
+      })
+      .catch(() => {
+        if (!ignorar) setLiquidacion(null);
+      });
+    return () => {
+      ignorar = true;
+    };
+  }, [documentos.tipoTramiteId]);
 
   const handleRadicar = async () => {
     if (isSubmitting) return;
@@ -192,10 +220,17 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
         ? (documentos.archivos.length > 0 ? Number(documentos.numeroFolios || 0) : 0)
         : Number(documentos.numeroFolios);
 
+      const direccionTrim = (identificacion.direccion ?? '').trim();
       const payload = {
         asunto: asuntoFinal,
         idTipoTramiteTupa: idTipoTramite,
         nombreSolicitante: nombreCompleto,
+        tipoDocumento: identificacion.tipoDocumento,
+        numeroDocumento: identificacion.numeroDocumento.trim(),
+        nombres: identificacion.nombres.trim(),
+        apellidos: (identificacion.apellidos ?? '').trim(),
+        telefono: identificacion.telefono.trim(),
+        ...(direccionTrim ? { direccion: direccionTrim } : {}),
         correo: correoReal,
         totalFolios: totalFoliosPayload,
         documentos: archivosPayload,
@@ -217,6 +252,7 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
           serverData.cargoDigital?.hashSha256 ?? '',
         qrValidationUrl: serverData.qrSeguimientoUrl,
         totalFolios: serverData.totalFolios ?? totalFoliosPayload,
+        pago: serverData.pago ?? null,
       };
 
       dispatch({ type: 'SET_CARGO', payload: cargoEmitido });
@@ -226,9 +262,14 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
       }
     } catch (err: unknown) {
       console.error('[StepConfirmacion] Error en la radicación formal:', err);
+      const detail =
+        err instanceof ApiHttpError
+          ? err.problemDetails.invalidParams?.[0]?.reason || err.problemDetails.detail
+          : null;
       dispatch({
         type: 'SET_ERROR',
         payload:
+          detail ||
           'No se pudo radicar formalmente el expediente en la sede digital. Verifique su conexión y requisitos.',
       });
     }
@@ -331,6 +372,20 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
                 {cargoEmitido.hashTransaccion}
               </span>
             </div>
+            {cargoEmitido.pago && (
+              <div className="border-t border-slate-200 pt-2 space-y-1">
+                <div className="flex justify-between">
+                  <span className="font-bold text-slate-900">Orden de Pago Tesorería:</span>
+                  <span className="font-mono font-semibold text-blue-800">{cargoEmitido.pago.codigoOrden}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="font-bold text-slate-900">Monto / Estado:</span>
+                  <span className="font-semibold text-slate-900">
+                    S/ {cargoEmitido.pago.montoRequerido.toFixed(2)} · {etiquetaEstadoPago(cargoEmitido.pago.estado)}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Botonera Posterior */}
@@ -492,6 +547,72 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Tarjeta 4: Derecho de Tramitación y Medios de Pago (solo al final del wizard) */}
+        {liquidacion && (
+          <div className="md:col-span-2 rounded-xl border border-blue-200 bg-blue-50/50 p-4.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-200 pb-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-blue-900">
+                4. Pago en Tesorería (Derecho de Tramitación)
+              </h3>
+              <span className="font-mono text-base font-black text-blue-900">
+                {liquidacion.requierePago ? `S/ ${liquidacion.monto.toFixed(2)}` : 'Gratuito (S/ 0.00)'}
+              </span>
+            </div>
+
+            {liquidacion.requierePago ? (
+              <>
+                <p className="text-xs text-slate-700">
+                  Al radicar su trámite se generará su orden de pago. Sin pago validado en Tesorería el expediente no avanzará hacia Subdirección.
+                </p>
+                {liquidacion.mediosPagoActivos.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    {liquidacion.mediosPagoActivos.map((mp) => {
+                      const destino = [mp.entidadFinanciera, mp.numeroCuentaODestino]
+                        .map((v) => v?.trim())
+                        .filter(Boolean)
+                        .join(' · ');
+                      const beneficiario = mp.beneficiario?.trim() ?? '';
+                      const instrucciones = mp.instrucciones?.trim() ?? '';
+                      const tieneDetalle = Boolean(beneficiario || destino || instrucciones);
+                      return (
+                        <div key={mp.codigo} className="rounded-lg border border-blue-200 bg-white p-3 space-y-1">
+                          <p className="font-bold text-slate-900">
+                            {mp.nombre} ({mp.codigo})
+                          </p>
+                          {beneficiario && (
+                            <p className="text-slate-700">
+                              <span className="font-semibold">A quién pagar:</span> {beneficiario}
+                            </p>
+                          )}
+                          {destino && (
+                            <p className="text-slate-700">
+                              <span className="font-semibold">Destino:</span> {destino}
+                            </p>
+                          )}
+                          {instrucciones && <p className="text-slate-600">{instrucciones}</p>}
+                          {!tieneDetalle && (
+                            <p className="text-slate-500">
+                              Consulte en Tesorería las indicaciones para este medio de pago.
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="rounded-lg border border-blue-200 bg-white p-3 text-xs text-slate-600">
+                    Aún no hay medios de pago habilitados en línea. Consulte en Tesorería del instituto cómo efectuar el pago con su código CUT.
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="text-xs text-emerald-800 font-medium">
+                Este procedimiento es gratuito y no requiere pago en Tesorería.
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Tarjeta de Radicación */}

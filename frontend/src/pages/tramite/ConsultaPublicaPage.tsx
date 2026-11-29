@@ -3,6 +3,8 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { apiClient } from '../../api/client';
 import InsigniaEstadoTramite from '../../components/tramite/InsigniaEstadoTramite';
 import LineaTiempoExpediente from '../../components/tramite/LineaTiempoExpediente';
+import { etiquetaEstadoPago } from '../../services/tesoreriaService';
+import type { PagoPublicoDto } from '../../types/tesoreria';
 
 export interface DtoDocumentoPublico {
   nombreArchivo: string;
@@ -33,6 +35,7 @@ export interface DtoConsultaPublica {
   };
   documentos: DtoDocumentoPublico[];
   proveidos: DtoProveidoPublico[];
+  pago?: PagoPublicoDto | null;
   mensajeLegal: string;
   unidadOrganica: string | null;
 }
@@ -241,6 +244,94 @@ export default function ConsultaPublicaPage() {
                   </div>
                 )}
               </div>
+
+              {/* Estado de Pago en Tesorería */}
+              {resultado.pago && (
+                <div className="border-t border-slate-100 pt-6">
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900">
+                          Estado de Pago en Tesorería
+                        </h3>
+                        <p className="text-xs font-mono text-slate-600">
+                          Orden: {resultado.pago.codigoOrden}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <span className="inline-block rounded-full bg-white px-3 py-1 text-xs font-bold text-slate-900 border border-blue-200">
+                          {etiquetaEstadoPago(resultado.pago.estado)}
+                        </span>
+                        <p className="mt-1 font-mono text-base font-black text-blue-900">
+                          S/ {resultado.pago.monto.toFixed(2)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {resultado.pago.medioPagoNombre && (
+                      <p className="text-xs text-slate-700">
+                        Medio validado: <strong>{resultado.pago.medioPagoNombre}</strong>
+                      </p>
+                    )}
+
+                    {resultado.pago.motivoObservacion && (
+                      <p className="text-xs text-rose-700">
+                        Observación de Tesorería: {resultado.pago.motivoObservacion}
+                      </p>
+                    )}
+
+                    {resultado.pago.mediosPagoActivos.length > 0 ? (
+                      <div className="space-y-2 pt-1">
+                        <p className="text-xs font-semibold text-slate-800">
+                          A quién y cómo pagar (medios habilitados):
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                          {resultado.pago.mediosPagoActivos.map((mp) => {
+                            const destino = [mp.entidadFinanciera, mp.numeroCuentaODestino]
+                              .map((v) => v?.trim())
+                              .filter(Boolean)
+                              .join(' · ');
+                            const beneficiario = mp.beneficiario?.trim() ?? '';
+                            const instrucciones = mp.instrucciones?.trim() ?? '';
+                            const tieneDetalle = Boolean(beneficiario || destino || instrucciones);
+                            return (
+                              <div key={mp.codigo} className="rounded-lg border border-blue-200 bg-white p-3 space-y-1">
+                                <p className="font-bold text-slate-900">
+                                  {mp.nombre} ({mp.codigo})
+                                </p>
+                                {beneficiario && (
+                                  <p className="text-slate-700">
+                                    <span className="font-semibold">Beneficiario:</span> {beneficiario}
+                                  </p>
+                                )}
+                                {destino && (
+                                  <p className="text-slate-700">
+                                    <span className="font-semibold">Cuenta / Destino:</span> {destino}
+                                  </p>
+                                )}
+                                {instrucciones && <p className="text-slate-600">{instrucciones}</p>}
+                                {!tieneDetalle && (
+                                  <p className="text-slate-500">
+                                    Consulte en Tesorería las indicaciones para este medio de pago.
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : (
+                      resultado.pago.requierePago &&
+                      (resultado.pago.estado === 'PENDIENTE_PAGO' ||
+                        resultado.pago.estado === 'RECHAZADO') && (
+                        <p className="rounded-lg border border-blue-200 bg-white p-3 text-xs text-slate-600">
+                          Aún no hay medios de pago habilitados en línea. Consulte en Tesorería con su código CUT.
+                        </p>
+                      )
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Línea de Tiempo del Expediente */}
               <div className="border-t border-slate-100 pt-6">

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { getRequestContext } from '../../shared/request-context/request-context.js';
 import { insertarEvento } from '../../audit/evento-outbox.repository.js';
 import { UnauthorizedError, NotFoundError, DomainError, ForbiddenError } from '../../shared/domain/errors/index.js';
+import { exigirPagoValidadoParaAvanzar } from '../tesoreria/tesoreria.service.js';
 import type { DerivarExpedienteDTO } from './dto/derivarExpediente.dto.js';
 import type { ArchivarExpedienteDTO } from './dto/archivarExpediente.dto.js';
 import type { AtenderExpedienteDTO } from './dto/atenderExpediente.dto.js';
@@ -151,6 +152,18 @@ async function derivarExpedienteReal(
   datos: DerivarExpedienteDTO,
   usuarioActorId: string
 ): Promise<void> {
+  // Compuerta de Tesorería: exige pago VALIDADO o EXONERADO antes de derivar.
+  try {
+    await cliente.query('SAVEPOINT sp_tes_pago');
+    await exigirPagoValidadoParaAvanzar(cliente, expedienteId);
+    await cliente.query('RELEASE SAVEPOINT sp_tes_pago');
+  } catch (error) {
+    await cliente.query('ROLLBACK TO SAVEPOINT sp_tes_pago').catch(() => undefined);
+    if ((error as { code?: string } | null)?.code !== '42P01') {
+      throw error;
+    }
+  }
+
   let estadoActual: string | null = null;
   let areaOrigenId: string | null = null;
 

@@ -1,17 +1,8 @@
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import HomePage from "./HomePage";
-
-vi.mock("../services/tupaApi", () => ({
-  tupaApi: {
-    vigente: vi.fn(),
-    listarVigente: vi.fn(),
-  },
-}));
-
-import { tupaApi } from "../services/tupaApi";
 import { useAuthStore } from "../stores/authStore";
 
 function LocationText() {
@@ -26,19 +17,6 @@ describe("HomePage", () => {
       refreshToken: null,
       usuario: null,
       isAuthenticated: false,
-    });
-    vi.mocked(tupaApi.vigente).mockResolvedValue({
-      version_id: "version-1",
-      codigo: "TUPA-BASE",
-      nombre: "TUPA publicado",
-      estado: "VIGENTE",
-    } as never);
-    vi.mocked(tupaApi.listarVigente).mockResolvedValue({
-      tramites: [],
-      total: 12,
-      pagina: 1,
-      porPagina: 20,
-      rubros: [],
     });
   });
 
@@ -59,10 +37,10 @@ describe("HomePage", () => {
     expect(screen.getByRole("status")).toHaveTextContent("/tupa?q=certificado%20de%20estudios");
   });
 
-  it("muestra cifras provenientes de la API y solo los accesos públicos definidos", async () => {
+  it("muestra solo los accesos públicos definidos sin la cinta de cifras del TUPA vigente", () => {
     render(<MemoryRouter><HomePage /></MemoryRouter>);
-    expect(await screen.findByText("12")).toBeInTheDocument();
-    expect(screen.getByText("TUPA-BASE")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Datos del TUPA vigente")).not.toBeInTheDocument();
+    expect(screen.queryByText(/trámites en el TUPA vigente/i)).not.toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: /Mesa de Partes Virtual/ })[0]).toHaveAttribute("href", "/tramite/mesa-partes-virtual");
     expect(screen.getAllByRole("link", { name: /Consultar expediente/ })[0]).toHaveAttribute("href", "/consulta");
   });

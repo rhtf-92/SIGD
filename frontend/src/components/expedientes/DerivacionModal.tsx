@@ -113,7 +113,13 @@ function FormularioDerivacion({ expediente, unidades, accion, onClose }: Derivac
   const esOrigenMesaPartes =
     expediente.unidadOrigenId === "2720dcef-cc8b-440a-a43e-ff83a93266f1" ||
     (typeof expediente.unidadOrigenId === "string" &&
-      expediente.unidadOrigenId.toLowerCase().includes("mpv"));
+      expediente.unidadOrigenId.toLowerCase().includes("mpv")) ||
+    opciones.some(
+      (u) =>
+        u.id === expediente.unidadOrigenId &&
+        (u.nombre.toUpperCase().includes("ARE_MPV") ||
+          u.nombre.toLowerCase().includes("mesa de partes")),
+    );
 
   const esOrigenSubDireccion =
     expediente.unidadOrigenId === "f1e2d3c4-b5a6-4789-9012-345678900001" ||
