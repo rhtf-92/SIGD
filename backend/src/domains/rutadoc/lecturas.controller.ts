@@ -8,7 +8,7 @@ import type { ServicioSlaRutaDoc } from './sla.service.js';
 import type { ServicioTrazabilidadRutaDoc } from './trazabilidad.service.js';
 import type { ActorRutaDoc } from './rutadoc.types.js';
 import { esUuid, normalizarIdExpediente } from './rutadoc.cursor.js';
-import { ROLES_PERSONAL } from '../../shared/domain/roles.js';
+import { ROLES_PERSONAL, tieneAlgunRol } from '../../shared/domain/roles.js';
 
 const ROLES_CCD = ROLES_PERSONAL;
 
@@ -23,7 +23,7 @@ export function crearControladorLecturasRutaDoc(
     return actor;
   };
   const idValido = (id: string): string => {
-    if (esUuid(id)) throw new ValidationError({ invalidParams: [{
+    if (!esUuid(id)) throw new ValidationError({ invalidParams: [{
       name: 'id', reason: 'Debe ser un identificador UUID válido.',
     }] });
     return normalizarIdExpediente(id);
@@ -35,7 +35,8 @@ export function crearControladorLecturasRutaDoc(
     return idValido(valor);
   };
   const accesoCcd = (actor: ActorRutaDoc) => {
-    if (!actor.roles.some((rol) => ROLES_CCD.has(rol))) throw new ForbiddenError();
+    // tieneAlgunRol normaliza el vocabulario antiguo (SUPER_ADMIN → ADMINISTRADOR, etc.).
+    if (!tieneAlgunRol(actor.roles, ROLES_CCD)) throw new ForbiddenError();
   };
 
   return {
