@@ -397,6 +397,8 @@ describe("Adversarial Stress Suite — Milestone 2: Ventanilla Presencial, TUPA 
       await user.clear(screen.getByLabelText(/Cantidad de Folios Físicos \*/i));
       await user.type(screen.getByLabelText(/Cantidad de Folios Físicos \*/i), "5");
       await user.type(screen.getByLabelText(/Asunto \/ Petitorio Concreto \*/i), "Solicitud de traslado");
+      // Requisitos TUPA incompletos: se confirma la recepción con observaciones (Art. 136 LPAG)
+      await user.click(screen.getByLabelText(/Recibir con observaciones/i));
 
       const botonRegistrar = screen.getByRole("button", {
         name: /✓ Registrar y Emitir Cargo CUT/i,
@@ -413,7 +415,13 @@ describe("Adversarial Stress Suite — Milestone 2: Ventanilla Presencial, TUPA 
       );
       expect(calledPayload.codigoTupa).toBe("TUPA-10");
       expect(calledPayload.foliosTotales).toBe(5);
-      expect(calledPayload.dniSolicitante).toBe("74561238");
+      expect(calledPayload.tipoDocumentoIdentidad).toBe("DNI");
+      expect(calledPayload.numeroDocumento).toBe("74561238");
+      expect(calledPayload.correo).toBe("carlos@correo.pe");
+      expect(calledPayload.telefono).toBe("961556677");
+      expect(calledPayload.tipoDocumentoPresentado).toBe("SOLICITUD");
+      expect(calledPayload.recibirConObservaciones).toBe(true);
+      expect(calledPayload.requisitosTotales).toBeGreaterThan(0);
     });
   });
 

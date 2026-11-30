@@ -3,14 +3,52 @@ import { Router, type Request, type Response } from 'express';
 import type { Pool } from 'pg';
 import { ConsultaPublicaService } from './consultaPublica.service.js';
 import { RadicacionVirtualService, type ProveedorFeriados } from './radicacionVirtual.service.js';
-import { VentanillaPresencialService } from './ventanillaPresencial.service.js';
+import {
+  VentanillaPresencialService,
+  urlSeguimientoPublico,
+  type OperadorVentanilla,
+} from './ventanillaPresencial.service.js';
 import { TicketTermicoUtil } from './ticketTermico.util.js';
 import {
   consultaPublicaParamsSchema,
   radicacionVirtualSchema,
   ventanillaPresencialSchema,
 } from './tramites.schemas.js';
-import { NotFoundError } from '../../shared/domain/errors/index.js';
+import { ForbiddenError, NotFoundError } from '../../shared/domain/errors/index.js';
+import { resolverIdentidad } from '../../core/auth/auth.guard.js';
+
+/** Roles que pueden operar la Ventanilla Presencial (igual que la ruta del frontend). */
+export const ROLES_VENTANILLA = new Set(['MESA_PARTES', 'SUPER_ADMIN']);
+
+/**
+ * Exige un operador autenticado con rol de Mesa de Partes y resuelve su
+ * nombre para el cargo. El nombre es informativo: si la consulta falla se usa
+ * un rótulo genérico, pero el id del operador siempre queda registrado.
+ */
+async function resolverOperadorVentanilla(pool: Pool, req: Request): Promise<OperadorVentanilla> {
+  const identidad = resolverIdentidad(req);
+  if (!identidad.roles.some((rol) => ROLES_VENTANILLA.has(rol))) {
+    throw new ForbiddenError({
+      detail: 'Solo el personal de Mesa de Partes puede registrar o reimprimir cargos de ventanilla.',
+    });
+  }
+
+  const resultado = await pool
+    .query<{ nombre: string | null }>(
+      `SELECT COALESCE(pn.nombre_completo, cu.usuario) AS nombre
+         FROM sigd_auth.cuenta_usuario cu
+         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = cu.id_persona
+        WHERE cu.id_usuario = $1::uuid
+        LIMIT 1`,
+      [identidad.idUsuario],
+    )
+    .catch(() => ({ rows: [] as { nombre: string | null }[] }));
+
+  return {
+    idUsuario: identidad.idUsuario,
+    nombre: resultado.rows[0]?.nombre ?? undefined,
+  };
+}
 
 const ARANCELES_TUPA: Record<string, string> = {
   'TUPA-01': 'S/. 11.00 por semestre; S/. 2.00',
@@ -79,7 +117,7 @@ export function crearRouterTramites(
 ): Router {
   const router = Router();
   const radicacionService = new RadicacionVirtualService(pool, obtenerFeriados);
-  const ventanillaService = new VentanillaPresencialService(pool);
+  const ventanillaService = new VentanillaPresencialService(pool, obtenerFeriados);
   const consultaService = new ConsultaPublicaService(pool, obtenerFeriados);
 
   // #14 — Radicación virtual (Mesa de Partes Virtual 24x7)
@@ -102,8 +140,9 @@ export function crearRouterTramites(
 
   // #15 — Radicación física en Ventanilla Presencial
   router.post('/tramites/ventanilla-presencial', async (req: Request, res: Response) => {
+    const operador = await resolverOperadorVentanilla(pool, req);
     const datos = ventanillaPresencialSchema.parse(req.body);
-    const resultado = await ventanillaService.registrarExpedienteVentanilla(datos);
+    const resultado = await ventanillaService.registrarExpedienteVentanilla(datos, { operador });
     res.status(201).json(resultado);
   });
 
@@ -159,26 +198,35 @@ export function crearRouterTramites(
 
   // #20 — Cargo de recepción física para impresión térmica
   router.get('/tramites/ventanilla/cargo/:cut', async (req: Request, res: Response) => {
+    await resolverOperadorVentanilla(pool, req);
     const cut = String(req.params.cut).trim().toUpperCase();
 
     const query = `
       SELECT e.expediente_id,
              e.codigo_expediente AS cut,
              e.fecha_radicacion,
-             COALESCE(e.dni_solicitante, p.id_documento, '') AS remitente_documento,
-             COALESCE(pn.nombre_completo, p.id_documento, 'Ciudadano') AS remitente,
+             COALESCE(rv.numero_documento_identidad, e.dni_solicitante, p.id_documento, '') AS remitente_documento,
+             COALESCE(rv.tipo_documento_identidad, 'DNI') AS tipo_documento_identidad,
+             COALESCE(rv.remitente, pn.nombre_completo, pj.razon_social, p.id_documento, 'Ciudadano') AS remitente,
              COALESCE(a.asunto, de.asunto, 'Trámite Presencial') AS asunto,
              a.fecha_ingreso,
              a.numero_registro,
+             rv.hash_sha256,
+             rv.fecha_efecto_legal,
+             rv.diferido_por_corte,
+             rv.operador_nombre,
              COALESCE(
+               rv.folios,
                (SELECT MAX(folio_fin) FROM sigd_tra.expediente_documento_folio edf WHERE edf.expediente_id = e.expediente_id),
                1
              ) AS folios
         FROM sigd_tra.expediente e
         LEFT JOIN sigd_tra.asiento_registro a ON a.expediente_id = e.expediente_id
+        LEFT JOIN sigd_tra.recepcion_ventanilla rv ON rv.expediente_id = e.expediente_id
         LEFT JOIN sigd_doc.expediente de ON de.codigo_expediente = e.codigo_expediente
         LEFT JOIN sigd_auth.persona p ON p.id_persona = e.solicitante_id
         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = p.id_persona
+        LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = p.id_persona
        WHERE e.codigo_expediente = $1
        LIMIT 1;
     `;
@@ -192,23 +240,37 @@ export function crearRouterTramites(
       });
     }
 
-    const fechaAsiento = fila.fecha_ingreso ?? fila.fecha_radicacion ?? new Date();
+    const fechaAsiento = new Date(fila.fecha_ingreso ?? fila.fecha_radicacion ?? new Date());
+    const hashSha256: string =
+      fila.hash_sha256 ?? crypto.createHash('sha256').update(fila.cut).digest('hex');
+    const fechaEfectoLegal = fila.fecha_efecto_legal ? new Date(fila.fecha_efecto_legal) : fechaAsiento;
 
     const ticketImpresion = TicketTermicoUtil.generarTicketVentanilla({
       cut: fila.cut,
-      timestamp: new Date(fechaAsiento),
+      timestamp: fechaAsiento,
       folios: Number(fila.folios),
-      hashSha256: crypto.createHash('sha256').update(fila.cut).digest('hex'),
-      qrUrlSeguimiento: `https://sigd.iestp-suiza.edu.pe/consulta/${encodeURIComponent(fila.cut)}`,
+      hashSha256,
+      qrUrlSeguimiento: urlSeguimientoPublico(fila.cut),
+      remitente: fila.remitente,
+      documentoIdentidad: fila.remitente_documento
+        ? `${fila.tipo_documento_identidad} ${fila.remitente_documento}`
+        : undefined,
+      fechaEfectoLegal: fila.diferido_por_corte ? fechaEfectoLegal : undefined,
+      operador: fila.operador_nombre ?? undefined,
     });
 
     res.status(200).json({
       cut: fila.cut,
       remitente: fila.remitente,
+      tipoDocumentoIdentidad: fila.tipo_documento_identidad,
+      numeroDocumento: fila.remitente_documento,
       dni: fila.remitente_documento,
       asunto: fila.asunto,
       folios: Number(fila.folios),
-      fechaRecepcion: new Date(fechaAsiento).toISOString(),
+      fechaRecepcion: fechaAsiento.toISOString(),
+      fechaEfectoLegal: fechaEfectoLegal.toISOString(),
+      diferidoPorCorte: Boolean(fila.diferido_por_corte),
+      hashSha256,
       ticketTermicoTexto: ticketImpresion,
     });
   });
