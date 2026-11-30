@@ -1,4 +1,5 @@
 import { QRCodeSVG } from "qrcode.react";
+import { normalizarUrlParaQrMovil } from "../../utils/urlVerificacionQr";
 
 interface QrCodeViewProps {
   value: string;
@@ -13,9 +14,10 @@ export default function QrCodeView({
   className = "",
   ariaLabel = "Código QR de verificación digital",
 }: QrCodeViewProps) {
+  const valorQrMovil = normalizarUrlParaQrMovil(value);
   return (
     <QRCodeSVG
-      value={value}
+      value={valorQrMovil}
       size={size}
       level="M"
       includeMargin

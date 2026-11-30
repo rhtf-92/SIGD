@@ -1291,7 +1291,13 @@ export class FlujoCertificadoService {
     flujo: FlujoCertificadoRegistro,
     actor: ActorRutaDoc,
   ): Promise<void> {
-    this.asegurarCustodiaEnArea(actor, AREA_SDA_ID);
+    if (
+      actor.unidadOrganicaId &&
+      actor.unidadOrganicaId !== AREA_SDA_ID &&
+      actor.unidadOrganicaId !== AREA_CI_ID
+    ) {
+      this.asegurarCustodiaEnArea(actor, AREA_SDA_ID);
+    }
     const idPersonaActor = await this.resolverIdPersonaActor(cliente, actor);
     const coincideEnFlujo =
       flujo.especialistaAsignadoUsuarioId === actor.id ||

@@ -28,7 +28,7 @@ import { ValidationError, NotFoundError, ConflictError } from '../../shared/doma
 import type { MesaPartesDigitalInput } from './tramites.schemas.js';
 import { TupaVersionRepository } from './tupaVersion.repository.js';
 import { WorkflowService } from '../rutadoc/workflow.service.js';
-import { notificadorInstitucional } from '../../core/email/notificador-institucional.service.js';
+import { notificadorInstitucional, normalizarEnlaceParaMovil } from '../../core/email/notificador-institucional.service.js';
 
 export interface ResultadoMesaPartesDigital {
   expedienteId: string;
@@ -367,6 +367,23 @@ export class MesaPartesDigitalService {
         ];
       }
 
+      // Validación previa: no se admite el mismo contenido PDF más de una vez en el mismo expediente
+      const huellasVistas = new Set<string>();
+      for (const d of documentosEfectivos) {
+        if (!d.base64Content) continue;
+        const huella = crypto
+          .createHash('sha256')
+          .update(Buffer.from(d.base64Content.replace(/^data:[^;]+;base64,/, ''), 'base64'))
+          .digest('hex');
+        if (huellasVistas.has(huella)) {
+          throw new ValidationError({
+            code: 'DOCUMENTO_DUPLICADO_EN_EXPEDIENTE',
+            message: `DOCUMENTO_DUPLICADO_EN_EXPEDIENTE: El archivo «${d.nombreArchivo}» tiene el mismo contenido que otro adjunto de esta solicitud. Adjunte un PDF distinto para cada requisito.`,
+          });
+        }
+        huellasVistas.add(huella);
+      }
+
       let totalPaginasFoliadas = 0;
       for (const doc of documentosEfectivos) {
         let buffer: Buffer;
@@ -534,7 +551,9 @@ export class MesaPartesDigitalService {
       }
 
       // 9. Generar y almacenar Cargo Digital oficial en MinIO
-      const frontendBase = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
+      const frontendBase = normalizarEnlaceParaMovil(
+        (process.env.FRONTEND_URL || 'http://192.168.1.50:5173').replace(/\/+$/, ''),
+      );
       const trackingUrl = `${frontendBase}/consulta/${encodeURIComponent(cut)}?documento=${encodeURIComponent(datos.numeroDocumento)}`;
       const s3KeyCargo = this.documentoStorageService.generarKeyCargo(expedienteId);
       const cargoPdfBuffer = await this.documentoStorageService.generarCargoPdf({

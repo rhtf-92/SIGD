@@ -10,14 +10,55 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as net from 'node:net';
+import * as os from 'node:os';
 import * as tls from 'node:tls';
 import type { Pool } from 'pg';
+
+function obtenerIpLanActiva(): string {
+  try {
+    const interfaces = os.networkInterfaces();
+    for (const lista of Object.values(interfaces)) {
+      if (!lista) continue;
+      for (const iface of lista) {
+        if (iface && iface.family === 'IPv4' && !iface.internal && iface.address.startsWith('192.168.')) {
+          return iface.address;
+        }
+      }
+    }
+    for (const lista of Object.values(interfaces)) {
+      if (!lista) continue;
+      for (const iface of lista) {
+        if (iface && iface.family === 'IPv4' && !iface.internal) {
+          return iface.address;
+        }
+      }
+    }
+  } catch {
+    // Fallback
+  }
+  return '192.168.1.50';
+}
+
+export function normalizarEnlaceParaMovil(url?: string): string {
+  if (!url) return '';
+  const ipLan = obtenerIpLanActiva();
+  return url
+    .replace(/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i, (_m, _h, port) => `http://${ipLan}${port || ':5173'}`)
+    .replace(/^https?:\/\/sigd\.iestp-?suiza\.edu\.pe(:\d+)?/i, `http://${ipLan}:5173`);
+}
+
+export interface AdjuntoCorreoPdf {
+  nombreArchivo: string;
+  contenidoBuffer: Buffer;
+  mimeType?: string;
+}
 
 export interface OpcionesCorreo {
   para: string;
   asunto: string;
   cuerpoHtml: string;
   cuerpoTexto: string;
+  adjuntos?: AdjuntoCorreoPdf[];
 }
 
 export interface RegistroCorreoSalida {
@@ -110,6 +151,7 @@ export class NotificadorInstitucionalService {
           subject: opciones.asunto,
           html: opciones.cuerpoHtml,
           text: opciones.cuerpoTexto,
+          adjuntos: opciones.adjuntos,
         });
         entregadoSmtp = true;
         console.info(`✅ [CORREO ENTREGADO VÍA SMTP] A ${opciones.para}`);
@@ -144,6 +186,10 @@ export class NotificadorInstitucionalService {
     montoPago?: number;
     codigoPago?: string;
   }): Promise<void> {
+    datos = {
+      ...datos,
+      trackingUrl: normalizarEnlaceParaMovil(datos.trackingUrl),
+    };
     const asunto = `[SIGD IESTP SUIZA] Confirmación de Trámite: CUT ${datos.cut}`;
     const fechaLima = new Date(datos.fechaHoraLegal).toLocaleString('es-PE', {
       timeZone: 'America/Lima',
@@ -239,7 +285,7 @@ Av. Túpac Amaru s/n, Pucallpa - Ucayali
   }
 
   /**
-   * Notificación cuando Mesa de Partes notifica y entrega el Certificado o Documento Oficial al solicitante.
+   * Notificación cuando Dirección General / Mesa de Partes emite y entrega el Certificado Oficial IESTP "Suiza" al solicitante.
    */
   async notificarEntregaCertificado(datos: {
     correo: string;
@@ -249,29 +295,36 @@ Av. Túpac Amaru s/n, Pucallpa - Ucayali
     cvd?: string;
     documentoUrl?: string;
     trackingUrl: string;
+    adjuntos?: AdjuntoCorreoPdf[];
   }): Promise<void> {
-    const asunto = `[SIGD IESTP SUIZA] Su Documento Oficial / Certificado ha sido emitido - CUT ${datos.cut}`;
+    datos = {
+      ...datos,
+      trackingUrl: normalizarEnlaceParaMovil(datos.trackingUrl),
+      documentoUrl: datos.documentoUrl ? normalizarEnlaceParaMovil(datos.documentoUrl) : undefined,
+    };
+    const asunto = `[SIGD IESTP SUIZA] Certificado Oficial Emitido y Firmado Digitalmente - CUT ${datos.cut}`;
     const cuerpoTexto = `
 ESTIMADO(A) ${datos.nombreSolicitante.toUpperCase()}:
 
-Nos complace informarle que su trámite correspondiente al expediente CUT ${datos.cut} (${datos.denominacionTupa}) ha sido RESUELTO, FIRMADO DIGITALMENTE por la Dirección General y NOTIFICADO formalmente por la Mesa de Partes del IESTP "Suiza".
+Nos complace informarle que su trámite correspondiente al expediente CUT ${datos.cut} (${datos.denominacionTupa}) ha sido RESUELTO, FIRMADO DIGITALMENTE con DNIe por la Dirección General y NOTIFICADO formalmente por el IESTP "Suiza" de Pucallpa.
+
+Se adjunta a este correo su CERTIFICADO OFICIAL DEL IESTP "SUIZA" DE PUCALLPA en formato PDF con firma digital, código QR y Código de Verificación Digital (CVD).
 
 DETALLES DEL DOCUMENTO EMITIDO:
-- Trámite: ${datos.denominacionTupa}
+- Trámite / Certificación: ${datos.denominacionTupa}
 - Código Único de Trámite: ${datos.cut}
 ${datos.cvd ? `- Código de Verificación Digital (CVD): ${datos.cvd}` : ''}
-- Estado del Expediente: ATENDIDO Y NOTIFICADO
+- Estado del Expediente: ATENDIDO Y NOTIFICADO CON FIRMA DIGITAL
 
-DESCARGA OFICIAL:
-Puede descargar su documento oficial con firma digital en el siguiente enlace:
+DESCARGA OFICIAL DIRECTA (CERTIFICADO + RESOLUCIÓN DIRECTORAL):
 ${datos.documentoUrl || datos.trackingUrl}
 
 CONSULTA PÚBLICA DE AUTENTICIDAD:
 ${datos.trackingUrl}
 
 Atentamente,
-Mesa de Partes · IESTP "Suiza" de Pucallpa
-Av. Túpac Amaru s/n, Pucallpa - Ucayali
+Dirección General y Mesa de Partes · IESTP "Suiza" de Pucallpa
+Av. Túpac Amaru Km. 4.200, Callería, Pucallpa - Ucayali
 `.trim();
 
     const cuerpoHtml = `
@@ -282,7 +335,7 @@ Av. Túpac Amaru s/n, Pucallpa - Ucayali
   <style>
     body { font-family: Arial, sans-serif; background-color: #f8fafc; color: #1e293b; margin: 0; padding: 20px; }
     .card { max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #bbf7d0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
-    .header { background: #065f46; color: #ffffff; padding: 24px; text-align: center; }
+    .header { background: #052c65; color: #ffffff; padding: 24px; text-align: center; border-bottom: 4px solid #eab308; }
     .header h1 { margin: 0; font-size: 20px; text-transform: uppercase; }
     .body { padding: 24px; }
     .success-box { background: #f0fdf4; border: 1px solid #86efac; border-radius: 8px; padding: 14px; margin: 16px 0; color: #166534; font-size: 13px; }
@@ -293,31 +346,32 @@ Av. Túpac Amaru s/n, Pucallpa - Ucayali
 <body>
   <div class="card">
     <div class="header">
-      <h1>IESTP "Suiza" · Mesa de Partes</h1>
-      <p>Emisión de Documento Oficial y Certificación</p>
+      <h1>IESTP "Suiza" de Pucallpa</h1>
+      <p>Emisión de Certificado Oficial y Resolución Directoral con Firma Digital DNIe</p>
     </div>
     <div class="body">
-      <h2 style="font-size: 16px; color: #065f46; margin-top: 0;">¡Su Trámite ha sido Resuelto y Notificado!</h2>
+      <h2 style="font-size: 16px; color: #052c65; margin-top: 0;">¡Su Certificado Oficial ha sido Emitido y Firmado Digitalmente!</h2>
       <p style="font-size: 14px;">Estimado(a) <strong>${datos.nombreSolicitante}</strong>,</p>
       
       <div class="success-box">
-        <strong>✓ Documento Oficial Suscrito con Firma Digital</strong><br>
-        Su solicitud correspondiente a <strong>${datos.denominacionTupa}</strong> ha sido suscrita por la Dirección General y derivada a Mesa de Partes para su formal notificación y entrega fehaciente.
+        <strong>✓ Certificado Oficial IESTP "Suiza" Suscrito con Firma Digital (DNIe RENIEC)</strong><br>
+        Su solicitud correspondiente a <strong>${datos.denominacionTupa}</strong> ha sido aprobada y firmada digitalmente por la Dirección General y Secretaría Académica del IESTP "Suiza" de Pucallpa.${datos.adjuntos && datos.adjuntos.length > 0 ? '<br><br>📎 <strong>El archivo PDF de su Certificado Oficial viene adjunto directamente en este correo electrónico.</strong>' : ''}
       </div>
 
       <table style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 13px;">
         <tr><td style="padding: 6px 0; color: #64748b; font-weight: bold;">Código CUT:</td><td><strong>${datos.cut}</strong></td></tr>
+        <tr><td style="padding: 6px 0; color: #64748b; font-weight: bold;">Documento Emitido:</td><td><strong>Certificado Oficial — ${datos.denominacionTupa}</strong></td></tr>
         ${datos.cvd ? `<tr><td style="padding: 6px 0; color: #64748b; font-weight: bold;">CVD Digital:</td><td><code>${datos.cvd}</code></td></tr>` : ''}
-        <tr><td style="padding: 6px 0; color: #64748b; font-weight: bold;">Estado:</td><td><strong style="color: #059669;">ATENDIDO Y NOTIFICADO</strong></td></tr>
+        <tr><td style="padding: 6px 0; color: #64748b; font-weight: bold;">Estado:</td><td><strong style="color: #059669;">ATENDIDO, FIRMADO Y NOTIFICADO</strong></td></tr>
       </table>
 
       <div style="text-align: center; margin: 24px 0;">
-        <a href="${datos.documentoUrl || datos.trackingUrl}" class="btn">📥 Descargar Mi Certificado Oficial (PDF)</a>
+        <a href="${datos.documentoUrl || datos.trackingUrl}" class="btn">📥 Descargar Certificado Oficial IESTP "Suiza" (PDF)</a>
       </div>
-      <p style="font-size: 12px; color: #64748b; text-align: center;">También puede verificar la validez de este documento mediante el código QR institucional.</p>
+      <p style="font-size: 12px; color: #64748b; text-align: center;">También puede abrir el archivo PDF adjunto en este correo o verificar su validez con el código QR.</p>
     </div>
     <div class="footer">
-      Mesa de Partes · IESTP "Suiza" de Pucallpa · Av. Túpac Amaru s/n, Pucallpa - Ucayali
+      Dirección General y Mesa de Partes · IESTP "Suiza" de Pucallpa (RUC 20496155601) · Av. Túpac Amaru Km. 4.200, Pucallpa - Ucayali
     </div>
   </div>
 </body>
@@ -329,6 +383,7 @@ Av. Túpac Amaru s/n, Pucallpa - Ucayali
       asunto,
       cuerpoTexto,
       cuerpoHtml,
+      adjuntos: datos.adjuntos,
     });
   }
 
@@ -344,6 +399,11 @@ Av. Túpac Amaru s/n, Pucallpa - Ucayali
     documentoUrl?: string;
     cvd?: string;
   }): Promise<void> {
+    datos = {
+      ...datos,
+      trackingUrl: normalizarEnlaceParaMovil(datos.trackingUrl),
+      documentoUrl: datos.documentoUrl ? normalizarEnlaceParaMovil(datos.documentoUrl) : undefined,
+    };
     const asunto = `[SIGD IESTP SUIZA] Memorándum de Inasistencia a Evaluación (NSP) - EXP: ${datos.cut}`;
     const cuerpoTexto = `
 ESTIMADO(A) ${datos.nombreSolicitante.toUpperCase()}:
@@ -438,6 +498,7 @@ IESTP "Suiza" - Pucallpa
     subject: string;
     html: string;
     text: string;
+    adjuntos?: AdjuntoCorreoPdf[];
   }): Promise<void> {
     return new Promise((resolve, reject) => {
       // Extraer email puro para comandos SMTP (ej: "Nombre <correo@gmail.com>" -> "correo@gmail.com")
@@ -451,7 +512,8 @@ IESTP "Suiza" - Pucallpa
 
       let paso = 0;
       let bufferRecibido = '';
-      const boundary = `----=_Part_${Date.now()}`;
+      const mixedBoundary = `----=_Mixed_${Date.now()}`;
+      const altBoundary = `----=_Alt_${Date.now()}`;
 
       socket.setTimeout(12000, () => {
         socket.destroy();
@@ -512,29 +574,74 @@ IESTP "Suiza" - Pucallpa
             socket.write(`DATA\r\n`);
             paso = 7;
           } else if (paso === 7 && codigo === 354) {
-            const rawEmail = [
-              `From: ${cfg.from.includes('<') ? cfg.from : `"Mesa de Partes - IESTP Suiza" <${fromEmail}>`}`,
-              `To: <${toEmail}>`,
-              `Subject: =?UTF-8?B?${Buffer.from(cfg.subject).toString('base64')}?=`,
-              `MIME-Version: 1.0`,
-              `Content-Type: multipart/alternative; boundary="${boundary}"`,
-              ``,
-              `--${boundary}`,
-              `Content-Type: text/plain; charset=utf-8`,
-              `Content-Transfer-Encoding: 8bit`,
-              ``,
-              cfg.text,
-              ``,
-              `--${boundary}`,
-              `Content-Type: text/html; charset=utf-8`,
-              `Content-Transfer-Encoding: 8bit`,
-              ``,
-              cfg.html,
-              ``,
-              `--${boundary}--`,
-              `.`,
-              ``,
-            ].join('\r\n');
+            const tieneAdjuntos = Array.isArray(cfg.adjuntos) && cfg.adjuntos.length > 0;
+            const bloquesAdjuntos: string[] = [];
+            if (tieneAdjuntos && cfg.adjuntos) {
+              for (const adj of cfg.adjuntos) {
+                const b64 = adj.contenidoBuffer.toString('base64').replace(/(.{76})/g, '$1\r\n');
+                bloquesAdjuntos.push(
+                  `--${mixedBoundary}`,
+                  `Content-Type: ${adj.mimeType || 'application/pdf'}; name="${adj.nombreArchivo}"`,
+                  `Content-Disposition: attachment; filename="${adj.nombreArchivo}"`,
+                  `Content-Transfer-Encoding: base64`,
+                  ``,
+                  b64,
+                );
+              }
+            }
+
+            const rawEmail = tieneAdjuntos
+              ? [
+                  `From: ${cfg.from.includes('<') ? cfg.from : `"Mesa de Partes - IESTP Suiza" <${fromEmail}>`}`,
+                  `To: <${toEmail}>`,
+                  `Subject: =?UTF-8?B?${Buffer.from(cfg.subject).toString('base64')}?=`,
+                  `MIME-Version: 1.0`,
+                  `Content-Type: multipart/mixed; boundary="${mixedBoundary}"`,
+                  ``,
+                  `--${mixedBoundary}`,
+                  `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+                  ``,
+                  `--${altBoundary}`,
+                  `Content-Type: text/plain; charset=utf-8`,
+                  `Content-Transfer-Encoding: 8bit`,
+                  ``,
+                  cfg.text,
+                  ``,
+                  `--${altBoundary}`,
+                  `Content-Type: text/html; charset=utf-8`,
+                  `Content-Transfer-Encoding: 8bit`,
+                  ``,
+                  cfg.html,
+                  ``,
+                  `--${altBoundary}--`,
+                  ...bloquesAdjuntos,
+                  `--${mixedBoundary}--`,
+                  `.`,
+                  ``,
+                ].join('\r\n')
+              : [
+                  `From: ${cfg.from.includes('<') ? cfg.from : `"Mesa de Partes - IESTP Suiza" <${fromEmail}>`}`,
+                  `To: <${toEmail}>`,
+                  `Subject: =?UTF-8?B?${Buffer.from(cfg.subject).toString('base64')}?=`,
+                  `MIME-Version: 1.0`,
+                  `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+                  ``,
+                  `--${altBoundary}`,
+                  `Content-Type: text/plain; charset=utf-8`,
+                  `Content-Transfer-Encoding: 8bit`,
+                  ``,
+                  cfg.text,
+                  ``,
+                  `--${altBoundary}`,
+                  `Content-Type: text/html; charset=utf-8`,
+                  `Content-Transfer-Encoding: 8bit`,
+                  ``,
+                  cfg.html,
+                  ``,
+                  `--${altBoundary}--`,
+                  `.`,
+                  ``,
+                ].join('\r\n');
 
             socket.write(rawEmail);
             paso = 8;

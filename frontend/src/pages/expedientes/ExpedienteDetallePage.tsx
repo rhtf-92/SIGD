@@ -22,6 +22,7 @@ import ArchivadoModal from "../../components/expedientes/ArchivadoModal";
 import AsignacionModal from "../../components/expedientes/AsignacionModal";
 import ExpedienteActionToast from "../../components/expedientes/ExpedienteActionToast";
 import RecorridoTramiteStepper from "../../components/expedientes/RecorridoTramiteStepper";
+import { obtenerFichaNormativaProcedimiento } from "../../data/jerarquiaNormativaIes";
 import { ReciboOficialTesoreriaModal } from "../../components/tesoreria/ReciboOficialTesoreriaModal";
 import { formatearSoles } from "../../utils/monedaUtils";
 import { useExpedienteActions } from "../../hooks/useExpedienteActions";
@@ -993,13 +994,40 @@ export default function ExpedienteDetallePage() {
       (esMismaArea || sonAreasAcademicasCompatibles)
   );
 
+  const fichaNormativaExpediente = useMemo(() => {
+    const cod = tupaResumen?.codigo || "";
+    const den = tupaResumen?.denominacion || detalleData?.asunto || "";
+    return obtenerFichaNormativaProcedimiento(cod, tupaResumen?.clasificacion, den);
+  }, [tupaResumen, detalleData?.asunto]);
+
+  const esTramiteIdiomas = useMemo(() => {
+    const cod = (tupaResumen?.codigo || "").toLowerCase().trim();
+    const den = (tupaResumen?.denominacion || detalleData?.asunto || "").toLowerCase().trim();
+    if (!cod && !den) return true;
+    return (
+      ["p1-fila-06", "p1-fila-07", "p1-fila-08", "p1-fila-09"].includes(cod) ||
+      /idioma|ingl[eé]s|portugu[eé]s/i.test(den)
+    );
+  }, [tupaResumen, detalleData?.asunto]);
+
+  // Para los 17 procedimientos académicos que NO son de Centro de Idiomas (ej. p1-fila-05 Certificado Modular,
+  // Títulos, Convalidación, Reserva, Licencia, Traslados), Subdirección / Secretaría Académica (rol SECRETARIO en SDA)
+  // evalúa directamente los requisitos curriculares sin derivar al Centro de Idiomas.
+  const esSecretariaAcademicaEvaluadoraDirecta = Boolean(
+    !esTramiteIdiomas &&
+      usuario?.rol === "SECRETARIO" &&
+      estaEnSubdireccionAcademica &&
+      (!hayAsignacionActiva || esUsuarioAsignado)
+  );
+
   const cumpleAsignacionAtender = requiereAtencionTecnica
     ? Boolean(
-        hayDocenteEspecialistaAsignado &&
-          (esUsuarioAsignado || esDocenteEspecialista || usuario?.rol === "ADMINISTRADOR")
+        esSecretariaAcademicaEvaluadoraDirecta ||
+          (hayDocenteEspecialistaAsignado &&
+            (esUsuarioAsignado || esDocenteEspecialista || usuario?.rol === "ADMINISTRADOR"))
       )
     : !hayAsignacionActiva
-      ? esEspecialistaOAreaAcademica
+      ? esEspecialistaOAreaAcademica || esSecretariaAcademicaEvaluadoraDirecta
       : esUsuarioAsignado || esEspecialistaOAreaAcademica;
   const bloqueadoPorAreaTecnicaParaAtender = Boolean(
     requiereAtencionTecnica && !estaEnAreaTecnica
@@ -1274,7 +1302,12 @@ export default function ExpedienteDetallePage() {
         return `${asignacionActiva?.nombreCompleto || "Coordinador Centro de Idiomas"} (Coordinador)`;
       }
       if (asignacionActiva?.nombreCompleto) {
-        return `${asignacionActiva.nombreCompleto} (Docente Especialista)`;
+        return esTramiteIdiomas
+          ? `${asignacionActiva.nombreCompleto} (Docente Especialista)`
+          : `${asignacionActiva.nombreCompleto} (${fichaNormativaExpediente.organoInstructorLey30512})`;
+      }
+      if (!esTramiteIdiomas && estaEnSubdireccionAcademica) {
+        return fichaNormativaExpediente.organoInstructorLey30512;
       }
       return hayAsignacionActiva ? "Especialista asignado" : "Pendiente de asignación en área";
     }
@@ -1282,7 +1315,15 @@ export default function ExpedienteDetallePage() {
       return "Mesa de entrada / Despacho de área receptora";
     }
     return "Operador de Mesa de Partes";
-  }, [detalleData, asignacionActiva, hayAsignacionActiva, esAsignadoACoordinador]);
+  }, [
+    detalleData,
+    asignacionActiva,
+    hayAsignacionActiva,
+    esAsignadoACoordinador,
+    esTramiteIdiomas,
+    estaEnSubdireccionAcademica,
+    fichaNormativaExpediente,
+  ]);
 
   const esInasistenciaNsp = detalleData?.ultimoMovimiento?.evento === "INASISTENCIA_NSP";
 
@@ -1338,13 +1379,18 @@ export default function ExpedienteDetallePage() {
           if (!estaEnAreaTecnica) {
             return `Derivar a ${resolverNombreArea(areaResponsableTecnicaId)} (SDA) para evaluación académica`;
           }
+          if (!esTramiteIdiomas) {
+            return hayDocenteEspecialistaAsignado
+              ? "Registrar dictamen técnico (Especialista asignado)"
+              : `Registrar evaluación académica en ${fichaNormativaExpediente.organoInstructorLey30512} y elevar a Dirección`;
+          }
           if (estaEnSubdireccionAcademica && !hayDocenteEspecialistaAsignado) {
-            return "Enviar / Derivar expediente al Área de Centro de Idiomas";
+            return "Asignar especialista en Subdirección Académica o enviar al Área de Centro de Idiomas";
           }
           if (!hayAsignacionEfectiva || esAsignadoACoordinador) {
             return "Coordinador Centro de Idiomas: Derivar / Asignar a Docente Especialista";
           }
-          return "Registrar dictamen técnico o NSP (Docente Especialista asignado)";
+          return "Registrar dictamen técnico (Especialista asignado)";
         }
         return estaEnAreaTecnica
           ? "Elevar a Dirección (Enviar a Firma)"
@@ -1388,19 +1434,29 @@ export default function ExpedienteDetallePage() {
     hayAsignacionEfectiva,
     areaResponsableTecnicaId,
     esInasistenciaNsp,
+    esTramiteIdiomas,
+    estaEnSubdireccionAcademica,
+    hayDocenteEspecialistaAsignado,
+    esAsignadoACoordinador,
+    fichaNormativaExpediente,
   ]);
 
-  // Regla PM-5H-23 / PM-5H-24: Si el expediente ya está en Subdirección Académica (SDA) pendiente de evaluación,
-  // el destino sugerido es el Área de Centro de Idiomas (CI) para que su Coordinador lo recepcione.
+  // Regla PM-5H-23 / PM-5H-24: Solo para procedimientos de idiomas (esTramiteIdiomas), si el expediente
+  // está en Subdirección Académica (SDA) pendiente de evaluación, el destino sugerido es Centro de Idiomas (CI).
+  // Para los otros 17 procedimientos académicos en SDA, jamás se sugiere derivar al Centro de Idiomas.
   const destinoSugeridoId =
-    estaEnSubdireccionAcademica && evaluacionAcademicaPendiente
+    esTramiteIdiomas && estaEnSubdireccionAcademica && evaluacionAcademicaPendiente
       ? AREA_CI_ID
-      : (tupaResumen?.unidadResponsableId ?? undefined);
+      : !esTramiteIdiomas && estaEnSubdireccionAcademica
+        ? AREA_DIR_ID
+        : (tupaResumen?.unidadResponsableId ?? undefined);
   const destinoSugeridoNombre =
-    estaEnSubdireccionAcademica && evaluacionAcademicaPendiente
+    esTramiteIdiomas && estaEnSubdireccionAcademica && evaluacionAcademicaPendiente
       ? "Centro de Idiomas"
-      : (tupaResumen?.unidadResponsableNombre ??
-         (destinoSugeridoId ? resolverNombreArea(destinoSugeridoId) : undefined));
+      : !esTramiteIdiomas && estaEnSubdireccionAcademica
+        ? "Dirección General"
+        : (tupaResumen?.unidadResponsableNombre ??
+           (destinoSugeridoId ? resolverNombreArea(destinoSugeridoId) : undefined));
 
   const estadoInfo = esInasistenciaNsp
     ? {
@@ -1789,34 +1845,42 @@ export default function ExpedienteDetallePage() {
                         <h3 className="text-sm font-bold text-amber-950 uppercase tracking-wide leading-snug">
                           {requiereAtencionTecnica
                             ? atencionTecnicaYaCompletada
-                              ? "Centro de Idiomas / Subdirección Académica: Dictamen Técnico Registrado"
+                              ? esTramiteIdiomas
+                                ? "Centro de Idiomas / Subdirección Académica: Dictamen Técnico Registrado"
+                                : `${fichaNormativaExpediente.organoInstructorLey30512}: Evaluación Académica Registrada`
                               : !estaEnAreaTecnica
                                 ? "Evaluación Académica Pendiente — Remitir a Subdirección Académica"
-                                : estaEnSubdireccionAcademica && !hayDocenteEspecialistaAsignado
-                                  ? "Subdirección Académica (SDA) — Enviar al Área de Centro de Idiomas"
-                                  : !hayDocenteEspecialistaAsignado
-                                    ? "Área Centro de Idiomas — Coordinador: Derivar / Asignar a Docente Especialista"
-                                    : "Área Centro de Idiomas — Evaluación Técnica por Docente Especialista"
+                                : !esTramiteIdiomas
+                                  ? `${fichaNormativaExpediente.organoInstructorLey30512} — Calificación y Evaluación Académica (${fichaNormativaExpediente.baseLegalEspecifica})`
+                                  : estaEnSubdireccionAcademica && !hayDocenteEspecialistaAsignado
+                                    ? "Subdirección Académica (SDA) — Enviar al Área de Centro de Idiomas"
+                                    : !hayDocenteEspecialistaAsignado
+                                      ? "Área Centro de Idiomas — Coordinador: Derivar / Asignar a Docente Especialista"
+                                      : "Área Centro de Idiomas — Evaluación Técnica por Docente Especialista"
                             : "Expediente en Calificación y Revisión"}
                         </h3>
                       </div>
                       <p className="text-xs text-amber-900 leading-relaxed">
                         {requiereAtencionTecnica
                           ? atencionTecnicaYaCompletada
-                            ? esDocenteEspecialista
-                              ? "✓ El dictamen de atención técnica fue registrado. El expediente queda a disposición del Coordinador del Centro de Idiomas o Subdirección Académica para elevarlo a Dirección General."
-                              : "✓ El dictamen de atención técnica fue registrado por el Docente Especialista. Proceda a elevar el expediente a Despacho de Dirección mediante 'Enviar a Firma'."
+                            ? !esTramiteIdiomas
+                              ? `✓ La evaluación académica y verificación de requisitos fue registrada en ${fichaNormativaExpediente.organoInstructorLey30512}. Proceda a elevar el expediente a Despacho de Dirección General mediante 'Enviar a Firma' para la emisión de: ${fichaNormativaExpediente.actoSalida}.`
+                              : esDocenteEspecialista
+                                ? "✓ El dictamen de atención técnica fue registrado. El expediente queda a disposición del Coordinador del Centro de Idiomas o Subdirección Académica para elevarlo a Dirección General."
+                                : "✓ El dictamen de atención técnica fue registrado por el Docente Especialista. Proceda a elevar el expediente a Despacho de Dirección mediante 'Enviar a Firma'."
                             : !estaEnAreaTecnica
                               ? `El procedimiento requiere evaluación técnica obligatoria. Derive el expediente a ${resolverNombreArea(areaResponsableTecnicaId)}.`
-                              : estaEnSubdireccionAcademica && !hayDocenteEspecialistaAsignado
-                                ? "El expediente fue recepcionado en Subdirección Académica. Envíe el documento al Área de Centro de Idiomas para que el Coordinador del Centro de Idiomas lo recepcione y lo derive al Docente Especialista Evaluador."
-                                : !hayDocenteEspecialistaAsignado
-                                  ? esCoordinadorIdiomas
-                                    ? "Expediente recepcionado en el Área de Centro de Idiomas. Como Coordinador del Centro de Idiomas, atienda y derive/asigne el trámite al Docente Especialista del idioma (Inglés / Portugués) para la evaluación."
-                                    : "Expediente en el Área de Centro de Idiomas. Pendiente de que el Coordinador del Centro de Idiomas lo derive/asigne al Docente Especialista Evaluador."
-                                  : esDocenteEspecialista
-                                    ? `Docente Especialista asignado (${asignacionActiva?.nombreCompleto || "asignado"}). Evalúe al estudiante y registre el Dictamen Técnico o emita el Memorándum de Inasistencia (NSP).`
-                                    : `Expediente asignado al Docente Especialista ${asignacionActiva?.nombreCompleto || "del Centro de Idiomas"} para la evaluación del estudiante y emisión del Dictamen Técnico o Memorándum NSP.`
+                              : !esTramiteIdiomas
+                                ? `Expediente recepcionado en ${fichaNormativaExpediente.organoInstructorLey30512}. Este procedimiento académico (${tupaResumen?.codigo || "TUPA 2026"}) NO requiere derivación al Centro de Idiomas: verifique el cumplimiento de los requisitos documentales y curriculares (${fichaNormativaExpediente.baseLegalEspecifica}), registre la Evaluación Académica y eleve el expediente a Dirección General para la emisión de: ${fichaNormativaExpediente.actoSalida}.`
+                                : estaEnSubdireccionAcademica && !hayDocenteEspecialistaAsignado
+                                  ? "El expediente fue recepcionado en Subdirección Académica. Envíe el documento al Área de Centro de Idiomas para que el Coordinador del Centro de Idiomas lo recepcione y lo derive al Docente Especialista Evaluador."
+                                  : !hayDocenteEspecialistaAsignado
+                                    ? esCoordinadorIdiomas
+                                      ? "Expediente recepcionado en el Área de Centro de Idiomas. Como Coordinador del Centro de Idiomas, atienda y derive/asigne el trámite al Docente Especialista del idioma (Inglés / Portugués) para la evaluación."
+                                      : "Expediente en el Área de Centro de Idiomas. Pendiente de que el Coordinador del Centro de Idiomas lo derive/asigne al Docente Especialista Evaluador."
+                                    : esDocenteEspecialista
+                                      ? `Docente Especialista asignado (${asignacionActiva?.nombreCompleto || "asignado"}). Evalúe al estudiante y registre el Dictamen Técnico o emita el Memorándum de Inasistencia (NSP).`
+                                      : `Expediente asignado al Docente Especialista ${asignacionActiva?.nombreCompleto || "del Centro de Idiomas"} para la evaluación del estudiante y emisión del Dictamen Técnico o Memorándum NSP.`
                           : "El expediente se encuentra en revisión. Una vez evaluado, remítalo a despacho mediante 'Enviar a Firma' para su resolución."}
                       </p>
                     </div>
@@ -1830,10 +1894,13 @@ export default function ExpedienteDetallePage() {
                             className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-blue-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-900 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
                           >
                             <span>🚀</span>
-                            <span>Derivar a Subdirección Académica</span>
+                            <span>Derivar a SDA (Subdirección Académica)</span>
                           </button>
                         )}
-                        {evaluacionAcademicaPendiente && estaEnSubdireccionAcademica && !hayDocenteEspecialistaAsignado && (
+                        {esTramiteIdiomas &&
+                          evaluacionAcademicaPendiente &&
+                          estaEnSubdireccionAcademica &&
+                          !hayDocenteEspecialistaAsignado && (
                           <button
                             type="button"
                             disabled={!puedeDerivar}
@@ -1844,7 +1911,8 @@ export default function ExpedienteDetallePage() {
                             <span>Enviar al Área de Centro de Idiomas</span>
                           </button>
                         )}
-                        {tieneFacultadAsignacion &&
+                        {esTramiteIdiomas &&
+                          tieneFacultadAsignacion &&
                           (!requiereAtencionTecnica ||
                             (!atencionTecnicaYaCompletada && (estaEnCentroIdiomas || hayDocenteEspecialistaAsignado))) && (
                           <button
@@ -1862,6 +1930,20 @@ export default function ExpedienteDetallePage() {
                             </span>
                           </button>
                         )}
+                        {!esTramiteIdiomas &&
+                          requiereAtencionTecnica &&
+                          !atencionTecnicaYaCompletada &&
+                          estaEnAreaTecnica && (
+                          <button
+                            type="button"
+                            disabled={!puedeAtender}
+                            onClick={puedeAtender ? () => { setModoAtencionModal("dictamen"); setModal("atender"); } : undefined}
+                            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-emerald-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-900 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
+                          >
+                            <span>📝</span>
+                            <span>Registrar Evaluación Académica (SDA)</span>
+                          </button>
+                        )}
                         {!atencionTecnicaYaCompletada && !evaluacionAcademicaPendiente && tieneRolAtencion && !bloqueadoPorAreaTecnicaParaAtender && (
                           <button
                             type="button"
@@ -1873,7 +1955,8 @@ export default function ExpedienteDetallePage() {
                             <span>Registrar Evaluación Interna</span>
                           </button>
                         )}
-                        {requiereAtencionTecnica &&
+                        {esTramiteIdiomas &&
+                          requiereAtencionTecnica &&
                           !atencionTecnicaYaCompletada &&
                           estaEnAreaTecnica &&
                           hayDocenteEspecialistaAsignado &&
@@ -2203,6 +2286,73 @@ export default function ExpedienteDetallePage() {
           ) : (
             /* MODO MODERNO OPERACIONAL */
             <>
+              {/* FICHA DE JERARQUÍA NORMATIVA E INSTITUCIONAL (LEY 30512 · D.S. 010-2017 · RVM 103-2022 CBC I) */}
+              {detalleData && (
+                <section
+                  aria-label="Jerarquía normativa e institucional del procedimiento"
+                  className="rounded-2xl border border-indigo-200 bg-white p-5 sm:p-6 shadow-xs space-y-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-base" aria-hidden="true">🏛️</span>
+                        <h2 className="text-sm sm:text-base font-bold text-indigo-950 uppercase tracking-wide">
+                          Jerarquía Normativa e Institucional (Ley N.° 30512 · D.S. N.° 010-2017 · RVM N.° 103-2022)
+                        </h2>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Articulación del procedimiento con los Instrumentos de Gestión (Art. 137 D.S. 011-2012-ED y CBC I) y el Régimen Académico
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-900 border border-indigo-200">
+                      {fichaNormativaExpediente.macroprocesoNombre}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                        Nivel 1 · Instrumento Rector (CBC I)
+                      </span>
+                      <p className="font-bold text-slate-900">
+                        {fichaNormativaExpediente.instrumentoRector}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                        Nivel 2 · Órgano Instructor (Art. 29 Ley 30512)
+                      </span>
+                      <p className="font-bold text-slate-900">
+                        {fichaNormativaExpediente.organoInstructorLey30512}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                        Nivel 3 · Base Legal Específica
+                      </span>
+                      <p className="font-semibold text-slate-800">
+                        {fichaNormativaExpediente.baseLegalEspecifica}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">
+                        Acto Resolutivo / Producto Oficial
+                      </span>
+                      <p className="font-bold text-emerald-950">
+                        {fichaNormativaExpediente.actoSalida}
+                      </p>
+                    </div>
+                  </div>
+
+                  {fichaNormativaExpediente.reglaEspecialNormativa && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-xs text-amber-950">
+                      <strong>⚖️ Regla Normativa Especial (D.S. N.° 010-2017-MINEDU):</strong>{" "}
+                      {fichaNormativaExpediente.reglaEspecialNormativa}
+                    </div>
+                  )}
+                </section>
+              )}
+
               {/* RECORRIDO Y PASOS DEL TRÁMITE INSTITUCIONAL */}
               {detalleData && (
                 <RecorridoTramiteStepper
@@ -2212,6 +2362,9 @@ export default function ExpedienteDetallePage() {
                   areaActualNombre={nombreAreaCustodia}
                   especialistaAsignado={asignacionActiva?.nombreCompleto || null}
                   esInasistenciaNsp={esInasistenciaNsp}
+                  codigoProcedimiento={tupaResumen?.codigo || null}
+                  denominacionProcedimiento={tupaResumen?.denominacion || detalleData.asunto || null}
+                  unidadResponsableNombre={tupaResumen?.unidadResponsableNombre || null}
                 />
               )}
 
@@ -3290,6 +3443,10 @@ export default function ExpedienteDetallePage() {
             accion={acciones.atencion}
             esIntermediaTecnica={Boolean(resumen.data?.flujoAtencion?.requiereAtencionTecnica)}
             modoInicial={modoAtencionModal}
+            esTramiteIdiomas={esTramiteIdiomas}
+            organoInstructor={fichaNormativaExpediente.organoInstructorLey30512}
+            baseLegal={fichaNormativaExpediente.baseLegalEspecifica}
+            actoSalida={fichaNormativaExpediente.actoSalida}
           />
           <AsignacionModal
             open={modal === "asignacion"}

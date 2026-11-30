@@ -6,18 +6,34 @@ import AccionModal from "./AccionModal";
 export interface AtencionModalProps extends ModalAccionProps<SolicitudAtencion, ResultadoAtencion> {
   esIntermediaTecnica?: boolean;
   modoInicial?: "dictamen" | "nsp";
+  esTramiteIdiomas?: boolean;
+  organoInstructor?: string;
+  baseLegal?: string;
+  actoSalida?: string;
 }
 
 export default function AtencionModal(props: AtencionModalProps) {
-  return props.open ? <FormularioAtencion key={`${props.expediente.id}-${props.modoInicial || 'dictamen'}`} {...props} /> : null;
+  return props.open ? <FormularioAtencion key={`${props.expediente.id}-${props.modoInicial || 'dictamen'}-${props.esTramiteIdiomas ? 'idiomas' : 'acad'}`} {...props} /> : null;
 }
 
-function FormularioAtencion({ expediente, accion, onClose, esIntermediaTecnica, modoInicial = "dictamen" }: AtencionModalProps) {
+function FormularioAtencion({
+  expediente,
+  accion,
+  onClose,
+  esIntermediaTecnica,
+  modoInicial = "dictamen",
+  esTramiteIdiomas = true,
+  organoInstructor,
+  baseLegal,
+  actoSalida,
+}: AtencionModalProps) {
   const id = useId();
   const [modo, setModo] = useState<"dictamen" | "nsp">(modoInicial);
 
   const textoDictamenConforme = esIntermediaTecnica
-    ? "Se declara PROCEDENTE la atención técnica de la solicitud tras verificación curricular conforme en actas institucionales."
+    ? !esTramiteIdiomas && organoInstructor
+      ? `Se declara PROCEDENTE la evaluación académica en ${organoInstructor} tras verificar el cumplimiento de los requisitos documentales y curriculares (${baseLegal || "Ley N.° 30512 y D.S. N.° 010-2017-MINEDU"}) para la emisión de: ${actoSalida || "Acto Resolutivo"}.`
+      : "Se declara PROCEDENTE la atención técnica de la solicitud tras verificación curricular conforme en actas institucionales."
     : "Se declara PROCEDENTE la atención de la solicitud y se emite la certificación correspondiente conforme al cumplimiento cabal de los requisitos académicos normados por el IESTP Suiza.";
 
   const textoInasistenciaNsp = "MEMORÁNDUM DE INASISTENCIA (NSP): Se declara IMPROCEDENTE el trámite debido a que el solicitante NO SE PRESENTÓ a la evaluación técnica programada. Se remite informe de inasistencia y notificación inmediata al correo registrado.";
@@ -27,7 +43,9 @@ function FormularioAtencion({ expediente, accion, onClose, esIntermediaTecnica, 
     modoInicial === "nsp"
       ? "Inasistencia a fecha programada debidamente constatada. Se remite notificación fehaciente al administrado."
       : esIntermediaTecnica
-        ? "Evaluación técnica conforme. Cumple requisitos del TUPA."
+        ? !esTramiteIdiomas && baseLegal
+          ? `Verificación curricular y documental conforme (${baseLegal}). Expediente apto para elevación a Despacho de Dirección General.`
+          : "Evaluación técnica conforme. Cumple requisitos del TUPA."
         : "Verificación curricular conforme en actas institucionales. Certificado emitido y suscrito digitalmente."
   );
 
@@ -101,48 +119,54 @@ function FormularioAtencion({ expediente, accion, onClose, esIntermediaTecnica, 
         modo === "nsp"
           ? "Emitir Memorándum de Inasistencia (NSP)"
           : esIntermediaTecnica
-            ? "Registrar Atención y Dictamen Técnico"
+            ? !esTramiteIdiomas
+              ? `Registrar Evaluación Académica — ${organoInstructor || "Subdirección Académica"}`
+              : "Registrar Atención y Dictamen Técnico"
             : "Atender y Resolver Expediente"
       }
       descripcion={
         modo === "nsp"
           ? `Expediente ${expediente.codigo}. El solicitante no se presentó a la evaluación técnica. Se cerrará el trámite y se notificará fehacientemente a su correo.`
           : esIntermediaTecnica
-            ? `Expediente ${expediente.codigo}. Registro del dictamen técnico para posterior elevación a Despacho de Dirección.`
+            ? !esTramiteIdiomas
+              ? `Expediente ${expediente.codigo}. Verificación curricular y documental (${baseLegal || "Régimen Académico"}) previa a elevación a Despacho de Dirección General.`
+              : `Expediente ${expediente.codigo}. Registro del dictamen técnico para posterior elevación a Despacho de Dirección.`
             : `Expediente ${expediente.codigo}. Emisión del acto administrativo resolutivo y notificación a Casilla Electrónica.`
       }
       pending={formulario.pending}
       onClose={cerrar}
     >
-      {/* Selector de Modo: Dictamen Aprobatorio vs Memorándum de Inasistencia */}
-      <div className="flex items-center gap-2 p-1.5 bg-slate-100 rounded-xl mb-4 border border-slate-200">
-        <button
-          type="button"
-          onClick={() => cambiarModo("dictamen")}
-          disabled={formulario.pending}
-          className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
-            modo === "dictamen"
-              ? "bg-white text-emerald-800 shadow-xs border border-slate-200"
-              : "text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          <span>✅</span>
-          <span>{esIntermediaTecnica ? "Dictamen Conforme (Procedente)" : "Atención Favorable"}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => cambiarModo("nsp")}
-          disabled={formulario.pending}
-          className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
-            modo === "nsp"
-              ? "bg-rose-700 text-white shadow-xs"
-              : "text-rose-700 hover:bg-rose-50"
-          }`}
-        >
-          <span>⚠️</span>
-          <span>No se presentó (NSP) / Inasistencia</span>
-        </button>
-      </div>
+      {/* Selector de Modo: Dictamen Aprobatorio vs Memorándum de Inasistencia (solo para idiomas) */}
+      {esTramiteIdiomas && (
+        <div className="flex items-center gap-2 p-1.5 bg-slate-100 rounded-xl mb-4 border border-slate-200">
+          <button
+            type="button"
+            onClick={() => cambiarModo("dictamen")}
+            disabled={formulario.pending}
+            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+              modo === "dictamen"
+                ? "bg-white text-emerald-800 shadow-xs border border-slate-200"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <span>✅</span>
+            <span>{esIntermediaTecnica ? "Dictamen Conforme (Procedente)" : "Atención Favorable"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => cambiarModo("nsp")}
+            disabled={formulario.pending}
+            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+              modo === "nsp"
+                ? "bg-rose-700 text-white shadow-xs"
+                : "text-rose-700 hover:bg-rose-50"
+            }`}
+          >
+            <span>⚠️</span>
+            <span>No se presentó (NSP) / Inasistencia</span>
+          </button>
+        </div>
+      )}
 
       <div
         className={`rounded-lg p-3 text-xs mb-4 border ${

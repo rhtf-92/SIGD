@@ -1115,6 +1115,33 @@ export function crearRouterDerivaciones(
             const cvdOficial = info.cvd || 'CVD-2026-OFICIAL';
             const pdfDirectUrl = `${frontendBase}/api/v1/validador/cvd/${encodeURIComponent(cvdOficial)}/pdf`;
             const trackingUrl = `${frontendBase}/consulta/${encodeURIComponent(info.codigo_expediente)}?documento=${encodeURIComponent(info.dni_solicitante || '')}`;
+
+            let adjuntosCert: Array<{ nombreArchivo: string; contenidoBuffer: Buffer; mimeType?: string }> = [];
+            try {
+              const { generarCertificadoOficialIestpSuizaBuffer } = await import('../docucore/resoluciones.service.js');
+              const bufCert = await generarCertificadoOficialIestpSuizaBuffer({
+                codigoExpediente: info.codigo_expediente,
+                numeroResolucion: `RD-${new Date().getFullYear()}-${info.codigo_expediente.slice(-6)}`,
+                cvd: cvdOficial,
+                nombreProcedimiento: info.asunto,
+                solicitanteNombre: info.nombre_solicitante,
+                solicitanteTipoDoc: 'DNI',
+                solicitanteNumDoc: info.dni_solicitante || '--------',
+                autoridadNombre: 'MG. CARLOS ALBERTO SANCHEZ',
+                autoridadDni: '99000005',
+                portalPublico: frontendBase,
+              });
+              adjuntosCert = [
+                {
+                  nombreArchivo: `Certificado_Oficial_IESTP_Suiza_${info.codigo_expediente}.pdf`,
+                  contenidoBuffer: bufCert,
+                  mimeType: 'application/pdf',
+                },
+              ];
+            } catch {
+              adjuntosCert = [];
+            }
+
             void notificadorInstitucional.notificarEntregaCertificado({
               correo: info.correo,
               nombreSolicitante: info.nombre_solicitante,
@@ -1123,6 +1150,7 @@ export function crearRouterDerivaciones(
               cvd: cvdOficial,
               documentoUrl: pdfDirectUrl,
               trackingUrl,
+              adjuntos: adjuntosCert,
             }).catch((err) => {
               console.warn('[AVISO] No se pudo enviar el correo automático de resolución:', err);
             });
@@ -1291,9 +1319,35 @@ export function crearRouterDerivaciones(
 
         await cliente.query('COMMIT');
 
-        // Despachar correo fehaciente al solicitante con enlace directo al PDF firmado
+        // Despachar correo fehaciente al solicitante con enlace directo y PDF del Certificado Oficial adjunto
         if (exp.correo && exp.correo.includes('@')) {
           const pdfDirectUrl = `${frontendBase}/api/v1/validador/cvd/${encodeURIComponent(cvd)}/pdf`;
+          let adjuntosCert: Array<{ nombreArchivo: string; contenidoBuffer: Buffer; mimeType?: string }> = [];
+          try {
+            const { generarCertificadoOficialIestpSuizaBuffer } = await import('../docucore/resoluciones.service.js');
+            const bufCert = await generarCertificadoOficialIestpSuizaBuffer({
+              codigoExpediente: exp.codigo_expediente,
+              numeroResolucion: `RD-${new Date().getFullYear()}-${exp.codigo_expediente.slice(-6)}`,
+              cvd,
+              nombreProcedimiento: exp.asunto,
+              solicitanteNombre: exp.nombre_solicitante,
+              solicitanteTipoDoc: 'DNI',
+              solicitanteNumDoc: '--------',
+              autoridadNombre: 'MG. CARLOS ALBERTO SANCHEZ',
+              autoridadDni: '99000005',
+              portalPublico: frontendBase,
+            });
+            adjuntosCert = [
+              {
+                nombreArchivo: `Certificado_Oficial_IESTP_Suiza_${exp.codigo_expediente}.pdf`,
+                contenidoBuffer: bufCert,
+                mimeType: 'application/pdf',
+              },
+            ];
+          } catch {
+            adjuntosCert = [];
+          }
+
           void notificadorInstitucional.notificarEntregaCertificado({
             correo: exp.correo,
             nombreSolicitante: exp.nombre_solicitante,
@@ -1302,6 +1356,7 @@ export function crearRouterDerivaciones(
             cvd,
             documentoUrl: pdfDirectUrl,
             trackingUrl,
+            adjuntos: adjuntosCert,
           }).catch((err) => {
             console.warn('[AVISO] No se pudo enviar el correo de entrega:', err);
           });

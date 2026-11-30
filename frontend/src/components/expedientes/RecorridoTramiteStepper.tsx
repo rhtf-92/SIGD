@@ -1,4 +1,5 @@
 import React from 'react';
+import { obtenerFichaNormativaProcedimiento } from '../../data/jerarquiaNormativaIes';
 
 export interface RecorridoTramiteStepperProps {
   estadoActual: string;
@@ -7,6 +8,9 @@ export interface RecorridoTramiteStepperProps {
   areaActualNombre?: string | null;
   especialistaAsignado?: string | null;
   esInasistenciaNsp?: boolean;
+  codigoProcedimiento?: string | null;
+  denominacionProcedimiento?: string | null;
+  unidadResponsableNombre?: string | null;
 }
 
 interface PasoWorkflow {
@@ -25,9 +29,26 @@ export const RecorridoTramiteStepper: React.FC<RecorridoTramiteStepperProps> = (
   areaActualNombre,
   especialistaAsignado,
   esInasistenciaNsp = false,
+  codigoProcedimiento,
+  denominacionProcedimiento,
+  unidadResponsableNombre,
 }) => {
   // Determinar en qué etapa del flujo se encuentra el expediente según la máquina de estados FSM
   const estado = estadoActual.toUpperCase();
+
+  const estaEnIdiomas = Boolean(areaActualNombre?.toLowerCase().includes('idioma'));
+  const codNorm = (codigoProcedimiento || '').toLowerCase().trim();
+  const denNorm = (denominacionProcedimiento || '').toLowerCase().trim();
+  const tieneContextoProcedimiento = Boolean(codNorm || denNorm);
+  const esTramiteIdiomas =
+    !tieneContextoProcedimiento
+      ? true
+      : ['p1-fila-06', 'p1-fila-07', 'p1-fila-08', 'p1-fila-09'].includes(codNorm) ||
+        /idioma|ingl[eé]s|portugu[eé]s/i.test(denNorm);
+
+  const fichaNormativa = tieneContextoProcedimiento
+    ? obtenerFichaNormativaProcedimiento(codNorm, undefined, denominacionProcedimiento || '')
+    : null;
 
   const esAtendido =
     !esInasistenciaNsp &&
@@ -41,13 +62,12 @@ export const RecorridoTramiteStepper: React.FC<RecorridoTramiteStepperProps> = (
     estado === 'FIRMADO' ||
     estado === 'APROBADO_CON_RESOLUCION';
 
-  const estaEnIdiomas = Boolean(areaActualNombre?.toLowerCase().includes('idioma'));
-
   const esEvaluacion =
     estado === 'EVALUACION_PROGRAMADA' ||
     estado === 'EVALUADO' ||
     estado === 'INFORME_EMITIDO' ||
     estado === 'EN_EVALUACION' ||
+    (estado === 'EN_REVISION' && !esTramiteIdiomas) ||
     ((estado === 'EN_REVISION' || estado === 'DERIVADO') && Boolean(especialistaAsignado || estaEnIdiomas));
 
   const esSubdireccion =
@@ -106,18 +126,26 @@ export const RecorridoTramiteStepper: React.FC<RecorridoTramiteStepperProps> = (
     {
       numero: 3,
       titulo: 'Derivación y Control',
-      area: 'Subdirección Académica',
-      descripcion: 'Recepción en Subdirección Académica y envío al Área de Centro de Idiomas.',
+      area: esTramiteIdiomas
+        ? 'Subdirección Académica'
+        : unidadResponsableNombre || 'Subdirección Académica / Secretaría Académica',
+      descripcion: esTramiteIdiomas
+        ? 'Recepción en Subdirección Académica y envío al Área de Centro de Idiomas.'
+        : `Recepción y control académico (${fichaNormativa?.instrumentoRector || 'MPA'}) hacia ${fichaNormativa?.organoInstructorLey30512 || 'Unidad Académica'}.`,
       estadoVisual: pasoActivo > 3 ? 'COMPLETADO' : pasoActivo === 3 ? 'ACTUAL' : 'PENDIENTE',
       responsable: 'Secretario / Subdirector Académico',
     },
     {
       numero: 4,
       titulo: 'Evaluación y Calificación',
-      area: 'Centro de Idiomas',
+      area: esTramiteIdiomas
+        ? 'Centro de Idiomas'
+        : fichaNormativa?.organoInstructorLey30512 || 'Unidad Académica (SDA)',
       descripcion: esInasistenciaNsp
         ? 'No se presentó a la evaluación (NSP). Memorándum de Inasistencia emitido.'
-        : 'Recepción por Coordinador, asignación a Docente Especialista y dictamen.',
+        : esTramiteIdiomas
+          ? 'Recepción por Coordinador, asignación a Docente Especialista y dictamen.'
+          : `Evaluación técnica sustantiva (${fichaNormativa?.baseLegalEspecifica || 'Ley 30512 / D.S. 010-2017'}) y dictamen para ${fichaNormativa?.actoSalida || 'acto resolutivo'}.`,
       estadoVisual: esInasistenciaNsp
         ? 'ERROR'
         : pasoActivo > 4
@@ -125,7 +153,9 @@ export const RecorridoTramiteStepper: React.FC<RecorridoTramiteStepperProps> = (
           : pasoActivo === 4
             ? 'ACTUAL'
             : 'PENDIENTE',
-      responsable: especialistaAsignado || 'Coordinador / Docente Especialista',
+      responsable:
+        especialistaAsignado ||
+        (esTramiteIdiomas ? 'Coordinador / Docente Especialista' : 'Especialista / Coordinador Académico'),
     },
     {
       numero: 5,
@@ -133,7 +163,9 @@ export const RecorridoTramiteStepper: React.FC<RecorridoTramiteStepperProps> = (
       area: 'Dirección General',
       descripcion: esInasistenciaNsp
         ? 'No aplica: trámite desestimado en evaluación por inasistencia (NSP).'
-        : 'Visación y suscripción con Firma Digital oficial.',
+        : esTramiteIdiomas
+          ? 'Visación y suscripción con Firma Digital oficial.'
+          : `Suscripción con Firma Digital oficial y emisión de: ${fichaNormativa?.actoSalida || 'Resolución Directoral'}.`,
       estadoVisual: esInasistenciaNsp
         ? 'PENDIENTE'
         : pasoActivo > 5
@@ -194,6 +226,26 @@ export const RecorridoTramiteStepper: React.FC<RecorridoTramiteStepperProps> = (
           </span>
         </div>
       </div>
+
+      {fichaNormativa && (
+        <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="px-2 py-0.5 rounded-md font-bold bg-indigo-900 text-white text-[10px] uppercase tracking-wider">
+              {fichaNormativa.macroprocesoNombre}
+            </span>
+            <span className="font-semibold text-indigo-950">
+              Instrumento: {fichaNormativa.instrumentoRector}
+            </span>
+            <span className="text-slate-400">·</span>
+            <span className="text-slate-700 font-medium">
+              ⚖️ {fichaNormativa.baseLegalEspecifica}
+            </span>
+          </div>
+          <span className="text-[11px] font-bold text-emerald-900 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-lg">
+            Salida: {fichaNormativa.actoSalida}
+          </span>
+        </div>
+      )}
 
       {/* Stepper Grid Visual */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">

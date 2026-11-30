@@ -57,6 +57,189 @@ const PLANTILLA_TITULACION_DEFAULT: ResolucionDirectoral = {
   estado: "BORRADOR",
 };
 
+const PLANTILLAS_POR_TIPO: Readonly<Record<TipoResolucion, Pick<ResolucionDirectoral, "asunto" | "visto" | "considerandos" | "articulos">>> = {
+  TITULACION: {
+    asunto: PLANTILLA_TITULACION_DEFAULT.asunto,
+    visto: PLANTILLA_TITULACION_DEFAULT.visto,
+    considerandos: PLANTILLA_TITULACION_DEFAULT.considerandos,
+    articulos: PLANTILLA_TITULACION_DEFAULT.articulos,
+  },
+  GRADO_ACADEMICO: {
+    asunto: "Otorgar el Grado de Bachiller Técnico en Desarrollo de Sistemas de Información",
+    visto:
+      "El Expediente N.° EXP-2026-000155 y el Informe Técnico N.° 052-2026-SA-IESTP-SUIZA emitido por la Secretaría Académica, sobre otorgamiento del Grado de Bachiller Técnico.",
+    considerandos: [
+      "Que, el artículo 15 numeral 15.1 literal a) de la Ley N.° 30512 y el artículo 32 literal a) de su Reglamento aprobado por D.S. N.° 010-2017-MINEDU establecen que los IES otorgan el Grado de Bachiller Técnico al aprobar un programa formativo con un mínimo de ciento veinte (120) créditos y acreditar el conocimiento de un idioma extranjero o lengua originaria.",
+      "Que, conforme a los artículos 37 y 89 del D.S. N.° 010-2017-MINEDU y al Manual de Procesos Académicos (MPA - RVM N.° 103-2022-MINEDU CBC I MV5), se ha verificado el certificado de estudios de los seis semestres académicos y el Certificado Oficial de Suficiencia de Idioma Inglés.",
+    ],
+    articulos: [
+      {
+        id: "art-1",
+        numero: 1,
+        texto:
+          "OTORGAR el GRADO DE BACHILLER TÉCNICO en DESARROLLO DE SISTEMAS DE INFORMACIÓN al administrado solicitante, por haber cumplido los requisitos establecidos en el artículo 15 de la Ley N.° 30512.",
+      },
+      {
+        id: "art-2",
+        numero: 2,
+        texto:
+          "DISPONER que la Secretaría Académica gestione la inscripción del Grado de Bachiller Técnico ante el Registro Nacional de Certificados, Grados y Títulos del Ministerio de Educación conforme a los artículos 88 y 89 del D.S. N.° 010-2017-MINEDU.",
+      },
+    ],
+  },
+  CONVALIDACION: {
+    asunto: "Aprobar la Convalidación de Unidades Didácticas conforme al Art. 29.4 del D.S. N.° 010-2017-MINEDU",
+    visto:
+      "El Expediente N.° EXP-2026-000155, los sílabos y el certificado de estudios presentados antes del inicio de la matrícula, y el Dictamen Técnico de la Coordinación del Programa de Estudios y Unidad Académica.",
+    considerandos: [
+      "Que, los artículos 29 y 41 del Reglamento de la Ley N.° 30512, aprobado por D.S. N.° 010-2017-MINEDU, y el Manual de Procesos Académicos (MPA - RVM N.° 103-2022-MINEDU CBC I MV5) regulan la convalidación de estudios previa evaluación de certificados de estudios y sílabos.",
+      "Que, el numeral 29.4 del artículo 29 del D.S. N.° 010-2017-MINEDU dispone expresamente que la convalidación es aprobada mediante una Resolución Directoral emitida y registrada por el IES.",
+    ],
+    articulos: [
+      {
+        id: "art-1",
+        numero: 1,
+        texto:
+          "APROBAR la CONVALIDACIÓN de las unidades didácticas detalladas en el Dictamen Técnico de la Unidad Académica a favor del estudiante solicitante, ubicándolo en el ciclo académico correspondiente.",
+      },
+      {
+        id: "art-2",
+        numero: 2,
+        texto:
+          "ENCARGAR a la Secretaría Académica el registro de la presente Resolución Directoral en el Sistema de Registro de Información Académica auditable conforme al artículo 39 de la Ley N.° 30512.",
+      },
+    ],
+  },
+  RECTIFICACION_NOTA: {
+    asunto: "Autorizar Rectificación en Registro Académico / Certificado conforme al D.S. N.° 010-2017-MINEDU",
+    visto:
+      "El Expediente N.° EXP-2026-000155 y el Informe de Verificación de Actas emitido por la Secretaría Académica.",
+    considerandos: [
+      "Que, conforme al artículo 39 de la Ley N.° 30512 y los artículos 45, 83 y 85 del D.S. N.° 010-2017-MINEDU, el IES custodia el acervo documentario oficial de evaluación y matrícula en sistemas auditables por el MINEDU.",
+    ],
+    articulos: [
+      {
+        id: "art-1",
+        numero: 1,
+        texto:
+          "AUTORIZAR a la Secretaría Académica la rectificación solicitada en el registro académico oficial, dejando constancia auditable del acto resolutivo.",
+      },
+    ],
+  },
+  RESERVA_LICENCIA: {
+    asunto: "Otorgar Reserva de Matrícula / Licencia de Estudios conforme al Art. 27.5 y 27.6 del D.S. N.° 010-2017-MINEDU",
+    visto:
+      "El Expediente N.° EXP-2026-000155 y el Informe de la Secretaría Académica sobre solicitud de Reserva de Matrícula / Licencia de Estudios.",
+    considerandos: [
+      "Que, los numerales 27.5 y 27.6 del artículo 27 y el artículo 40 del D.S. N.° 010-2017-MINEDU establecen que el IES puede reservar la matrícula antes de finalizar el proceso de matrícula u otorgar licencia de estudios por causas justificadas señaladas en el Reglamento Interno (RI).",
+      "Que, en los IES públicos, la reserva de matrícula y/o licencia de estudios, en conjunto, no puede exceder a cuatro (4) ciclos o periodos académicos.",
+    ],
+    articulos: [
+      {
+        id: "art-1",
+        numero: 1,
+        texto:
+          "OTORGAR la RESERVA DE MATRÍCULA / LICENCIA DE ESTUDIOS al estudiante solicitante, computándose dentro del límite legal máximo de cuatro (4) periodos académicos previsto en el artículo 27.6 del D.S. N.° 010-2017-MINEDU.",
+      },
+    ],
+  },
+  REINCORPORACION: {
+    asunto: "Autorizar la Reincorporación de Estudios conforme al Art. 28 y 40 del D.S. N.° 010-2017-MINEDU",
+    visto:
+      "El Expediente N.° EXP-2026-000155 presentado antes del inicio del proceso de matrícula y el Informe de Vacantes de la Secretaría Académica.",
+    considerandos: [
+      "Que, los artículos 28 y 40 del D.S. N.° 010-2017-MINEDU regulan el retorno del estudiante una vez concluido su plazo de reserva de matrícula o licencia de estudios, sujeto a la vigencia del programa de estudios, existencia de vacante y convalidación si existiera variación en el plan de estudios.",
+    ],
+    articulos: [
+      {
+        id: "art-1",
+        numero: 1,
+        texto:
+          "AUTORIZAR la REINCORPORACIÓN del estudiante solicitante al Programa de Estudios correspondiente, disponiendo su matrícula regular por Secretaría Académica.",
+      },
+    ],
+  },
+  TRASLADO: {
+    asunto: "Aprobar Traslado Interno / Externo conforme a los Arts. 30 y 43 del D.S. N.° 010-2017-MINEDU",
+    visto:
+      "El Expediente N.° EXP-2026-000155 y el Informe de Verificación de Ciclo Culminado y Vacante Disponible emitido por la Unidad Académica y Secretaría Académica.",
+    considerandos: [
+      "Que, los artículos 30 y 43 del D.S. N.° 010-2017-MINEDU establecen que el traslado interno o externo procede antes de culminado el proceso de matrícula, previa verificación por el IES de que el estudiante ha concluido como mínimo el primer (1) ciclo académico y de que existe vacante disponible.",
+    ],
+    articulos: [
+      {
+        id: "art-1",
+        numero: 1,
+        texto:
+          "APROBAR el TRASLADO del estudiante solicitante al Programa de Estudios destino, disponiendo la convalidación de unidades didácticas y su registro en Secretaría Académica.",
+      },
+    ],
+  },
+  DUPLICADO_RECTIFICACION_TITULO: {
+    asunto: "Autorizar Rectificación de Nombres/Apellidos o Duplicado de Título (Arts. 45, 46 y 93 D.S. N.° 010-2017-MINEDU)",
+    visto:
+      "El Expediente N.° EXP-2026-000155 y el Informe Técnico de la Secretaría Académica.",
+    considerandos: [
+      "Que, los artículos 45, 46 y 93 del D.S. N.° 010-2017-MINEDU regulan los requisitos para la rectificación de nombres o apellidos (exonerada de pago si el error fue del IES) y para la emisión de duplicados de títulos por pérdida, robo o deterioro.",
+      "Que, conforme al numeral 93.4 del artículo 93 del D.S. N.° 010-2017-MINEDU, el IES está obligado a informar al Ministerio de Educación la emisión de grados y títulos duplicados o corregidos dentro de los quince (15) días hábiles siguientes a dicha emisión.",
+    ],
+    articulos: [
+      {
+        id: "art-1",
+        numero: 1,
+        texto:
+          "APROBAR la emisión del título rectificado / duplicado a favor del solicitante, dejando constancia en el Registro Institucional.",
+      },
+      {
+        id: "art-2",
+        numero: 2,
+        texto:
+          "DISPONER la remisión de los documentos sustentatorios al Ministerio de Educación dentro del plazo máximo de quince (15) días hábiles conforme al artículo 93.4 del D.S. N.° 010-2017-MINEDU.",
+      },
+    ],
+  },
+  INSTRUMENTO_GESTION_CBC: {
+    asunto: "Aprobar y Actualizar Instrumentos de Gestión Institucional (PEI, PAT, RI, MPP y MPA — Art. 137 D.S. 011-2012-ED y RVM 103-2022-MINEDU CBC I)",
+    visto:
+      "El Informe del Consejo Asesor y del Área de Calidad proponiendo la aprobación de los Instrumentos de Gestión Institucional en el marco de la CBC I de la RVM N.° 103-2022-MINEDU.",
+    considerandos: [
+      "Que, el artículo 137 del Reglamento de la Ley N.° 28044, Ley General de Educación, aprobado por D.S. N.° 011-2012-ED, establece que los instrumentos que orientan la gestión de la institución educativa son el Proyecto Educativo Institucional (PEI), el Proyecto Curricular (PCI), el Reglamento Interno (RI) y el Plan Anual de Trabajo (PAT).",
+      "Que, la RVM N.° 103-2022-MINEDU (páginas 11, 22 y 23, Anexos I, II y V) desarrolla la Condición Básica de Calidad I (Gestión Institucional), exigiendo que el Director General apruebe el PEI (MV1, vigencia mínima de 6 años), el PAT (MV2), el RI (MV3), el Manual de Perfil de Puestos — MPP (MV4, alineado al artículo 29 de la Ley N.° 30512), el Manual de Procesos Académicos — MPA (MV5), el Manual del Sistema de Registro de Información Académica (MV6) y el Plan de Seguridad y Vigilancia Institucional (MV9).",
+      "Que, contando con la opinión del Consejo Asesor conforme al artículo 30 de la Ley N.° 30512 y en uso de las atribuciones conferidas por el artículo 33 de la citada Ley.",
+    ],
+    articulos: [
+      {
+        id: "art-1",
+        numero: 1,
+        texto:
+          "APROBAR los Instrumentos de Gestión Institucional del IESTP \"Suiza\" (PEI, PAT, RI, MPP, MPA, Manual del Sistema de Registro Académico y Plan de Seguridad y Vigilancia), en estricto cumplimiento del artículo 137 del D.S. N.° 011-2012-ED y la CBC I de la RVM N.° 103-2022-MINEDU.",
+      },
+      {
+        id: "art-2",
+        numero: 2,
+        texto:
+          "DISPONER su publicación y difusión permanente en el Portal Institucional conforme al artículo 42 de la Ley N.° 30512 y al Componente 3 de la CBC I de la RVM N.° 103-2022-MINEDU.",
+      },
+    ],
+  },
+  DISPOSICION_GENERAL: {
+    asunto: "Disposición General de Gestión Institucional — Ley N.° 30512",
+    visto:
+      "El Informe Técnico de la Dirección General y unidades orgánicas del IESTP \"Suiza\".",
+    considerandos: [
+      "Que, conforme a los artículos 8, 29 y 33 de la Ley N.° 30512, los IES cuentan con autonomía económica, administrativa y académica dentro del marco legal vigente, correspondiendo al Director General conducir y evaluar el funcionamiento institucional.",
+    ],
+    articulos: [
+      {
+        id: "art-1",
+        numero: 1,
+        texto:
+          "DISPONER la ejecución de las medidas administrativas e institucionales contenidas en el expediente de vistos.",
+      },
+    ],
+  },
+};
+
 export default function PlantillaResolucionEditor({
   resolucionInicial = PLANTILLA_TITULACION_DEFAULT,
   onGuardarBorrador,
@@ -69,6 +252,21 @@ export default function PlantillaResolucionEditor({
     campo: keyof ResolucionDirectoral,
     valor: string | number,
   ) {
+    if (campo === "tipo") {
+      const nuevoTipo = valor as TipoResolucion;
+      const plantilla = PLANTILLAS_POR_TIPO[nuevoTipo];
+      if (plantilla) {
+        setResolucion((prev) => ({
+          ...prev,
+          tipo: nuevoTipo,
+          asunto: plantilla.asunto,
+          visto: plantilla.visto,
+          considerandos: [...plantilla.considerandos],
+          articulos: plantilla.articulos.map((a) => ({ ...a })),
+        }));
+        return;
+      }
+    }
     setResolucion((prev) => ({
       ...prev,
       [campo]: valor,
@@ -192,11 +390,16 @@ export default function PlantillaResolucionEditor({
                 }
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-blue-600 focus:outline-none"
               >
-                <option value="TITULACION">Titulación Profesional Técnica</option>
-                <option value="GRADO_ACADEMICO">Grado Académico</option>
-                <option value="CONVALIDACION">Convalidación de Estudios</option>
-                <option value="RECTIFICACION_NOTA">Rectificación de Calificaciones</option>
-                <option value="DISPOSICION_GENERAL">Disposición General Institucional</option>
+                <option value="TITULACION">Titulación Profesional Técnica (Ley 30512 Art. 16 / D.S. 010-2017 Art. 33)</option>
+                <option value="GRADO_ACADEMICO">Grado de Bachiller Técnico (Ley 30512 Art. 15 / D.S. 010-2017 Art. 32 y 89)</option>
+                <option value="CONVALIDACION">Convalidación de Estudios (D.S. 010-2017 Art. 29.4 y 41 — RD Obligatoria)</option>
+                <option value="RESERVA_LICENCIA">Reserva de Matrícula / Licencia de Estudios (D.S. 010-2017 Art. 27.6 y 40)</option>
+                <option value="REINCORPORACION">Reincorporación de Estudios (D.S. 010-2017 Art. 28 y 40)</option>
+                <option value="TRASLADO">Traslado Interno / Externo (D.S. 010-2017 Art. 30 y 43)</option>
+                <option value="DUPLICADO_RECTIFICACION_TITULO">Duplicado o Rectificación de Título (D.S. 010-2017 Art. 45, 46 y 93.4)</option>
+                <option value="INSTRUMENTO_GESTION_CBC">Aprobación PEI / PAT / RI / MPP / MPA (Art. 137 D.S. 011-2012-ED y RVM 103-2022 CBC I)</option>
+                <option value="RECTIFICACION_NOTA">Rectificación de Calificaciones / Actas (Ley 30512 Art. 39)</option>
+                <option value="DISPOSICION_GENERAL">Disposición General Institucional (Ley 30512 Art. 29 y 33)</option>
               </select>
             </div>
 

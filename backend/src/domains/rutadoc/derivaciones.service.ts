@@ -1031,16 +1031,29 @@ export async function atenderExpediente(
       [expedienteId],
     );
 
-    if (resInstancia.rows.length === 0 && registroVersionId) {
-      const versionWf = await cliente.query<{ id_version: string; total_pasos: number }>(
-        `SELECT v.id_version, jsonb_array_length(v.pasos) AS total_pasos
-           FROM sigd_rut.workflow_procedimiento_config c
-           JOIN sigd_rut.workflow_version v ON v.id_version = c.id_version_workflow
-          WHERE (c.id_procedimiento = $1::uuid OR c.id_procedimiento IN (
-            SELECT p.id_procedimiento FROM sigd_doc.tupa_procedimiento p WHERE p.registro_version_id = $1::uuid
-          )) AND c.activo = true AND v.activo = true LIMIT 1`,
-        [registroVersionId],
-      );
+    if (resInstancia.rows.length === 0) {
+      let versionWf = registroVersionId
+        ? await cliente.query<{ id_version: string; total_pasos: number }>(
+            `SELECT v.id_version, jsonb_array_length(v.pasos) AS total_pasos
+               FROM sigd_rut.workflow_procedimiento_config c
+               JOIN sigd_rut.workflow_version v ON v.id_version = c.id_version_workflow
+              WHERE (c.id_procedimiento = $1::uuid OR c.id_procedimiento IN (
+                SELECT p.id_procedimiento FROM sigd_doc.tupa_procedimiento p WHERE p.registro_version_id = $1::uuid
+              )) AND c.activo = true AND v.activo = true LIMIT 1`,
+            [registroVersionId],
+          )
+        : { rows: [] as Array<{ id_version: string; total_pasos: number }> };
+
+      if (versionWf.rows.length === 0) {
+        versionWf = await cliente.query<{ id_version: string; total_pasos: number }>(
+          `SELECT v.id_version, COALESCE(jsonb_array_length(v.pasos), 5) AS total_pasos
+             FROM sigd_rut.workflow_version v
+            WHERE v.activo = true
+            ORDER BY v.creado_en DESC
+            LIMIT 1`,
+        );
+      }
+
       if (versionWf.rows.length > 0) {
         await cliente.query(
           `INSERT INTO sigd_rut.workflow_instancia (

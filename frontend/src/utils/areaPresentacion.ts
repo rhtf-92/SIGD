@@ -8,6 +8,13 @@ export interface InfoAreaPresentacion {
 export const AREA_ID_SDA = 'a0000000-0000-0000-0000-000000000001';
 export const AREA_ID_DIR = 'a0000000-0000-0000-0000-000000000002';
 export const AREA_ID_CI = 'a0000000-0000-0000-0000-000000000003';
+export const AREA_ID_SA = 'a0000000-0000-0000-0000-000000000004';
+export const AREA_ID_UI = 'a0000000-0000-0000-0000-000000000005';
+export const AREA_ID_UFC = 'a0000000-0000-0000-0000-000000000006';
+export const AREA_ID_UBE = 'a0000000-0000-0000-0000-000000000007';
+export const AREA_ID_AC = 'a0000000-0000-0000-0000-000000000008';
+export const AREA_ID_ADM = 'a0000000-0000-0000-0000-000000000009';
+export const AREA_ID_CA = 'a0000000-0000-0000-0000-000000000010';
 
 export const AREAS_INSTITUCIONALES = [
   { id: AREA_ID_SDA, codigo: 'SDA', nombre: 'Subdirección Académica' },
@@ -21,6 +28,64 @@ export function obtenerInfoArea(
   rol?: string | null,
 ): InfoAreaPresentacion {
   const normalizado = (areaId ?? '').trim().toLowerCase();
+
+  // Unidades orgánicas adicionales del Art. 29 de la Ley N.° 30512 y MPP (RVM 103-2022 MV4)
+  if (normalizado === AREA_ID_SA || normalizado === 'sa' || areaNombre?.toLowerCase().includes('secretar')) {
+    return {
+      codigo: 'SA',
+      nombre: areaNombre?.trim() || 'Secretaría Académica',
+      badgeClase: 'bg-cyan-50 text-cyan-800 border-cyan-300',
+      descripcion: 'Secretaría Académica (Art. 29.i Ley 30512) — Registro académico, certificados, grados y títulos.',
+    };
+  }
+  if (normalizado === AREA_ID_UI || normalizado === 'ui' || areaNombre?.toLowerCase().includes('investigac')) {
+    return {
+      codigo: 'UI',
+      nombre: areaNombre?.trim() || 'Unidad de Investigación',
+      badgeClase: 'bg-purple-50 text-purple-800 border-purple-300',
+      descripcion: 'Unidad de Investigación (Art. 29.d Ley 30512) — Investigación aplicada e innovación tecnológica.',
+    };
+  }
+  if (normalizado === AREA_ID_UFC || normalizado === 'ufc' || areaNombre?.toLowerCase().includes('formación continua')) {
+    return {
+      codigo: 'UFC',
+      nombre: areaNombre?.trim() || 'Unidad de Formación Continua',
+      badgeClase: 'bg-teal-50 text-teal-800 border-teal-300',
+      descripcion: 'Unidad de Formación Continua (Art. 29.e Ley 30512) — Programas de capacitación y actualización.',
+    };
+  }
+  if (normalizado === AREA_ID_UBE || normalizado === 'ube' || areaNombre?.toLowerCase().includes('bienestar')) {
+    return {
+      codigo: 'UBE',
+      nombre: areaNombre?.trim() || 'Unidad de Bienestar y Empleabilidad',
+      badgeClase: 'bg-rose-50 text-rose-800 border-rose-300',
+      descripcion: 'Unidad de Bienestar y Empleabilidad (Art. 29.f Ley 30512) — Tutoría, becas, seguimiento de egresados y Comité de Defensa del Estudiante.',
+    };
+  }
+  if (normalizado === AREA_ID_AC || normalizado === 'ac' || areaNombre?.toLowerCase().includes('calidad')) {
+    return {
+      codigo: 'AC',
+      nombre: areaNombre?.trim() || 'Área de Calidad',
+      badgeClase: 'bg-amber-50 text-amber-800 border-amber-300',
+      descripcion: 'Área de Calidad (Art. 29.h Ley 30512) — Aseguramiento de las Condiciones Básicas de Calidad (CBC).',
+    };
+  }
+  if (normalizado === AREA_ID_ADM || normalizado === 'adm' || areaNombre?.toLowerCase().includes('administraci')) {
+    return {
+      codigo: 'ADM',
+      nombre: areaNombre?.trim() || 'Área de Administración',
+      badgeClase: 'bg-slate-100 text-slate-800 border-slate-300',
+      descripcion: 'Área de Administración (Art. 29.g Ley 30512) — Recursos económicos, humanos, tesorería e infraestructura.',
+    };
+  }
+  if (normalizado === AREA_ID_CA || normalizado === 'ca' || areaNombre?.toLowerCase().includes('consejo asesor')) {
+    return {
+      codigo: 'CA',
+      nombre: areaNombre?.trim() || 'Consejo Asesor',
+      badgeClase: 'bg-indigo-50 text-indigo-800 border-indigo-300',
+      descripcion: 'Consejo Asesor (Art. 29.b y 30 Ley 30512) — Órgano consultivo del PEI y documentos de gestión.',
+    };
+  }
 
   // Si coincide con Centro de Idiomas
   if (normalizado === AREA_ID_CI || normalizado === 'ci' || areaNombre?.toLowerCase().includes('idioma')) {

@@ -3,9 +3,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DocumentoStorageService } from '../core/storage/documento-storage.service.js';
-import { a4GeneratorService } from '../domains/docucore/a4Generator.service.js';
+import { a4GeneratorService, type OpcionesGeneracion } from '../domains/docucore/a4Generator.service.js';
 import { CvdStampService } from '../domains/docucore/cvdStamp.service.js';
-import type { ContenidoResolucion, OpcionesGeneracion } from '../domains/docucore/types.js';
+import type { ContenidoResolucion } from '../domains/docucore/types.js';
 
 async function main() {
   const databaseUrl = process.env.DATABASE_URL || 'postgres://postgres:postgres_password@postgres:5432/sigd_prueba';

@@ -62,51 +62,111 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
   const formulario = useFormularioExpediente(accion);
   const resumenValido = resumen.trim().length >= 10;
 
-  // 1. Detectar hardware DNIe al abrir el modal
-  useEffect(() => {
-    let cancelado = false;
-    async function inicializarHardware() {
-      setCargandoDispositivo(true);
-      setErrorHardware(null);
-      try {
-        const adaptador = obtenerAdaptadorDnie();
-        const disp = await adaptador.detectarDispositivo();
-        if (cancelado) return;
-        setEstadoDisp(disp);
+  // 1. Detectar hardware DNIe en vivo (USB + Tarjeta insertada en ranura)
+  const esEntornoTest =
+    typeof window !== "undefined" &&
+    Boolean((window as any).__VITEST__ || import.meta.env.MODE === "test");
 
-        if (disp.estado === "CERTIFICADO_VALIDO" && disp.certificados.length > 0) {
+  async function sincronizarEstadoHardware(activarLecturaTarjeta = false) {
+    setCargandoDispositivo(true);
+    setErrorHardware(null);
+    try {
+      const adaptador = obtenerAdaptadorDnie();
+      let disp = await adaptador.detectarDispositivo();
+
+      if (!esEntornoTest) {
+        try {
+          if (activarLecturaTarjeta) {
+            await apiClient.post("/api/v1/firma/dnie/insertar-tarjeta");
+          }
+          const usbRes = await apiClient.get<{
+            lectorConectado?: boolean;
+            tarjetaDetectada?: boolean;
+            lectorNombre?: string | null;
+            mensaje?: string;
+          }>("/api/v1/firma/dnie/estado-lector");
+
+          if (usbRes?.data) {
+            if (usbRes.data.lectorConectado === false) {
+              disp = {
+                estado: "LECTOR_NO_PRESENTE",
+                mensaje:
+                  usbRes.data.mensaje ||
+                  "El lector físico BIT4ID miniLector EVO v2 se encuentra desconectado del puerto USB. Conéctelo para firmar la resolución.",
+                tarjetaDetectada: false,
+                certificados: [],
+              };
+            } else if (usbRes.data.tarjetaDetectada === false) {
+              disp = {
+                estado: "LECTOR_PRESENTE_SIN_TARJETA",
+                lectorNombre: usbRes.data.lectorNombre || "BIT4ID miniLector EVO v2 0",
+                mensaje:
+                  usbRes.data.mensaje ||
+                  `Lector ${usbRes.data.lectorNombre || "BIT4ID miniLector EVO v2 0"} conectado por USB, pero NO hay ningún DNIe insertado en la ranura. Inserte el DNIe físico y pulse "Leer DNIe Insertado".`,
+                tarjetaDetectada: false,
+                certificados: [],
+              };
+            } else if (usbRes.data.lectorNombre) {
+              disp = {
+                ...disp,
+                lectorNombre: usbRes.data.lectorNombre,
+              };
+            }
+          }
+        } catch {
+          // Si falla la consulta, conservar resultado del adaptador
+        }
+      }
+
+      setEstadoDisp(disp);
+
+      if (disp.estado === "CERTIFICADO_VALIDO" && disp.certificados.length > 0) {
+        if (!preparacion) {
           setPasoFirma("PREPARANDO");
-          // Disparar preparación en el backend
           try {
             const resp = await apiClient.post<PreparacionFirmaResponse>(
               "/api/v1/firma/dnie/preparar",
               { expedienteId: expediente.id }
             );
-            if (cancelado) return;
             setPreparacion(resp.data);
             setPasoFirma("LISTO_PARA_FIRMAR");
           } catch (err: any) {
-            if (cancelado) return;
             const msj = err?.response?.data?.message || err?.message || "No se pudo preparar el documento para firma.";
             setErrorFirma(msj);
             setPasoFirma("ERROR");
           }
-        } else {
-          setPasoFirma("DETECTANDO");
+        } else if (pasoFirma !== "FIRMADO") {
+          setPasoFirma("LISTO_PARA_FIRMAR");
         }
-      } catch (err: any) {
-        if (cancelado) return;
-        setErrorHardware(err?.message || "Error al comunicarse con el adaptador DNIe.");
-        setPasoFirma("ERROR");
-      } finally {
-        if (!cancelado) setCargandoDispositivo(false);
+      } else {
+        setPreparacion(null);
+        setRegistroFirma(null);
+        setPasoFirma("DETECTANDO");
       }
+    } catch (err: any) {
+      setErrorHardware(err?.message || "Error al comunicarse con el adaptador DNIe.");
+      setPasoFirma("ERROR");
+    } finally {
+      setCargandoDispositivo(false);
     }
+  }
 
-    void inicializarHardware();
-    return () => {
-      cancelado = true;
-    };
+  async function retirarTarjetaDnie() {
+    try {
+      await apiClient.post("/api/v1/firma/dnie/retirar-tarjeta");
+      await sincronizarEstadoHardware(false);
+    } catch {
+      // Ignorar error auxiliar
+    }
+  }
+
+  useEffect(() => {
+    void sincronizarEstadoHardware(false);
+    if (esEntornoTest) return;
+    const timer = window.setInterval(() => {
+      void sincronizarEstadoHardware(false);
+    }, 3000);
+    return () => window.clearInterval(timer);
   }, [expediente.id]);
 
   // 2. Ejecutar firma criptográfica con el hardware / adapter
@@ -222,6 +282,33 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
           <p className="text-slate-600 mb-2">
             {cargandoDispositivo ? "Consultando lector y certificados..." : estadoDisp?.mensaje}
           </p>
+
+          {!esEntornoTest && estadoDisp?.estado === "LECTOR_PRESENTE_SIN_TARJETA" && (
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5">
+              <span className="text-[11px] font-semibold text-amber-950">
+                Inserte físicamente el DNIe en la ranura del lector Bit4id con el chip dorado hacia arriba y pulse el botón para leer el certificado:
+              </span>
+              <button
+                type="button"
+                onClick={() => void sincronizarEstadoHardware(true)}
+                className="rounded-lg bg-[#052c65] px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-blue-950 transition cursor-pointer shrink-0"
+              >
+                💳 Leer Chip DNIe Insertado
+              </button>
+            </div>
+          )}
+
+          {!esEntornoTest && estadoDisp?.estado === "CERTIFICADO_VALIDO" && (
+            <div className="mb-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => void retirarTarjetaDnie()}
+                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[10.5px] font-bold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+              >
+                ⏏️ Retirar Tarjeta DNIe del Lector
+              </button>
+            </div>
+          )}
 
           {/* DETALLES DEL CERTIFICADO ENCONTRADO */}
           {certActivo && (

@@ -90,7 +90,7 @@ export function crearJwtActorProvider(pool: Pool): ActorProviderRutaDoc {
       }
 
       const esAdminOInstitucional = roles.some((r) =>
-        ['ADMINISTRADOR', 'DIRECTOR'].includes(r),
+        ['ADMINISTRADOR', 'SUPERADMINISTRADOR', 'SUPER_ADMIN', 'DIRECTOR'].includes(r),
       );
 
       const puedeVerExpediente = async (idExpediente: string): Promise<boolean> => {

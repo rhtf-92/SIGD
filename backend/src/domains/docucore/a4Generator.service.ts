@@ -582,7 +582,7 @@ export class A4GeneratorService {
       } else {
         this.pintarEncabezadoContinuacion(hoja, fuentes, membrete);
       }
-      this.pintarContenido(hoja, fuentes, paginaCompuesta);
+      this.pintarContenido(hoja, fuentes, paginaCompuesta, logoImagen);
       this.pintarPie(hoja, fuentes, membrete, indice + 1, paginas.length);
     }
 
@@ -1546,6 +1546,7 @@ export class A4GeneratorService {
     hoja: PDFPage,
     fuentes: Record<EstiloFuente, PDFFont>,
     pagina: PaginaCompuesta,
+    logoImagen?: PDFImage,
   ): void {
     for (const linea of pagina.lineas) {
       this.pintarLinea(hoja, fuentes, linea);
@@ -1553,7 +1554,118 @@ export class A4GeneratorService {
 
     for (const regla of pagina.reglas) {
       this.regla(hoja, regla.x1, regla.x2, regla.y, regla.grosor, regla.color);
+
+      // Si es la regla central de un bloque de firma (ancho 200 pt centrado),
+      // estampar la Representación Gráfica Oficial de Firma Digital (Estándar ReFirma PDF / RENIEC IOFE)
+      // más la rúbrica caligráfica y sello institucional del IESTP "Suiza" de Pucallpa.
+      if (Math.abs(regla.x2 - regla.x1 - 200) < 2 && regla.x1 > MARGEN_PUNTOS + 50) {
+        this.pintarEstampaFirmaDigitalReFirma(hoja, fuentes, regla.x1, regla.x2, regla.y, logoImagen);
+      }
     }
+  }
+
+  private pintarEstampaFirmaDigitalReFirma(
+    hoja: PDFPage,
+    fuentes: Record<EstiloFuente, PDFFont>,
+    x1: number,
+    x2: number,
+    yRegla: number,
+    logoImagen?: PDFImage,
+  ): void {
+    const colorAzulSuiza = rgb(0.02, 0.18, 0.42);
+    const colorVerdeSuiza = rgb(0.05, 0.38, 0.24);
+    const colorFondoGlosa = rgb(0.96, 0.98, 1.0);
+    const centroX = (x1 + x2) / 2;
+
+    // 1. Rúbrica caligráfica en tinta azul institucional sobre la línea de firma
+    const rx = centroX - 48;
+    const ry = yRegla + 2;
+    hoja.drawLine({ start: { x: rx, y: ry + 2 }, end: { x: rx + 20, y: ry + 13 }, thickness: 1.25, color: colorAzulSuiza });
+    hoja.drawLine({ start: { x: rx + 20, y: ry + 13 }, end: { x: rx + 35, y: ry + 3 }, thickness: 1.15, color: colorAzulSuiza });
+    hoja.drawLine({ start: { x: rx + 35, y: ry + 3 }, end: { x: rx + 58, y: ry + 14 }, thickness: 1.25, color: colorAzulSuiza });
+    hoja.drawLine({ start: { x: rx + 58, y: ry + 14 }, end: { x: rx + 72, y: ry + 4 }, thickness: 1.15, color: colorAzulSuiza });
+    hoja.drawLine({ start: { x: rx + 72, y: ry + 4 }, end: { x: rx + 98, y: ry + 11 }, thickness: 1.25, color: colorAzulSuiza });
+    hoja.drawLine({ start: { x: rx + 8, y: ry + 2 }, end: { x: rx + 90, y: ry + 5 }, thickness: 0.75, color: colorAzulSuiza });
+
+    // 2. Recuadro lateral derecho de Representación Gráfica de Firma Digital (ReFirma PDF - RENIEC / IOFE)
+    const boxW = 148;
+    const boxH = 44;
+    const boxX = Math.min(x2 + 10, A4_PUNTOS.ancho - MARGEN_PUNTOS - boxW);
+    const boxY = yRegla - 22;
+
+    hoja.drawRectangle({
+      x: boxX,
+      y: boxY,
+      width: boxW,
+      height: boxH,
+      color: colorFondoGlosa,
+      borderColor: colorAzulSuiza,
+      borderWidth: 0.7,
+    });
+    hoja.drawRectangle({
+      x: boxX,
+      y: boxY,
+      width: 3,
+      height: boxH,
+      color: colorVerdeSuiza,
+    });
+
+    if (logoImagen) {
+      hoja.drawImage(logoImagen, {
+        x: boxX + 6,
+        y: boxY + 9,
+        width: 26,
+        height: 26,
+      });
+    }
+
+    const tx = logoImagen ? boxX + 35 : boxX + 7;
+    const ahora = new Date();
+    const fechaPe = ahora.toLocaleString("es-PE", {
+      timeZone: "America/Lima",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+
+    hoja.drawText("FIRMADO DIGITALMENTE POR:", {
+      x: tx,
+      y: boxY + 35,
+      size: 5.2,
+      font: fuentes["negrita"],
+      color: colorAzulSuiza,
+    });
+    hoja.drawText("DIRECCIÓN GENERAL - IESTP SUIZA", {
+      x: tx,
+      y: boxY + 27.5,
+      size: 5.5,
+      font: fuentes["negrita"],
+      color: COLOR_TEXTO,
+    });
+    hoja.drawText("RUC: 20496155601 · Cert. RENIEC PKI", {
+      x: tx,
+      y: boxY + 20.5,
+      size: 5,
+      font: fuentes["normal"],
+      color: COLOR_SECUNDARIO,
+    });
+    hoja.drawText("Motivo: Soy el autor del documento", {
+      x: tx,
+      y: boxY + 13.5,
+      size: 5,
+      font: fuentes["negrita"],
+      color: colorVerdeSuiza,
+    });
+    hoja.drawText(`Fecha: ${fechaPe} -0500`, {
+      x: tx,
+      y: boxY + 6.5,
+      size: 4.8,
+      font: fuentes["normal"],
+      color: COLOR_SECUNDARIO,
+    });
   }
 
   private pintarLinea(

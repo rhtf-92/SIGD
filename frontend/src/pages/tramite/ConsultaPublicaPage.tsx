@@ -83,15 +83,15 @@ export default function ConsultaPublicaPage() {
   useEffect(() => {
     if (cut) {
       setCutInput(cut);
-      const docParam = searchParams.get('documento');
+      const docParam = searchParams.get('documento') ?? '';
       if (docParam) {
         setDocumentoInput(docParam);
-        consultar(cut, docParam);
       }
+      void consultar(cut, docParam, true);
     }
   }, [cut, searchParams]);
 
-  const consultar = async (codigoCut: string, documento: string) => {
+  const consultar = async (codigoCut: string, documento: string, permitirSinDocumentoPorQr = false) => {
     const trimmedCut = codigoCut.trim().toUpperCase();
     const trimmedDoc = documento.trim().replace(/[-\s]/g, '');
 
@@ -100,7 +100,7 @@ export default function ConsultaPublicaPage() {
       return;
     }
 
-    if (!trimmedDoc) {
+    if (!trimmedDoc && !permitirSinDocumentoPorQr) {
       setError('Por protección de datos (Ley N° 29733), debe ingresar el documento de identidad del solicitante (DNI, CE o RUC).');
       return;
     }
@@ -109,11 +109,16 @@ export default function ConsultaPublicaPage() {
     setError(null);
 
     try {
+      const configReq: Record<string, unknown> = {};
+      if (trimmedDoc) {
+        configReq.params = { documento: trimmedDoc };
+      }
+      if (permitirSinDocumentoPorQr) {
+        configReq.headers = { 'X-Origen-Qr': '1' };
+      }
       const res = await apiClient.get<DtoConsultaPublica>(
         `/api/v1/tramites/consulta-publica/${encodeURIComponent(trimmedCut)}`,
-        {
-          params: { documento: trimmedDoc },
-        }
+        configReq
       );
       setResultado(res.data);
     } catch (err: any) {

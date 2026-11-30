@@ -12,12 +12,18 @@ import {
   ChevronDown,
   Info,
   AlertCircle,
+  Scale,
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import {
   TUPA_FORMULARIOS_CONFIG,
   obtenerDefinicionTupa,
 } from '../../data/tupaFormulariosConfig';
+import {
+  MACROPROCESOS_MPA_REGIMEN_ACADEMICO,
+  obtenerFichaNormativaProcedimiento,
+  type CodigoMacroprocesoMpa,
+} from '../../data/jerarquiaNormativaIes';
 import type { CategoriaTupa } from '../../data/tupaSuiza2026CatalogoCompleto';
 import type { TupaFormDefinition } from '../../types/tupaFormulario.types';
 import TupaDynamicFormModal from '../../components/tramite/TupaDynamicFormModal';
@@ -74,6 +80,7 @@ export default function CatalogoTupaPage() {
   const [busquedaDebounced, setBusquedaDebounced] = useState(paramProcedimiento);
   const [categoriaSeleccionada, setCategoriaSeleccionada] = useState<CategoriaTupa | 'TODAS'>('TODAS');
   const [filtroRadicacion, setFiltroRadicacion] = useState<'TODOS' | 'SI' | 'NO'>('TODOS');
+  const [filtroMacroproceso, setFiltroMacroproceso] = useState<CodigoMacroprocesoMpa | 'TODOS'>('TODOS');
 
   // Sincronizar con cambios en la URL
   useEffect(() => {
@@ -272,9 +279,18 @@ export default function CatalogoTupaPage() {
       if (filtroRadicacion === 'SI' && !item.generaExpediente) return false;
       if (filtroRadicacion === 'NO' && item.generaExpediente) return false;
 
+      // 4. Filtro por Jerarquía MPA (RVM 103-2022 MV5 / D.S. 010-2017)
+      if (filtroMacroproceso !== 'TODOS') {
+        const ficha = obtenerFichaNormativaProcedimiento(item.codigoRef, item.categoria, item.denominacion);
+        const coincideMpa =
+          ficha.codigoMacroproceso === filtroMacroproceso ||
+          Boolean(ficha.macroprocesosRelacionados?.includes(filtroMacroproceso));
+        if (!coincideMpa) return false;
+      }
+
       return true;
     });
-  }, [catalogoBase, busquedaDebounced, categoriaSeleccionada, filtroRadicacion]);
+  }, [catalogoBase, busquedaDebounced, categoriaSeleccionada, filtroRadicacion, filtroMacroproceso]);
 
   const handleAbrirFormulario = (codigoRef: string) => {
     setCodigoModal(codigoRef);
@@ -328,7 +344,7 @@ export default function CatalogoTupaPage() {
         {/* Cabecera del Catálogo TUPA Oficial */}
         <ModuleHero
           eyebrow={`Catálogo ${versionActiva ? versionActiva.codigo : 'TUPA 2026'} · ${catalogoBase.length} entradas`}
-          title={<>Procedimientos y Servicios <span className="text-amber-300">IESTP &quot;Suiza&quot;</span></>}
+          title={<>Catálogo de Procedimientos y Servicios <span className="text-amber-300">IESTP &quot;Suiza&quot;</span></>}
           subtitle="Consulte requisitos, costos oficiales, plazos de atención y radicación documentaria para todos los procedimientos del instituto."
           illustration={<CatalogoIllustration className="h-40 w-auto" />}
           actions={
@@ -375,7 +391,7 @@ export default function CatalogoTupaPage() {
         <header className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-2xs space-y-3">
 
           {/* Filtros dinámicos estructurados */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-4 border-t border-slate-100">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-slate-100">
             <div>
               <label htmlFor="busqueda-tupa" className="text-xs font-semibold text-slate-700 block mb-1">
                 Buscar por denominación o código:
@@ -407,6 +423,31 @@ export default function CatalogoTupaPage() {
                 {categoriasDisponibles.map((cat) => (
                   <option key={cat.key} value={cat.key}>
                     {cat.label} ({catalogoBase.filter((item) => item.categoria === cat.key).length})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <div className="flex items-center gap-1 mb-1">
+                <label htmlFor="filtro-mpa-tupa" className="text-xs font-semibold text-slate-700">
+                  Jerarquía MPA (Régimen Académico):
+                </label>
+                <ContextualHelp
+                  title="Jerarquía MPA (RVM 103-2022 y D.S. 010-2017)"
+                  content="Clasifica los trámites según el Manual de Procesos Académicos (MPA - CBC I MV5 de la RVM 103-2022-MINEDU) y el Reglamento de la Ley 30512 (D.S. 010-2017-MINEDU)."
+                />
+              </div>
+              <select
+                id="filtro-mpa-tupa"
+                value={filtroMacroproceso}
+                onChange={(e) => setFiltroMacroproceso(e.target.value as CodigoMacroprocesoMpa | 'TODOS')}
+                className="w-full h-11 min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-suiza-primary focus:ring-2 focus:ring-suiza-primary/20 focus:outline-none transition"
+              >
+                <option value="TODOS">Todos los macroprocesos MPA ({catalogoBase.length})</option>
+                {MACROPROCESOS_MPA_REGIMEN_ACADEMICO.map((mp) => (
+                  <option key={mp.codigo} value={mp.codigo}>
+                    {mp.nombreCorto}
                   </option>
                 ))}
               </select>
@@ -461,6 +502,7 @@ export default function CatalogoTupaPage() {
                   setBusqueda('');
                   setCategoriaSeleccionada('TODAS');
                   setFiltroRadicacion('TODOS');
+                  setFiltroMacroproceso('TODOS');
                 }}
               >
                 Restablecer filtros
@@ -471,6 +513,7 @@ export default function CatalogoTupaPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {tupaFiltrado.map((def) => {
               const expandido = Boolean(requisitosExpandidos[def.codigoRef]);
+              const fichaNormativa = obtenerFichaNormativaProcedimiento(def.codigoRef, def.categoria, def.denominacion);
 
               return (
                 <div
@@ -526,6 +569,18 @@ export default function CatalogoTupaPage() {
                         <div className="min-w-0">
                           <p className="text-[10px] uppercase font-bold text-slate-400">Área Responsable</p>
                           <p className="font-medium text-slate-800 truncate">{def.unidadResponsable}</p>
+                        </div>
+                      </div>
+
+                      <div className="col-span-2 flex items-start gap-1.5 text-slate-700 pt-1 border-t border-slate-100/80">
+                        <Scale className="h-3.5 w-3.5 text-blue-700 shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <p className="text-[10px] uppercase font-bold text-slate-400">
+                            {fichaNormativa.macroprocesoNombre}
+                          </p>
+                          <p className="text-[11px] font-medium text-blue-900 leading-snug">
+                            {fichaNormativa.baseLegalEspecifica}
+                          </p>
                         </div>
                       </div>
                     </div>

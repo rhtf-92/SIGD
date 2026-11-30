@@ -1,5 +1,6 @@
 import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
 import * as QRCode from 'qrcode';
+import { normalizarEnlaceParaMovil } from '../../core/email/notificador-institucional.service.js';
 
 /**
  * Debe ejecutarse ANTES de enviar el PDF a Refirma.
@@ -20,9 +21,9 @@ export class CvdStampService {
     const fuente = await pdf.embedFont(StandardFonts.Helvetica);
     const fuenteNegrita = await pdf.embedFont(StandardFonts.HelveticaBold);
 
-    const urlPortal = this.portalPublico.replace(/\/$/, '');
+    const urlPortal = normalizarEnlaceParaMovil(this.portalPublico).replace(/\/$/, '');
     const urlValidacion =
-      `${urlPortal}/api/v1/validador-cvd/verificar/` +
+      `${urlPortal}/validador?cvd=` +
       encodeURIComponent(cvd);
 
     const qrDataUrl = await QRCode.toDataURL(urlValidacion, {

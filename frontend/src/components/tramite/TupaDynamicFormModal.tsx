@@ -306,7 +306,7 @@ export default function TupaDynamicFormModal({
       <span className="p-1.5 rounded-lg bg-blue-50 border border-blue-200 shadow-2xs">
         {getTipoIcono(definicionActual.tipoFormulario)}
       </span>
-      <span className="font-bold text-slate-900 tracking-tight">Solicitud de Requerimiento Institucional</span>
+      <span className="font-bold text-slate-900 tracking-tight">Solicitud de Servicio Institucional</span>
       <span className={`text-[11px] font-mono px-2.5 py-0.5 rounded-full font-bold border ${getTipoBadgeClass(definicionActual.tipoFormulario)}`}>
         {definicionActual.tipoFormulario}
       </span>
@@ -319,7 +319,7 @@ export default function TupaDynamicFormModal({
   );
 
   const modalSubtitle = (
-    <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
+    <span className="inline-flex items-center gap-2 text-xs text-slate-500 font-medium">
       <span className="font-semibold text-slate-700 truncate max-w-sm sm:max-w-md">
         {definicionActual.denominacion}
       </span>
@@ -327,7 +327,7 @@ export default function TupaDynamicFormModal({
       <span className="text-blue-900 font-bold font-mono">
         Tarifa: {definicionActual.montoTexto} ({definicionActual.unidadCobro})
       </span>
-    </div>
+    </span>
   );
 
   // Botonera inferior según el paso activo
@@ -375,7 +375,7 @@ export default function TupaDynamicFormModal({
             disabled={enviando}
             className="flex items-center gap-1"
           >
-            <ArrowLeft className="h-4 w-4" /> Anterior
+            <ArrowLeft className="h-4 w-4" /> Atrás
           </Button>
         ) : (
           <Button type="button" variant="ghost" size="md" onClick={onClose}>
@@ -704,7 +704,7 @@ export default function TupaDynamicFormModal({
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
               <span className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
                 <User className="h-3.5 w-3.5 text-blue-900" />
-                Identificación del Solicitante
+                Datos del Solicitante
               </span>
 
               {/* Si es operador institucional (Mesa de Partes, Tesorería, etc.), permitir registrar a su nombre o a nombre de un tercero */}
@@ -854,7 +854,7 @@ export default function TupaDynamicFormModal({
           {/* Campos específicos de la definición del TUPA */}
           <div className="rounded-xl border border-slate-200 p-4 bg-white space-y-3 shadow-2xs">
             <span className="text-xs font-bold text-slate-900 uppercase tracking-wider block border-b border-slate-100 pb-2">
-              Especificaciones del Requerimiento · {definicionActual.tipoFormulario}
+              Detalle de la Solicitud · {definicionActual.tipoFormulario}
             </span>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">

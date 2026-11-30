@@ -74,6 +74,9 @@ export default function AppRouter() {
         <Route path="/consulta" element={<ConsultaPublicaPage />} />
         <Route path="/consulta/:cut" element={<ConsultaPublicaPage />} />
         <Route path="/validador-cvd" element={withSuspense(ValidadorPublicoCvdPage)} />
+        <Route path="/validador-cvd/:cvd" element={withSuspense(ValidadorPublicoCvdPage)} />
+        <Route path="/verificar-recibo/:codigo" element={withSuspense(ValidadorPublicoCvdPage)} />
+        <Route path="/api/v1/validador-cvd/verificar/:cvd" element={withSuspense(ValidadorPublicoCvdPage)} />
         <Route path="/flujo-validez-legal" element={withSuspense(FlujoValidezLegalPage)} />
         <Route path="/transparencia" element={<Navigate to="/transparencia/normativa" replace />} />
         <Route path="/transparencia/:seccion" element={withSuspense(TransparenciaLegalPage)} />

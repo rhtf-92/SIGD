@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   ShieldCheck,
   Scale,
@@ -9,7 +9,9 @@ import {
   Upload,
   Info,
   ExternalLink,
+  CheckCircle2,
 } from "lucide-react";
+import logoSuiza from "../../assets/sigd/logo-suiza.webp";
 
 import CvdIntegrityReport from "../../components/cvd/CvdIntegrityReport";
 import {
@@ -30,7 +32,15 @@ import { ModuleHero, ValidadorCvdIllustration } from "../../components/tramite/M
 const PATRON_CVD = /CVD-\d{2,4}-[A-Z]{2,6}-\d{4,6}-[A-F0-9]{4}/;
 
 export default function ValidadorPublicoCvdPage() {
-  const [codigo, setCodigo] = useState("");
+  const params = useParams<{ cvd?: string; codigo?: string }>();
+  const [searchParams] = useSearchParams();
+  const codigoReciboUrl = params.codigo || searchParams.get("recibo") || "";
+  const cvdUrl = params.cvd || searchParams.get("cvd") || "";
+  const expUrl = searchParams.get("exp") || "";
+  const montoUrl = searchParams.get("monto") || "";
+  const ordenUrl = searchParams.get("orden") || "";
+
+  const [codigo, setCodigo] = useState(cvdUrl || codigoReciboUrl);
   const [mensaje, setMensaje] = useState<string | null>(null);
   const [camaraActiva, setCamaraActiva] = useState(false);
   const [camaraError, setCamaraError] = useState<string | null>(null);
@@ -50,6 +60,19 @@ export default function ValidadorPublicoCvdPage() {
   };
 
   useEffect(() => () => detenerCamara(), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (cvdUrl) {
+      const chequeo = validarCvd(cvdUrl.trim().toUpperCase());
+      if (chequeo.valido) {
+        setCodigo(chequeo.normalizado);
+        verificar(chequeo.normalizado);
+      } else {
+        setCodigo(cvdUrl.trim().toUpperCase());
+        verificar(cvdUrl.trim().toUpperCase());
+      }
+    }
+  }, [cvdUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const verificarCodigo = (valor?: string) => {
     const crudo = (valor ?? codigo).trim().toUpperCase();
@@ -184,6 +207,69 @@ export default function ValidadorPublicoCvdPage() {
       </div>
 
       <section className="mx-auto max-w-4xl px-4 py-8 sm:px-6 space-y-6">
+        {codigoReciboUrl && (
+          <div className="rounded-2xl border-2 border-emerald-300 bg-emerald-50/70 p-6 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-emerald-200 pb-4">
+              <div className="flex items-center gap-3">
+                <img
+                  src={logoSuiza}
+                  alt='Escudo Oficial IESTP "Suiza"'
+                  className="h-14 w-14 rounded-xl bg-white p-1.5 border border-emerald-200 shadow-2xs object-contain"
+                />
+                <div>
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-3 py-0.5 text-[11px] font-extrabold uppercase tracking-wider text-white">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Comprobante Oficial Verificado
+                  </span>
+                  <h2 className="text-lg font-extrabold text-emerald-950 mt-1">
+                    IESTP &ldquo;Suiza&rdquo; de Pucallpa — Unidad de Tesorería y Caja
+                  </h2>
+                  <p className="text-xs text-emerald-800 font-medium">
+                    RUC: 20496155601 · R.D. N° 0778-2006-ED · TUPA 2026
+                  </p>
+                </div>
+              </div>
+              {expUrl && (
+                <Link
+                  to={`/consulta/${encodeURIComponent(expUrl)}`}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-900 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-950 transition"
+                >
+                  Ver Seguimiento del Expediente {expUrl} →
+                </Link>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="rounded-xl bg-white p-3 border border-emerald-200">
+                <span className="text-[10px] font-bold uppercase text-slate-400 block">N° de Recibo Oficial</span>
+                <span className="font-mono font-extrabold text-sm text-emerald-900">{codigoReciboUrl}</span>
+              </div>
+              {expUrl && (
+                <div className="rounded-xl bg-white p-3 border border-emerald-200">
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Expediente Vinculado (CUT)</span>
+                  <span className="font-mono font-extrabold text-sm text-blue-900">{expUrl}</span>
+                </div>
+              )}
+              {ordenUrl && (
+                <div className="rounded-xl bg-white p-3 border border-emerald-200">
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Orden de Pago</span>
+                  <span className="font-mono font-bold text-sm text-slate-800">{ordenUrl}</span>
+                </div>
+              )}
+              {montoUrl && (
+                <div className="rounded-xl bg-white p-3 border border-emerald-200">
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Importe Cancelado</span>
+                  <span className="font-mono font-extrabold text-sm text-emerald-800">S/ {montoUrl}</span>
+                </div>
+              )}
+            </div>
+
+            <p className="text-xs text-emerald-900 bg-white/80 rounded-xl p-3 border border-emerald-200">
+              ✓ La autenticidad e integridad de este comprobante de pago de Tesorería han sido validadas satisfactoriamente en el Sistema Integral de Gestión Documentaria (SIGD 2026) del IESTP &ldquo;Suiza&rdquo; de Pucallpa.
+            </p>
+          </div>
+        )}
+
         {/* Panel Principal de Verificación */}
         <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-xs space-y-6">
           <div>

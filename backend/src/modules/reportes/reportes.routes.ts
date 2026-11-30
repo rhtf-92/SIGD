@@ -18,7 +18,7 @@ import {
 import { generarPdfInforme } from './pdf-minimo.service.js';
 import { generarSpreadsheetMl } from './excel.service.js';
 
-export const ROLES_ADMINISTRATIVOS = ['ADMINISTRADOR'] as const;
+export const ROLES_ADMINISTRATIVOS = ['ADMINISTRADOR', 'SUPERADMINISTRADOR', 'SUPER_ADMIN', 'DIRECTOR'] as const;
 
 /** SpreadsheetML no admite booleanos: el semáforo se publica como SI/NO/n/d. */
 function semaforo(cumple: boolean | null): string {

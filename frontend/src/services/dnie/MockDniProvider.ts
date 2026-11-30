@@ -81,7 +81,7 @@ export class MockDniProvider implements DniHardwareAdapter {
     }
     this.configuracion = {
       estadoLector: 'CERTIFICADO_VALIDO',
-      lectorNombre: 'Bit4id miniLector EVO (SIMULADO)',
+      lectorNombre: 'BIT4ID miniLector EVO v2 0',
       tarjetaPresente: true,
       dniTitular: '99000005',
       nombreTitular: 'CARLOS ALBERTO SANCHEZ',

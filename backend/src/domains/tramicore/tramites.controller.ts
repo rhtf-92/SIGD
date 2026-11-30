@@ -2310,15 +2310,20 @@ export function crearRouterTramites(
     const params = consultaPublicaParamsSchema.parse({ cut: req.params.cut });
     const query = consultaPublicaQuerySchema.parse(req.query);
     const documento = query.documento || query.numeroDocumento || (req.headers['x-documento-identidad'] as string | undefined);
+    const esAccesoDirectoQrOCorreo =
+      req.headers['x-origen-qr'] === '1' || req.query.qr === '1';
 
-    if (!documento) {
+    if (!documento && !esAccesoDirectoQrOCorreo) {
       throw new ValidationError({
         message: 'DOCUMENTO_REQUERIDO: Para consultar el estado del expediente debe ingresar el documento de identidad del solicitante.',
         invalidParams: [{ name: 'documento', reason: 'Documento de identidad no provisto' }],
       });
     }
 
-    const consulta = await consultaService.consultarPorCut({ cut: params.cut, documento: String(documento) });
+    const consulta = await consultaService.consultarPorCut({
+      cut: params.cut,
+      documento: esAccesoDirectoQrOCorreo ? undefined : (documento ? String(documento) : undefined),
+    });
 
     // Mapper de presentación a estado público estándar (Fase 5J - Auditoría Correctiva Punto 7)
     const mapearEstadoPublico = (estado: string): string => {

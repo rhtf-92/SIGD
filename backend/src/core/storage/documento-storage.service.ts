@@ -8,7 +8,7 @@ import {
   DeleteObjectCommand,
   HeadObjectCommand,
 } from '@aws-sdk/client-s3';
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb, type PDFFont, type RGB } from 'pdf-lib';
 import * as QRCode from 'qrcode';
 import { obtenerLogoSuizaPngBuffer } from '../../shared/logoInstitucional.js';
 import { obtenerConfiguracionS3, type ConfiguracionS3 } from '../../config/s3.config.js';
@@ -457,7 +457,8 @@ export class DocumentoStorageService {
       color: colorVerdeSuiza,
     });
 
-    const urlConsultaFinal = datos.urlConsulta || `https://sigd.iestp-suiza.edu.pe/consulta/${encodeURIComponent(datos.cut)}`;
+    const basePortalPublico = (process.env.FRONTEND_URL || 'http://192.168.1.50:5173').replace(/\/+$/, '');
+    const urlConsultaFinal = datos.urlConsulta || `${basePortalPublico}/consulta/${encodeURIComponent(datos.cut)}`;
 
     try {
       const qrPngBuffer = await QRCode.toBuffer(urlConsultaFinal, {
@@ -818,7 +819,8 @@ export class DocumentoStorageService {
       color: colorAzulSuiza,
     });
 
-    const urlVerif = `https://sigd.iestp-suiza.edu.pe/consulta/${encodeURIComponent(datos.cut)}`;
+    const basePortalVerif = (process.env.FRONTEND_URL || 'http://192.168.1.50:5173').replace(/\/+$/, '');
+    const urlVerif = `${basePortalVerif}/consulta/${encodeURIComponent(datos.cut)}`;
     try {
       const qrPngBuffer = await QRCode.toBuffer(urlVerif, {
         errorCorrectionLevel: 'M',

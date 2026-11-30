@@ -24,9 +24,13 @@ function esOrigenPermitido(origin: string | undefined, origenesValidos: string[]
   if (!origin) return true;
   if (origenesValidos.includes(origin)) return true;
 
-  // En desarrollo o entornos de prueba se admiten orígenes locales sobre cualquier puerto
+  // En desarrollo o entornos de prueba se admiten orígenes locales y de red LAN sobre cualquier puerto
   if (process.env.NODE_ENV !== 'production') {
-    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:[0-9]+)?$/.test(origin)) {
+    if (
+      /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:[0-9]+)?$/.test(
+        origin,
+      )
+    ) {
       return true;
     }
   }
