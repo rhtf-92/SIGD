@@ -39,6 +39,7 @@ describe('AsistenteCore - Router', () => {
     expect(res.body).toHaveProperty('confianza');
     expect(res.body).toHaveProperty('fuentes');
     expect(res.body).toHaveProperty('sugerencias');
+    expect(res.body.sugerencias.length).toBeLessThanOrEqual(2);
     expect(res.body).toHaveProperty('enlaces');
     expect(Array.isArray(res.body.enlaces)).toBe(true);
     expect(res.body.enlaces).toEqual(
@@ -98,6 +99,7 @@ describe('AsistenteCore - Router', () => {
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body.sugerencias)).toBe(true);
     expect(res.body.sugerencias.length).toBeGreaterThan(0);
+    expect(res.body.sugerencias.length).toBeLessThanOrEqual(2);
   });
 
   it('GET /api/v1/asistente/estado responde 200 con el motor activo', async () => {

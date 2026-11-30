@@ -68,6 +68,12 @@ describe('AsistenteCore - RAG', () => {
     }
   });
 
+  it('indexa el TUPA 2026 y el mapa de la web aprobados', () => {
+    const rutas = cargarDocumentosRag().map((documento) => documento.ruta);
+    expect(rutas.some((ruta) => ruta.endsWith('tupa-2026.md'))).toBe(true);
+    expect(rutas.some((ruta) => ruta.endsWith('mapa-web.md'))).toBe(true);
+  });
+
   it('selecciona primero el documento relacionado con la consulta', () => {
     const seleccionados = seleccionarFragmentos('¿Dónde queda la sede?', DOCUMENTOS);
     expect(seleccionados[0]?.ruta).toBe('SEDE.md');
@@ -288,5 +294,29 @@ describe('AsistenteCore - AsistenteLLM', () => {
     });
 
     await expect(asistente.responder('¿Cuánto cuesta la matrícula?')).rejects.toThrow('LLM HTTP 500');
+  });
+
+  it('incluye la ruta actual del usuario en el contexto de navegación', async () => {
+    let cuerpo: { messages?: Array<{ role: string; content: string }> } | undefined;
+    const fetchFalso = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      cuerpo = JSON.parse(String(init?.body));
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: 'Estás en la Mesa de Partes Virtual.' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as unknown as typeof fetch;
+
+    const asistente = new AsistenteLLM({
+      apiKey: 'clave-prueba',
+      documentos: DOCUMENTOS,
+      incluirConocimiento: false,
+      fetchImpl: fetchFalso,
+    });
+
+    await asistente.responder('¿Qué hago aquí?', { ruta: '/tramite/mesa-partes-virtual' });
+
+    const enviado = JSON.stringify(cuerpo?.messages);
+    expect(enviado).toContain('CONTEXTO DE NAVEGACIÓN');
+    expect(enviado).toContain('/tramite/mesa-partes-virtual');
   });
 });

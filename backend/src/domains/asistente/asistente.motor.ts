@@ -14,6 +14,7 @@
 
 import type {
   AsistenteMotor,
+  ContextoAsistente,
   EntradaConocimiento,
   ResultadoAsistente,
 } from './asistente.types.js';
@@ -159,7 +160,7 @@ const RESULTADO_NO_ENCONTRADO: Omit<ResultadoAsistente, 'motor'> = {
 export class MotorFAQ implements AsistenteMotor {
   readonly nombre = 'faq';
 
-  async responder(mensaje: string): Promise<ResultadoAsistente> {
+  async responder(mensaje: string, _contexto?: ContextoAsistente): Promise<ResultadoAsistente> {
     const texto = normalizarTexto(mensaje);
     if (texto.length === 0) {
       return { ...RESULTADO_NO_ENCONTRADO, motor: this.nombre };
@@ -223,15 +224,15 @@ export class MotorCompuesto implements AsistenteMotor {
     },
   ) {}
 
-  async responder(mensaje: string): Promise<ResultadoAsistente> {
-    const primario = await this.principal.responder(mensaje);
+  async responder(mensaje: string, contexto?: ContextoAsistente): Promise<ResultadoAsistente> {
+    const primario = await this.principal.responder(mensaje, contexto);
 
     if (primario.confianza >= this.umbral || !this.secundario) {
       return primario;
     }
 
     try {
-      return await this.secundario.responder(mensaje);
+      return await this.secundario.responder(mensaje, contexto);
     } catch (error) {
       this.alFallarSecundario(error);
       return primario;

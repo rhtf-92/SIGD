@@ -13,6 +13,18 @@
  * (MGD), Ley N° 29733 (LPDP) y Directiva N° 001-2019-AGN.
  */
 
+/**
+ * Contexto de la vista actual del usuario. Permite que el asistente responda
+ * según la pantalla del sitio SIGD en la que se encuentra (por ejemplo,
+ * `{ ruta: '/tramite/mesa-partes-virtual' }`).
+ */
+export interface ContextoAsistente {
+  /** Ruta interna de la SPA donde está el usuario. */
+  ruta?: string;
+  /** Datos adicionales de la vista (CUT, procedimiento, etc.). */
+  [clave: string]: unknown;
+}
+
 /** Pregunta del usuario hacia el asistente. */
 export interface ConsultaAsistente {
   /** Texto libre del administrado (normalizado por el cliente). */
@@ -20,7 +32,7 @@ export interface ConsultaAsistente {
   /** Identificador de sesión del widget (opcional, solo para trazabilidad). */
   sesionId?: string;
   /** Contexto de la vista actual (ruta, CUT, procedimiento, etc.). */
-  contexto?: Record<string, unknown>;
+  contexto?: ContextoAsistente;
 }
 
 /** Enlace de navegación interna que acompaña a una respuesta del asistente. */
@@ -77,8 +89,11 @@ export interface EntradaConocimiento {
 export interface AsistenteMotor {
   /** Nombre del motor (reportado en `ResultadoAsistente.motor`). */
   readonly nombre: string;
-  /** Resuelve una consulta y devuelve una respuesta fundamentada. */
-  responder(mensaje: string): Promise<ResultadoAsistente>;
+  /**
+   * Resuelve una consulta y devuelve una respuesta fundamentada.
+   * `contexto` describe la vista actual del usuario para adaptar la respuesta.
+   */
+  responder(mensaje: string, contexto?: ContextoAsistente): Promise<ResultadoAsistente>;
 }
 
 /**
