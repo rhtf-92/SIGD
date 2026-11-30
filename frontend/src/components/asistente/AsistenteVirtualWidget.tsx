@@ -4,11 +4,129 @@
  * administrado. Se monta una única vez en el MainLayout de la SPA.
  */
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { Link, useInRouterContext } from "react-router-dom";
-import { Bot, MessageCircle, RotateCcw, Send, User, X } from "lucide-react";
+import { Bot, RotateCcw, Send, User, X } from "lucide-react";
 import { useAsistente } from "../../hooks/useAsistente";
 import type { MensajeAsistente } from "../../types/asistente";
+
+const BOTON_TAMANO = 68;
+const MARGEN_PANTALLA = 12;
+const UMBRAL_ARRASTRE = 4;
+const PANEL_ANCHO = 380;
+const PANEL_ALTO = 560;
+
+function limitar(valor: number, minimo: number, maximo: number): number {
+  return Math.min(Math.max(valor, minimo), Math.max(minimo, maximo));
+}
+
+/** Pequeño robot institucional que da cuerpo al asistente. */
+function RobotAvatar() {
+  return (
+    <svg
+      className="sigd-asistente-robot"
+      viewBox="0 0 64 64"
+      role="img"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="sigd-robot-cuerpo" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#e0f2fe" />
+          <stop offset="100%" stopColor="#7dd3fc" />
+        </linearGradient>
+        <linearGradient id="sigd-robot-pantalla" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#0b1f4d" />
+          <stop offset="100%" stopColor="#15358d" />
+        </linearGradient>
+      </defs>
+
+      <line
+        x1="32"
+        y1="6"
+        x2="32"
+        y2="12"
+        stroke="#7dd3fc"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+      />
+      <circle cx="32" cy="5" r="3" fill="#22d3ee">
+        <animate
+          attributeName="opacity"
+          values="1;0.35;1"
+          dur="1.8s"
+          repeatCount="indefinite"
+        />
+      </circle>
+
+      <rect
+        x="14"
+        y="12"
+        width="36"
+        height="26"
+        rx="9"
+        fill="url(#sigd-robot-cuerpo)"
+        stroke="#38bdf8"
+        strokeWidth="1.4"
+      />
+      <rect
+        x="19"
+        y="17"
+        width="26"
+        height="16"
+        rx="6"
+        fill="url(#sigd-robot-pantalla)"
+      />
+      <circle cx="26" cy="24" r="2.6" fill="#67e8f9">
+        <animate
+          attributeName="ry"
+          values="2.6;0.6;2.6"
+          keyTimes="0;0.5;1"
+          dur="4.2s"
+          repeatCount="indefinite"
+        />
+      </circle>
+      <circle cx="38" cy="24" r="2.6" fill="#67e8f9">
+        <animate
+          attributeName="ry"
+          values="2.6;0.6;2.6"
+          keyTimes="0;0.5;1"
+          dur="4.2s"
+          repeatCount="indefinite"
+        />
+      </circle>
+      <path
+        d="M27 29 Q32 32 37 29"
+        stroke="#67e8f9"
+        strokeWidth="1.6"
+        fill="none"
+        strokeLinecap="round"
+      />
+
+      <rect x="29" y="38" width="6" height="3" fill="#60a5fa" />
+      <rect
+        x="20"
+        y="41"
+        width="24"
+        height="16"
+        rx="6"
+        fill="url(#sigd-robot-cuerpo)"
+        stroke="#38bdf8"
+        strokeWidth="1.4"
+      />
+      <circle cx="32" cy="49" r="3" fill="#22d3ee" />
+      <rect x="12" y="43" width="6" height="12" rx="3" fill="#93c5fd" />
+      <rect x="46" y="43" width="6" height="12" rx="3" fill="#93c5fd" />
+      <rect x="22" y="57" width="8" height="4" rx="2" fill="#60a5fa" />
+      <rect x="34" y="57" width="8" height="4" rx="2" fill="#60a5fa" />
+    </svg>
+  );
+}
 
 function BurbujaMensaje({
   mensaje,
@@ -76,6 +194,60 @@ export default function AsistenteVirtualWidget() {
   const contenedorRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const [posicion, setPosicion] = useState(() => ({
+    x:
+      typeof window === "undefined"
+        ? 0
+        : Math.max(
+            MARGEN_PANTALLA,
+            window.innerWidth - BOTON_TAMANO - MARGEN_PANTALLA,
+          ),
+    y:
+      typeof window === "undefined"
+        ? 0
+        : Math.max(
+            MARGEN_PANTALLA,
+            window.innerHeight - BOTON_TAMANO - MARGEN_PANTALLA,
+          ),
+  }));
+  const [arrastrando, setArrastrando] = useState(false);
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window === "undefined" ? 0 : window.innerWidth,
+    h: typeof window === "undefined" ? 0 : window.innerHeight,
+  }));
+
+  const arrastre = useRef({
+    activo: false,
+    movido: 0,
+    x: 0,
+    y: 0,
+    posX: 0,
+    posY: 0,
+  });
+  const ignorarClick = useRef(false);
+
+  useEffect(() => {
+    const alRedimensionar = () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      setViewport({ w, h });
+      setPosicion((actual) => ({
+        x: limitar(
+          actual.x,
+          MARGEN_PANTALLA,
+          w - BOTON_TAMANO - MARGEN_PANTALLA,
+        ),
+        y: limitar(
+          actual.y,
+          MARGEN_PANTALLA,
+          h - BOTON_TAMANO - MARGEN_PANTALLA,
+        ),
+      }));
+    };
+    window.addEventListener("resize", alRedimensionar);
+    return () => window.removeEventListener("resize", alRedimensionar);
+  }, []);
+
   useEffect(() => {
     if (contenedorRef.current) {
       contenedorRef.current.scrollTop = contenedorRef.current.scrollHeight;
@@ -86,6 +258,68 @@ export default function AsistenteVirtualWidget() {
     if (abierto) inputRef.current?.focus();
   }, [abierto]);
 
+  const iniciarArrastre = (evento: ReactPointerEvent<HTMLButtonElement>) => {
+    if (evento.pointerType === "mouse" && evento.button !== 0) return;
+    arrastre.current = {
+      activo: true,
+      movido: 0,
+      x: evento.clientX,
+      y: evento.clientY,
+      posX: posicion.x,
+      posY: posicion.y,
+    };
+    if (typeof evento.currentTarget.setPointerCapture === "function") {
+      evento.currentTarget.setPointerCapture(evento.pointerId);
+    }
+    setArrastrando(true);
+  };
+
+  const moverArrastre = (evento: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!arrastre.current.activo) return;
+    const dx = evento.clientX - arrastre.current.x;
+    const dy = evento.clientY - arrastre.current.y;
+    arrastre.current.movido = Math.max(
+      arrastre.current.movido,
+      Math.hypot(dx, dy),
+    );
+    if (arrastre.current.movido < UMBRAL_ARRASTRE) return;
+    setPosicion({
+      x: limitar(
+        arrastre.current.posX + dx,
+        MARGEN_PANTALLA,
+        viewport.w - BOTON_TAMANO - MARGEN_PANTALLA,
+      ),
+      y: limitar(
+        arrastre.current.posY + dy,
+        MARGEN_PANTALLA,
+        viewport.h - BOTON_TAMANO - MARGEN_PANTALLA,
+      ),
+    });
+  };
+
+  const terminarArrastre = (evento: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!arrastre.current.activo) return;
+    arrastre.current.activo = false;
+    if (
+      typeof evento.currentTarget.hasPointerCapture === "function" &&
+      evento.currentTarget.hasPointerCapture(evento.pointerId)
+    ) {
+      evento.currentTarget.releasePointerCapture(evento.pointerId);
+    }
+    if (arrastre.current.movido >= UMBRAL_ARRASTRE) {
+      ignorarClick.current = true;
+    }
+    setArrastrando(false);
+  };
+
+  const alternarPanel = () => {
+    if (ignorarClick.current) {
+      ignorarClick.current = false;
+      return;
+    }
+    setAbierto((valor) => !valor);
+  };
+
   const enviarMensaje = async (evento: FormEvent) => {
     evento.preventDefault();
     const mensaje = texto;
@@ -93,13 +327,30 @@ export default function AsistenteVirtualWidget() {
     await enviar(mensaje);
   };
 
-  const ultimasSugerencias = mensajes[mensajes.length - 1]?.sugerencias ?? [];
+  const ultimasSugerencias = (
+    mensajes[mensajes.length - 1]?.sugerencias ?? []
+  ).slice(0, 2);
+
+  const abrirAbajo =
+    posicion.y < Math.min(PANEL_ALTO, viewport.h - 120) + MARGEN_PANTALLA;
+  const alinearIzquierda =
+    posicion.x < PANEL_ANCHO - BOTON_TAMANO + MARGEN_PANTALLA;
 
   return (
-    <div className="sigd-asistente print:hidden">
+    <div
+      className="sigd-asistente print:hidden"
+      style={{
+        left: posicion.x,
+        top: posicion.y,
+        right: "auto",
+        bottom: "auto",
+      }}
+    >
       {abierto ? (
         <section
-          className="sigd-asistente-panel"
+          className={`sigd-asistente-panel${
+            abrirAbajo ? " sigd-asistente-panel--abajo" : ""
+          }${alinearIzquierda ? " sigd-asistente-panel--izquierda" : ""}`}
           aria-label="Asistente virtual del SIGD"
         >
           <header className="sigd-asistente-header">
@@ -225,12 +476,21 @@ export default function AsistenteVirtualWidget() {
 
       <button
         type="button"
-        className="sigd-asistente-boton"
-        onClick={() => setAbierto((valor) => !valor)}
-        aria-label={abierto ? "Cerrar asistente virtual" : "Abrir asistente virtual"}
+        className={`sigd-asistente-boton${
+          arrastrando ? " sigd-asistente-boton--arrastrando" : ""
+        }`}
+        onClick={alternarPanel}
+        onPointerDown={iniciarArrastre}
+        onPointerMove={moverArrastre}
+        onPointerUp={terminarArrastre}
+        onPointerCancel={terminarArrastre}
+        aria-label={
+          abierto ? "Cerrar asistente virtual" : "Abrir asistente virtual"
+        }
         aria-expanded={abierto}
+        title="Arrastra el robot para moverlo"
       >
-        {abierto ? <X size={22} /> : <MessageCircle size={22} />}
+        <RobotAvatar />
         {!abierto ? <span className="sigd-asistente-badge">1</span> : null}
       </button>
     </div>

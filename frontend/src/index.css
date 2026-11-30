@@ -2411,32 +2411,52 @@
 
 .sigd-asistente {
   position: fixed;
-  right: 20px;
-  bottom: 20px;
   z-index: 120;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 12px;
+  width: 68px;
+  height: 68px;
 }
 
 .sigd-asistente-boton {
   position: relative;
   display: grid;
-  width: 56px;
-  height: 56px;
+  width: 68px;
+  height: 68px;
   place-items: center;
+  padding: 0;
   border: 1px solid rgba(125, 211, 252, 0.4);
-  border-radius: 9999px;
+  border-radius: 22px;
   color: #fff;
-  background: linear-gradient(135deg, #15358d, #2563eb);
+  background: radial-gradient(circle at 50% 30%, #1e40af, #0b1f4d 72%);
   box-shadow: 0 14px 32px rgba(37, 99, 235, 0.42);
-  cursor: pointer;
-  transition: transform 160ms ease, filter 160ms ease;
+  cursor: grab;
+  touch-action: none;
+  transition: transform 160ms ease, filter 160ms ease, box-shadow 160ms ease;
 }
 
 .sigd-asistente-boton:hover { transform: translateY(-2px); filter: brightness(1.12); }
+.sigd-asistente-boton:active { cursor: grabbing; }
 .sigd-asistente-boton:focus-visible { outline: 3px solid rgba(56, 189, 248, 0.55); outline-offset: 3px; }
+.sigd-asistente-boton--arrastrando {
+  transform: scale(1.04);
+  cursor: grabbing;
+  transition: none;
+  box-shadow: 0 18px 40px rgba(37, 99, 235, 0.55);
+}
+
+.sigd-asistente-robot {
+  width: 54px;
+  height: 54px;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 4px rgba(2, 8, 28, 0.35));
+  animation: sigd-asistente-flota 3.2s ease-in-out infinite;
+}
+
+.sigd-asistente-boton--arrastrando .sigd-asistente-robot { animation: none; }
+
+@keyframes sigd-asistente-flota {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
 
 .sigd-asistente-badge {
   position: absolute;
@@ -2455,6 +2475,9 @@
 }
 
 .sigd-asistente-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 12px);
   display: flex;
   width: min(380px, calc(100vw - 32px));
   height: min(560px, calc(100vh - 120px));
@@ -2465,6 +2488,16 @@
   background: linear-gradient(160deg, #0b1f4d, #071434);
   box-shadow: 0 24px 60px rgba(2, 8, 28, 0.6);
   backdrop-filter: blur(14px);
+}
+
+.sigd-asistente-panel--abajo {
+  top: calc(100% + 12px);
+  bottom: auto;
+}
+
+.sigd-asistente-panel--izquierda {
+  left: 0;
+  right: auto;
 }
 
 .sigd-asistente-header {
@@ -2599,10 +2632,21 @@
 @keyframes sigd-asistente-punto { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 
 @media (max-width: 620px) {
-  .sigd-asistente { right: 12px; bottom: 12px; }
-  .sigd-asistente-panel { width: calc(100vw - 24px); height: calc(100vh - 90px); }
+  .sigd-asistente-panel {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: auto;
+    bottom: 92px;
+    width: auto;
+    height: calc(100vh - 110px);
+  }
+
+  .sigd-asistente-panel--abajo { top: 92px; bottom: auto; }
+  .sigd-asistente-panel--izquierda { left: 12px; right: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .sigd-asistente-puntos { animation: none; }
+  .sigd-asistente-robot { animation: none; }
 }

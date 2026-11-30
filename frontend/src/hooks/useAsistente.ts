@@ -62,7 +62,13 @@ export function useAsistente(): UseAsistenteResult {
     setCargando(true);
 
     try {
-      const respuesta = await asistenteService.consultar({ mensaje: texto });
+      const respuesta = await asistenteService.consultar({
+        mensaje: texto,
+        contexto: {
+          ruta:
+            typeof window !== "undefined" ? window.location.pathname : undefined,
+        },
+      });
       setMensajes((previa) => {
         const siguiente = [
           ...previa,

@@ -54,6 +54,13 @@ describe("AsistenteCore - Widget del Asistente Virtual", () => {
     await user.type(input, "¿Cuánto tarda mi trámite?");
     await user.click(screen.getByRole("button", { name: "Enviar consulta" }));
 
+    expect(apiClient.post).toHaveBeenCalledWith(
+      "/api/v1/asistente/consulta",
+      expect.objectContaining({
+        contexto: expect.objectContaining({ ruta: expect.any(String) }),
+      }),
+    );
+
     await waitFor(() => {
       expect(screen.getByText("El plazo máximo es de 30 días hábiles.")).toBeInTheDocument();
     });
@@ -79,6 +86,36 @@ describe("AsistenteCore - Widget del Asistente Virtual", () => {
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent(/No pude conectarme/i);
     });
+  });
+
+  it("muestra como máximo dos sugerencias", async () => {
+    vi.spyOn(apiClient, "post").mockResolvedValue({
+      data: {
+        respuesta: "Respuesta con opciones",
+        intencion: "ayuda_general",
+        confianza: 0.9,
+        fuentes: [],
+        sugerencias: ["Opción uno", "Opción dos", "Opción tres"],
+        enlaces: [],
+        motor: "faq",
+        correlationId: "corr-3",
+      },
+    } as never);
+
+    const user = userEvent.setup();
+    const { container } = render(<AsistenteVirtualWidget />);
+    await user.click(screen.getByRole("button", { name: "Abrir asistente virtual" }));
+
+    const input = screen.getByLabelText("Escribe tu consulta al asistente");
+    await user.type(input, "hola");
+    await user.click(screen.getByRole("button", { name: "Enviar consulta" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Respuesta con opciones")).toBeInTheDocument();
+    });
+    expect(
+      container.querySelectorAll(".sigd-asistente-sugerencia"),
+    ).toHaveLength(2);
   });
 
   it("permite reiniciar la conversación", async () => {

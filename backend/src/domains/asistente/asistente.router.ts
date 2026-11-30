@@ -31,6 +31,9 @@ const consultaSchema = z.object({
   contexto: z.record(z.string(), z.unknown()).optional(),
 });
 
+/** Límite de opciones de continuación que se ofrecen al usuario. */
+const MAX_SUGERENCIAS = 2;
+
 export interface AsistenteRouterOptions {
   /** Motor del asistente (por defecto: FAQ determinista). */
   motor?: AsistenteMotor;
@@ -58,8 +61,8 @@ export function crearRouterAsistente(opciones: AsistenteRouterOptions = {}): Rou
       });
     }
 
-    const { mensaje, sesionId } = parseado.data;
-    const resultado = await motor.responder(mensaje);
+    const { mensaje, sesionId, contexto: contextoVista } = parseado.data;
+    const resultado = await motor.responder(mensaje, contextoVista);
     const contexto = getRequestContext();
 
     try {
@@ -83,7 +86,7 @@ export function crearRouterAsistente(opciones: AsistenteRouterOptions = {}): Rou
       intencion: resultado.intencion,
       confianza: resultado.confianza,
       fuentes: resultado.fuentes,
-      sugerencias: resultado.sugerencias,
+      sugerencias: resultado.sugerencias.slice(0, MAX_SUGERENCIAS),
       enlaces: resultado.enlaces ?? [],
       motor: resultado.motor,
       correlationId: contexto?.correlation_id ?? '',
@@ -92,7 +95,7 @@ export function crearRouterAsistente(opciones: AsistenteRouterOptions = {}): Rou
 
   // GET /asistente/sugerencias
   router.get('/asistente/sugerencias', (_req: Request, res: Response) => {
-    res.status(200).json({ sugerencias: [...SUGERENCIAS_INICIALES] });
+    res.status(200).json({ sugerencias: [...SUGERENCIAS_INICIALES].slice(0, MAX_SUGERENCIAS) });
   });
 
   // GET /asistente/estado
