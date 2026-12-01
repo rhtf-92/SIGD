@@ -3,11 +3,12 @@ import type { Request, Response, NextFunction } from 'express';
 const ORIGENES_DEFAULT = [
   'http://localhost:5173',
   'http://127.0.0.1:5173',
+  'https://sigd-iestp-suiza.onrender.com',
 ];
 
 const METODOS_PERMITIDOS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD';
 const CABECERAS_PERMITIDAS =
-  'Authorization, Content-Type, X-Correlation-ID, x-correlation-id, X-Usuario-ID, x-usuario-id, X-Contexto-Operacion, x-contexto-operacion, Idempotency-Key, idempotency-key, Accept';
+  'Authorization, Content-Type, X-Correlation-ID, x-correlation-id, X-Usuario-ID, x-usuario-id, X-Contexto-Operacion, x-contexto-operacion, X-Contexto-Activo, x-contexto-activo, X-Contexto, x-contexto, Idempotency-Key, idempotency-key, Accept';
 const CABECERAS_EXPUESTAS = 'X-Correlation-ID, x-correlation-id, Date';
 
 function parsearOrigenesPermitidos(): string[] {
@@ -59,6 +60,9 @@ export function corsMiddleware(req: Request, res: Response, next: NextFunction):
   res.setHeader('Access-Control-Allow-Methods', METODOS_PERMITIDOS);
   res.setHeader('Access-Control-Allow-Headers', CABECERAS_PERMITIDAS);
   res.setHeader('Access-Control-Expose-Headers', CABECERAS_EXPUESTAS);
+  if (req.headers['access-control-request-private-network'] === 'true') {
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+  }
 
   if (req.method === 'OPTIONS') {
     res.status(204).end();

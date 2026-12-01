@@ -138,7 +138,16 @@ export class DocumentoStorageService {
       });
     }
 
-    const prefijosPermitidos = ['expedientes/', 'tupa/', 'cargos/', 'resoluciones/', 'acuses/', 'presentados/'];
+    const prefijosPermitidos = [
+      'expedientes/',
+      'tupa/',
+      'cargos/',
+      'resoluciones/',
+      'certificados/',
+      'firmados/',
+      'acuses/',
+      'presentados/',
+    ];
     const esPrefijoValido = prefijosPermitidos.some((p) => key.startsWith(p));
     if (!esPrefijoValido) {
       throw new ValidationError({

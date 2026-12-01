@@ -152,12 +152,30 @@ export class RegistroCiudadanoService {
       await cliente.query('BEGIN');
       transaccionAbierta = true;
 
-      const tipoDocumento = await cliente.query<TipoDocumentoResult>(
+      let tipoDocumento = await cliente.query<TipoDocumentoResult>(
         `SELECT id_tipo_documento::text AS id
            FROM sigd_auth.tipos_documento
           WHERE codigo = $1 AND vigente = TRUE`,
         [datos.tipoDocumento],
       );
+      if (!tipoDocumento.rows[0]?.id && ['DNI', 'CE', 'RUC', 'PASAPORTE'].includes(datos.tipoDocumento)) {
+        const catalogoBase: Record<string, { desc: string; ruc: boolean; largo: number }> = {
+          DNI: { desc: 'Documento Nacional de Identidad', ruc: false, largo: 8 },
+          CE: { desc: 'Carné de Extranjería', ruc: false, largo: 9 },
+          RUC: { desc: 'Registro Único de Contribuyentes', ruc: true, largo: 11 },
+          PASAPORTE: { desc: 'Pasaporte', ruc: false, largo: 12 },
+        };
+        const item = catalogoBase[datos.tipoDocumento];
+        if (item) {
+          tipoDocumento = await cliente.query<TipoDocumentoResult>(
+            `INSERT INTO sigd_auth.tipos_documento (codigo, descripcion, requiere_ruc, largo, vigente)
+             VALUES ($1, $2, $3, $4, TRUE)
+             ON CONFLICT (codigo) DO UPDATE SET vigente = TRUE, descripcion = EXCLUDED.descripcion
+             RETURNING id_tipo_documento::text AS id`,
+            [datos.tipoDocumento, item.desc, item.ruc, item.largo],
+          );
+        }
+      }
       if (!tipoDocumento.rows[0]?.id) {
         throw new AppError({
           status: 500,

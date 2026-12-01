@@ -81,6 +81,10 @@ export const MANIFIESTO_BASELINE = [
   '53_sigd_seed_tipos_documentales_oficiales.sql',
   '54_sigd_centro_idiomas_area_y_circuito.sql',
   '55_sigd_sincronizar_estado_resuelto_proyeccion.sql',
+  '56_sigd_jerarquia_organica_ley30512.sql',
+  '57_sigd_tupa_requisitos_documentales_normativos.sql',
+  '58_sigd_carreras_iestp_suiza_y_abastecimiento.sql',
+  '59_sigd_catalogo_tipos_documento_y_firma_dnie.sql',
 ] as const;
 
 interface ScriptMigracion { nombre: string; contenido: string; checksum: string }

@@ -10,6 +10,7 @@ import type { ContenidoResolucion } from './types.js';
 import { AppError, NotFoundError } from '../../shared/domain/errors/index.js';
 import { documentoStorageService } from '../../core/storage/documento-storage.service.js';
 import { obtenerLogoSuizaPngBuffer } from '../../shared/logoInstitucional.js';
+import { dibujarSelloFirmaDigitalReniecPdf } from '../../shared/escudoPeruSelloReniec.js';
 import { normalizarEnlaceParaMovil } from '../../core/email/notificador-institucional.service.js';
 
 // =============================================================================
@@ -764,9 +765,14 @@ export async function generarActoResolutivoInstitucional(
 
   // 10. Estampar CVD y QR con cvdStampService e integrar el Certificado Oficial del IESTP "Suiza"
   const cvd = `CVD-${anio}-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
-  const portalPublico = process.env.APP_URL || process.env.HOST_PUBLICO || 'http://localhost:5173';
+  const portalPublico = process.env.FRONTEND_URL || process.env.APP_URL || process.env.HOST_PUBLICO || 'http://localhost:5173';
   const cvdStampService = new CvdStampService(portalPublico);
-  const pdfResolucionEstampada = await cvdStampService.estampar(Buffer.from(docA4.bytes), cvd);
+  let pdfResolucionEstampada = await cvdStampService.estampar(Buffer.from(docA4.bytes), cvd);
+  pdfResolucionEstampada = await estamparSelloFirmaReniecEnUltimaPaginaPdf(
+    pdfResolucionEstampada,
+    autoridad.nombre_completo,
+    autoridad.numero_documento ?? '',
+  );
 
   let certificadoBuffer: Buffer | null = null;
   let pdfEstampado = pdfResolucionEstampada;
@@ -942,6 +948,189 @@ export async function generarActoResolutivoInstitucional(
     s3Key,
     s3Bucket: configS3.bucket,
   };
+}
+
+/**
+ * Estampa en la última página de una Resolución Directoral el sello gráfico oficial
+ * FIRMA DIGITAL con el Escudo Nacional del Perú (estándar RENIEC / ReFirma PDF).
+ */
+export async function estamparSelloFirmaReniecEnUltimaPaginaPdf(
+  pdfBuffer: Buffer,
+  firmanteNombre: string,
+  firmanteDni: string,
+  fechaFirmaTexto?: string,
+): Promise<Buffer> {
+  try {
+    const doc = await PDFDocument.load(pdfBuffer, { ignoreEncryption: true });
+    const paginas = doc.getPages();
+    if (paginas.length === 0) return pdfBuffer;
+    const ultima = paginas[paginas.length - 1];
+    const { width } = ultima.getSize();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
+
+    const stampW = 228;
+    const stampH = 62;
+    const stampX = (width - stampW) / 2;
+    const stampY = 160;
+
+    dibujarSelloFirmaDigitalReniecPdf(ultima, {
+      x: stampX,
+      y: stampY,
+      width: stampW,
+      height: stampH,
+      firmanteNombre,
+      firmanteDni,
+      motivo: 'Soy el autor del documento',
+      entidad: 'RENIEC',
+      fechaTexto: fechaFirmaTexto,
+      font,
+      fontBold,
+    });
+
+    return Buffer.from(await doc.save());
+  } catch {
+    return pdfBuffer;
+  }
+}
+
+/**
+ * Re-estampa tanto el Certificado Oficial como la Resolución Directoral con los datos reales
+ * extraídos del chip del DNI electrónico al momento de verificar el PIN RENIEC de 6 dígitos.
+ */
+export async function actualizarActoResolutivoConFirmaRealDnie(
+  pool: Pool | PoolClient,
+  params: {
+    expedienteId: string;
+    documentoId: string;
+    cvd: string;
+    firmanteNombre: string;
+    firmanteDni: string;
+  },
+): Promise<{ hashSha256: string }> {
+  const resInfo = await pool.query<{
+    codigo_expediente: string;
+    solicitante_id: string;
+    s3_key: string;
+    s3_bucket: string;
+    nombre_archivo: string;
+  }>(
+    `SELECT e.codigo_expediente, e.solicitante_id::text, d.s3_key, d.s3_bucket, d.nombre_archivo
+       FROM sigd_tra.expediente e
+       JOIN sigd_doc.documento_adjunto d ON d.documento_adjunto_id = $2::uuid
+      WHERE e.expediente_id = $1::uuid
+      LIMIT 1`,
+    [params.expedienteId, params.documentoId],
+  );
+  const info = resInfo.rows[0];
+  if (!info) {
+    return { hashSha256: '' };
+  }
+
+  const resCiudadano = await pool.query<{
+    tipo_documento: string | null;
+    numero_documento: string | null;
+    nombre_completo: string;
+  }>(
+    `SELECT p.tipo AS tipo_documento, p.id_documento AS numero_documento,
+            COALESCE(pn.nombre_completo, TRIM(pn.nombres || ' ' || pn.apellidos), pj.razon_social, 'ADMINISTRADO') AS nombre_completo
+       FROM sigd_auth.persona p
+  LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = p.id_persona
+  LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = p.id_persona
+      WHERE p.id_persona = $1::uuid`,
+    [info.solicitante_id],
+  );
+  const ciudadano = resCiudadano.rows[0] ?? {
+    tipo_documento: 'DNI',
+    numero_documento: '--------',
+    nombre_completo: 'ADMINISTRADO',
+  };
+
+  const resProc = await pool.query<{ procedimiento: string }>(
+    `SELECT COALESCE(v.denominacion_snapshot, tp.denominacion, t.asunto, 'Procedimiento TUPA') AS procedimiento
+       FROM sigd_tra.expediente e
+  LEFT JOIN sigd_doc.expediente_tupa_vinculo v ON v.expediente_id = e.expediente_id AND v.reemplaza_vinculo_id IS NULL
+  LEFT JOIN sigd_doc.tupa_procedimiento tp ON tp.registro_version_id = v.registro_version_id
+  LEFT JOIN sigd_tra.tramite t ON t.expediente_id = e.expediente_id
+      WHERE e.expediente_id = $1::uuid
+      LIMIT 1`,
+    [params.expedienteId],
+  );
+  const nombreProcedimiento = resProc.rows[0]?.procedimiento || 'Procedimiento Institucional TUPA';
+  const numeroResolucion = info.nombre_archivo.replace(/^Resolucion_/, '').replace(/\.pdf$/i, '') || 'RD-2026';
+  const portalPublico = process.env.FRONTEND_URL || process.env.APP_URL || process.env.HOST_PUBLICO || 'http://localhost:5173';
+
+  const nuevoCertBuffer = await generarCertificadoOficialIestpSuizaBuffer({
+    codigoExpediente: info.codigo_expediente,
+    numeroResolucion,
+    cvd: params.cvd,
+    nombreProcedimiento,
+    solicitanteNombre: ciudadano.nombre_completo,
+    solicitanteTipoDoc: ciudadano.tipo_documento ?? 'DNI',
+    solicitanteNumDoc: ciudadano.numero_documento ?? '--------',
+    autoridadNombre: params.firmanteNombre,
+    autoridadDni: params.firmanteDni,
+    portalPublico,
+  });
+
+  // Actualizar el PDF combinado (Página 1 = nuevo Certificado Oficial con titular real + Páginas 2..N = Resolución con sello RENIEC actualizado)
+  let bufferFinal = nuevoCertBuffer;
+  try {
+    const bufferPrevio = await documentoStorageService.obtenerObjetoS3(info.s3_key, info.s3_bucket);
+    const pdfPrevio = await PDFDocument.load(bufferPrevio, { ignoreEncryption: true });
+    const docCombinado = await PDFDocument.create();
+    const docCert = await PDFDocument.load(nuevoCertBuffer);
+    const pagsCert = await docCombinado.copyPages(docCert, docCert.getPageIndices());
+    for (const p of pagsCert) docCombinado.addPage(p);
+
+    if (pdfPrevio.getPageCount() >= 2) {
+      const indicesRes = pdfPrevio.getPageIndices().slice(1);
+      const pagsRes = await docCombinado.copyPages(pdfPrevio, indicesRes);
+      for (const p of pagsRes) docCombinado.addPage(p);
+    }
+    const preEstampado = Buffer.from(await docCombinado.save());
+    bufferFinal = await estamparSelloFirmaReniecEnUltimaPaginaPdf(
+      preEstampado,
+      params.firmanteNombre,
+      params.firmanteDni,
+    );
+  } catch {
+    bufferFinal = nuevoCertBuffer;
+  }
+
+  const nuevoSha = crypto.createHash('sha256').update(bufferFinal).digest('hex');
+  await subirDocumentoAMinio(info.s3_key, bufferFinal, 'application/pdf');
+  await subirDocumentoAMinio(`firmados/${params.documentoId}.pdf`, bufferFinal, 'application/pdf');
+
+  await pool.query(
+    `UPDATE sigd_doc.documento_adjunto
+        SET sha256 = $2, tamano_bytes = $3
+      WHERE documento_adjunto_id = $1::uuid`,
+    [params.documentoId, nuevoSha, bufferFinal.length],
+  );
+
+  // Actualizar también el Certificado Oficial individual en documento_adjunto
+  const resCertAdj = await pool.query<{ documento_adjunto_id: string; s3_key: string }>(
+    `SELECT documento_adjunto_id::text, s3_key
+       FROM sigd_doc.documento_adjunto
+      WHERE (expediente_tra_id = $1::uuid OR expediente_id = $1::uuid)
+        AND s3_key LIKE 'certificados/%'
+      ORDER BY creado_en DESC
+      LIMIT 1`,
+    [params.expedienteId],
+  );
+  if (resCertAdj.rows[0]) {
+    const certSha = crypto.createHash('sha256').update(nuevoCertBuffer).digest('hex');
+    await subirDocumentoAMinio(resCertAdj.rows[0].s3_key, nuevoCertBuffer, 'application/pdf');
+    await pool.query(
+      `UPDATE sigd_doc.documento_adjunto
+          SET sha256 = $2, tamano_bytes = $3
+        WHERE documento_adjunto_id = $1::uuid`,
+      [resCertAdj.rows[0].documento_adjunto_id, certSha, nuevoCertBuffer.length],
+    );
+  }
+
+  return { hashSha256: nuevoSha };
 }
 
 export interface DatosCertificadoOficialSuiza {
@@ -1297,88 +1486,22 @@ export async function generarCertificadoOficialIestpSuizaBuffer(
       borderWidth: 0.85,
     });
 
-    // Estampa Gráfica Superior (Estándar Oficial ReFirma PDF - RENIEC / IOFE)
-    const glosaH = 48;
-    const glosaY = firmaY + firmaH - glosaH - 5;
-    page.drawRectangle({
+    // Estampa Gráfica Oficial RENIEC / IOFE con Escudo Nacional del Perú y borde carmesí
+    const glosaH = 54;
+    const glosaY = firmaY + firmaH - glosaH - 4;
+    dibujarSelloFirmaDigitalReniecPdf(page, {
       x: boxX + 5,
       y: glosaY,
       width: boxW - 10,
       height: glosaH,
-      color: colorFondoSuave,
-      borderColor: colorBorde,
-      borderWidth: 0.6,
-    });
-    page.drawRectangle({
-      x: boxX + 5,
-      y: glosaY,
-      width: 3,
-      height: glosaH,
-      color: colorVerdeSuiza,
-    });
-
-    if (logoEmbed) {
-      page.drawImage(logoEmbed, {
-        x: boxX + 10,
-        y: glosaY + 11,
-        width: 25,
-        height: 25,
-      });
-    }
-
-    const gx = logoEmbed ? boxX + 38 : boxX + 11;
-    page.drawText('FIRMADO DIGITALMENTE POR:', {
-      x: gx,
-      y: glosaY + 38,
-      size: 5.1,
-      font: fontBold,
-      color: colorAzulSuiza,
-    });
-    page.drawText(firmanteNombre.slice(0, 28).toUpperCase(), {
-      x: gx,
-      y: glosaY + 30.5,
-      size: 5.5,
-      font: fontBold,
-      color: colorTextoPrincipal,
-    });
-    page.drawText(`DNI: ${firmanteDni} · RUC: 20496155601`, {
-      x: gx,
-      y: glosaY + 23.5,
-      size: 4.9,
+      firmanteNombre,
+      firmanteDni,
+      motivo,
+      entidad: 'RENIEC',
+      fechaTexto: `${fechaHoraIsoPe} -0500`,
       font,
-      color: colorTextoSecundario,
+      fontBold,
     });
-    page.drawText(`Motivo: ${motivo}`, {
-      x: gx,
-      y: glosaY + 16.5,
-      size: 4.9,
-      font: fontBold,
-      color: colorVerdeSuiza,
-    });
-    page.drawText(`Fecha: ${fechaHoraIsoPe} -0500`, {
-      x: gx,
-      y: glosaY + 9.5,
-      size: 4.7,
-      font,
-      color: colorTextoSecundario,
-    });
-    page.drawText('Certificado Digital RENIEC PKI (DNIe)', {
-      x: gx,
-      y: glosaY + 3,
-      size: 4.6,
-      font: fontBold,
-      color: colorAzulSuiza,
-    });
-
-    // Rúbrica caligráfica vectorial sobre la línea de firma
-    const rx = boxX + 36;
-    const ry = firmaY + 31;
-    page.drawLine({ start: { x: rx, y: ry + 2 }, end: { x: rx + 22, y: ry + 15 }, thickness: 1.25, color: colorAzulSuiza });
-    page.drawLine({ start: { x: rx + 22, y: ry + 15 }, end: { x: rx + 38, y: ry + 3 }, thickness: 1.15, color: colorAzulSuiza });
-    page.drawLine({ start: { x: rx + 38, y: ry + 3 }, end: { x: rx + 62, y: ry + 16 }, thickness: 1.25, color: colorAzulSuiza });
-    page.drawLine({ start: { x: rx + 62, y: ry + 16 }, end: { x: rx + 78, y: ry + 4 }, thickness: 1.15, color: colorAzulSuiza });
-    page.drawLine({ start: { x: rx + 78, y: ry + 4 }, end: { x: rx + 106, y: ry + 12 }, thickness: 1.25, color: colorAzulSuiza });
-    page.drawLine({ start: { x: rx + 8, y: ry + 2 }, end: { x: rx + 98, y: ry + 6 }, thickness: 0.75, color: colorAzulSuiza });
 
     page.drawLine({
       start: { x: boxX + 14, y: firmaY + 28 },

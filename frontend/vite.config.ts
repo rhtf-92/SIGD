@@ -52,7 +52,29 @@ function compatibilidadCssUniversalPlugin(): Plugin {
     name: "sigd-css-universal-compat",
     enforce: "post",
     transform(code, id) {
-      if (!id.includes(".css")) return null;
+      if (!/\.css($|\?)/.test(id)) return null;
+
+      // En modo desarrollo local (npm run dev), vite:css-post ya envolvió el CSS en un módulo JS HMR:
+      //   const __vite__css = "..."
+      const matchViteCssJs = code.match(/const __vite__css\s*=\s*("(?:\\.|[^"\\])*")/);
+      if (matchViteCssJs) {
+        try {
+          const cssOriginal = JSON.parse(matchViteCssJs[1]) as string;
+          const cssCompatible = transformarCssLegacy(cssOriginal, "styles.css", false);
+          return {
+            code: code.replace(matchViteCssJs[0], `const __vite__css = ${JSON.stringify(cssCompatible)}`),
+            map: null,
+          };
+        } catch {
+          return null;
+        }
+      }
+
+      // Si ya es un módulo JS (por ejemplo ?inline export default "..."), no procesarlo como CSS puro
+      if (/^\s*(?:import|export|const|let|var)\s/.test(code)) {
+        return null;
+      }
+
       return {
         code: transformarCssLegacy(code, "styles.css", false),
         map: null,

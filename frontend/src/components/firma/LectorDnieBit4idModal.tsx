@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { apiClient } from '../../api/client';
 import { obtenerAdaptadorDnie } from '../../services/dnie/dnieAdapter.factory';
+import {
+  consultarAgenteLocalPcSc,
+  consultarEstadoWebUsbEmparejado,
+  solicitarVinculacionWebUsbBit4id,
+  soportaWebUsbNavegador,
+} from '../../services/dnie/webUsbBit4id';
 import { useAuthStore } from '../../stores/authStore';
 
 export interface PerfilDniLector {
@@ -36,6 +42,7 @@ export interface PerfilDniLector {
 
 export interface EstadoLectorHardwareResponse {
   ok: boolean;
+  enNubeSinUsbServidor?: boolean;
   lectorConectado: boolean;
   lectorNombre: string | null;
   lectoresDetectados: string[];
@@ -45,7 +52,19 @@ export interface EstadoLectorHardwareResponse {
   protocolo: string | null;
   atrChip: string | null;
   estado: string;
+  estadoRanura?: string;
   tarjetaDetectada: boolean;
+  tarjetaMalInsertada?: boolean;
+  certificadoChip?: {
+    dni: string;
+    nombreCompleto: string;
+    issuer: string;
+    serialNumber: string;
+    thumbprint: string;
+    validFrom: string;
+    validTo: string;
+    esVigente: boolean;
+  } | null;
   datosTarjetaDnie?: PerfilDniLector;
   timestamp: string;
   mensaje: string;
@@ -112,6 +131,35 @@ export function useEstadoLectorUsbBit4id(intervalMs = 2500) {
       const res = await apiClient.get<EstadoLectorHardwareResponse>(
         '/api/v1/firma/dnie/estado-lector',
       );
+      if (res?.data && res.data.enNubeSinUsbServidor) {
+        // En el dominio en la nube (Render): consultar primero agente local Windows si corre, o WebUSB del navegador
+        const localPcSc = await consultarAgenteLocalPcSc<EstadoLectorHardwareResponse>();
+        if (localPcSc && typeof localPcSc.lectorConectado === 'boolean') {
+          setEstadoUsb(localPcSc);
+          return;
+        }
+        const webUsb = await consultarEstadoWebUsbEmparejado();
+        if (webUsb.lectorEmparejado) {
+          setEstadoUsb({
+            ...res.data,
+            lectorConectado: true,
+            lectorNombre: webUsb.lectorNombre || 'BIT4ID miniLector EVO v2',
+            lectoresDetectados: [webUsb.lectorNombre || 'BIT4ID miniLector EVO v2'],
+            protocolo: 'WebUSB CCID · ISO/IEC 7816',
+            atrChip: webUsb.atrHex,
+            tarjetaDetectada: webUsb.tarjetaEnRanuraWebUsb === true,
+            estado:
+              webUsb.tarjetaEnRanuraWebUsb === true
+                ? 'CERTIFICADO_VALIDO'
+                : 'LECTOR_PRESENTE_SIN_TARJETA',
+            mensaje:
+              webUsb.tarjetaEnRanuraWebUsb === true
+                ? `Chip DNIe detectado por WebUSB en ${webUsb.lectorNombre}.`
+                : `Lector ${webUsb.lectorNombre} vinculado por WebUSB. Inserte su DNI electrónico en la ranura.`,
+          });
+          return;
+        }
+      }
       if (res?.data && typeof res.data.lectorConectado === 'boolean') {
         setEstadoUsb(res.data);
       }
@@ -163,9 +211,6 @@ export const LectorDnieBit4idModal: React.FC<LectorDnieBit4idModalProps> = ({
   onAplicarDatosEnFormulario,
 }) => {
   const usuario = useAuthStore((s) => s.usuario);
-  const esDirectorOInstitucional = Boolean(
-    usuario && usuario.rol && usuario.rol !== 'CIUDADANO',
-  );
 
   const { estadoUsb, lectorConectado, verificandoUsb, refrescarEstadoUsb } =
     useEstadoLectorUsbBit4id(2000);
@@ -194,7 +239,7 @@ export const LectorDnieBit4idModal: React.FC<LectorDnieBit4idModalProps> = ({
         lectorConectado: boolean;
         titular: PerfilDniLector | null;
       }>('/api/v1/firma/dnie/leer-tarjeta', {
-        params: { dni: limpio },
+        params: { dni: limpio, webusb: estadoUsb.enNubeSinUsbServidor ? 'true' : undefined },
       });
 
       if (!res.data?.lectorConectado) {
@@ -228,18 +273,17 @@ export const LectorDnieBit4idModal: React.FC<LectorDnieBit4idModalProps> = ({
     setResultadoFirma(null);
     setErrorLectura(null);
 
-    // Si es el Director General autenticado, cargar su DNI institucional (99000005);
-    // si viene un DNI escrito en el formulario, consultarlo; si no, iniciar limpio sin usuario anterior.
-    const dniSesionDirector =
-      esDirectorOInstitucional && usuario?.rol === 'DIRECTOR' ? '99000005' : '';
-    const inicial = (dniInicialConsulta || dniSesionDirector).trim().replace(/\D/g, '');
+    // Iniciar siempre limpio sin cargar datos guardados de usuarios o directores demo;
+    // solo consultar si el formulario envía explícitamente un DNI inicial o el chip ya reportó uno.
+    const dniChipAuto = estadoUsb.certificadoChip?.dni || '';
+    const inicial = (dniInicialConsulta || dniChipAuto).trim().replace(/\D/g, '');
     setDniOCanInput(inicial);
     if (inicial.length === 8 || inicial.length === 6) {
       void consultarTarjetaPorDniOCan(inicial);
     } else {
       setFichaLeida(null);
     }
-  }, [abierto, dniInicialConsulta, esDirectorOInstitucional, usuario?.rol, consultarTarjetaPorDniOCan]);
+  }, [abierto, dniInicialConsulta, estadoUsb.certificadoChip?.dni, consultarTarjetaPorDniOCan]);
 
   // Si el usuario desconecta el cable USB mientras el modal está abierto, limpiar la tarjeta leída de inmediato
   useEffect(() => {
@@ -355,18 +399,36 @@ export const LectorDnieBit4idModal: React.FC<LectorDnieBit4idModalProps> = ({
                   ? '✓ 1. Hardware USB Conectado (Monitoreo PnP en Tiempo Real)'
                   : '⚠️ 1. Lector USB Desconectado — Conecte el cable USB de su Bit4id miniLECTOR'}
               </span>
-              <button
-                type="button"
-                disabled={verificandoUsb}
-                onClick={() => void refrescarEstadoUsb()}
-                className={`rounded-lg px-3 py-1 text-[11px] font-bold text-white transition cursor-pointer disabled:opacity-50 ${
-                  lectorConectado
-                    ? 'bg-emerald-700 hover:bg-emerald-800'
-                    : 'bg-rose-700 hover:bg-rose-800'
-                }`}
-              >
-                {verificandoUsb ? 'Verificando USB...' : '🔄 Verificar Puerto USB Ahora'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {estadoUsb.enNubeSinUsbServidor && soportaWebUsbNavegador() && !lectorConectado && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await solicitarVinculacionWebUsbBit4id();
+                        await refrescarEstadoUsb();
+                      } catch (err: any) {
+                        setErrorLectura(err?.message || 'No se seleccionó ningún lector USB.');
+                      }
+                    }}
+                    className="rounded-lg bg-[#052c65] px-3 py-1 text-[11px] font-bold text-white hover:bg-blue-950 transition cursor-pointer"
+                  >
+                    🔌 Vincular Lector USB Bit4id
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={verificandoUsb}
+                  onClick={() => void refrescarEstadoUsb()}
+                  className={`rounded-lg px-3 py-1 text-[11px] font-bold text-white transition cursor-pointer disabled:opacity-50 ${
+                    lectorConectado
+                      ? 'bg-emerald-700 hover:bg-emerald-800'
+                      : 'bg-rose-700 hover:bg-rose-800'
+                  }`}
+                >
+                  {verificandoUsb ? 'Verificando USB...' : '🔄 Verificar Puerto USB Ahora'}
+                </button>
+              </div>
             </div>
             <p className={lectorConectado ? 'text-emerald-900' : 'text-rose-900 font-semibold'}>
               {estadoUsb.mensaje}

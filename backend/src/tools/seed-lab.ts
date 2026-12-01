@@ -383,6 +383,21 @@ const CUENTAS_DEMO: DemoAccountConfig[] = [
  * las cuentas institucionales de demostración y garantiza receptores operativos en todas las áreas vigentes.
  */
 export async function sincronizarPadronInstitucionalSuiza(pool: Pool): Promise<void> {
+  // Asegurar catálogo oficial de tipos de documento de identidad (DNI, CE, RUC, PASAPORTE)
+  await pool.query(`
+    INSERT INTO sigd_auth.tipos_documento (codigo, descripcion, requiere_ruc, largo, vigente)
+    VALUES
+      ('DNI',       'Documento Nacional de Identidad', FALSE, 8,  TRUE),
+      ('CE',        'Carné de Extranjería',            FALSE, 9,  TRUE),
+      ('RUC',       'Registro Único de Contribuyentes', TRUE, 11, TRUE),
+      ('PASAPORTE', 'Pasaporte',                       FALSE, 12, TRUE)
+    ON CONFLICT (codigo) DO UPDATE
+      SET descripcion  = EXCLUDED.descripcion,
+          requiere_ruc = EXCLUDED.requiere_ruc,
+          largo        = EXCLUDED.largo,
+          vigente      = TRUE
+  `);
+
   // Asegurar jerarquía orgánica completa (padres primero por trigger ltree)
   await pool.query(`
     INSERT INTO sigd_org.area (area_id, codigo, nombre, area_padre_id, path, vigente)

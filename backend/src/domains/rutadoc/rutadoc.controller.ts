@@ -1,5 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Request, Response, RequestHandler } from 'express';
 import type { Pool } from 'pg';
+import { PDFDocument } from 'pdf-lib';
 import { UnauthorizedError, ForbiddenError, NotFoundError } from '../../shared/domain/errors/index.js';
 import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
 import { headObject, generarUrlPresigned } from '../../core/storage/s3-storage.service.js';
@@ -478,7 +481,51 @@ export function crearControladorRutaDoc(
 
       const doc = resDoc.rows[0];
       const storage = new DocumentoStorageService();
-      const buffer = await storage.obtenerObjetoS3(doc.s3_key, doc.s3_bucket);
+      let buffer: Buffer | null = null;
+
+      // Autorrecuperación para certificados emitidos antes de habilitar el prefijo certificados/:
+      // extraer la Página 1 (Certificado Oficial IESTP "Suiza") del PDF combinado de la Resolución Directoral.
+      if (doc.s3_key.startsWith('certificados/')) {
+        const rutaCertLocal = path.resolve(
+          process.cwd(),
+          '.storage',
+          storage.canonicalBucket,
+          doc.s3_key.replace(/^[/\\]+/, ''),
+        );
+        if (!fs.existsSync(rutaCertLocal)) {
+          try {
+            const resHermano = await opciones.pool.query<{ s3_key: string; s3_bucket: string }>(
+              `SELECT s3_key, s3_bucket
+                 FROM sigd_doc.documento_adjunto
+                WHERE (expediente_tra_id = $1::uuid OR expediente_id = $1::uuid)
+                  AND s3_key LIKE 'resoluciones/%'
+                ORDER BY creado_en DESC
+                LIMIT 1`,
+              [id],
+            );
+            if (resHermano.rows[0]) {
+              const bufRes = await storage.obtenerObjetoS3(
+                resHermano.rows[0].s3_key,
+                resHermano.rows[0].s3_bucket,
+              );
+              const pdfOrigen = await PDFDocument.load(bufRes, { ignoreEncryption: true });
+              if (pdfOrigen.getPageCount() >= 2) {
+                const pdfCertSolo = await PDFDocument.create();
+                const [pagCert] = await pdfCertSolo.copyPages(pdfOrigen, [0]);
+                pdfCertSolo.addPage(pagCert);
+                buffer = Buffer.from(await pdfCertSolo.save());
+                await storage.subirDocumentoPdf({ s3Key: doc.s3_key, buffer });
+              }
+            }
+          } catch {
+            // Continuar con obtenerObjetoS3 normal si no aplica extracción
+          }
+        }
+      }
+
+      if (!buffer) {
+        buffer = await storage.obtenerObjetoS3(doc.s3_key, doc.s3_bucket);
+      }
 
       const mime = doc.mime_type || 'application/pdf';
       res.setHeader('Content-Type', mime);
