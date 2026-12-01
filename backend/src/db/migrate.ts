@@ -444,6 +444,7 @@ export async function ejecutarMigraciones(pool: Pool, opciones: { timeoutLockMs?
   const aplicadas: string[] = [];
 
   try {
+    await cliente.query("SET statement_timeout = '0'").catch(() => undefined);
     await esperarCandado(cliente, lockId, timeoutLockMs);
     await cliente.query('BEGIN');
 

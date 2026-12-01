@@ -129,9 +129,9 @@ try {
        AND e.estado IN ('RESUELTO', 'ARCHIVADO')
        AND (u.estado_nuevo IS NULL OR u.estado_nuevo <> e.estado);
   `);
-  await pool.query('REFRESH MATERIALIZED VIEW sigd_tra.mv_kpis_mgd_mensual').catch(() => {});
-  await pool.query('REFRESH MATERIALIZED VIEW sigd_tra.mv_tiempos_retencion_area').catch(() => {});
-  await generarColeccionPdfsRequisitosSuiza().catch(() => {});
+  void pool.query('REFRESH MATERIALIZED VIEW sigd_tra.mv_kpis_mgd_mensual').catch(() => {});
+  void pool.query('REFRESH MATERIALIZED VIEW sigd_tra.mv_tiempos_retencion_area').catch(() => {});
+  void generarColeccionPdfsRequisitosSuiza().catch(() => {});
 } catch {
   // Ignorar si la proyección aún no existe
 }
@@ -151,8 +151,8 @@ if (process.env.NODE_ENV === 'production' && process.env.ALLOW_INMEMORY_SESSION_
 }
 
 const app = construirApp(pool, busSse);
-const servidor = app.listen(port, () => {
-  console.log(`SIGD Backend escuchando en http://localhost:${port}`);
+const servidor = app.listen(port, '0.0.0.0', () => {
+  console.log(`SIGD Backend escuchando en http://0.0.0.0:${port}`);
   console.log(`API canónica: http://localhost:${port}${API_PREFIX}`);
   console.log(`Sondas: http://localhost:${port}/health · http://localhost:${port}/ready`);
 });

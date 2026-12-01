@@ -13,16 +13,18 @@ RUN npm run build
 
 FROM node:24-bookworm-slim AS backend-builder
 WORKDIR /app/backend
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY backend/package*.json ./
 RUN npm ci
 COPY backend/ ./
-RUN npm run build
+RUN npm run build && npm prune --omit=dev
 
 FROM node:24-bookworm-slim AS production
 WORKDIR /app/backend
 
 ENV NODE_ENV=production \
     PORT=3000 \
+    DB_POOL_MAX=5 \
     SERVE_STATIC_FRONTEND=true \
     DISABLE_EMBEDDED_VITE=true \
     ALLOW_INMEMORY_SESSION_IN_PROD=true \
@@ -34,11 +36,12 @@ ENV NODE_ENV=production \
     REFIRMA_EXIGIR_HTTPS=false
 
 COPY --from=backend-builder /app/backend/package*.json ./
-RUN npm ci --omit=dev && npm cache clean --force
-
+COPY --from=backend-builder /app/backend/node_modules ./node_modules
 COPY --from=backend-builder /app/backend/dist ./dist
 COPY --from=backend-builder /app/backend/migraciones ./migraciones
+COPY --from=backend-builder /app/backend/baselines ./baselines
 COPY --from=backend-builder /app/backend/src/assets ./src/assets
+COPY --from=backend-builder /app/backend/src/tools ./src/tools
 COPY --from=frontend-builder /app/frontend/dist /app/frontend/dist
 
 EXPOSE 3000

@@ -16,7 +16,7 @@
     "test:watch": "vitest"
   },
   "engines": {
-    "node": ">=24.19.0 <25"
+    "node": ">=20"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.9.1",
