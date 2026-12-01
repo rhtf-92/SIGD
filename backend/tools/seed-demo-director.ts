@@ -18,7 +18,7 @@ if (!databaseUrl) {
 }
 
 const host = new URL(databaseUrl).hostname;
-if (!['localhost', '127.0.0.1', '::1'].includes(host)) {
+if (!['localhost', '127.0.0.1', '::1', 'postgres', 'sigd_postgres'].includes(host)) {
   throw new Error(`El seeder demo sólo opera sobre BD local; host resuelto: ${host}.`);
 }
 

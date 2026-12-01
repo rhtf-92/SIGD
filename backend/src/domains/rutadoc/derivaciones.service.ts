@@ -59,8 +59,8 @@ function exigirAreaActual(
 }
 
 function obtenerActorId(contexto = getRequestContext()): string {
-  const actorId = contexto?.usuario_id;
-  if (typeof actorId !== 'string' || !esIdMovimiento(actorId)) {
+  const actorId = contexto?.usuario_id; console.log('DEBUG_SVC', JSON.stringify(contexto));
+  if (typeof actorId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(actorId)) {
     throw new UnauthorizedError({ detail: 'El operador no tiene un identificador UUID válido.' });
   }
   return actorId;

@@ -15,7 +15,8 @@ services:
       test: ["CMD-SHELL", "pg_isready -U postgres -d sigd_prueba"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+      start_period: 40s
 
   # 2. Almacenamiento de Objetos S3
   minio:
@@ -61,10 +62,6 @@ services:
       S3_BUCKET: sigd-expedientes
       REDIS_URL: redis://redis:6379
       OUTBOX_POLL_INTERVAL_MS: 5000
-      REFIRMA_WEBHOOK_SECRET: demo-secret-refirma-2026
-      REFIRMA_EXIGIR_HTTPS: "false"
-      REFIRMA_HOSTS_PERMITIDOS: localhost
-      HOST_PUBLICO: http://localhost:3000
     ports:
       - "3000:3000"
     depends_on:

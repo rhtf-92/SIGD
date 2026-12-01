@@ -31,7 +31,7 @@ export function crearRouterFirmaDemo(pool: Pool): Router {
       for (const linea of (asunto.match(/.{1,85}(\s|$)/g) ?? [asunto])) { page.drawText(linea.trim(), { x: 50, y, size: 11, font, color: rgb(0, 0, 0) }); y -= 16; }
       page.drawText(`Firmado por: ${sin(firmante)}`, { x: 50, y: y - 20, size: 10, font });
       page.drawText(`Fecha: ${new Date().toISOString()}`, { x: 50, y: y - 36, size: 10, font });
-      let bytes = Buffer.from(await pdf.save());
+      let bytes: Buffer<ArrayBufferLike> = Buffer.from(await pdf.save());
       let firmaCripto = false;
       const key = `resoluciones/firma-${Date.now()}.pdf`;
 

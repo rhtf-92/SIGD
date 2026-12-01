@@ -1,4 +1,4 @@
-﻿import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { ValidationError } from '../../shared/domain/errors/index.js';
 import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
@@ -194,8 +194,8 @@ export class RadicacionVirtualService {
     const tipoDocumentalId = await this.obtenerTipoDocumental(cliente);
     const registro = await cliente.query<FilaExpediente>(
       `INSERT INTO sigd_tra.expediente
-         (codigo_expediente, numero, dni_solicitante, tipo_documental_id, solicitante_id, estado, fecha_radicacion)
-       VALUES ($1, $1, NULL, $2, $3, 'REGISTRADO', $4)
+         (codigo_expediente, numero, dni_solicitante, tipo_documental_id, solicitante_id, estado, fecha_radicacion, area_destino_id)
+       VALUES ($1, $1, NULL, $2, $3, 'REGISTRADO', $4, (SELECT area_id FROM sigd_org.area WHERE nombre = 'Mesa de Partes' LIMIT 1))
        RETURNING expediente_id::text AS expediente_id`,
       [cut, tipoDocumentalId, datos.idPersona, horario.radicacionLegal],
     );

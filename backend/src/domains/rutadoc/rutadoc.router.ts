@@ -16,7 +16,7 @@ import { ServicioTrazabilidadRutaDoc } from './trazabilidad.service.js';
 import { ServicioFoliacionRutaDoc } from './foliacion.service.js';
 import { crearRepositoriosLecturaRutaDoc } from './lecturas.repository.js';
 import { crearRouterDerivaciones } from './derivaciones.controller.js';
-import { setUnidadOrganicaId, setUsuarioId } from '../../shared/request-context/request-context.js';
+import { crearContexto, getRequestContext, runWithContext } from '../../shared/request-context/request-context.js';
 import { ForbiddenError, UnauthorizedError } from '../../shared/domain/errors/index.js';
 import type { CalendarioLaboralPort } from './sla.types.js';
 import type { ClasificadorCcdPort } from './ccd.types.js';
@@ -146,9 +146,8 @@ export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDo
   derivaciones.use(async (req, _res, next) => {
     const actor = await proveedorActor.obtenerActor(req);
     if (!actor) throw new UnauthorizedError();
-    setUsuarioId(actor.id);
-    setUnidadOrganicaId(actor.unidadOrganicaId ?? null);
-    next();
+    const base = getRequestContext() ?? crearContexto();
+    runWithContext({ ...base, usuario_id: actor.id, unidad_organica_id: actor.unidadOrganicaId ?? null }, () => next());
   });
   derivaciones.use(crearRouterDerivaciones(pool));
   router.use('/expedientes', derivaciones);

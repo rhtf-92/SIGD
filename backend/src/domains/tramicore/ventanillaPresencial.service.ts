@@ -126,7 +126,7 @@ export class VentanillaPresencialService {
            $2,
             $3,
             $4,
-            $5::uuid,
+            COALESCE($5::uuid, (SELECT area_id FROM sigd_org.area WHERE nombre = 'Mesa de Partes' LIMIT 1)),
            'RECEPCIONADO',
            $6
          ) RETURNING expediente_id;`,
