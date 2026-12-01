@@ -125,6 +125,8 @@ describe("Suite de Pruebas de Ventanilla Presencial y Ticket Cargo CUT (ENT-M02-
     await user.type(screen.getByLabelText(/Teléfono \/ Celular de Contacto \*/i), "961234567");
     await user.selectOptions(screen.getByLabelText(/Procedimiento TUPA 2026/i), "01");
     await user.type(screen.getByLabelText(/Asunto \/ Petitorio Concreto \*/i), "Solicitud de convalidación académica");
+    // Requisitos TUPA incompletos: se confirma la recepción con observaciones (Art. 136 LPAG)
+    await user.click(screen.getByLabelText(/Recibir con observaciones/i));
 
     const botonRegistrar = screen.getByRole("button", { name: /✓ Registrar y Emitir Cargo CUT/i });
     await user.click(botonRegistrar);

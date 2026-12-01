@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import request from 'supertest';
 import type { Pool, PoolClient } from 'pg';
 import { construirApp } from '../../../../src/app.js';
+import { firmarTokenAcceso } from '../../../../src/core/auth/jwt.service.js';
 import { RadicacionVirtualService } from '../../../../src/domains/tramicore/radicacionVirtual.service.js';
 import { VentanillaPresencialService } from '../../../../src/domains/tramicore/ventanillaPresencial.service.js';
 import {
@@ -25,6 +26,13 @@ import {
  *  1. Mesa de Partes Virtual (24x7) con corte legal 16:30 hrs y cargo digital S3/SHA-256
  *  2. Ventanilla Presencial con ticket térmico POS ESC/POS y foliación AGN
  */
+
+
+const TOKEN_MESA_PARTES = firmarTokenAcceso({
+  sub: '00000000-0000-0000-0003-000000000001',
+  roles: ['MESA_PARTES'],
+});
+const AUTH_MESA_PARTES = `Bearer ${TOKEN_MESA_PARTES}`;
 
 describe('Fullstack E2E Integration Suite — Radicación TUPA & Trámite Lifecycle (M3/M4)', () => {
   const dummyHashA = '1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef';
@@ -329,6 +337,7 @@ describe('Fullstack E2E Integration Suite — Radicación TUPA & Trámite Lifecy
 
       const res = await request(app)
         .post('/api/v1/tramites/ventanilla-presencial')
+        .set('Authorization', AUTH_MESA_PARTES)
         .send({
           dniSolicitante: '88776655',
           datosRemitente: 'Asociación de Egresados IESTP Suiza',
@@ -348,7 +357,9 @@ describe('Fullstack E2E Integration Suite — Radicación TUPA & Trámite Lifecy
       const { fakePool } = crearMockPool('EXP-2026-000789');
       const app = construirApp(fakePool);
 
-      const res = await request(app).get('/api/v1/tramites/ventanilla/cargo/EXP-2026-000789');
+      const res = await request(app)
+        .get('/api/v1/tramites/ventanilla/cargo/EXP-2026-000789')
+        .set('Authorization', AUTH_MESA_PARTES);
 
       expect(res.status).toBe(200);
       expect(res.body.cut).toBe('EXP-2026-000789');

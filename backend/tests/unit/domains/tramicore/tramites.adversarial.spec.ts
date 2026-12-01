@@ -4,12 +4,19 @@ import type { Pool, PoolClient } from 'pg';
 import fs from 'node:fs';
 import path from 'node:path';
 import { construirApp } from '../../../../src/app.js';
+import { firmarTokenAcceso } from '../../../../src/core/auth/jwt.service.js';
 import { RadicacionVirtualService } from '../../../../src/domains/tramicore/radicacionVirtual.service.js';
 import { VentanillaPresencialService } from '../../../../src/domains/tramicore/ventanillaPresencial.service.js';
 import {
   radicacionVirtualSchema,
   ventanillaPresencialSchema,
 } from '../../../../src/domains/tramicore/tramites.schemas.js';
+
+const TOKEN_MESA_PARTES = firmarTokenAcceso({
+  sub: '00000000-0000-0000-0003-000000000001',
+  roles: ['MESA_PARTES'],
+});
+const AUTH_MESA_PARTES = `Bearer ${TOKEN_MESA_PARTES}`;
 
 describe('Adversarial Challenger — Milestone 1: TramiCore, Catálogo TUPA, Cargo & SQL DDL', () => {
   // ---------------------------------------------------------------------------
@@ -137,7 +144,9 @@ describe('Adversarial Challenger — Milestone 1: TramiCore, Catálogo TUPA, Car
       const app = construirApp(fakePool);
 
       // Envío con CUT en minúsculas y espacios para verificar normalización
-      const res = await request(app).get('/api/v1/tramites/ventanilla/cargo/ exp-2026-000001 ');
+      const res = await request(app)
+        .get('/api/v1/tramites/ventanilla/cargo/ exp-2026-000001 ')
+        .set('Authorization', AUTH_MESA_PARTES);
 
       expect(res.status).toBe(200);
       expect(cutParam).toBe('EXP-2026-000001');
@@ -165,7 +174,9 @@ describe('Adversarial Challenger — Milestone 1: TramiCore, Catálogo TUPA, Car
       } as unknown as Pool;
 
       const app = construirApp(fakePool);
-      const res = await request(app).get('/api/v1/tramites/ventanilla/cargo/EXP-2026-999999');
+      const res = await request(app)
+        .get('/api/v1/tramites/ventanilla/cargo/EXP-2026-999999')
+        .set('Authorization', AUTH_MESA_PARTES);
 
       expect(res.status).toBe(404);
       expect(res.body.detail).toContain('No se encontró cargo físico registrado para el CUT EXP-2026-999999');
@@ -436,48 +447,8 @@ describe('Adversarial Challenger — Milestone 1: TramiCore, Catálogo TUPA, Car
       expect(queriesEjecutadas.some((q) => q.includes('INSERT INTO sigd_tra.asiento_registro'))).toBe(true);
     });
 
-    // -------------------------------------------------------------------------
-    // ADVERSARIAL FINDING: Método estático heredado registrarExpediente
-    // -------------------------------------------------------------------------
-    it('ADVERSARIAL CHALLENGE: registrarExpediente estático conserva columnas incompatibles con 05_sigd_tra.sql', async () => {
-      // Este test demuestra empíricamente que el método estático registrarExpediente
-      // usa columnas inexistentes en sigd_tra.expediente:
-      // - 'cut' en vez de 'codigo_expediente'
-      // - 'canal_recepcion' (no existe)
-      // - 'id_operador_ventanilla' (no existe)
-      // - 'datos_remitente' (no existe)
-      // - 'folios' (no existe)
-      // - 'estado_tramite' en vez de 'estado'
-      let queryCapturada = '';
-      const mockDb = {
-        query: vi.fn(async (sql: string) => {
-          queryCapturada = sql;
-          return { rows: [{ id_expediente: 'dummy' }] };
-        }),
-      };
-
-      await VentanillaPresencialService.registrarExpediente(
-        {
-          idOperadorVentanilla: 1,
-          datosRemitente: 'Test',
-          asunto: 'Test Asunto',
-          foliosTotales: 1,
-        },
-        mockDb,
-      );
-
-      // Confirmar que la consulta del método estático todavía contiene las columnas no canónicas
-      const columnasIncompatibles = [
-        'cut,',
-        'canal_recepcion,',
-        'id_operador_ventanilla,',
-        'datos_remitente,',
-        'folios,',
-        'estado_tramite,',
-      ];
-      for (const col of columnasIncompatibles) {
-        expect(queryCapturada).toContain(col);
-      }
+    it('el método estático heredado registrarExpediente (Math.random + columnas inexistentes) fue eliminado', () => {
+      expect((VentanillaPresencialService as unknown as Record<string, unknown>).registrarExpediente).toBeUndefined();
     });
   });
 
@@ -495,6 +466,7 @@ describe('Adversarial Challenger — Milestone 1: TramiCore, Catálogo TUPA, Car
         '05_sigd_tra.sql',
         '06_sigd_rut.sql',
         '07_sigd_reportes.sql',
+        '11_sigd_tra_recepcion_ventanilla.sql',
       ];
 
       const contenidoTotalDdl = archivosDdl

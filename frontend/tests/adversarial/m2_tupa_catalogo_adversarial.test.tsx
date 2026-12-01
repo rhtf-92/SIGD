@@ -52,9 +52,18 @@ const radicacionVirtualSchema = z
   })
   .strict();
 
+// Espejo del contrato backend (tramites.schemas.ts) — Ventanilla Presencial v2.
 const ventanillaPresencialSchema = z.object({
-  dniSolicitante: z.string().regex(/^[0-9]{8}$/, "DNI debe contener exactamente 8 dígitos"),
+  tipoDocumentoIdentidad: z.enum(["DNI", "CE", "RUC"]),
+  numeroDocumento: z.string().regex(/^([0-9]{8}|(10|15|17|20)[0-9]{9}|[A-Z0-9]{9,12})$/),
+  tipoPersona: z.enum(["NATURAL", "JURIDICA"]),
   datosRemitente: z.string().min(3),
+  correo: z.string().email(),
+  telefono: z.string().regex(/^(9[0-9]{8}|0?[1-8][0-9]{5,7})$/),
+  tipoDocumentoPresentado: z.enum(["SOLICITUD", "OFICIO", "CARTA", "EXPEDIENTE_EXTERNO", "INFORME"]),
+  requisitosVerificados: z.array(z.string()),
+  requisitosTotales: z.number().int().min(0),
+  recibirConObservaciones: z.boolean(),
   asunto: z.string().min(5).max(500),
   foliosTotales: z.coerce.number().int().positive(),
   areaDestinoId: z.string().regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/).optional(),
@@ -457,6 +466,8 @@ describe("ADVERSARIAL CHALLENGE — Milestone 2: Catálogo TUPA Unificado", () =
         await user.selectOptions(selectTupa, codigoSelect);
 
         await user.type(screen.getByLabelText(/Asunto \/ Petitorio Concreto \*/i), "Petitorio formal en ventanilla");
+        const confirmarObservaciones = screen.queryByLabelText(/Recibir con observaciones/i);
+        if (confirmarObservaciones) await user.click(confirmarObservaciones);
 
         const btnSubmit = screen.getByRole("button", { name: /✓ Registrar y Emitir Cargo CUT/i });
         await user.click(btnSubmit);
@@ -470,7 +481,8 @@ describe("ADVERSARIAL CHALLENGE — Milestone 2: Catálogo TUPA Unificado", () =
         expect(parseResult.success).toBe(true);
 
         if (parseResult.success) {
-          expect(parseResult.data.dniSolicitante).toBe("74561238");
+          expect(parseResult.data.tipoDocumentoIdentidad).toBe("DNI");
+          expect(parseResult.data.numeroDocumento).toBe("74561238");
           expect(parseResult.data.datosRemitente).toBe("Administrado Presencial");
           expect(parseResult.data.foliosTotales).toBe(1);
         }

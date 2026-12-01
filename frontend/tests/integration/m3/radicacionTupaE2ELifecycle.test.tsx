@@ -306,6 +306,8 @@ describe("Fullstack E2E Lifecycle & Multi-TUPA Integration Suite (M3/M4)", () =>
         await user.selectOptions(selectorTupa, opcionValue);
 
         await user.type(screen.getByLabelText(/Asunto \/ Petitorio Concreto \*/i), `Trámite presencial ${proc.nombre}`);
+        const confirmarObservaciones = screen.queryByLabelText(/Recibir con observaciones/i);
+        if (confirmarObservaciones) await user.click(confirmarObservaciones);
 
         const botonRegistrar = screen.getByRole("button", { name: /✓ Registrar y Emitir Cargo CUT/i });
         await user.click(botonRegistrar);
@@ -314,7 +316,8 @@ describe("Fullstack E2E Lifecycle & Multi-TUPA Integration Suite (M3/M4)", () =>
         expect(payloadVentanilla).toBeDefined();
         expect(payloadVentanilla.idTipoTramiteTupa).toBe(proc.uuid);
         expect(payloadVentanilla.codigoTupa).toBe(proc.codigo);
-        expect(payloadVentanilla.dniSolicitante).toBe("45872315");
+        expect(payloadVentanilla.tipoDocumentoIdentidad).toBe("DNI");
+        expect(payloadVentanilla.numeroDocumento).toBe("45872315");
       },
     );
   });
