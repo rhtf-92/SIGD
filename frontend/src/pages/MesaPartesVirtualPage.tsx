@@ -12,10 +12,10 @@ import { TramiteWizard } from '../features/tramites/TramiteWizard';
 
 export const MesaPartesVirtualPage: React.FC = () => {
   return (
-    <main className="min-h-screen bg-slate-50 py-8 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-5xl mx-auto space-y-6">
+    <main className="min-h-screen bg-slate-50 py-8 px-4 sm:px-6 lg:px-8 print:min-h-0 print:bg-white print:p-0">
+      <div className="max-w-5xl mx-auto space-y-6 print:max-w-none print:space-y-0">
         {/* Cabecera Institucional */}
-        <header className="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+        <header className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 print:hidden">
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
             <div>
               <span className="inline-block bg-sky-100 text-sky-800 text-xs font-semibold px-3 py-1 rounded-full uppercase tracking-wider mb-2">

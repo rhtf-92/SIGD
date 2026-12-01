@@ -19,17 +19,31 @@
  */
 
 import React, { useState, useCallback, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import type {
   TramiteWizardState,
   WizardAction,
   WizardStep,
   CargoDigitalResponse,
 } from '../../../types/tramiteWizardState';
-import QrCodeView from '../../common/QrCodeView';
 import { apiClient } from '../../../api/client';
 import { ApiHttpError } from '../../../types/api';
 import { etiquetaEstadoPago, obtenerLiquidacionTramite } from '../../../services/tesoreriaService';
 import type { LiquidacionTramiteDto, OrdenPagoResumen } from '../../../types/tesoreria';
+
+function formatearFechaLima(valor: string | null | undefined): string {
+  if (!valor) return 'No registrada';
+  const fecha = new Date(valor);
+  if (Number.isNaN(fecha.getTime())) return valor;
+  return new Intl.DateTimeFormat('es-PE', {
+    timeZone: 'America/Lima',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(fecha);
+}
 
 interface RadicacionVirtualResponse {
   expedienteId: string;
@@ -285,125 +299,123 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
   if (cargoEmitido) {
     return (
       <div className="space-y-6">
-        <div className="rounded-2xl border border-emerald-200 bg-white p-6 sm:p-8 shadow-sm text-center">
-          {/* Icono de Confirmación Oficial */}
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-600 mb-3 shadow-xs">
-            <svg
-              className="h-7 w-7"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              aria-hidden="true"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2.5}
-                d="M5 13l4 4L19 7"
-              />
-            </svg>
-          </div>
-
-          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 mb-2">
-            Radicación Formal Exitosa (Mesa de Partes Virtual)
-          </span>
-
-          <h2 className="text-xl sm:text-2xl font-black text-slate-900">
-            Cargo de Recepción Digital (CUT)
-          </h2>
-          <p className="mt-1 text-xs text-slate-500 max-w-md mx-auto">
-            Su expediente ha sido asentado en el Sistema de Gestión Documentaria del IESTP &ldquo;Suiza&rdquo; con valor legal conforme al TUO de la Ley N° 27444.
-          </p>
-
-          {/* Tarjeta Destacada del CUT */}
-          <div className="mt-5 inline-block rounded-xl border-2 border-dashed border-[#006EC7] bg-blue-50/70 px-6 py-4">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-blue-800">
-              Código Único de Trámite
-            </p>
-            <p className="text-2xl sm:text-3xl font-black tracking-tight text-[#006EC7] mt-1 font-mono">
-              {cargoEmitido.cut}
-            </p>
-            <div className="mt-2 flex items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={handleCopiarCut}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#006EC7] hover:underline cursor-pointer"
-              >
-                {copiado ? '✓ ¡CUT Copiado al Portapapeles!' : 'Copiar Código CUT'}
-              </button>
-            </div>
-          </div>
-
-          {/* Código QR de Validación 24/7 */}
-          <div className="mt-6 flex flex-col items-center justify-center">
-            <QrCodeView
-              value={cargoEmitido.qrValidationUrl || cargoEmitido.cut}
-              size={135}
-              ariaLabel={`Código QR de validación legal para el expediente ${cargoEmitido.cut}`}
-            />
-            <p className="text-[11px] text-slate-500 mt-2 font-mono">
-              Escanee para verificar autenticidad y estado procesal en línea
-            </p>
-          </div>
-
-          {/* Resumen del Cargo */}
-          <div className="mt-6 max-w-lg mx-auto text-left rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-2 text-xs text-slate-700">
-            <div className="flex justify-between border-b border-slate-200 pb-1.5">
-              <span className="font-bold text-slate-900">Remitente:</span>
-              <span className="truncate max-w-[240px]">{cargoEmitido.remitente}</span>
-            </div>
-            <div className="flex justify-between border-b border-slate-200 pb-1.5">
-              <span className="font-bold text-slate-900">Asunto:</span>
-              <span className="truncate max-w-[240px]">{cargoEmitido.asunto}</span>
-            </div>
-            <div className="flex justify-between border-b border-slate-200 pb-1.5">
-              <span className="font-bold text-slate-900">Fecha de Radicación:</span>
-              <span className="font-mono">{cargoEmitido.fechaRadicacion}</span>
-            </div>
-            <div className="flex justify-between border-b border-slate-200 pb-1.5">
-              <span className="font-bold text-slate-900">Recepción Oficial:</span>
-              <span className="font-semibold text-emerald-700 font-mono">
-                {cargoEmitido.fechaRecepcionOficial}
-              </span>
-            </div>
-            <div className="flex justify-between pt-0.5">
-              <span className="font-bold text-slate-900">Hash SHA-256:</span>
-              <span className="text-[10px] text-slate-500 font-mono truncate max-w-[220px]">
-                {cargoEmitido.hashTransaccion}
-              </span>
-            </div>
-            {cargoEmitido.pago && (
-              <div className="border-t border-slate-200 pt-2 space-y-1">
-                <div className="flex justify-between">
-                  <span className="font-bold text-slate-900">Orden de Pago Tesorería:</span>
-                  <span className="font-mono font-semibold text-blue-800">{cargoEmitido.pago.codigoOrden}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="font-bold text-slate-900">Monto / Estado:</span>
-                  <span className="font-semibold text-slate-900">
-                    S/ {cargoEmitido.pago.montoRequerido.toFixed(2)} · {etiquetaEstadoPago(cargoEmitido.pago.estado)}
-                  </span>
+        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm [print-color-adjust:exact] [-webkit-print-color-adjust:exact]">
+          {/* Cabecera Institucional */}
+          <div className="bg-[#0B2545] text-white px-6 py-4 border-b-4 border-amber-400">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5 text-left">
+                <img
+                  src="/img/logo.jpg"
+                  alt='Escudo oficial del IESTP "Suiza"'
+                  className="h-12 w-12 rounded-xl border-2 border-amber-400/80 bg-white object-cover p-0.5 shrink-0"
+                />
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-amber-300">
+                    Radicación Formal Exitosa · Mesa de Partes Virtual
+                  </p>
+                  <h2 className="text-base sm:text-lg font-extrabold leading-tight">
+                    IESTP &ldquo;Suiza&rdquo; — Constancia Oficial de Recepción
+                  </h2>
+                  <p className="text-[11px] text-blue-100">
+                    Pucallpa, Ucayali · TUO de la Ley N.° 27444
+                  </p>
                 </div>
               </div>
-            )}
+              <span className="hidden sm:inline-block rounded-full bg-emerald-500/20 border border-emerald-300/50 px-3 py-1 text-[11px] font-bold text-emerald-200">
+                Asentado
+              </span>
+            </div>
           </div>
 
-          {/* Botonera Posterior */}
-          <div className="mt-7 flex flex-wrap justify-center gap-3">
-            <button
-              type="button"
-              onClick={handleImprimir}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition cursor-pointer shadow-xs"
-            >
-              🖨️ Imprimir Ticket de Cargo
-            </button>
-            <button
-              type="button"
-              onClick={handleIniciarNuevoTramite}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#006EC7] px-6 py-2.5 text-xs font-bold text-white hover:bg-[#005ba3] transition cursor-pointer shadow-xs"
-            >
-              Iniciar Nuevo Trámite
-            </button>
+          <div className="p-6 sm:p-8 text-center">
+            {/* Tarjeta Destacada del CUT */}
+            <div className="inline-block rounded-xl border-2 border-[#0B2545]/25 bg-blue-50/70 px-6 py-4">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-blue-800">
+                Código Único de Trámite (CUT)
+              </p>
+              <p className="text-2xl sm:text-3xl font-black tracking-tight text-[#0B2545] mt-1 font-mono">
+                {cargoEmitido.cut}
+              </p>
+              <div className="mt-2 flex items-center justify-center gap-2 print:hidden">
+                <button
+                  type="button"
+                  onClick={handleCopiarCut}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#006EC7] hover:underline cursor-pointer"
+                >
+                  {copiado ? '✓ ¡CUT Copiado al Portapapeles!' : 'Copiar Código CUT'}
+                </button>
+              </div>
+            </div>
+
+            {/* Resumen del Cargo */}
+            <div className="mt-6 max-w-lg mx-auto text-left rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-2 text-xs text-slate-700">
+              <div className="flex justify-between gap-3 border-b border-slate-200 pb-1.5">
+                <span className="font-bold text-slate-900">Remitente:</span>
+                <span className="text-right font-medium">{cargoEmitido.remitente}</span>
+              </div>
+              <div className="flex justify-between gap-3 border-b border-slate-200 pb-1.5">
+                <span className="font-bold text-slate-900">Asunto:</span>
+                <span className="text-right">{cargoEmitido.asunto}</span>
+              </div>
+              <div className="flex justify-between gap-3 border-b border-slate-200 pb-1.5">
+                <span className="font-bold text-slate-900">Cómputo Legal (Lima):</span>
+                <span className="font-mono">{formatearFechaLima(cargoEmitido.fechaRadicacion)}</span>
+              </div>
+              <div className="flex justify-between gap-3 border-b border-slate-200 pb-1.5">
+                <span className="font-bold text-slate-900">Recepción Real (Lima):</span>
+                <span className="font-semibold text-emerald-700 font-mono">
+                  {formatearFechaLima(cargoEmitido.fechaRecepcionOficial)}
+                </span>
+              </div>
+              <div className="flex justify-between gap-3 pt-0.5">
+                <span className="font-bold text-slate-900">Hash SHA-256:</span>
+                <span className="text-[10px] text-slate-500 font-mono truncate max-w-[240px]">
+                  {cargoEmitido.hashTransaccion}
+                </span>
+              </div>
+              {cargoEmitido.pago && (
+                <div className="border-t border-slate-200 pt-2 space-y-1">
+                  <div className="flex justify-between">
+                    <span className="font-bold text-slate-900">Orden de Pago Tesorería:</span>
+                    <span className="font-mono font-semibold text-blue-800">{cargoEmitido.pago.codigoOrden}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="font-bold text-slate-900">Monto / Estado:</span>
+                    <span className="font-semibold text-slate-900">
+                      S/ {cargoEmitido.pago.montoRequerido.toFixed(2)} · {etiquetaEstadoPago(cargoEmitido.pago.estado)}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Botonera Posterior */}
+            <div className="mt-7 flex flex-wrap justify-center gap-3 print:hidden">
+              {cargoEmitido.pago &&
+                cargoEmitido.pago.estado !== 'VALIDADO' &&
+                cargoEmitido.pago.estado !== 'EXONERADO' && (
+                  <Link
+                    to={`/tesoreria?cut=${encodeURIComponent(cargoEmitido.cut)}`}
+                    className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-amber-700 transition shadow-xs"
+                  >
+                    Pagar / Registrar Comprobante →
+                  </Link>
+                )}
+              <button
+                type="button"
+                onClick={handleImprimir}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition cursor-pointer shadow-xs"
+              >
+                Descargar / Imprimir Cargo (PDF)
+              </button>
+              <button
+                type="button"
+                onClick={handleIniciarNuevoTramite}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#006EC7] px-6 py-2.5 text-xs font-bold text-white hover:bg-[#005ba3] transition cursor-pointer shadow-xs"
+              >
+                Iniciar Nuevo Trámite
+              </button>
+            </div>
           </div>
         </div>
       </div>

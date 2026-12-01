@@ -27,6 +27,7 @@ export default function PortalTesoreriaPage() {
 
   const [medioCodigo, setMedioCodigo] = useState("");
   const [numeroComprobante, setNumeroComprobante] = useState("");
+  const [referenciaOrigen, setReferenciaOrigen] = useState("");
   const [montoPagado, setMontoPagado] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [errorRegistro, setErrorRegistro] = useState("");
@@ -105,8 +106,20 @@ export default function PortalTesoreriaPage() {
       setErrorRegistro("Seleccione un medio de pago habilitado.");
       return;
     }
-    if (numeroComprobante.trim().length < 3) {
-      setErrorRegistro("Ingrese el número de operación, voucher o recibo (mínimo 3 caracteres).");
+    const esDigitalExterno = medioCodigo !== "CAJA";
+    const minComprobante = esDigitalExterno ? 5 : 3;
+    if (numeroComprobante.trim().length < minComprobante) {
+      setErrorRegistro(
+        `Ingrese el número de operación, voucher o recibo (mínimo ${minComprobante} caracteres).`,
+      );
+      return;
+    }
+    if (esDigitalExterno && referenciaOrigen.trim().length < 5) {
+      setErrorRegistro(
+        medioCodigo === "YAPE"
+          ? "Indique el celular o nombre del titular desde el cual realizó el Yape (mínimo 5 caracteres)."
+          : "Indique la cuenta origen, banco o agencia desde donde realizó el depósito (mínimo 5 caracteres).",
+      );
       return;
     }
     const montoNum = Number(montoPagado);
@@ -114,6 +127,10 @@ export default function PortalTesoreriaPage() {
       setErrorRegistro(`El monto pagado debe ser al menos S/ ${expediente.pago.monto.toFixed(2)}.`);
       return;
     }
+
+    const observacionFinal = referenciaOrigen.trim()
+      ? `${medioCodigo}: ${referenciaOrigen.trim()}`.slice(0, 300)
+      : undefined;
 
     setErrorRegistro("");
     setMensajeRegistro("");
@@ -123,6 +140,7 @@ export default function PortalTesoreriaPage() {
         medioPagoCodigo: medioCodigo,
         numeroComprobante: numeroComprobante.trim(),
         montoPagado: montoNum,
+        ...(observacionFinal ? { observacion: observacionFinal } : {}),
       });
       setExpediente((prev) => (prev ? { ...prev, pago: pagoActualizado } : prev));
       setMensajeRegistro(
@@ -273,87 +291,151 @@ export default function PortalTesoreriaPage() {
                   </p>
                 </div>
               ) : (
-                <form onSubmit={handleRegistrarComprobante} className="rounded-lg border border-blue-200 bg-white p-4 space-y-3">
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                    Registrar comprobante u operación de pago
-                  </p>
+                (() => {
+                  const medioActivo = expediente.pago.mediosPagoActivos.find(
+                    (mp) => mp.codigo === medioCodigo,
+                  );
+                  const esYape = medioCodigo === "YAPE";
+                  const esCaja = medioCodigo === "CAJA";
+                  return (
+                    <form onSubmit={handleRegistrarComprobante} className="rounded-lg border border-blue-200 bg-white p-4 space-y-3">
+                      <p className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                        Registrar comprobante u operación de pago
+                      </p>
 
-                  {expediente.pago.motivoObservacion && (
-                    <p className="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-                      Observación previa de Tesorería: {expediente.pago.motivoObservacion}
-                    </p>
-                  )}
+                      {expediente.pago.motivoObservacion && (
+                        <p className="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                          Observación previa de Tesorería: {expediente.pago.motivoObservacion}
+                        </p>
+                      )}
 
-                  {errorRegistro && (
-                    <p role="alert" className="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-                      {errorRegistro}
-                    </p>
-                  )}
+                      {errorRegistro && (
+                        <p role="alert" className="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                          {errorRegistro}
+                        </p>
+                      )}
 
-                  {mensajeRegistro && (
-                    <p role="status" className="rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
-                      {mensajeRegistro}
-                    </p>
-                  )}
+                      {mensajeRegistro && (
+                        <p role="status" className="rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                          {mensajeRegistro}
+                        </p>
+                      )}
 
-                  <div className="grid gap-3 sm:grid-cols-3 text-xs">
-                    <label className="block font-semibold text-slate-700">
-                      Medio de pago utilizado
-                      <select
-                        aria-label="Medio de pago utilizado"
-                        value={medioCodigo}
-                        onChange={(e) => setMedioCodigo(e.target.value)}
-                        disabled={enviando || expediente.pago.mediosPagoActivos.length === 0}
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-normal"
-                      >
-                        {expediente.pago.mediosPagoActivos.length === 0 ? (
-                          <option value="">-- Sin medios habilitados --</option>
-                        ) : (
-                          expediente.pago.mediosPagoActivos.map((mp) => (
-                            <option key={mp.codigo} value={mp.codigo}>
-                              {mp.nombre}
-                            </option>
-                          ))
-                        )}
-                      </select>
-                    </label>
+                      {medioActivo && (
+                        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-slate-900">
+                              {medioActivo.nombre} ({medioActivo.codigo})
+                            </span>
+                            {medioActivo.numeroCuentaODestino && (
+                              <span className="rounded bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-blue-900 border border-slate-200">
+                                {medioActivo.numeroCuentaODestino}
+                              </span>
+                            )}
+                          </div>
+                          {medioActivo.beneficiario && (
+                            <p>
+                              <strong>Beneficiario:</strong> {medioActivo.beneficiario}
+                              {medioActivo.entidadFinanciera ? ` · ${medioActivo.entidadFinanciera}` : ""}
+                            </p>
+                          )}
+                          {medioActivo.instrucciones && (
+                            <p className="text-[11px] text-slate-600">{medioActivo.instrucciones}</p>
+                          )}
+                        </div>
+                      )}
 
-                    <label className="block font-semibold text-slate-700">
-                      N° de operación / recibo
-                      <input
-                        type="text"
-                        aria-label="Número de operación o recibo"
-                        placeholder="Ej: OP-984512"
-                        value={numeroComprobante}
-                        onChange={(e) => setNumeroComprobante(e.target.value)}
-                        disabled={enviando}
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm font-normal"
-                      />
-                    </label>
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+                        <label className="block font-semibold text-slate-700">
+                          Medio de pago utilizado
+                          <select
+                            aria-label="Medio de pago utilizado"
+                            value={medioCodigo}
+                            onChange={(e) => setMedioCodigo(e.target.value)}
+                            disabled={enviando || expediente.pago.mediosPagoActivos.length === 0}
+                            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-normal"
+                          >
+                            {expediente.pago.mediosPagoActivos.length === 0 ? (
+                              <option value="">-- Sin medios habilitados --</option>
+                            ) : (
+                              expediente.pago.mediosPagoActivos.map((mp) => (
+                                <option key={mp.codigo} value={mp.codigo}>
+                                  {mp.nombre}
+                                </option>
+                              ))
+                            )}
+                          </select>
+                        </label>
 
-                    <label className="block font-semibold text-slate-700">
-                      Monto pagado (S/)
-                      <input
-                        type="number"
-                        min={0}
-                        step="0.50"
-                        aria-label="Monto pagado"
-                        value={montoPagado}
-                        onChange={(e) => setMontoPagado(e.target.value)}
-                        disabled={enviando}
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono text-sm font-normal"
-                      />
-                    </label>
-                  </div>
+                        <label className="block font-semibold text-slate-700">
+                          {esCaja
+                            ? "N° de recibo de Caja"
+                            : esYape
+                              ? "N° de operación Yape"
+                              : "N° de operación / voucher"}
+                          <input
+                            type="text"
+                            aria-label="Número de operación o recibo"
+                            placeholder={
+                              esCaja
+                                ? "Ej: REC-2026-000001"
+                                : esYape
+                                  ? "Ej: 0482910"
+                                  : "Ej: OP-BN-00845129"
+                            }
+                            value={numeroComprobante}
+                            onChange={(e) => setNumeroComprobante(e.target.value)}
+                            disabled={enviando}
+                            className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono text-sm font-normal"
+                          />
+                        </label>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <button
-                      type="submit"
-                      disabled={enviando || expediente.pago.mediosPagoActivos.length === 0}
-                      className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
-                    >
-                      {enviando ? "Enviando..." : "Enviar comprobante a Tesorería"}
-                    </button>
+                        <label className="block font-semibold text-slate-700">
+                          {esCaja
+                            ? "Observación (opcional)"
+                            : esYape
+                              ? "Celular o titular del Yape"
+                              : "Banco / cuenta origen"}
+                          <input
+                            type="text"
+                            aria-label="Origen o titular del pago"
+                            placeholder={
+                              esCaja
+                                ? "Ej: Pago presencial en ventanilla"
+                                : esYape
+                                  ? "Ej: 961234567 - Juan Pérez"
+                                  : "Ej: Cta. 00-512-001234 / BN"
+                            }
+                            value={referenciaOrigen}
+                            onChange={(e) => setReferenciaOrigen(e.target.value)}
+                            disabled={enviando}
+                            className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm font-normal"
+                          />
+                        </label>
+
+                        <label className="block font-semibold text-slate-700">
+                          Monto pagado (S/)
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.50"
+                            aria-label="Monto pagado"
+                            value={montoPagado}
+                            onChange={(e) => setMontoPagado(e.target.value)}
+                            disabled={enviando}
+                            className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono text-sm font-normal"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <button
+                          type="submit"
+                          disabled={enviando || expediente.pago.mediosPagoActivos.length === 0}
+                          className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                        >
+                          {enviando ? "Enviando..." : "Enviar comprobante a Tesorería"}
+                        </button>
                     <Link
                       to={`/consulta/${encodeURIComponent(expediente.cut)}`}
                       className="text-xs font-semibold text-blue-700 hover:underline"
@@ -362,6 +444,8 @@ export default function PortalTesoreriaPage() {
                     </Link>
                   </div>
                 </form>
+                  );
+                })()
               )}
             </div>
           )}

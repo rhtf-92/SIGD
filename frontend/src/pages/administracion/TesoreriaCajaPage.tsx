@@ -20,7 +20,65 @@ interface FormValidacion {
   medioPagoCodigo: string;
   numeroComprobante: string;
   montoPagado: string;
+  referenciaOrigen: string;
+  verificadoEnCanal: boolean;
   motivoRechazo: string;
+}
+
+interface ConfigCanalCaja {
+  esDigitalExterno: boolean;
+  titulo: string;
+  descripcion: string;
+  labelComprobante: string;
+  placeholderComprobante: string;
+  labelOrigen: string;
+  placeholderOrigen: string;
+  textoConfirmacion: string;
+  claseCaja: string;
+}
+
+function obtenerConfigCanalCaja(codigo: string): ConfigCanalCaja {
+  const norm = codigo.trim().toUpperCase();
+  if (norm === "YAPE") {
+    return {
+      esDigitalExterno: true,
+      titulo: "Verificación de pago por Yape Institucional",
+      descripcion:
+        "Para validar este pago no presencial, ingresa el código de operación Yape, el celular o nombre del remitente y confirma el ingreso en la billetera institucional.",
+      labelComprobante: "N° de operación Yape / código",
+      placeholderComprobante: "Ej: 0482910 o YAPE-0482910",
+      labelOrigen: "Celular o titular que realizó el Yape",
+      placeholderOrigen: "Ej: 961234567 — Juan Pérez",
+      textoConfirmacion: "Confirmo haber verificado el ingreso real en el Yape institucional.",
+      claseCaja: "border-purple-200 bg-purple-50/70 text-purple-950",
+    };
+  }
+  if (norm === "CAJA") {
+    return {
+      esDigitalExterno: false,
+      titulo: "Pago presencial en Caja Institucional",
+      descripcion:
+        "El solicitante abona directamente en la ventanilla de Tesorería. Registra el número de recibo de ingresos o genéralo automáticamente.",
+      labelComprobante: "N° de recibo de Caja Institucional",
+      placeholderComprobante: "Ej: REC-2026-000001",
+      labelOrigen: "DNI / observacion presencial (opcional)",
+      placeholderOrigen: "Ej: Pago presencial en ventanilla",
+      textoConfirmacion: "",
+      claseCaja: "border-emerald-200 bg-emerald-50/70 text-emerald-950",
+    };
+  }
+  return {
+    esDigitalExterno: true,
+    titulo: "Verificación de pago por Banco / Transferencia",
+    descripcion:
+      "Para validar un abono bancario, exige el número de operación/voucher, la cuenta origen o agencia de depósito y confirma el abono en cuenta institucional.",
+    labelComprobante: "N° de operación / voucher bancario",
+    placeholderComprobante: "Ej: OP-BN-00845129",
+    labelOrigen: "Cuenta origen, agencia o banco emisor",
+    placeholderOrigen: "Ej: Cta. 00-512-001234 / Ag. Pucallpa",
+    textoConfirmacion: "Confirmo haber verificado el abono en la cuenta bancaria institucional.",
+    claseCaja: "border-blue-200 bg-blue-50/70 text-blue-950",
+  };
 }
 
 export default function TesoreriaCajaPage() {
@@ -55,6 +113,9 @@ export default function TesoreriaCajaPage() {
           medioPagoCodigo: ord.medioPagoCodigo ?? medioPorDefecto,
           numeroComprobante: ord.numeroComprobante ?? "",
           montoPagado: (ord.montoPagado ?? ord.montoRequerido).toFixed(2),
+          referenciaOrigen:
+            ord.estado === "EN_VERIFICACION" ? (ord.motivoObservacion ?? "") : "",
+          verificadoEnCanal: false,
           motivoRechazo: "",
         };
       }
@@ -77,15 +138,40 @@ export default function TesoreriaCajaPage() {
       setError("No hay medios de pago activos configurados.");
       return;
     }
-    if (form.numeroComprobante.trim().length < 3) {
-      setError("Ingrese el número de comprobante o recibo (mínimo 3 caracteres).");
+
+    const canalCfg = obtenerConfigCanalCaja(form.medioPagoCodigo);
+    const minComprobante = canalCfg.esDigitalExterno ? 5 : 3;
+    if (form.numeroComprobante.trim().length < minComprobante) {
+      setError(
+        `Ingrese el ${canalCfg.labelComprobante} (mínimo ${minComprobante} caracteres).`,
+      );
       return;
     }
+
+    if (canalCfg.esDigitalExterno) {
+      if (form.referenciaOrigen.trim().length < 5) {
+        setError(
+          `Para validar ${form.medioPagoCodigo}, complete "${canalCfg.labelOrigen}" (mínimo 5 caracteres).`,
+        );
+        return;
+      }
+      if (!form.verificadoEnCanal) {
+        setError(
+          `Marque la casilla de verificación confirmando el abono real en ${form.medioPagoCodigo}.`,
+        );
+        return;
+      }
+    }
+
     const monto = Number(form.montoPagado);
     if (!Number.isFinite(monto) || monto < orden.montoRequerido) {
       setError(`El monto pagado debe ser al menos S/ ${orden.montoRequerido.toFixed(2)}.`);
       return;
     }
+
+    const observacionFinal = form.referenciaOrigen.trim()
+      ? `${form.medioPagoCodigo}: ${form.referenciaOrigen.trim()}`.slice(0, 300)
+      : undefined;
 
     setError("");
     setMensaje("");
@@ -96,6 +182,7 @@ export default function TesoreriaCajaPage() {
         medioPagoCodigo: form.medioPagoCodigo,
         numeroComprobante: form.numeroComprobante.trim(),
         montoPagado: monto,
+        ...(observacionFinal ? { observacion: observacionFinal } : {}),
       });
       setCutValidado(actualizada.cut ?? orden.cut ?? null);
       setMensaje(`Pago validado para ${actualizada.cut ?? actualizada.codigoOrden}. El expediente ya puede avanzar.`);
@@ -230,6 +317,10 @@ export default function TesoreriaCajaPage() {
                 orden.estado === "EN_VERIFICACION" ||
                 orden.estado === "RECHAZADO";
               const ocupado = procesandoId === orden.ordenPagoId;
+              const canalCfg = form ? obtenerConfigCanalCaja(form.medioPagoCodigo) : null;
+              const medioSeleccionado = form
+                ? mediosActivos.find((mp) => mp.codigo === form.medioPagoCodigo)
+                : undefined;
 
               return (
                 <article
@@ -275,7 +366,7 @@ export default function TesoreriaCajaPage() {
                           </span>
                         )}
                         {orden.motivoObservacion && (
-                          <p className="mt-1 text-slate-500">Observación: {orden.motivoObservacion}</p>
+                          <p className="mt-1 text-slate-500">Detalle / verificación: {orden.motivoObservacion}</p>
                         )}
                       </div>
                       {(orden.estado === "VALIDADO" || orden.estado === "EXONERADO") && orden.cut && esAdmin && (
@@ -296,112 +387,216 @@ export default function TesoreriaCajaPage() {
                       )}
                     </div>
                   ) : (
-                    form && (
-                      <div className="mt-4 grid gap-4 md:grid-cols-4">
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Medio de pago (activos)
-                          <select
-                            aria-label={`Medio de pago para ${orden.codigoOrden}`}
-                            value={form.medioPagoCodigo}
-                            disabled={ocupado}
-                            onChange={(e) =>
-                              setFormularios((prev) => ({
-                                ...prev,
-                                [orden.ordenPagoId]: { ...form, medioPagoCodigo: e.target.value },
-                              }))
-                            }
-                            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
-                          >
-                            {mediosActivos.length === 0 ? (
-                              <option value="">-- Sin medios activos configurados --</option>
-                            ) : (
-                              mediosActivos.map((mp) => (
-                                <option key={mp.codigo} value={mp.codigo}>
-                                  {mp.nombre} ({mp.codigo})
-                                </option>
-                              ))
+                    form && canalCfg && (
+                      <div className="mt-4 space-y-4">
+                        {orden.estado === "EN_VERIFICACION" && (
+                          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+                            <p className="font-bold">Comprobante reportado por el ciudadano para validación:</p>
+                            <p className="mt-0.5">
+                              Canal: <strong>{orden.medioPagoNombre ?? orden.medioPagoCodigo}</strong> · Operación:{" "}
+                              <strong className="font-mono">{orden.numeroComprobante ?? "—"}</strong> · Monto:{" "}
+                              <strong className="font-mono">S/ {(orden.montoPagado ?? orden.montoRequerido).toFixed(2)}</strong>
+                              {orden.motivoObservacion ? (
+                                <>
+                                  {" "}
+                                  · Origen/Detalle: <strong>{orden.motivoObservacion}</strong>
+                                </>
+                              ) : null}
+                            </p>
+                          </div>
+                        )}
+
+                        <div className={`rounded-lg border px-3.5 py-2.5 text-xs ${canalCfg.claseCaja}`}>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-bold">{canalCfg.titulo}</p>
+                            {medioSeleccionado?.numeroCuentaODestino && (
+                              <span className="rounded bg-white/80 px-2 py-0.5 font-mono text-[11px] font-semibold">
+                                Destino: {medioSeleccionado.numeroCuentaODestino}
+                              </span>
                             )}
-                          </select>
-                          {mediosActivos.length === 0 && (
-                            <span className="mt-1 block text-[11px] font-normal text-amber-700">
-                              Active al menos un medio en Configuración de Tesorería.
-                            </span>
+                          </div>
+                          <p className="mt-1 opacity-90">{canalCfg.descripcion}</p>
+                          {medioSeleccionado?.beneficiario && (
+                            <p className="mt-1 text-[11px] opacity-85">
+                              Beneficiario: <strong>{medioSeleccionado.beneficiario}</strong>
+                              {medioSeleccionado.entidadFinanciera ? ` · ${medioSeleccionado.entidadFinanciera}` : ""}
+                            </p>
                           )}
-                        </label>
-
-                        <label className="block text-xs font-semibold text-slate-700">
-                          N° de comprobante / operación
-                          <input
-                            type="text"
-                            aria-label={`Comprobante para ${orden.codigoOrden}`}
-                            placeholder="Ej: REC-001234"
-                            value={form.numeroComprobante}
-                            disabled={ocupado}
-                            onChange={(e) =>
-                              setFormularios((prev) => ({
-                                ...prev,
-                                [orden.ordenPagoId]: { ...form, numeroComprobante: e.target.value },
-                              }))
-                            }
-                            className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm"
-                          />
-                        </label>
-
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Monto pagado (S/)
-                          <input
-                            type="number"
-                            min={0}
-                            step="0.50"
-                            aria-label={`Monto pagado para ${orden.codigoOrden}`}
-                            value={form.montoPagado}
-                            disabled={ocupado}
-                            onChange={(e) =>
-                              setFormularios((prev) => ({
-                                ...prev,
-                                [orden.ordenPagoId]: { ...form, montoPagado: e.target.value },
-                              }))
-                            }
-                            className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono text-sm"
-                          />
-                        </label>
-
-                        <div className="flex flex-col justify-end gap-2">
-                          <button
-                            type="button"
-                            disabled={ocupado}
-                            onClick={() => void handleValidar(orden)}
-                            className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
-                          >
-                            {ocupado ? "Procesando..." : "Validar pago"}
-                          </button>
                         </div>
 
-                        <div className="md:col-span-3">
-                          <input
-                            type="text"
-                            aria-label={`Motivo de rechazo para ${orden.codigoOrden}`}
-                            placeholder="Motivo de rechazo / observación (solo si rechaza comprobante)..."
-                            value={form.motivoRechazo}
-                            disabled={ocupado}
-                            onChange={(e) =>
-                              setFormularios((prev) => ({
-                                ...prev,
-                                [orden.ordenPagoId]: { ...form, motivoRechazo: e.target.value },
-                              }))
-                            }
-                            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                          />
+                        <div className="grid gap-4 md:grid-cols-4">
+                          <label className="block text-xs font-semibold text-slate-700">
+                            Medio de pago (activos)
+                            <select
+                              aria-label={`Medio de pago para ${orden.codigoOrden}`}
+                              value={form.medioPagoCodigo}
+                              disabled={ocupado}
+                              onChange={(e) =>
+                                setFormularios((prev) => ({
+                                  ...prev,
+                                  [orden.ordenPagoId]: {
+                                    ...form,
+                                    medioPagoCodigo: e.target.value,
+                                    verificadoEnCanal: false,
+                                  },
+                                }))
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
+                            >
+                              {mediosActivos.length === 0 ? (
+                                <option value="">-- Sin medios activos configurados --</option>
+                              ) : (
+                                mediosActivos.map((mp) => (
+                                  <option key={mp.codigo} value={mp.codigo}>
+                                    {mp.nombre} ({mp.codigo})
+                                  </option>
+                                ))
+                              )}
+                            </select>
+                            {mediosActivos.length === 0 && (
+                              <span className="mt-1 block text-[11px] font-normal text-amber-700">
+                                Active al menos un medio en Configuración de Tesorería.
+                              </span>
+                            )}
+                          </label>
+
+                          <div className="text-xs font-semibold text-slate-700">
+                            <div className="flex items-center justify-between gap-2">
+                              <label htmlFor={`comp-${orden.ordenPagoId}`}>
+                                {canalCfg.labelComprobante}
+                              </label>
+                              {!canalCfg.esDigitalExterno && (
+                                <button
+                                  type="button"
+                                  disabled={ocupado}
+                                  onClick={() =>
+                                    setFormularios((prev) => ({
+                                      ...prev,
+                                      [orden.ordenPagoId]: {
+                                        ...form,
+                                        numeroComprobante: `REC-${orden.codigoOrden.replace(/^ORD-/i, "")}`,
+                                      },
+                                    }))
+                                  }
+                                  className="text-[11px] font-bold text-blue-700 hover:underline"
+                                >
+                                  Generar N° recibo
+                                </button>
+                              )}
+                            </div>
+                            <input
+                              id={`comp-${orden.ordenPagoId}`}
+                              type="text"
+                              aria-label={`Comprobante para ${orden.codigoOrden}`}
+                              placeholder={canalCfg.placeholderComprobante}
+                              value={form.numeroComprobante}
+                              disabled={ocupado}
+                              onChange={(e) =>
+                                setFormularios((prev) => ({
+                                  ...prev,
+                                  [orden.ordenPagoId]: { ...form, numeroComprobante: e.target.value },
+                                }))
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono text-sm"
+                            />
+                          </div>
+
+                          <label className="block text-xs font-semibold text-slate-700">
+                            {canalCfg.labelOrigen}
+                            <input
+                              type="text"
+                              aria-label={`Referencia de origen para ${orden.codigoOrden}`}
+                              placeholder={canalCfg.placeholderOrigen}
+                              value={form.referenciaOrigen}
+                              disabled={ocupado}
+                              onChange={(e) =>
+                                setFormularios((prev) => ({
+                                  ...prev,
+                                  [orden.ordenPagoId]: { ...form, referenciaOrigen: e.target.value },
+                                }))
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm"
+                            />
+                          </label>
+
+                          <label className="block text-xs font-semibold text-slate-700">
+                            Monto pagado (S/)
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.50"
+                              aria-label={`Monto pagado para ${orden.codigoOrden}`}
+                              value={form.montoPagado}
+                              disabled={ocupado}
+                              onChange={(e) =>
+                                setFormularios((prev) => ({
+                                  ...prev,
+                                  [orden.ordenPagoId]: { ...form, montoPagado: e.target.value },
+                                }))
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono text-sm"
+                            />
+                          </label>
                         </div>
-                        <div className="flex items-center">
-                          <button
-                            type="button"
-                            disabled={ocupado}
-                            onClick={() => void handleRechazar(orden)}
-                            className="w-full rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-60"
-                          >
-                            Rechazar comprobante
-                          </button>
+
+                        {canalCfg.esDigitalExterno && (
+                          <label className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              aria-label={`Confirmar verificación de abono para ${orden.codigoOrden}`}
+                              checked={form.verificadoEnCanal}
+                              disabled={ocupado}
+                              onChange={(e) =>
+                                setFormularios((prev) => ({
+                                  ...prev,
+                                  [orden.ordenPagoId]: {
+                                    ...form,
+                                    verificadoEnCanal: e.target.checked,
+                                  },
+                                }))
+                              }
+                            />
+                            <span>{canalCfg.textoConfirmacion}</span>
+                          </label>
+                        )}
+
+                        <div className="grid gap-3 md:grid-cols-4 items-center">
+                          <div className="md:col-span-2">
+                            <input
+                              type="text"
+                              aria-label={`Motivo de rechazo para ${orden.codigoOrden}`}
+                              placeholder="Motivo de rechazo / observación (solo si rechaza comprobante)..."
+                              value={form.motivoRechazo}
+                              disabled={ocupado}
+                              onChange={(e) =>
+                                setFormularios((prev) => ({
+                                  ...prev,
+                                  [orden.ordenPagoId]: { ...form, motivoRechazo: e.target.value },
+                                }))
+                              }
+                              className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
+                            />
+                          </div>
+                          <div>
+                            <button
+                              type="button"
+                              disabled={ocupado}
+                              onClick={() => void handleRechazar(orden)}
+                              className="w-full rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-60"
+                            >
+                              Rechazar comprobante
+                            </button>
+                          </div>
+                          <div>
+                            <button
+                              type="button"
+                              disabled={ocupado}
+                              onClick={() => void handleValidar(orden)}
+                              className="w-full rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                            >
+                              {ocupado ? "Procesando..." : "Validar pago"}
+                            </button>
+                          </div>
                         </div>
                       </div>
                     )

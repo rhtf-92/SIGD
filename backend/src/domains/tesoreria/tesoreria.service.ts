@@ -1016,6 +1016,7 @@ export class TesoreriaService {
 
       const comprobante = datos.numeroComprobante.trim();
       const fechaPago = datos.fechaPago ? new Date(datos.fechaPago) : new Date();
+      const observacionLimpia = datos.observacion?.trim() || null;
 
       await cliente.query(
         `UPDATE sigd_tes.orden_pago
@@ -1024,9 +1025,9 @@ export class TesoreriaService {
                 numero_comprobante = $3,
                 monto_pagado = $4,
                 fecha_pago = $5,
-                motivo_observacion = NULL
+                motivo_observacion = $6
           WHERE orden_pago_id = $1::uuid`,
-        [orden.orden_pago_id, medio.medio_pago_id, comprobante, montoPagado, fechaPago],
+        [orden.orden_pago_id, medio.medio_pago_id, comprobante, montoPagado, fechaPago, observacionLimpia],
       );
 
       await cliente.query(
