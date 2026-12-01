@@ -13,8 +13,18 @@ export default defineConfig({
     },
   },
   server: {
+    host: true,
+    watch: {
+      usePolling: true,
+      interval: 500,
+    },
     proxy: {
       "/api": {
+        target: process.env.VITE_API_PROXY_TARGET || "http://127.0.0.1:3000",
+        changeOrigin: true,
+        secure: false,
+      },
+      "/demo-pay": {
         target: process.env.VITE_API_PROXY_TARGET || "http://127.0.0.1:3000",
         changeOrigin: true,
         secure: false,

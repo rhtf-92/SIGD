@@ -15,6 +15,10 @@ import { useAuthStore, type ContextoOperativo } from "../stores/authStore";
 import { obtenerInfoArea } from "../utils/areaPresentacion";
 import logoSuiza from "../assets/sigd/logo-suiza.webp";
 import {
+  LectorDnieBit4idModal,
+  useEstadoLectorUsbBit4id,
+} from "./firma/LectorDnieBit4idModal";
+import {
   NAV_ITEMS_PUBLICOS,
   NAV_ITEMS_POR_ROL,
   canAccessRoute,
@@ -46,6 +50,8 @@ export default function HeaderInstitucional() {
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [switchingContext, setSwitchingContext] = useState(false);
+  const [lectorDnieModalOpen, setLectorDnieModalOpen] = useState(false);
+  const { lectorConectado } = useEstadoLectorUsbBit4id(2500);
   const moreDropdownRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
@@ -182,15 +188,36 @@ export default function HeaderInstitucional() {
             <MapPin className="h-3.5 w-3.5 text-sky-300 shrink-0" />
             <span>Av. Tupac Amaru s/n, Pucallpa – Ucayali</span>
           </span>
+          <span className="sigd-separator" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => setLectorDnieModalOpen(true)}
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold transition cursor-pointer border ${
+              lectorConectado
+                ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-100 hover:bg-emerald-500/35"
+                : "bg-rose-500/20 border-rose-400/50 text-rose-100 hover:bg-rose-500/35"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                lectorConectado ? "bg-emerald-400 animate-pulse" : "bg-rose-400"
+              }`}
+            />
+            <span>
+              {lectorConectado
+                ? "💳 Lector DNIe Bit4id (Conectado)"
+                : "🔌 Lector DNIe Bit4id (Desconectado)"}
+            </span>
+          </button>
         </div>
       </div>
 
-      <div className="mx-auto flex max-w-[1640px] items-center justify-between px-3 sm:px-6 lg:px-8 py-1.5 sm:py-2">
+      <div className="mx-auto flex flex-wrap xl:flex-nowrap max-w-[1640px] items-center justify-between gap-2 px-3 sm:px-5 lg:px-6 py-1.5 sm:py-2">
         {/* 1. Identidad Institucional Oficial (Logo + IESTP SUIZA -> SIGD) */}
         <Link
           to="/"
           onClick={() => setIsMobileMenuOpen(false)}
-          className="flex cursor-pointer items-center gap-2.5 sm:gap-3.5 no-underline text-slate-900 hover:opacity-95 transition shrink-0 py-0.5"
+          className="flex cursor-pointer items-center gap-2.5 sm:gap-3 no-underline text-slate-900 hover:opacity-95 transition shrink-0 py-0.5"
         >
           <img
             src={logoSuiza}
@@ -200,36 +227,40 @@ export default function HeaderInstitucional() {
             loading="eager"
             decoding="async"
             fetchPriority="high"
-            className="h-11 w-auto sm:h-12 lg:h-[50px] shrink-0 object-contain aspect-[256/261]"
+            className="h-10 w-auto sm:h-11 lg:h-12 shrink-0 object-contain aspect-[256/261]"
           />
-          <div className="flex items-center gap-2 sm:gap-3 lg:gap-3.5 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             <div className="shrink-0">
-              <span className="text-sm sm:text-base lg:text-[18px] font-black tracking-tight text-[#062348] block leading-none uppercase whitespace-nowrap">
+              <span className="text-sm sm:text-base lg:text-[17px] font-black tracking-tight text-[#062348] block leading-none uppercase whitespace-nowrap">
                 IESTP SUIZA
               </span>
-              <div className="mt-1 leading-[1.22] text-[10.5px] sm:text-[11px] lg:text-[11.5px] text-[#1c3d69] font-semibold whitespace-nowrap">
+              <div className="mt-1 leading-[1.2] text-[10px] sm:text-[10.5px] lg:text-[11px] text-[#1c3d69] font-semibold whitespace-nowrap">
                 <span className="block whitespace-nowrap">Instituto de Educación Superior</span>
                 <span className="block whitespace-nowrap">Tecnológico Público</span>
               </div>
             </div>
-            <div className="hidden min-[1380px]:block h-9 w-[1.5px] bg-[#0c66be] shrink-0 self-center mx-1.5 lg:mx-2.5" aria-hidden="true" />
-            <div className="hidden min-[1380px]:block w-[145px] lg:w-[152px] leading-[1.2] shrink-0">
-              <span className="text-[12.5px] lg:text-[13px] font-extrabold text-[#062348] block tracking-tight">
+            <div className="hidden min-[1540px]:block h-8 w-[1.5px] bg-[#0c66be] shrink-0 self-center mx-1.5" aria-hidden="true" />
+            <div className="hidden min-[1540px]:block w-[142px] leading-[1.2] shrink-0">
+              <span className="text-[12px] font-extrabold text-[#062348] block tracking-tight">
                 Sistema Integral de Gestión Documentaria
               </span>
             </div>
           </div>
         </Link>
 
-        {/* 2. Navegación Desktop */}
+        {/* 2. Navegación Desktop (con flex-wrap y distribución uniforme para que en SuperAdmin jamás se oculte el botón Salir al 100% de zoom) */}
         <nav
           aria-label="Navegación principal"
-          className="hidden min-[700px]:flex items-center gap-1 min-[960px]:gap-1.5 lg:gap-2 text-[12.5px] min-[960px]:text-[13px] lg:text-[13.5px]"
+          className="hidden min-[700px]:flex flex-wrap items-center justify-end gap-1 lg:gap-1.5 min-w-0 flex-1 text-[12px] lg:text-[12.5px]"
         >
           {navItems.map((item, index) => {
             const isActive = location.pathname === item.ruta;
             const esSecundario = tieneSecundarios && index >= 3;
             const responsiveClass = esSecundario ? "hidden min-[1280px]:inline-flex" : "inline-flex";
+            const paddingClase =
+              navItems.length >= 7
+                ? "px-2.5 py-1.5 text-[11.5px] xl:text-[12px]"
+                : "px-2.5 min-[960px]:px-3 lg:px-3.5 py-1.5 text-[12px] lg:text-[13px]";
 
             if (item.etiqueta === "Ingresar") {
               return (
@@ -238,7 +269,7 @@ export default function HeaderInstitucional() {
                   <button
                     type="button"
                     onClick={() => handleNavigate(item.ruta)}
-                    className="sigd-btn-ingresar !px-3 min-[960px]:!px-4.5 !py-1.5 min-[960px]:!py-2 !min-h-[36px] min-[960px]:!min-h-[40px] !text-xs min-[960px]:!text-[13.5px]"
+                    className="sigd-btn-ingresar !px-3 min-[960px]:!px-4 !py-1.5 !min-h-[36px] !text-xs min-[960px]:!text-[13px]"
                   >
                     <User className="h-3.5 w-3.5 min-[960px]:h-4 min-[960px]:w-4 shrink-0" />
                     <span>Ingresar</span>
@@ -252,13 +283,13 @@ export default function HeaderInstitucional() {
                   key={item.ruta}
                   type="button"
                   onClick={() => handleNavigate(item.ruta)}
-                  className={`group rounded-xl px-2.5 min-[960px]:px-3.5 lg:px-4 py-1.5 min-[960px]:py-2 text-[12.5px] min-[960px]:text-[13px] lg:text-[13.5px] transition-all duration-150 whitespace-nowrap cursor-pointer items-center gap-1 min-[960px]:gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${responsiveClass} ${
+                  className={`group rounded-xl ${paddingClase} transition-all duration-150 whitespace-nowrap cursor-pointer items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${responsiveClass} ${
                     isActive
                       ? "bg-[#e0f2fe] text-[#025cae] font-bold border border-sky-200/80 shadow-2xs"
                       : "text-[#082752] font-semibold hover:bg-[#e0f2fe] hover:text-[#025cae] hover:font-bold border border-transparent"
                   }`}
                 >
-                  <HelpCircle className={`h-3.5 w-3.5 min-[960px]:h-4 min-[960px]:w-4 transition-colors ${
+                  <HelpCircle className={`h-3.5 w-3.5 transition-colors ${
                     isActive ? "text-[#025cae]" : "text-[#082752] group-hover:text-[#025cae]"
                   }`} />
                   <span>{item.etiqueta}</span>
@@ -270,7 +301,7 @@ export default function HeaderInstitucional() {
                 key={item.ruta}
                 type="button"
                 onClick={() => handleNavigate(item.ruta)}
-                className={`rounded-xl px-2.5 min-[960px]:px-3.5 lg:px-4 py-1.5 min-[960px]:py-2 text-[12.5px] min-[960px]:text-[13px] lg:text-[13.5px] transition-all duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${responsiveClass} ${
+                className={`rounded-xl ${paddingClase} transition-all duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${responsiveClass} ${
                   isActive
                     ? "bg-[#e0f2fe] text-[#025cae] font-bold border border-sky-200/80 shadow-2xs"
                     : "text-[#082752] font-semibold hover:bg-[#e0f2fe] hover:text-[#025cae] hover:font-bold border border-transparent"
@@ -643,6 +674,11 @@ export default function HeaderInstitucional() {
           </nav>
         </div>
       )}
+
+      <LectorDnieBit4idModal
+        abierto={lectorDnieModalOpen}
+        onCerrar={() => setLectorDnieModalOpen(false)}
+      />
     </header>
   );
 }

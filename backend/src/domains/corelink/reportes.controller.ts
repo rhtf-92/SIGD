@@ -44,8 +44,8 @@ import {
 } from './reportes.schemas.js';
 import type { CacheDistribuida } from '../identicore/ubigeo.service.js';
 
-/** Roles autorizados por §4.7 para la analítica ejecutiva. */
-const ROLES_ANALITICA = new Set(['DIRECTOR', 'ADMINISTRADOR']);
+/** Roles autorizados por §4.7 para la analítica ejecutiva (incluye SUPERADMINISTRADOR). */
+const ROLES_ANALITICA = new Set(['DIRECTOR', 'ADMINISTRADOR', 'SUPERADMINISTRADOR', 'SUPER_ADMIN']);
 
 export interface ControladorReportes {
   resumen: RequestHandler;
@@ -174,8 +174,9 @@ export function crearControladorReportes(
 
     tendencias: async (req, res) => {
       await autorizado(req);
-      const { anio } = filtrosTendenciasSchema.parse(req.query ?? {});
-      res.json(await servicio.tendencias(anio ?? anioEnLima()));
+      const query = filtrosTendenciasSchema.parse(req.query ?? {});
+      const anioNum = query.anio ?? anioEnLima();
+      res.json(await servicio.tendencias(anioNum));
     },
 
     /**
@@ -209,7 +210,9 @@ export function crearControladorReportes(
     refrescar: async (req, res) => {
       const actor = await actorProvider.obtenerActor(req);
       if (!actor) throw new UnauthorizedError();
-      if (!actor.roles.includes('ADMINISTRADOR')) throw new ForbiddenError();
+      if (!actor.roles.some((r) => ['ADMINISTRADOR', 'SUPERADMINISTRADOR', 'SUPER_ADMIN'].includes(r))) {
+        throw new ForbiddenError();
+      }
       const resultado = await servicio.refrescar();
       res.json({
         vistas: resultado.vistas,

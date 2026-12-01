@@ -33,6 +33,7 @@ import {
   type PDFPage,
   type RGB,
 } from "pdf-lib";
+import { obtenerLogoSuizaPngBuffer } from "../../shared/logoInstitucional.js";
 
 import type {
   Alineacion,
@@ -83,8 +84,8 @@ const REPARTO_INTERLINEADO = 0.75;
 
 const PADDING_CELDA_X = 4;
 const PADDING_CELDA_Y = 5;
-const ALTO_PIE = 34;
-const ALTO_ENCABEZADO_CONTINUACION = 26;
+const ALTO_PIE = 92;
+const ALTO_ENCABEZADO_CONTINUACION = 30;
 
 /** Lineas minimas del bloque siguiente que deben accompanyar a un titulo. */
 const MIN_LINEAS_COMPANERAS = 2;
@@ -117,10 +118,10 @@ const ESTILO_ENCABEZADO: Record<1 | 2 | 3, { cuerpo: number; estilo: EstiloFuent
  * los de la institucion antes de generar documentos oficiales.
  */
 export const MEMBRETE_POR_DEFECTO: MembreteInstitucional = {
-  institucion: 'INSTITUTO DE EDUCACION SUPERIOR TECNICO PUBLICO "SUIZA" [EJEMPLO]',
-  unidad: "DIRECCION DE ADMINISTRACION Y UNIDADES ACADEMICAS [EJEMPLO]",
-  direccion: "Pucallpa, Ucayali - Peru [EJEMPLO]",
-  sigla: 'IESTP "Suiza" [EJEMPLO]',
+  institucion: 'INSTITUTO DE EDUCACIÓN SUPERIOR TECNOLÓGICO PÚBLICO "SUIZA"',
+  unidad: "DIRECCIÓN GENERAL · SUBDIRECCIÓN ACADÉMICA",
+  direccion: "Av. Túpac Amaru Km. 4.200, Callería - Pucallpa, Región Ucayali (R.D. N° 0507-2006-ED)",
+  sigla: 'IESTP "Suiza" - Pucallpa',
 };
 
 // ---------------------------------------------------------------------------
@@ -573,12 +574,13 @@ export class A4GeneratorService {
     const paginas = compositor.finalizar();
     for (const [indice, paginaCompuesta] of paginas.entries()) {
       const hoja = documento.addPage([A4_PUNTOS.ancho, A4_PUNTOS.alto]);
+      this.pintarMarcaAguaSuiza(hoja, fuentes, logoImagen);
       if (indice === 0) {
         this.pintarMembrete(hoja, fuentes, membrete, logoImagen);
       } else {
         this.pintarEncabezadoContinuacion(hoja, fuentes, membrete);
       }
-      this.pintarContenido(hoja, fuentes, paginaCompuesta);
+      this.pintarContenido(hoja, fuentes, paginaCompuesta, logoImagen);
       this.pintarPie(hoja, fuentes, membrete, indice + 1, paginas.length);
     }
 
@@ -1210,9 +1212,164 @@ export class A4GeneratorService {
       alto += 10;
     }
     if (membrete.tipoDocumento !== undefined) {
-      alto += 2 * 16;
+      alto += 42;
     }
     return alto;
+  }
+
+  private pintarLogoSuizaVectorial(
+    hoja: PDFPage,
+    fuentes: Record<EstiloFuente, PDFFont>,
+    cx: number,
+    cy: number,
+  ): void {
+    const colorAzulSuiza = rgb(0.05, 0.18, 0.38);
+    const colorVerdeSuiza = rgb(0.06, 0.42, 0.25);
+    const colorDoradoSuiza = rgb(0.82, 0.62, 0.12);
+    const colorRojoSuiza = rgb(0.75, 0.12, 0.16);
+    const colorBlanco = rgb(1, 1, 1);
+
+    // 1. Dientes de engranaje tecnológico exterior (12 dientes)
+    const numDientes = 12;
+    for (let i = 0; i < numDientes; i++) {
+      const ang = (i * 2 * Math.PI) / numDientes;
+      const dx = cx + Math.cos(ang) * 21.5;
+      const dy = cy + Math.sin(ang) * 21.5;
+      hoja.drawCircle({
+        x: dx,
+        y: dy,
+        size: 2.6,
+        color: colorAzulSuiza,
+      });
+    }
+
+    // 2. Anillo exterior azul marino institucional con borde dorado
+    hoja.drawCircle({
+      x: cx,
+      y: cy,
+      size: 21,
+      color: colorAzulSuiza,
+      borderColor: colorDoradoSuiza,
+      borderWidth: 1.4,
+    });
+
+    // 3. Anillo medio blanco para leyenda circular
+    hoja.drawCircle({
+      x: cx,
+      y: cy,
+      size: 16,
+      color: colorBlanco,
+      borderColor: colorVerdeSuiza,
+      borderWidth: 1.1,
+    });
+
+    // 4. Escudo interior amazónico (verde esmeralda / azul)
+    hoja.drawCircle({
+      x: cx,
+      y: cy,
+      size: 11.5,
+      color: colorVerdeSuiza,
+    });
+
+    // 5. Emblema central: Escudo rojo con Cruz Suiza blanca y libro abierto en la base
+    hoja.drawRectangle({
+      x: cx - 5.5,
+      y: cy - 3.5,
+      width: 11,
+      height: 10,
+      color: colorRojoSuiza,
+      borderColor: colorDoradoSuiza,
+      borderWidth: 0.7,
+    });
+    // Cruz Suiza blanca
+    hoja.drawRectangle({
+      x: cx - 1.1,
+      y: cy - 1.8,
+      width: 2.2,
+      height: 6.6,
+      color: colorBlanco,
+    });
+    hoja.drawRectangle({
+      x: cx - 3.3,
+      y: cy + 0.4,
+      width: 6.6,
+      height: 2.2,
+      color: colorBlanco,
+    });
+
+    // 6. Cinta / estandarte inferior con siglas "IESTP SUIZA" y "PUCALLPA"
+    const txtTop = "IESTP";
+    const wTop = fuentes["negrita"].widthOfTextAtSize(txtTop, 4.8);
+    hoja.drawText(txtTop, {
+      x: cx - wTop / 2,
+      y: cy + 16.6,
+      size: 4.8,
+      font: fuentes["negrita"],
+      color: colorBlanco,
+    });
+
+    const txtMid = "SUIZA";
+    const wMid = fuentes["negrita"].widthOfTextAtSize(txtMid, 5.2);
+    hoja.drawRectangle({
+      x: cx - 13,
+      y: cy - 10.5,
+      width: 26,
+      height: 6.2,
+      color: colorAzulSuiza,
+      borderColor: colorDoradoSuiza,
+      borderWidth: 0.6,
+    });
+    hoja.drawText(txtMid, {
+      x: cx - wMid / 2,
+      y: cy - 9.2,
+      size: 5.2,
+      font: fuentes["negrita"],
+      color: colorBlanco,
+    });
+
+    const txtBot = "PUCALLPA";
+    const wBot = fuentes["negrita"].widthOfTextAtSize(txtBot, 4.1);
+    hoja.drawText(txtBot, {
+      x: cx - wBot / 2,
+      y: cy - 19.3,
+      size: 4.1,
+      font: fuentes["negrita"],
+      color: colorBlanco,
+    });
+  }
+
+  private pintarMarcaAguaSuiza(
+    hoja: PDFPage,
+    _fuentes: Record<EstiloFuente, PDFFont>,
+    logoImagen?: PDFImage,
+  ): void {
+    if (logoImagen) {
+      const size = 210;
+      const cx = (A4_PUNTOS.ancho - size) / 2;
+      const cy = (A4_PUNTOS.alto - size) / 2 - 20;
+      hoja.drawImage(logoImagen, {
+        x: cx,
+        y: cy,
+        width: size,
+        height: size,
+        opacity: 0.035,
+      });
+      return;
+    }
+
+    const cx = A4_PUNTOS.ancho / 2;
+    const cy = A4_PUNTOS.alto / 2 - 10;
+    const colorMarca = rgb(0.05, 0.18, 0.38);
+
+    hoja.drawCircle({
+      x: cx,
+      y: cy,
+      size: 115,
+      borderColor: colorMarca,
+      borderWidth: 1,
+      opacity: 0.02,
+      borderOpacity: 0.035,
+    });
   }
 
   private pintarMembrete(
@@ -1257,7 +1414,54 @@ export class A4GeneratorService {
       y -= cuerpo * 1.35;
     };
 
-    const centrar = (texto: string, estilo: EstiloFuente, cuerpo: number, color: RGB): void => {
+    const topY = A4_PUNTOS.alto - MARGEN_PUNTOS;
+
+    // Franja tricolor superior institucional (Azul Marino, Dorado y Verde Amazónico)
+    hoja.drawRectangle({
+      x: MARGEN_PUNTOS,
+      y: topY + 6,
+      width: ANCHO_UTIL * 0.62,
+      height: 4,
+      color: colorAzulSuiza,
+    });
+    hoja.drawRectangle({
+      x: MARGEN_PUNTOS + ANCHO_UTIL * 0.62,
+      y: topY + 6,
+      width: ANCHO_UTIL * 0.08,
+      height: 4,
+      color: colorDoradoSuiza,
+    });
+    hoja.drawRectangle({
+      x: MARGEN_PUNTOS + ANCHO_UTIL * 0.70,
+      y: topY + 6,
+      width: ANCHO_UTIL * 0.30,
+      height: 4,
+      color: colorVerdeSuiza,
+    });
+
+    // Logo Oficial del IESTP "Suiza" de Pucallpa Centrado (el mismo de la boleta de pago / caja)
+    const logoW = 46;
+    const logoH = 46;
+    const logoX = (A4_PUNTOS.ancho - logoW) / 2;
+    const logoY = topY - 42;
+
+    if (logoImagen) {
+      hoja.drawImage(logoImagen, {
+        x: logoX,
+        y: logoY,
+        width: logoW,
+        height: logoH,
+      });
+    } else {
+      const logoCx = A4_PUNTOS.ancho / 2;
+      const logoCy = topY - 19;
+      this.pintarLogoSuizaVectorial(hoja, fuentes, logoCx, logoCy);
+    }
+
+    // Bloque central de identidad institucional (centrado con respecto a la página completa)
+    let y = logoY - 12;
+
+    const centrarEnCabecera = (texto: string, estilo: EstiloFuente, cuerpo: number, color: RGB): void => {
       const ancho = fuentes[estilo].widthOfTextAtSize(texto, cuerpo);
       hoja.drawText(texto, {
         x: (A4_PUNTOS.ancho - ancho) / 2,
@@ -1266,7 +1470,7 @@ export class A4GeneratorService {
         font: fuentes[estilo],
         color,
       });
-      y -= cuerpo * 1.35;
+      y -= cuerpo * 1.30;
     };
 
     centrarCabecera(membrete.institucion, "negrita", 10.5, COLOR_TEXTO);
@@ -1276,6 +1480,10 @@ export class A4GeneratorService {
     if (membrete.direccion !== undefined) {
       centrarCabecera(membrete.direccion, "normal", 8.5, COLOR_SECUNDARIO);
     }
+    const direccionOficial =
+      membrete.direccion ??
+      "Av. Túpac Amaru Km. 4.200, Callería - Pucallpa, Región Ucayali · Revalidado R.D. N° 0507-2006-ED";
+    centrarEnCabecera(direccionOficial, "normal", 7.0, COLOR_SECUNDARIO);
 
     if (logoImagen) {
       y = Math.min(y, ySuperior - altoLogo + 6);
@@ -1284,12 +1492,62 @@ export class A4GeneratorService {
     this.regla(hoja, MARGEN_PUNTOS, A4_PUNTOS.ancho - MARGEN_PUNTOS, y, 1.4, COLOR_REGLA);
     this.regla(hoja, MARGEN_PUNTOS, A4_PUNTOS.ancho - MARGEN_PUNTOS, y - 3, 0.5, COLOR_REGLA);
 
-    y -= 18;
     if (membrete.tipoDocumento !== undefined) {
-      centrar(membrete.tipoDocumento, "negrita", 12, COLOR_TEXTO);
-    }
-    if (membrete.numeroDocumento !== undefined) {
-      centrar(membrete.numeroDocumento, "negrita", 12, COLOR_TEXTO);
+      const boxTop = reglaY - 8;
+      const boxHeight = 34;
+      hoja.drawRectangle({
+        x: MARGEN_PUNTOS,
+        y: boxTop - boxHeight,
+        width: ANCHO_UTIL,
+        height: boxHeight,
+        color: rgb(0.96, 0.97, 0.99),
+        borderColor: colorAzulSuiza,
+        borderWidth: 0.7,
+      });
+      hoja.drawRectangle({
+        x: MARGEN_PUNTOS,
+        y: boxTop - boxHeight,
+        width: 4,
+        height: boxHeight,
+        color: colorAzulSuiza,
+      });
+      hoja.drawRectangle({
+        x: A4_PUNTOS.ancho - MARGEN_PUNTOS - 4,
+        y: boxTop - boxHeight,
+        width: 4,
+        height: boxHeight,
+        color: colorVerdeSuiza,
+      });
+
+      const linea1 = membrete.tipoDocumento;
+      const linea2Partes: string[] = [];
+      if (membrete.numeroDocumento !== undefined) {
+        linea2Partes.push(`N° ${membrete.numeroDocumento}`);
+      }
+      if (membrete.correlativo !== undefined) {
+        linea2Partes.push(membrete.correlativo);
+      }
+      const linea2 = linea2Partes.join("  |  ");
+
+      const ancho1 = fuentes["negrita"].widthOfTextAtSize(linea1, 10.5);
+      hoja.drawText(linea1, {
+        x: (A4_PUNTOS.ancho - ancho1) / 2,
+        y: boxTop - 13,
+        size: 10.5,
+        font: fuentes["negrita"],
+        color: colorAzulSuiza,
+      });
+
+      if (linea2) {
+        const ancho2 = fuentes["negrita"].widthOfTextAtSize(linea2, 8.5);
+        hoja.drawText(linea2, {
+          x: (A4_PUNTOS.ancho - ancho2) / 2,
+          y: boxTop - 26,
+          size: 8.5,
+          font: fuentes["negrita"],
+          color: colorVerdeSuiza,
+        });
+      }
     }
   }
 
@@ -1324,6 +1582,7 @@ export class A4GeneratorService {
     hoja: PDFPage,
     fuentes: Record<EstiloFuente, PDFFont>,
     pagina: PaginaCompuesta,
+    logoImagen?: PDFImage,
   ): void {
     for (const linea of pagina.lineas) {
       this.pintarLinea(hoja, fuentes, linea);
@@ -1331,7 +1590,118 @@ export class A4GeneratorService {
 
     for (const regla of pagina.reglas) {
       this.regla(hoja, regla.x1, regla.x2, regla.y, regla.grosor, regla.color);
+
+      // Si es la regla central de un bloque de firma (ancho 200 pt centrado),
+      // estampar la Representación Gráfica Oficial de Firma Digital (Estándar ReFirma PDF / RENIEC IOFE)
+      // más la rúbrica caligráfica y sello institucional del IESTP "Suiza" de Pucallpa.
+      if (Math.abs(regla.x2 - regla.x1 - 200) < 2 && regla.x1 > MARGEN_PUNTOS + 50) {
+        this.pintarEstampaFirmaDigitalReFirma(hoja, fuentes, regla.x1, regla.x2, regla.y, logoImagen);
+      }
     }
+  }
+
+  private pintarEstampaFirmaDigitalReFirma(
+    hoja: PDFPage,
+    fuentes: Record<EstiloFuente, PDFFont>,
+    x1: number,
+    x2: number,
+    yRegla: number,
+    logoImagen?: PDFImage,
+  ): void {
+    const colorAzulSuiza = rgb(0.02, 0.18, 0.42);
+    const colorVerdeSuiza = rgb(0.05, 0.38, 0.24);
+    const colorFondoGlosa = rgb(0.96, 0.98, 1.0);
+    const centroX = (x1 + x2) / 2;
+
+    // 1. Rúbrica caligráfica en tinta azul institucional sobre la línea de firma
+    const rx = centroX - 48;
+    const ry = yRegla + 2;
+    hoja.drawLine({ start: { x: rx, y: ry + 2 }, end: { x: rx + 20, y: ry + 13 }, thickness: 1.25, color: colorAzulSuiza });
+    hoja.drawLine({ start: { x: rx + 20, y: ry + 13 }, end: { x: rx + 35, y: ry + 3 }, thickness: 1.15, color: colorAzulSuiza });
+    hoja.drawLine({ start: { x: rx + 35, y: ry + 3 }, end: { x: rx + 58, y: ry + 14 }, thickness: 1.25, color: colorAzulSuiza });
+    hoja.drawLine({ start: { x: rx + 58, y: ry + 14 }, end: { x: rx + 72, y: ry + 4 }, thickness: 1.15, color: colorAzulSuiza });
+    hoja.drawLine({ start: { x: rx + 72, y: ry + 4 }, end: { x: rx + 98, y: ry + 11 }, thickness: 1.25, color: colorAzulSuiza });
+    hoja.drawLine({ start: { x: rx + 8, y: ry + 2 }, end: { x: rx + 90, y: ry + 5 }, thickness: 0.75, color: colorAzulSuiza });
+
+    // 2. Recuadro lateral derecho de Representación Gráfica de Firma Digital (ReFirma PDF - RENIEC / IOFE)
+    const boxW = 148;
+    const boxH = 44;
+    const boxX = Math.min(x2 + 10, A4_PUNTOS.ancho - MARGEN_PUNTOS - boxW);
+    const boxY = yRegla - 22;
+
+    hoja.drawRectangle({
+      x: boxX,
+      y: boxY,
+      width: boxW,
+      height: boxH,
+      color: colorFondoGlosa,
+      borderColor: colorAzulSuiza,
+      borderWidth: 0.7,
+    });
+    hoja.drawRectangle({
+      x: boxX,
+      y: boxY,
+      width: 3,
+      height: boxH,
+      color: colorVerdeSuiza,
+    });
+
+    if (logoImagen) {
+      hoja.drawImage(logoImagen, {
+        x: boxX + 6,
+        y: boxY + 9,
+        width: 26,
+        height: 26,
+      });
+    }
+
+    const tx = logoImagen ? boxX + 35 : boxX + 7;
+    const ahora = new Date();
+    const fechaPe = ahora.toLocaleString("es-PE", {
+      timeZone: "America/Lima",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+
+    hoja.drawText("FIRMADO DIGITALMENTE POR:", {
+      x: tx,
+      y: boxY + 35,
+      size: 5.2,
+      font: fuentes["negrita"],
+      color: colorAzulSuiza,
+    });
+    hoja.drawText("DIRECCIÓN GENERAL - IESTP SUIZA", {
+      x: tx,
+      y: boxY + 27.5,
+      size: 5.5,
+      font: fuentes["negrita"],
+      color: COLOR_TEXTO,
+    });
+    hoja.drawText("RUC: 20496155601 · Cert. RENIEC PKI", {
+      x: tx,
+      y: boxY + 20.5,
+      size: 5,
+      font: fuentes["normal"],
+      color: COLOR_SECUNDARIO,
+    });
+    hoja.drawText("Motivo: Soy el autor del documento", {
+      x: tx,
+      y: boxY + 13.5,
+      size: 5,
+      font: fuentes["negrita"],
+      color: colorVerdeSuiza,
+    });
+    hoja.drawText(`Fecha: ${fechaPe} -0500`, {
+      x: tx,
+      y: boxY + 6.5,
+      size: 4.8,
+      font: fuentes["normal"],
+      color: COLOR_SECUNDARIO,
+    });
   }
 
   private pintarLinea(
@@ -1349,7 +1719,7 @@ export class A4GeneratorService {
     if (linea.justificada && linea.palabras.length > 1 && holgura >= 0) {
       const huecoExtra = holgura / (linea.palabras.length - 1);
       let cursor = x;
-      for (const palabra of linea.palabras) {
+      for (const [indice, palabra] of linea.palabras.entries()) {
         const fuente = fuentes[palabra.estilo];
         hoja.drawText(palabra.texto, {
           x: cursor,

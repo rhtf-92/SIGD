@@ -169,6 +169,12 @@ export function adaptarErrorAccion(error: unknown): ErrorAccionExpediente {
       return new ErrorAccionExpediente("El expediente cambió mientras trabajabas. Actualiza la información.", "concurrencia", 409);
     }
   }
+  const detalleServidor = esObjeto(problema)
+    ? String(problema.detail || problema.message || problema.mensaje || problema.error || "").trim()
+    : "";
+  if (detalleServidor) {
+    return new ErrorAccionExpediente(detalleServidor, "http", status);
+  }
   const mensajes: Readonly<Record<number, string>> = {
     400: "Revise los datos ingresados. La solicitud no es válida.",
     401: "La sesión no es válida o ha caducado. Inicie sesión nuevamente.",

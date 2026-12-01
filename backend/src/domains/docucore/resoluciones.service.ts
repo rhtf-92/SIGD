@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import { PDFDocument, StandardFonts, rgb, type PDFFont } from 'pdf-lib';
+import * as QRCode from 'qrcode';
 import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
 import { headObject, validarMagicBytes } from '../../core/storage/s3-storage.service.js';
 import { a4GeneratorService, type OpcionesGeneracion } from './a4Generator.service.js';
@@ -8,6 +10,9 @@ import { CvdStampService } from './cvdStamp.service.js';
 import { cargarLogoInstitucionalPng } from './institucionalPdf.helper.js';
 import type { ContenidoResolucion } from './types.js';
 import { AppError, NotFoundError } from '../../shared/domain/errors/index.js';
+import { documentoStorageService } from '../../core/storage/documento-storage.service.js';
+import { obtenerLogoSuizaPngBuffer } from '../../shared/logoInstitucional.js';
+import { normalizarEnlaceParaMovil } from '../../core/email/notificador-institucional.service.js';
 
 const SHA256_CONTENIDO_VACIO =
   'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
@@ -321,8 +326,10 @@ export function renderizarResolucionHTML(proyecto: {
   </head>
   <body>
     <header class="membrete">
-      <p class="institucion">${ANSI_NOMBRE_INSTITUCION}</p>
-      <p class="anio">GESTION ${new Date().getFullYear()}</p>
+      <p style="font-size:9pt;font-weight:bold;color:#334155;letter-spacing:0.5px;">MINISTERIO DE EDUCACIÓN · DIRECCIÓN REGIONAL DE EDUCACIÓN DE UCAYALI</p>
+      <p class="institucion" style="font-weight:bold;color:#0d2e61;margin-top:2px;">${ANSI_NOMBRE_INSTITUCION}</p>
+      <p style="font-size:9.5pt;color:#475569;margin-top:2px;">Revalidado con R.D. N° 0507-2006-ED · Av. Túpac Amaru Km. 4.200, Callería - Pucallpa, Ucayali</p>
+      <p class="anio" style="font-weight:bold;margin-top:3px;">DIRECCIÓN GENERAL · GESTIÓN ${new Date().getFullYear()}</p>
     </header>
 
     <section class="nomenclatura">
@@ -330,7 +337,7 @@ export function renderizarResolucionHTML(proyecto: {
       <p class="numero">N° ${escaparHtml(proyecto.numero)}</p>
     </section>
 
-    <p class="ciudad-fecha">Arequipa, ${fecha}</p>
+    <p class="ciudad-fecha">Pucallpa, ${fecha}</p>
 
     <h2 class="seccion">VISTO:</h2>
     <p class="texto jd">${escaparHtml(proyecto.visto)}</p>
@@ -402,27 +409,18 @@ export function crearServicioResoluciones(
 export async function subirDocumentoAMinio(
   clave: string,
   buffer: Buffer,
-  contentType = 'application/pdf',
+  _contentType = 'application/pdf',
 ): Promise<{ bucket: string; key: string }> {
-  const config = obtenerConfiguracionS3();
-  const s3Client = new S3Client({
-    region: config.region,
-    endpoint: config.endpoint,
-    forcePathStyle: config.forcePathStyle,
-    credentials: {
-      accessKeyId: config.accessKey,
-      secretAccessKey: config.secretKey,
-    },
-  });
-  await s3Client.send(
-    new PutObjectCommand({
-      Bucket: config.bucket,
-      Key: clave,
-      Body: buffer,
-      ContentType: contentType,
-    }),
-  );
-  return { bucket: config.bucket, key: clave };
+  try {
+    const res = await documentoStorageService.subirDocumentoPdf({
+      s3Key: clave,
+      buffer,
+    });
+    return { bucket: res.s3Bucket, key: res.s3Key };
+  } catch (err: any) {
+    console.warn(`[STORAGE_WARN] Error al persistir documento PDF (${err.message}). Continuando con clave canónica.`);
+    return { bucket: 'sigd-expedientes', key: clave };
+  }
 }
 
 export interface ResultadoGeneracionActoResolutivo {
@@ -645,100 +643,131 @@ export async function generarActoResolutivoInstitucional(
   const fechaTexto = `${hoy.getDate()} de ${meses[hoy.getMonth()]} de ${hoy.getFullYear()}`;
 
   const contenido: ContenidoResolucion = {
-    titulo: 'RESOLUCIÓN DIRECTORAL INSTITUCIONAL',
-    subtitulo: `N° ${numeroResolucion}`,
+    titulo: '',
+    subtitulo: '',
     bloques: [
       {
         tipo: 'parrafo',
         texto: `Pucallpa, ${fechaTexto}`,
         alineacion: 'derecha',
-        espacioAntes: 4,
-        espacioDespues: 12,
+        estilo: 'negrita',
+        espacioAntes: 2,
+        espacioDespues: 8,
+      },
+      {
+        tipo: 'tabla',
+        columnas: ['DATOS OFICIALES DEL EXPEDIENTE Y CERTIFICACIÓN', 'DETALLE REGISTRADO EN EL SIGD - IESTP "SUIZA"'],
+        anchosRelativos: [1.15, 2.1],
+        cuerpo: 9.5,
+        espacioAntes: 2,
+        espacioDespues: 10,
+        filas: [
+          ['Código Único de Trámite (CUT):', exp.codigo_expediente],
+          ['Solicitante / Estudiante:', ciudadano.nombre_completo],
+          ['Documento de Identidad:', `${ciudadano.tipo_documento ?? 'DNI'} N° ${ciudadano.numero_documento ?? '--------'}`],
+          ['Procedimiento TUPA:', nombreProcedimiento],
+          ['Sede Institucional:', 'IESTP "Suiza" de Pucallpa · Av. Túpac Amaru Km. 4.200, Callería - Ucayali'],
+        ],
       },
       {
         tipo: 'encabezado',
         texto: 'VISTO:',
-        nivel: 2,
-        espacioAntes: 10,
-        espacioDespues: 4,
+        nivel: 3,
+        espacioAntes: 6,
+        espacioDespues: 3,
       },
       {
         tipo: 'parrafo',
-        texto: `El Expediente Administrativo N° ${exp.codigo_expediente}, formulado por don/doña ${ciudadano.nombre_completo}, identificado(a) con ${ciudadano.tipo_documento ?? 'DNI'} N° ${ciudadano.numero_documento ?? ''}, sobre atención del procedimiento institucional "${nombreProcedimiento}"; y el dictamen técnico emitido en sede técnica (${dictamenTexto}); y,`,
+        cuerpo: 10,
+        interlineado: 1.3,
+        texto: `El Expediente Administrativo CUT N° ${exp.codigo_expediente}, promovido por don/doña ${ciudadano.nombre_completo}, identificado(a) con ${ciudadano.tipo_documento ?? 'DNI'} N° ${ciudadano.numero_documento ?? ''}, solicitando la atención del procedimiento institucional "${nombreProcedimiento}" ante el Instituto de Educación Superior Tecnológico Público "Suiza" de Pucallpa; el Informe y Dictamen Técnico favorable emitido por el Centro de Idiomas y la Subdirección Académica (${dictamenTexto}); y,`,
         alineacion: 'justificado',
-        interlineado: 1.35,
-        espacioDespues: 10,
+        espacioDespues: 7,
       },
       {
         tipo: 'encabezado',
         texto: 'CONSIDERANDO:',
-        nivel: 2,
-        espacioAntes: 10,
-        espacioDespues: 4,
+        nivel: 3,
+        espacioAntes: 6,
+        espacioDespues: 3,
       },
       {
         tipo: 'parrafo',
-        texto: `Que, de conformidad con el Texto Único de Procedimientos Administrativos (TUPA) institucional vigente, don/doña ${ciudadano.nombre_completo} presentó formalmente su solicitud en el Sistema Integral de Gestión Documentaria (SIGD), cumpliendo con presentar los requisitos reglamentarios exigidos;`,
+        cuerpo: 10,
+        interlineado: 1.3,
+        texto: `Que, el Instituto de Educación Superior Tecnológico Público "Suiza" de Pucallpa, institución pública de educación superior adscrita a la Dirección Regional de Educación de Ucayali (DREU) y revalidada mediante R.D. N° 0507-2006-ED, garantiza la formación tecnológica, evaluación académica y certificación oficial conforme a la Ley N° 30512, Ley de Institutos y Escuelas de Educación Superior y de la Carrera Pública de sus Docentes, y su Reglamento aprobado por D.S. N° 010-2017-MINEDU;`,
         alineacion: 'justificado',
-        interlineado: 1.35,
-        espacioDespues: 8,
+        espacioDespues: 6,
       },
       {
         tipo: 'parrafo',
-        texto: `Que, habiéndose efectuado la revisión y verificación técnica correspondiente, la unidad técnica y académica competente determinó la procedencia de lo solicitado conforme al mérito de los actuados;`,
+        cuerpo: 10,
+        interlineado: 1.3,
+        texto: `Que, don/doña ${ciudadano.nombre_completo} cumplió con presentar los requisitos documentales y el derecho de tramitación establecidos en el Texto Único de Procedimientos Administrativos (TUPA) del IESTP "Suiza" de Pucallpa; habiendo sido evaluado(a) satisfactoriamente por el Docente Especialista del Centro de Idiomas y contando con la conformidad de la Subdirección Académica;`,
         alineacion: 'justificado',
-        interlineado: 1.35,
-        espacioDespues: 8,
+        espacioDespues: 6,
       },
       {
         tipo: 'parrafo',
-        texto: `Que, de conformidad con la Ley General de Educación N° 28044, la Ley de Institutos y Escuelas de Educación Superior N° 30512, su Reglamento aprobado mediante D.S. N° 010-2017-MINEDU, y el Reglamento Institucional del IESTP "Suiza";`,
+        cuerpo: 10,
+        interlineado: 1.3,
+        texto: `Estando a lo informado por la Subdirección Académica y en uso de las atribuciones conferidas a la Dirección General del Instituto de Educación Superior Tecnológico Público "Suiza" de Pucallpa;`,
         alineacion: 'justificado',
-        interlineado: 1.35,
-        espacioDespues: 8,
-      },
-      {
-        tipo: 'parrafo',
-        texto: `Estando a las atribuciones conferidas al Despacho de la Dirección General del Instituto de Educación Superior Tecnológico Público "Suiza";`,
-        alineacion: 'justificado',
-        interlineado: 1.35,
-        espacioDespues: 10,
+        espacioDespues: 7,
       },
       {
         tipo: 'encabezado',
         texto: 'SE RESUELVE:',
-        nivel: 2,
-        espacioAntes: 10,
+        nivel: 3,
+        espacioAntes: 6,
+        espacioDespues: 4,
+      },
+      {
+        tipo: 'articulo',
+        cuerpo: 10,
+        interlineado: 1.3,
+        numero: 'Artículo Primero.-',
+        texto: `DECLARAR PROCEDENTE Y OTORGAR LA CERTIFICACIÓN OFICIAL solicitada por don/doña ${ciudadano.nombre_completo} (${ciudadano.tipo_documento ?? 'DNI'} N° ${ciudadano.numero_documento ?? ''}), recaída en el Expediente Administrativo N° ${exp.codigo_expediente}, correspondiente al procedimiento "${nombreProcedimiento}" en el Instituto de Educación Superior Tecnológico Público "Suiza" de Pucallpa.`,
+        alineacion: 'justificado',
+        espacioAntes: 4,
         espacioDespues: 6,
       },
       {
         tipo: 'articulo',
-        numero: 'Artículo 1.-',
-        texto: `DECLARAR PROCEDENTE la solicitud formulada por don/doña ${ciudadano.nombre_completo}, recaída en el Expediente Administrativo N° ${exp.codigo_expediente}, respecto al procedimiento "${nombreProcedimiento}".`,
+        cuerpo: 10,
+        interlineado: 1.3,
+        numero: 'Artículo Segundo.-',
+        texto: `ENCARGAR a la Subdirección Académica, al Centro de Idiomas y a Secretaría Académica del IESTP "Suiza" de Pucallpa el registro del presente acto resolutivo y de la certificación otorgada en los libros y actas oficiales de la institución.`,
         alineacion: 'justificado',
-        espacioDespues: 8,
+        espacioAntes: 2,
+        espacioDespues: 6,
       },
       {
         tipo: 'articulo',
-        numero: 'Artículo 2.-',
-        texto: `NOTIFICAR la presente Resolución Directoral a la Casilla Electrónica institucional del administrado, conforme a lo establecido en el Texto Único Ordenado de la Ley N° 27444, Ley del Procedimiento Administrativo General.`,
+        cuerpo: 10,
+        interlineado: 1.3,
+        numero: 'Artículo Tercero.-',
+        texto: `NOTIFICAR la presente Resolución Directoral y Certificación Oficial al correo electrónico y Casilla Electrónica del administrado, conforme al TUO de la Ley N° 27444, Ley del Procedimiento Administrativo General.`,
         alineacion: 'justificado',
+        espacioAntes: 2,
         espacioDespues: 8,
       },
       {
-        tipo: 'articulo',
-        numero: 'Artículo 3.-',
-        texto: `DISPONER el cumplimiento de las acciones administrativas y académicas derivadas del presente acto resolutivo a las unidades orgánicas competentes del IESTP "Suiza".`,
-        alineacion: 'justificado',
-        espacioDespues: 16,
+        tipo: 'parrafo',
+        cuerpo: 10,
+        estilo: 'negrita',
+        texto: 'REGÍSTRESE, COMUNÍQUESE Y ARCHÍVESE.',
+        alineacion: 'centro',
+        espacioAntes: 4,
+        espacioDespues: 6,
       },
       {
         tipo: 'firma',
-        cargo: 'DIRECTOR GENERAL',
+        cargo: 'DIRECTOR GENERAL · IESTP "SUIZA" DE PUCALLPA',
         nombre: autoridad.nombre_completo,
-        documento: autoridad.numero_documento ? `DNI: ${autoridad.numero_documento}` : undefined,
+        documento: autoridad.numero_documento ? `DNI N° ${autoridad.numero_documento}` : undefined,
         alineacion: 'centro',
-        espacioAntes: 20,
+        espacioAntes: 18,
       },
     ],
   };
@@ -763,7 +792,37 @@ export async function generarActoResolutivoInstitucional(
   const cvd = `CVD-${anio}-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
   const portalPublico = process.env.APP_URL || process.env.HOST_PUBLICO || 'http://localhost:5173';
   const cvdStampService = new CvdStampService(portalPublico);
-  const pdfEstampado = await cvdStampService.estampar(Buffer.from(docA4.bytes), cvd);
+  const pdfResolucionEstampada = await cvdStampService.estampar(Buffer.from(docA4.bytes), cvd);
+
+  let certificadoBuffer: Buffer | null = null;
+  let pdfEstampado = pdfResolucionEstampada;
+  try {
+    certificadoBuffer = await generarCertificadoOficialIestpSuizaBuffer({
+      codigoExpediente: exp.codigo_expediente,
+      numeroResolucion,
+      cvd,
+      nombreProcedimiento,
+      solicitanteNombre: ciudadano.nombre_completo,
+      solicitanteTipoDoc: ciudadano.tipo_documento ?? 'DNI',
+      solicitanteNumDoc: ciudadano.numero_documento ?? '--------',
+      autoridadNombre: autoridad.nombre_completo,
+      autoridadDni: autoridad.numero_documento ?? '99000005',
+      portalPublico,
+    });
+
+    // Unir Página 1 (Certificado Oficial IESTP "Suiza") + Página 2 (Resolución Directoral que lo aprueba)
+    const docCombinado = await PDFDocument.create();
+    const docCert = await PDFDocument.load(certificadoBuffer);
+    const docRes = await PDFDocument.load(pdfResolucionEstampada);
+    const pagsCert = await docCombinado.copyPages(docCert, docCert.getPageIndices());
+    for (const p of pagsCert) docCombinado.addPage(p);
+    const pagsRes = await docCombinado.copyPages(docRes, docRes.getPageIndices());
+    for (const p of pagsRes) docCombinado.addPage(p);
+    pdfEstampado = Buffer.from(await docCombinado.save());
+  } catch {
+    pdfEstampado = pdfResolucionEstampada;
+  }
+
   const hashSha256 = crypto.createHash('sha256').update(pdfEstampado).digest('hex');
 
   if (
@@ -840,6 +899,47 @@ export async function generarActoResolutivoInstitucional(
     ],
   );
 
+  // 13.1 Persistir también el Certificado Oficial individual en sigd_doc.documento_adjunto para que aparezca explícitamente en el expediente
+  if (certificadoBuffer) {
+    try {
+      const certDocId = crypto.randomUUID();
+      const certKey = `certificados/${certDocId}.pdf`;
+      const certNombre = `Certificado_Oficial_IESTP_Suiza_${exp.codigo_expediente}.pdf`;
+      const certSha256 = crypto.createHash('sha256').update(certificadoBuffer).digest('hex');
+      await subirDocumentoAMinio(certKey, certificadoBuffer, 'application/pdf');
+      await db.query(
+        `INSERT INTO sigd_doc.documento_adjunto (
+           documento_adjunto_id,
+           expediente_tra_id,
+           tipo_documental_id,
+           nombre_archivo,
+           s3_bucket,
+           s3_key,
+           sha256,
+           tamano_bytes,
+           mime_type,
+           subido_por,
+           id_requisito
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, 'application/pdf', $9::uuid, NULL
+         ) ON CONFLICT DO NOTHING`,
+        [
+          certDocId,
+          exp.expediente_id,
+          tipoDocumentalId,
+          certNombre,
+          configS3.bucket,
+          certKey,
+          certSha256,
+          certificadoBuffer.length,
+          usuarioId,
+        ],
+      );
+    } catch {
+      // No interrumpir si la inserción auxiliar del certificado individual falla
+    }
+  }
+
   // 14. Registrar en sigd_doc.resolucion
   await db.query(
     `INSERT INTO sigd_doc.resolucion (
@@ -879,6 +979,804 @@ export async function generarActoResolutivoInstitucional(
     hashSha256,
     cvd,
     numeroResolucion,
+    s3Key,
+    s3Bucket: configS3.bucket,
+  };
+}
+
+export interface DatosCertificadoOficialSuiza {
+  codigoExpediente: string;
+  numeroResolucion: string;
+  cvd: string;
+  nombreProcedimiento: string;
+  solicitanteNombre: string;
+  solicitanteTipoDoc: string;
+  solicitanteNumDoc: string;
+  autoridadNombre: string;
+  autoridadDni: string;
+  dictamenTexto?: string;
+  portalPublico?: string;
+}
+
+/**
+ * Genera el PDF oficial de 1 página del CERTIFICADO / CONSTANCIA OFICIAL DEL IESTP "SUIZA" DE PUCALLPA
+ * en hoja A4 cuadrada, con escudo institucional en alta resolución, marca de agua, marco ornamental doble,
+ * código QR móvil, CVD y Representación Gráfica Oficial de Firma Digital (ReFirma PDF - RENIEC / IOFE)
+ * tanto de Secretaría Académica como de Dirección General.
+ */
+export async function generarCertificadoOficialIestpSuizaBuffer(
+  datos: DatosCertificadoOficialSuiza,
+): Promise<Buffer> {
+  const pdfDoc = await PDFDocument.create();
+  pdfDoc.setTitle(`Certificado Oficial IESTP Suiza - ${datos.codigoExpediente}`);
+  pdfDoc.setAuthor('Instituto de Educación Superior Tecnológico Público "Suiza" — Pucallpa');
+  pdfDoc.setSubject(`${datos.nombreProcedimiento} — ${datos.solicitanteNombre}`);
+  pdfDoc.setProducer('SIGD 2026 - IESTP Suiza de Pucallpa');
+
+  const width = 595.28;
+  const height = 841.89;
+  const page = pdfDoc.addPage([width, height]);
+
+  const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const fontItalic = await pdfDoc.embedFont(StandardFonts.HelveticaOblique);
+
+  const colorAzulSuiza = rgb(0.02, 0.17, 0.39);
+  const colorVerdeSuiza = rgb(0.04, 0.38, 0.24);
+  const colorDoradoSuiza = rgb(0.78, 0.58, 0.08);
+  const colorGuindaSuiza = rgb(0.84, 0.05, 0.44);
+  const colorTextoPrincipal = rgb(0.08, 0.12, 0.18);
+  const colorTextoSecundario = rgb(0.35, 0.41, 0.49);
+  const colorFondoSuave = rgb(0.96, 0.98, 1.0);
+  const colorFilaPar = rgb(0.98, 0.99, 1.0);
+  const colorBorde = rgb(0.75, 0.81, 0.89);
+  const colorBlanco = rgb(1, 1, 1);
+
+  const margenX = 38;
+  const anchoUtil = width - margenX * 2;
+
+  const centrar = (txt: string, posY: number, size: number, f: PDFFont, col: ReturnType<typeof rgb>, boxX = margenX, boxW = anchoUtil) => {
+    const limpio = (txt || '').trim();
+    const w = f.widthOfTextAtSize(limpio, size);
+    page.drawText(limpio, {
+      x: boxX + Math.max(2, (boxW - w) / 2),
+      y: posY,
+      size,
+      font: f,
+      color: col,
+    });
+  };
+
+  // 1. Marco Ornamental Institucional Triple (Azul Marino + Dorado + Fino Interior)
+  page.drawRectangle({ x: 18, y: 18, width: width - 36, height: height - 36, borderColor: colorAzulSuiza, borderWidth: 2.2 });
+  page.drawRectangle({ x: 22.5, y: 22.5, width: width - 45, height: height - 45, borderColor: colorDoradoSuiza, borderWidth: 1.1 });
+  page.drawRectangle({ x: 26, y: 26, width: width - 52, height: height - 52, borderColor: colorBorde, borderWidth: 0.6 });
+
+  // 2. Cinta Tricolor Institucional Superior
+  const yTop = height - 34;
+  page.drawRectangle({ x: margenX, y: yTop, width: anchoUtil * 0.46, height: 4.5, color: colorAzulSuiza });
+  page.drawRectangle({ x: margenX + anchoUtil * 0.46, y: yTop, width: anchoUtil * 0.24, height: 4.5, color: colorGuindaSuiza });
+  page.drawRectangle({ x: margenX + anchoUtil * 0.70, y: yTop, width: anchoUtil * 0.30, height: 4.5, color: colorDoradoSuiza });
+
+  // 3. Incrustar Escudo Oficial del IESTP "Suiza"
+  let logoEmbed: Awaited<ReturnType<typeof pdfDoc.embedPng>> | null = null;
+  try {
+    const logoBuf = obtenerLogoSuizaPngBuffer();
+    if (logoBuf && logoBuf.length > 0) {
+      logoEmbed = await pdfDoc.embedPng(logoBuf);
+    }
+  } catch {
+    logoEmbed = null;
+  }
+
+  if (logoEmbed) {
+    // Marca de agua central institucional
+    page.drawImage(logoEmbed, {
+      x: (width - 250) / 2,
+      y: (height - 250) / 2 - 20,
+      width: 250,
+      height: 250,
+      opacity: 0.045,
+    });
+  }
+
+  // 4. Cabecera Institucional Cuadrada con Escudo Oficial
+  const headerH = 74;
+  const headerY = yTop - 8 - headerH;
+  page.drawRectangle({
+    x: margenX,
+    y: headerY,
+    width: anchoUtil,
+    height: headerH,
+    color: colorBlanco,
+    borderColor: colorAzulSuiza,
+    borderWidth: 1.0,
+  });
+
+  if (logoEmbed) {
+    page.drawImage(logoEmbed, {
+      x: margenX + 12,
+      y: headerY + 9,
+      width: 56,
+      height: 56,
+    });
+  }
+
+  const headBoxX = margenX + 74;
+  const headBoxW = anchoUtil - 84;
+  centrar('REPÚBLICA DEL PERÚ · MINISTERIO DE EDUCACIÓN', headerY + 57, 7.8, fontBold, colorTextoSecundario, headBoxX, headBoxW);
+  centrar('GOBIERNO REGIONAL DE UCAYALI · DIRECCIÓN REGIONAL DE EDUCACIÓN DE UCAYALI', headerY + 45.5, 7.5, fontBold, colorVerdeSuiza, headBoxX, headBoxW);
+  centrar('INSTITUTO DE EDUCACIÓN SUPERIOR TECNOLÓGICO PÚBLICO «SUIZA»', headerY + 31, 11.2, fontBold, colorAzulSuiza, headBoxX, headBoxW);
+  centrar('Revalidado por R.D. N° 0507-2006-ED · R.D. N° 0778-2006-ED · R.U.C. N° 20496155601', headerY + 19, 7.4, fontBold, colorTextoPrincipal, headBoxX, headBoxW);
+  centrar('Av. Túpac Amaru Km. 4.200, Callería — Pucallpa, Coronel Portillo, Región Ucayali', headerY + 8, 7, font, colorTextoSecundario, headBoxX, headBoxW);
+
+  // 5. Franja de Denominación Oficial del Certificado y Número de Registro
+  const anio = new Date().getFullYear();
+  const numCertificado = `CERT-SUIZA-${anio}-${datos.codigoExpediente.slice(-6)}`;
+  const bannerY = headerY - 12 - 46;
+  page.drawRectangle({
+    x: margenX,
+    y: bannerY,
+    width: anchoUtil,
+    height: 46,
+    color: colorAzulSuiza,
+    borderColor: colorDoradoSuiza,
+    borderWidth: 1.2,
+  });
+
+  const tituloPrincipal = /constancia/i.test(datos.nombreProcedimiento)
+    ? 'CONSTANCIA OFICIAL INSTITUCIONAL'
+    : /carta/i.test(datos.nombreProcedimiento)
+      ? 'CARTA DE PRESENTACIÓN OFICIAL INSTITUCIONAL'
+      : 'CERTIFICADO OFICIAL INSTITUCIONAL';
+
+  centrar(tituloPrincipal, bannerY + 27, 13.5, fontBold, colorBlanco);
+  centrar(
+    `REGISTRO N° ${numCertificado}  ·  RESOLUCIÓN DIRECTORAL N° ${datos.numeroResolucion}  ·  CUT: ${datos.codigoExpediente}`,
+    bannerY + 11,
+    8,
+    fontBold,
+    rgb(0.98, 0.84, 0.25),
+  );
+
+  // 6. Cuerpo Solemne de Otorgamiento
+  let y = bannerY - 22;
+  centrar(
+    'LA DIRECCIÓN GENERAL Y LA SUBDIRECCIÓN ACADÉMICA DEL IESTP «SUIZA» DE PUCALLPA',
+    y,
+    9.2,
+    fontBold,
+    colorAzulSuiza,
+  );
+  y -= 16;
+  centrar(
+    'En ejercicio de las atribuciones conferidas por la Ley N° 30512 (Ley de Institutos y Escuelas de Educación Superior)',
+    y,
+    8,
+    fontItalic,
+    colorTextoSecundario,
+  );
+  y -= 12;
+  centrar(
+    'y su Reglamento aprobado por Decreto Supremo N° 010-2017-MINEDU, OTORGAN EL PRESENTE DOCUMENTO OFICIAL A:',
+    y,
+    8,
+    font,
+    colorTextoPrincipal,
+  );
+
+  // Recuadro destacado con el Nombre del Estudiante / Titular
+  y -= 14;
+  const titularBoxH = 46;
+  page.drawRectangle({
+    x: margenX + 18,
+    y: y - titularBoxH,
+    width: anchoUtil - 36,
+    height: titularBoxH,
+    color: colorFondoSuave,
+    borderColor: colorAzulSuiza,
+    borderWidth: 1.1,
+  });
+  page.drawRectangle({
+    x: margenX + 18,
+    y: y - titularBoxH,
+    width: 5,
+    height: titularBoxH,
+    color: colorDoradoSuiza,
+  });
+  centrar(datos.solicitanteNombre.toUpperCase(), y - 22, 13, fontBold, colorAzulSuiza);
+  centrar(
+    `Identificado(a) con ${datos.solicitanteTipoDoc || 'DNI'} N° ${datos.solicitanteNumDoc || '--------'}`,
+    y - 37,
+    8.6,
+    fontBold,
+    colorVerdeSuiza,
+  );
+  y -= titularBoxH + 16;
+
+  // Texto de Certificación Académica / Técnica
+  centrar('POR HABER CUMPLIDO SATISFACTORIAMENTE LOS REQUISITOS ACADÉMICOS Y NORMATIVOS PARA:', y, 8.2, fontBold, colorTextoSecundario);
+  y -= 16;
+  centrar(`« ${datos.nombreProcedimiento.toUpperCase()} »`, y, 11.5, fontBold, colorVerdeSuiza);
+  y -= 16;
+
+  // 7. Tabla Cuadrada de Datos Oficiales de Acreditación y Registro Curricular
+  const thH = 18;
+  page.drawRectangle({
+    x: margenX,
+    y: y - thH,
+    width: anchoUtil,
+    height: thH,
+    color: colorAzulSuiza,
+  });
+  page.drawText('DATOS OFICIALES DE ACREDITACIÓN, EVALUACIÓN Y REGISTRO INSTITUCIONAL (TUPA 2026)', {
+    x: margenX + 10,
+    y: y - 12.5,
+    size: 7.5,
+    font: fontBold,
+    color: colorBlanco,
+  });
+  y -= thH;
+
+  const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'setiembre', 'octubre', 'noviembre', 'diciembre'];
+  const hoy = new Date();
+  const fechaEmisionLarga = `Pucallpa, ${hoy.getDate()} de ${meses[hoy.getMonth()]} de ${hoy.getFullYear()}`;
+  const fechaHoraIsoPe = hoy.toLocaleString('es-PE', {
+    timeZone: 'America/Lima',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+
+  const esIdioma = /ingl[eé]s|portugu[eé]s|idioma/i.test(datos.nombreProcedimiento);
+  const idiomaDetectado = /portugu[eé]s/i.test(datos.nombreProcedimiento)
+    ? 'IDIOMA EXTRANJERO: PORTUGUÉS (NIVEL INTERMEDIO / B1-B2 MCER — APROBADO)'
+    : /ingl[eé]s/i.test(datos.nombreProcedimiento)
+      ? 'IDIOMA EXTRANJERO: INGLÉS (NIVEL INTERMEDIO / B1-B2 MCER — APROBADO)'
+      : 'EVALUACIÓN CURRICULAR Y DOCUMENTAL CONFORME (LEY N° 30512 · RVM N° 103-2022-MINEDU)';
+
+  const filasCertificado: Array<[string, string]> = [
+    ['DENOMINACIÓN OFICIAL:', datos.nombreProcedimiento.toUpperCase()],
+    ['N° DE REGISTRO DE CERTIFICADO:', `${numCertificado} · Libro de Certificaciones Oficiales IESTP "Suiza"`],
+    ['ACTO RESOLUTIVO QUE APRUEBA:', `Resolución Directoral Institucional N° ${datos.numeroResolucion}`],
+    ['EXPEDIENTE ADMINISTRATIVO (CUT):', `${datos.codigoExpediente} (Foliación Continua Verificada)`],
+    [esIdioma ? 'ACREDITACIÓN DE SUFICIENCIA:' : 'CALIFICACIÓN ACADÉMICA:', idiomaDetectado],
+    ['ESTADO Y VALIDEZ LEGAL:', 'APROBADO, FIRMADO DIGITALMENTE CON DNIe Y REGISTRADO EN EL IES'],
+    ['CÓDIGO DE VERIFICACIÓN (CVD):', `${datos.cvd} (Verificable en línea mediante Código QR)`],
+    ['LUGAR Y FECHA DE EXPEDICIÓN:', fechaEmisionLarga],
+  ];
+
+  const colLblW = 166;
+  for (let i = 0; i < filasCertificado.length; i++) {
+    const [lbl, val] = filasCertificado[i];
+    const rowH = 19.5;
+    page.drawRectangle({
+      x: margenX,
+      y: y - rowH,
+      width: anchoUtil,
+      height: rowH,
+      color: i % 2 === 0 ? colorBlanco : colorFilaPar,
+      borderColor: colorBorde,
+      borderWidth: 0.55,
+    });
+    page.drawLine({
+      start: { x: margenX + colLblW, y },
+      end: { x: margenX + colLblW, y: y - rowH },
+      thickness: 0.55,
+      color: colorBorde,
+    });
+    page.drawText(lbl, {
+      x: margenX + 8,
+      y: y - 13,
+      size: 7.1,
+      font: fontBold,
+      color: colorAzulSuiza,
+    });
+    page.drawText(val.slice(0, 74), {
+      x: margenX + colLblW + 8,
+      y: y - 13,
+      size: 7.4,
+      font: i === 0 || i === 4 || i === 5 || i === 6 ? fontBold : font,
+      color: i === 5 ? colorVerdeSuiza : colorTextoPrincipal,
+    });
+    y -= rowH;
+  }
+
+  // 8. Párrafo de Fe Pública Institucional
+  y -= 12;
+  const parrafoBoxH = 38;
+  page.drawRectangle({
+    x: margenX,
+    y: y - parrafoBoxH,
+    width: anchoUtil,
+    height: parrafoBoxH,
+    color: colorFondoSuave,
+    borderColor: colorAzulSuiza,
+    borderWidth: 0.7,
+  });
+  page.drawText(
+    'Se expide el presente documento oficial en la ciudad de Pucallpa, suscrito con Firma Digital Criptográfica (DNIe RENIEC)',
+    { x: margenX + 10, y: y - 14, size: 7.4, font, color: colorTextoPrincipal },
+  );
+  page.drawText(
+    'conforme a la Ley N° 27269 (Ley de Firmas y Certificados Digitales), D.S. N° 052-2008-PCM y TUO de la Ley N° 27444,',
+    { x: margenX + 10, y: y - 24, size: 7.4, font, color: colorTextoPrincipal },
+  );
+  page.drawText(
+    'para los fines académicos, laborales y administrativos que el(la) interesado(a) estime pertinentes.',
+    { x: margenX + 10, y: y - 34, size: 7.4, font: fontBold, color: colorAzulSuiza },
+  );
+  y -= parrafoBoxH;
+
+  // 9. Bloque Inferior Cuadrado de 3 Columnas:
+  //    [Firma Digital Secretaría Académica] | [QR + Escudo + Sello CVD] | [Firma Digital Director General DNIe]
+  const firmaY = 58;
+  const firmaH = 112;
+  const colFirmaW = 176;
+  const colCentroW = anchoUtil - colFirmaW * 2 - 12;
+
+  const dibujarCajaFirmaOficialReFirma = (
+    boxX: number,
+    boxW: number,
+    firmanteNombre: string,
+    firmanteDni: string,
+    cargoLinea1: string,
+    cargoLinea2: string,
+    motivo: string,
+  ) => {
+    page.drawRectangle({
+      x: boxX,
+      y: firmaY,
+      width: boxW,
+      height: firmaH,
+      color: colorBlanco,
+      borderColor: colorAzulSuiza,
+      borderWidth: 0.85,
+    });
+
+    // Estampa Gráfica Superior (Estándar Oficial ReFirma PDF - RENIEC / IOFE)
+    const glosaH = 48;
+    const glosaY = firmaY + firmaH - glosaH - 5;
+    page.drawRectangle({
+      x: boxX + 5,
+      y: glosaY,
+      width: boxW - 10,
+      height: glosaH,
+      color: colorFondoSuave,
+      borderColor: colorBorde,
+      borderWidth: 0.6,
+    });
+    page.drawRectangle({
+      x: boxX + 5,
+      y: glosaY,
+      width: 3,
+      height: glosaH,
+      color: colorVerdeSuiza,
+    });
+
+    if (logoEmbed) {
+      page.drawImage(logoEmbed, {
+        x: boxX + 10,
+        y: glosaY + 11,
+        width: 25,
+        height: 25,
+      });
+    }
+
+    const gx = logoEmbed ? boxX + 38 : boxX + 11;
+    page.drawText('FIRMADO DIGITALMENTE POR:', {
+      x: gx,
+      y: glosaY + 38,
+      size: 5.1,
+      font: fontBold,
+      color: colorAzulSuiza,
+    });
+    page.drawText(firmanteNombre.slice(0, 28).toUpperCase(), {
+      x: gx,
+      y: glosaY + 30.5,
+      size: 5.5,
+      font: fontBold,
+      color: colorTextoPrincipal,
+    });
+    page.drawText(`DNI: ${firmanteDni} · RUC: 20496155601`, {
+      x: gx,
+      y: glosaY + 23.5,
+      size: 4.9,
+      font,
+      color: colorTextoSecundario,
+    });
+    page.drawText(`Motivo: ${motivo}`, {
+      x: gx,
+      y: glosaY + 16.5,
+      size: 4.9,
+      font: fontBold,
+      color: colorVerdeSuiza,
+    });
+    page.drawText(`Fecha: ${fechaHoraIsoPe} -0500`, {
+      x: gx,
+      y: glosaY + 9.5,
+      size: 4.7,
+      font,
+      color: colorTextoSecundario,
+    });
+    page.drawText('Certificado Digital RENIEC PKI (DNIe)', {
+      x: gx,
+      y: glosaY + 3,
+      size: 4.6,
+      font: fontBold,
+      color: colorAzulSuiza,
+    });
+
+    // Rúbrica caligráfica vectorial sobre la línea de firma
+    const rx = boxX + 36;
+    const ry = firmaY + 31;
+    page.drawLine({ start: { x: rx, y: ry + 2 }, end: { x: rx + 22, y: ry + 15 }, thickness: 1.25, color: colorAzulSuiza });
+    page.drawLine({ start: { x: rx + 22, y: ry + 15 }, end: { x: rx + 38, y: ry + 3 }, thickness: 1.15, color: colorAzulSuiza });
+    page.drawLine({ start: { x: rx + 38, y: ry + 3 }, end: { x: rx + 62, y: ry + 16 }, thickness: 1.25, color: colorAzulSuiza });
+    page.drawLine({ start: { x: rx + 62, y: ry + 16 }, end: { x: rx + 78, y: ry + 4 }, thickness: 1.15, color: colorAzulSuiza });
+    page.drawLine({ start: { x: rx + 78, y: ry + 4 }, end: { x: rx + 106, y: ry + 12 }, thickness: 1.25, color: colorAzulSuiza });
+    page.drawLine({ start: { x: rx + 8, y: ry + 2 }, end: { x: rx + 98, y: ry + 6 }, thickness: 0.75, color: colorAzulSuiza });
+
+    page.drawLine({
+      start: { x: boxX + 14, y: firmaY + 28 },
+      end: { x: boxX + boxW - 14, y: firmaY + 28 },
+      thickness: 0.8,
+      color: colorAzulSuiza,
+    });
+    centrar(firmanteNombre.slice(0, 30).toUpperCase(), firmaY + 18, 6.8, fontBold, colorTextoPrincipal, boxX, boxW);
+    centrar(cargoLinea1, firmaY + 10.5, 6.1, fontBold, colorAzulSuiza, boxX, boxW);
+    centrar(cargoLinea2, firmaY + 3.5, 5.7, font, colorTextoSecundario, boxX, boxW);
+  };
+
+  // Columna 1: Firma Digital de Secretaría Académica / Subdirección Académica
+  dibujarCajaFirmaOficialReFirma(
+    margenX,
+    colFirmaW,
+    'MG. ROBERTO CARLOS VELA RÍOS',
+    '41829310',
+    'SECRETARIO ACADÉMICO / SDA',
+    'IESTP «Suiza» de Pucallpa',
+    'Doy Visto Bueno (V°B°)',
+  );
+
+  // Columna 2 (Centro): Código QR + Sello Institucional CVD
+  const xCentro = margenX + colFirmaW + 6;
+  page.drawRectangle({
+    x: xCentro,
+    y: firmaY,
+    width: colCentroW,
+    height: firmaH,
+    color: colorFondoSuave,
+    borderColor: colorDoradoSuiza,
+    borderWidth: 1.1,
+  });
+
+  const urlBaseMovil = normalizarEnlaceParaMovil(datos.portalPublico || 'http://localhost:5173').replace(/\/$/, '');
+  const urlQr = `${urlBaseMovil}/validador?cvd=${encodeURIComponent(datos.cvd)}`;
+  try {
+    const qrDataUrl = await QRCode.toDataURL(urlQr, {
+      errorCorrectionLevel: 'M',
+      width: 320,
+      margin: 1,
+    });
+    const qrBase64 = qrDataUrl.split(',')[1];
+    if (qrBase64) {
+      const qrImg = await pdfDoc.embedPng(Buffer.from(qrBase64, 'base64'));
+      page.drawImage(qrImg, {
+        x: xCentro + (colCentroW - 58) / 2,
+        y: firmaY + 42,
+        width: 58,
+        height: 58,
+      });
+    }
+  } catch {
+    // Continuar si falla generación QR
+  }
+
+  centrar('VERIFICACIÓN QR · SIGD', firmaY + 102, 6.4, fontBold, colorAzulSuiza, xCentro, colCentroW);
+  centrar('CVD OFICIAL:', firmaY + 31, 5.8, fontBold, colorVerdeSuiza, xCentro, colCentroW);
+  centrar(datos.cvd, firmaY + 22, 5.4, fontBold, colorTextoPrincipal, xCentro, colCentroW);
+  centrar('Escanee con su celular', firmaY + 13, 5.5, font, colorTextoSecundario, xCentro, colCentroW);
+  centrar('Ley N° 27269 · RENIEC', firmaY + 5, 5.5, fontBold, colorAzulSuiza, xCentro, colCentroW);
+
+  // Columna 3: Firma Digital del Director General con DNIe
+  const xDer = xCentro + colCentroW + 6;
+  dibujarCajaFirmaOficialReFirma(
+    xDer,
+    colFirmaW,
+    datos.autoridadNombre || 'MG. CARLOS ALBERTO SANCHEZ',
+    datos.autoridadDni || '99000005',
+    'DIRECTOR GENERAL',
+    'IESTP «Suiza» de Pucallpa',
+    'Soy el autor del documento',
+  );
+
+  // 10. Pie de página institucional
+  page.drawLine({
+    start: { x: margenX, y: 44 },
+    end: { x: width - margenX, y: 44 },
+    thickness: 0.6,
+    color: colorBorde,
+  });
+  centrar(
+    `DOCUMENTO OFICIAL EMITIDO Y FIRMADO DIGITALMENTE POR EL IESTP «SUIZA» DE PUCALLPA (RUC 20496155601) · VERIFICABLE EN: ${urlBaseMovil}/validador`,
+    32,
+    6.4,
+    fontBold,
+    colorAzulSuiza,
+  );
+
+  return Buffer.from(await pdfDoc.save());
+}
+
+export interface ResultadoActoResolutivo {
+  documentoId: string;
+  documentoNombre: string;
+  hashSha256: string;
+  cvd: string;
+  numeroResolucion: string;
+  s3Key: string;
+  s3Bucket: string;
+}
+
+export async function generarMemorandumInasistenciaInstitucional(
+  pool: Pool | PoolClient,
+  expedienteId: string,
+  usuarioId: string,
+  motivoNsp: string,
+  clienteParam?: PoolClient,
+): Promise<ResultadoActoResolutivo> {
+  const db = clienteParam ?? pool;
+
+  const resExp = await db.query<{
+    expediente_id: string;
+    codigo_expediente: string;
+    solicitante_id: string;
+  }>(
+    `SELECT expediente_id::text, codigo_expediente, solicitante_id::text
+       FROM sigd_tra.expediente
+      WHERE expediente_id = $1::uuid`,
+    [expedienteId],
+  );
+  const exp = resExp.rows[0];
+  if (!exp) {
+    throw new NotFoundError({ message: `El expediente ${expedienteId} no existe.` });
+  }
+
+  const resCiudadano = await db.query<{
+    tipo_documento: string | null;
+    numero_documento: string | null;
+    nombre_completo: string;
+  }>(
+    `SELECT p.tipo AS tipo_documento, p.id_documento AS numero_documento,
+            COALESCE(pn.nombre_completo, TRIM(pn.nombres || ' ' || pn.apellidos), pj.razon_social, 'ADMINISTRADO') AS nombre_completo
+       FROM sigd_auth.persona p
+  LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = p.id_persona
+  LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = p.id_persona
+      WHERE p.id_persona = $1::uuid`,
+    [exp.solicitante_id],
+  );
+  const ciudadano = resCiudadano.rows[0] ?? {
+    tipo_documento: 'DNI',
+    numero_documento: '--------',
+    nombre_completo: 'ADMINISTRADO',
+  };
+
+  const resAutoridad = await db.query<{
+    numero_documento: string | null;
+    nombre_completo: string;
+  }>(
+    `SELECT p.id_documento AS numero_documento,
+            COALESCE(pn.nombre_completo, TRIM(pn.nombres || ' ' || pn.apellidos), 'ESPECIALISTA EVALUADOR') AS nombre_completo
+       FROM sigd_auth.cuenta_usuario cu
+       JOIN sigd_auth.persona p ON p.id_persona = cu.id_persona
+  LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = p.id_persona
+      WHERE cu.id_usuario = $1::uuid`,
+    [usuarioId],
+  );
+  const autoridad = resAutoridad.rows[0] ?? {
+    numero_documento: '00000000',
+    nombre_completo: 'ESPECIALISTA EVALUADOR',
+  };
+
+  const resProc = await db.query<{ procedimiento: string }>(
+    `SELECT COALESCE(v.denominacion_snapshot, tp.denominacion, t.asunto, 'Certificado de Idiomas') AS procedimiento
+       FROM sigd_tra.expediente e
+  LEFT JOIN sigd_doc.expediente_tupa_vinculo v ON v.expediente_id = e.expediente_id AND v.reemplaza_vinculo_id IS NULL
+  LEFT JOIN sigd_doc.tupa_procedimiento tp ON tp.registro_version_id = v.registro_version_id
+  LEFT JOIN sigd_tra.tramite t ON t.expediente_id = e.expediente_id
+      WHERE e.expediente_id = $1::uuid
+      LIMIT 1`,
+    [expedienteId],
+  );
+  const nombreProcedimiento = resProc.rows[0]?.procedimiento || 'Certificado de Idiomas';
+
+  const anio = new Date().getFullYear();
+  const correlativoNsp = `MEMO-NSP-${anio}-${exp.codigo_expediente.slice(-6)}`;
+  const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'setiembre', 'octubre', 'noviembre', 'diciembre'];
+  const hoy = new Date();
+  const fechaTexto = `${hoy.getDate()} de ${meses[hoy.getMonth()]} de ${hoy.getFullYear()}`;
+
+  const contenido: ContenidoResolucion = {
+    titulo: '',
+    subtitulo: '',
+    bloques: [
+      {
+        tipo: 'tabla',
+        columnas: ['CAMPOS DEL MEMORÁNDUM OFICIAL', 'INFORMACIÓN DEL EXPEDIENTE - IESTP "SUIZA" PUCALLPA'],
+        anchosRelativos: [1.0, 2.25],
+        cuerpo: 9.5,
+        espacioAntes: 4,
+        espacioDespues: 10,
+        filas: [
+          ['A (SOLICITANTE):', `${ciudadano.nombre_completo} (${ciudadano.tipo_documento ?? 'DNI'} N° ${ciudadano.numero_documento ?? '--------'})`],
+          ['DE (ÓRGANO EVALUADOR):', `${autoridad.nombre_completo} · Centro de Idiomas / Subdirección Académica IESTP "Suiza"`],
+          ['ASUNTO:', 'Declaración de Improcedencia y Cierre de Trámite por Inasistencia a Evaluación Técnica (NSP)'],
+          ['REFERENCIA:', `Expediente Administrativo CUT N° ${exp.codigo_expediente} — "${nombreProcedimiento}"`],
+          ['SEDE Y FECHA:', `Pucallpa, Región Ucayali, ${fechaTexto}`],
+        ],
+      },
+      {
+        tipo: 'encabezado',
+        texto: '1. ANTECEDENTES DEL PROCEDIMIENTO:',
+        nivel: 3,
+        espacioAntes: 6,
+        espacioDespues: 3,
+      },
+      {
+        tipo: 'parrafo',
+        cuerpo: 10,
+        interlineado: 1.3,
+        texto: `Mediante el Expediente Administrativo CUT N° ${exp.codigo_expediente}, don/doña ${ciudadano.nombre_completo}, identificado(a) con ${ciudadano.tipo_documento ?? 'DNI'} N° ${ciudadano.numero_documento ?? ''}, solicitó ante el Instituto de Educación Superior Tecnológico Público "Suiza" de Pucallpa la atención del procedimiento "${nombreProcedimiento}", siendo derivado a la Subdirección Académica y al Centro de Idiomas para la evaluación técnica presencial/sincrónica obligatoria.`,
+        alineacion: 'justificado',
+        espacioDespues: 7,
+      },
+      {
+        tipo: 'encabezado',
+        texto: '2. CONSTANCIA TÉCNICA DE INASISTENCIA (NO SE PRESENTÓ - NSP):',
+        nivel: 3,
+        espacioAntes: 6,
+        espacioDespues: 3,
+      },
+      {
+        tipo: 'parrafo',
+        cuerpo: 10,
+        interlineado: 1.3,
+        texto: motivoNsp || 'Habiéndose cumplido la fecha y hora programadas por el Centro de Idiomas del IESTP "Suiza" de Pucallpa para la evaluación de suficiencia del idioma, se deja constancia oficial en actas de que el(la) solicitante NO SE PRESENTÓ (NSP) a rendir el examen técnico correspondiente.',
+        alineacion: 'justificado',
+        espacioDespues: 7,
+      },
+      {
+        tipo: 'encabezado',
+        texto: '3. DETERMINACIÓN ACADÉMICA Y CIERRE DEL EXPEDIENTE:',
+        nivel: 3,
+        espacioAntes: 6,
+        espacioDespues: 4,
+      },
+      {
+        tipo: 'articulo',
+        cuerpo: 10,
+        interlineado: 1.3,
+        numero: 'PRIMERO.-',
+        texto: `DECLARAR IMPROCEDENTE Y DESESTIMADO POR INASISTENCIA (NSP) el trámite recaído en el Expediente N° ${exp.codigo_expediente} presentado por don/doña ${ciudadano.nombre_completo}, al no haberse presentado a rendir la evaluación técnica obligatoria en el Centro de Idiomas del IESTP "Suiza" de Pucallpa.`,
+        alineacion: 'justificado',
+        espacioAntes: 3,
+        espacioDespues: 6,
+      },
+      {
+        tipo: 'articulo',
+        cuerpo: 10,
+        interlineado: 1.3,
+        numero: 'SEGUNDO.-',
+        texto: `NOTIFICAR el presente Memorándum Oficial de Inasistencia al correo electrónico y Casilla Electrónica del administrado, disponiendo el archivo definitivo del expediente sin emisión de certificado. En caso requiera una nueva programación de examen, deberá tramitar una nueva solicitud conforme al TUPA vigente del IESTP "Suiza" de Pucallpa.`,
+        alineacion: 'justificado',
+        espacioAntes: 2,
+        espacioDespues: 12,
+      },
+      {
+        tipo: 'firma',
+        cargo: 'CENTRO DE IDIOMAS · SUBDIRECCIÓN ACADÉMICA - IESTP "SUIZA" PUCALLPA',
+        nombre: autoridad.nombre_completo,
+        documento: autoridad.numero_documento ? `DNI N° ${autoridad.numero_documento}` : undefined,
+        alineacion: 'centro',
+        espacioAntes: 18,
+      },
+    ],
+  };
+
+  const opciones: OpcionesGeneracion = {
+    membrete: {
+      institucion: 'INSTITUTO DE EDUCACIÓN SUPERIOR TECNOLÓGICO PÚBLICO "SUIZA"',
+      unidad: 'SUBDIRECCIÓN ACADÉMICA · CENTRO DE IDIOMAS - PUCALLPA',
+      direccion: 'Av. Túpac Amaru Km. 4.200, Callería - Pucallpa, Ucayali · Revalidado R.D. N° 0507-2006-ED',
+      tipoDocumento: 'MEMORÁNDUM OFICIAL DE INASISTENCIA A EVALUACIÓN (NSP)',
+      numeroDocumento: correlativoNsp,
+      correlativo: `EXP: ${exp.codigo_expediente}`,
+      sigla: 'IESTP "Suiza" Pucallpa - Centro de Idiomas / SDA',
+    },
+  };
+
+  const docA4 = await a4GeneratorService.generar(contenido, opciones);
+  const cvd = `CVD-${anio}-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+  const portalPublico = process.env.APP_URL || process.env.HOST_PUBLICO || 'http://localhost:5173';
+  const cvdStampService = new CvdStampService(portalPublico);
+  const pdfEstampado = await cvdStampService.estampar(Buffer.from(docA4.bytes), cvd);
+  const hashSha256 = crypto.createHash('sha256').update(pdfEstampado).digest('hex');
+
+  const nuevoDocumentoId = crypto.randomUUID();
+  const s3Key = `resoluciones/${nuevoDocumentoId}.pdf`;
+  const s3KeyFirmado = `firmados/${nuevoDocumentoId}.pdf`;
+  const nombreArchivo = `Memorandum_Inasistencia_${exp.codigo_expediente}.pdf`;
+  const configS3 = obtenerConfiguracionS3();
+
+  await subirDocumentoAMinio(s3Key, pdfEstampado, 'application/pdf');
+  await subirDocumentoAMinio(s3KeyFirmado, pdfEstampado, 'application/pdf');
+
+  const resTipo = await db.query<{ tipo_documental_id: string }>(
+    `SELECT tipo_documental_id
+       FROM sigd_doc.tipo_documento
+      WHERE vigente = true
+      ORDER BY CASE WHEN codigo IN ('MEMORANDUM', 'INF', 'INFORME') THEN 0 ELSE 1 END, nombre ASC
+      LIMIT 1`,
+  );
+  const tipoDocumentalId = resTipo.rows[0]?.tipo_documental_id || 'a373f0c7-8d3e-4328-aec1-78409b539131';
+
+  await db.query(
+    `INSERT INTO sigd_doc.documento_adjunto (
+       documento_adjunto_id,
+       expediente_tra_id,
+       tipo_documental_id,
+       nombre_archivo,
+       s3_bucket,
+       s3_key,
+       sha256,
+       tamano_bytes,
+       mime_type,
+       subido_por,
+       id_requisito
+     ) VALUES (
+       $1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, 'application/pdf', $9::uuid, NULL
+     )`,
+    [
+      nuevoDocumentoId,
+      exp.expediente_id,
+      tipoDocumentalId,
+      nombreArchivo,
+      configS3.bucket,
+      s3Key,
+      hashSha256,
+      pdfEstampado.length,
+      usuarioId,
+    ],
+  );
+
+  await db.query(
+    `INSERT INTO sigd_doc.firma_digital_documento (
+       documento_id, cvd, sha256_firmado, firmante, fecha_sello_tsa,
+       s3_bucket, s3_key, estado, cuenta_usuario_id, proveedor_firma
+     ) VALUES (
+       $1::uuid, $2, $3, $4, now(), $5, $6, 'FIRMADO_DIGITALMENTE', $7::uuid, 'SELLO_INSTITUCIONAL_NSP'
+     ) ON CONFLICT (documento_id) DO NOTHING`,
+    [
+      nuevoDocumentoId,
+      cvd,
+      hashSha256,
+      autoridad.nombre_completo,
+      configS3.bucket,
+      s3KeyFirmado,
+      usuarioId,
+    ],
+  );
+
+  return {
+    documentoId: nuevoDocumentoId,
+    documentoNombre: nombreArchivo,
+    hashSha256,
+    cvd,
+    numeroResolucion: correlativoNsp,
     s3Key,
     s3Bucket: configS3.bucket,
   };

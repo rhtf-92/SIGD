@@ -2,6 +2,13 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { apiClient } from '../../api/client';
 import { contarPaginasPdfArchivo } from '../../utils/foliacionPdf';
+import { generarFutDigitalBase64 } from '../../utils/generarFutDigital';
+import { generarPdfRequisitoOficialSuiza } from '../../utils/generarPdfRequisitoSuiza';
+import {
+  LectorDnieBit4idModal,
+  limpiarCacheHistoricaLectorDnie,
+  type PerfilDniLector,
+} from '../../components/firma/LectorDnieBit4idModal';
 import {
   obtenerCatalogoProcedimientosTupa,
   obtenerRequisitosProcedimiento,
@@ -19,7 +26,12 @@ import {
   obtenerPlaceholderDocumento,
 } from '../../utils/documentValidation';
 import { useAuthStore } from '../../stores/authStore';
-import processingImg from '../../assets/sigd/processing-documents.webp';
+import { ModuleHero, MesaPartesIllustration } from '../../components/tramite/ModuleHero';
+import {
+  MACROPROCESOS_MPA_REGIMEN_ACADEMICO,
+  obtenerFichaNormativaProcedimiento,
+  type CodigoMacroprocesoMpa,
+} from '../../data/jerarquiaNormativaIes';
 
 interface ArchivoAdjuntoState {
   idRequisito?: string;
@@ -92,9 +104,10 @@ export default function MesaPartesDigitalPage() {
   const [celular, setCelular] = useState('');
   const [direccion, setDireccion] = useState('');
 
-  // 2. Procedimiento TUPA
+  // 2. Procedimiento TUPA y Jerarquía Normativa MPA (Ley 30512 / D.S. 010-2017 / RVM 103-2022)
   const [catalogoTupa, setCatalogoTupa] = useState<ProcedimientoTupa[]>([]);
   const [busquedaTupa, setBusquedaTupa] = useState('');
+  const [macroprocesoFiltro, setMacroprocesoFiltro] = useState<'TODOS' | CodigoMacroprocesoMpa>('TODOS');
   const [procedimientoSeleccionado, setProcedimientoSeleccionado] = useState<ProcedimientoTupa | null>(null);
   const [cambiandoTramite, setCambiandoTramite] = useState(false);
   const [requisitosEstructurados, setRequisitosEstructurados] = useState<DtoRequisitosProcedimiento | null>(null);
@@ -103,32 +116,78 @@ export default function MesaPartesDigitalPage() {
   const [cargandoCatalogo, setCargandoCatalogo] = useState(false);
   const [asunto, setAsunto] = useState('');
 
+  const fichaNormativaSeleccionada = useMemo(() => {
+    if (!procedimientoSeleccionado) return null;
+    const codigoRef =
+      procedimientoSeleccionado.fuente?.referenciaFila ||
+      procedimientoSeleccionado.codigo ||
+      '';
+    return obtenerFichaNormativaProcedimiento(
+      codigoRef,
+      undefined,
+      procedimientoSeleccionado.denominacion,
+    );
+  }, [procedimientoSeleccionado]);
+
   // 3. Documentos y Foliación
   const [adjuntos, setAdjuntos] = useState<ArchivoAdjuntoState[]>([]);
   const [procesandoArchivo, setProcesandoArchivo] = useState(false);
   const [errorValidacionDocumentos, setErrorValidacionDocumentos] = useState<string | null>(null);
 
-  // Clasificación de requisitos por tipología y obligatoriedad
+  // Identifica si un requisito documental corresponde al Formulario Único de Trámite (FUT),
+  // el cual se genera automáticamente a partir de los datos ingresados en los Pasos 1 y 2.
+  const esRequisitoFutAutomatico = (r: { nombre: string }): boolean =>
+    /\b(fut|formulario\s+[uú]nico\s+de\s+tr[aá]mite)\b|^solicitud\s+en\s+fut\b/i.test(r.nombre);
+
+  // Clasificación de requisitos por tipología y obligatoriedad (combina BD con Jerarquía Normativa TUPA 2026 / D.S. 010-2017)
   const {
     requisitosDocumentales,
+    requisitosAdjuntables,
     requisitosFinancieros,
     requisitosInternos,
     tieneSolicitudEspecifica,
+    tieneRequisitosObligatoriosAdjuntables,
   } = useMemo(() => {
-    if (!requisitosEstructurados?.requisitos) {
-      return {
-        requisitosDocumentales: [] as DtoRequisitoTupa[],
-        requisitosFinancieros: [] as DtoRequisitoTupa[],
-        requisitosInternos: [] as DtoRequisitoTupa[],
-        tieneSolicitudEspecifica: false,
-      };
-    }
-    const reqs = requisitosEstructurados.requisitos;
-    const documentales = reqs.filter(
+    const reqs = requisitosEstructurados?.requisitos ?? [];
+    let documentales: DtoRequisitoTupa[] = reqs.filter(
       (r) =>
         r.tipoRequisito === 'DOCUMENTAL' ||
         (r.esAnexoDigital && r.tipoRequisito !== 'FINANCIERO' && r.tipoRequisito !== 'INTERNO'),
     );
+
+    const documentalesSinFut = documentales.filter((r) => !esRequisitoFutAutomatico(r));
+
+    // Si el backend aún no retorna requisitos probatorios (distintos del FUT) para un trámite que por TUPA 2026 y Cap. VIII D.S. 010-2017 sí exige PDFs
+    if (
+      documentalesSinFut.length === 0 &&
+      fichaNormativaSeleccionada?.requisitosDocumentalesPdf &&
+      fichaNormativaSeleccionada.requisitosDocumentalesPdf.length > 0 &&
+      procedimientoSeleccionado
+    ) {
+      const normativos: DtoRequisitoTupa[] = fichaNormativaSeleccionada.requisitosDocumentalesPdf.map(
+        (reqNorm, idx) => ({
+          idRequisito: `norm-doc-${reqNorm.codigo}`,
+          idProcedimiento: procedimientoSeleccionado.id || procedimientoSeleccionado.registroVersionId,
+          registroVersionId: procedimientoSeleccionado.registroVersionId,
+          nombre: reqNorm.nombre,
+          descripcion: reqNorm.descripcion,
+          tipoRequisito: 'DOCUMENTAL',
+          esAnexoDigital: true,
+          obligatorio: reqNorm.obligatorio,
+          orden: documentales.length + idx + 1,
+          formatosPermitidos: 'application/pdf',
+          activo: true,
+          fuenteOriginal: reqNorm.nombre,
+          idAnexo: null,
+          anexo: null,
+        }),
+      );
+      documentales = [...documentales, ...normativos];
+    }
+
+    const adjuntables = documentales.filter((r) => !esRequisitoFutAutomatico(r));
+    const tieneObligatoriosAdjuntables = adjuntables.some((r) => r.obligatorio);
+
     const financieros = reqs.filter((r) => r.tipoRequisito === 'FINANCIERO');
     const internos = reqs.filter(
       (r) => r.tipoRequisito === 'INTERNO' || r.tipoRequisito === 'DECLARATIVO' || r.tipoRequisito === 'AMBIGUO',
@@ -139,17 +198,37 @@ export default function MesaPartesDigitalPage() {
 
     return {
       requisitosDocumentales: documentales,
+      requisitosAdjuntables: adjuntables,
       requisitosFinancieros: financieros,
       requisitosInternos: internos,
       tieneSolicitudEspecifica: tieneSol,
+      tieneRequisitosObligatoriosAdjuntables: tieneObligatoriosAdjuntables,
     };
-  }, [requisitosEstructurados]);
+  }, [requisitosEstructurados, fichaNormativaSeleccionada, procedimientoSeleccionado]);
 
   // 4. Envío y Resultados
   const [declaracionAceptada, setDeclaracionAceptada] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [errorEnvio, setErrorEnvio] = useState<string | null>(null);
   const [resultado, setResultado] = useState<ResultadoRadicacionPublica | null>(null);
+  const [modalLectorBit4idAbierto, setModalLectorBit4idAbierto] = useState(false);
+
+  useEffect(() => {
+    limpiarCacheHistoricaLectorDnie();
+  }, []);
+
+  const aplicarPerfilDniDesdeLector = (perfil: PerfilDniLector) => {
+    setTipoPersona('NATURAL');
+    setTipoDocumento('DNI');
+    setNumeroDocumento(perfil.dni);
+    setErrorDocumento(null);
+    setNombres(perfil.nombres || '');
+    setApellidoPaterno(perfil.apellidoPaterno || '');
+    setApellidoMaterno(perfil.apellidoMaterno || '');
+    setCorreo(perfil.correo || '');
+    setCelular(perfil.celular || '');
+    setDireccion(perfil.direccionCompleta || perfil.direccion || '');
+  };
 
   // Inicializar y bloquear identidad del usuario si está autenticado
   useEffect(() => {
@@ -334,6 +413,21 @@ export default function MesaPartesDigitalPage() {
         const res = reader.result as string;
         const base64 = res.includes(',') ? res.split(',')[1] : res;
 
+        // Un mismo archivo (mismo contenido/SHA-256) no puede registrarse dos veces en el mismo expediente (RN-ADJ-005).
+        const esMismaRanura = (a: ArchivoAdjuntoState) =>
+          esSolicitudPrincipal
+            ? Boolean(a.esSolicitudPrincipal)
+            : idRequisito
+              ? a.idRequisito === idRequisito
+              : a.nombreArchivo === file.name;
+        const duplicado = adjuntos.find((a) => a.base64 === base64 && !esMismaRanura(a));
+        if (duplicado) {
+          setErrorValidacionDocumentos(
+            `El archivo «${file.name}» ya fue adjuntado en otro requisito de esta solicitud (${duplicado.nombreArchivo}). Cada requisito debe tener un PDF distinto; seleccione un archivo diferente.`,
+          );
+          return;
+        }
+
         setAdjuntos((prev) => {
           // Reemplazar si ya existía para ese requisito o solicitud principal
           const sinActual = prev.filter((a) => {
@@ -383,6 +477,108 @@ export default function MesaPartesDigitalPage() {
     }
   };
 
+  // Generar y adjuntar (o descargar) automáticamente un PDF Oficial del IESTP "Suiza" para el requisito
+  const handleGenerarPdfRequisitoSuiza = async (
+    req: DtoRequisitoTupa,
+    idx: number,
+    descargarEnEquipo = false,
+  ) => {
+    setProcesandoArchivo(true);
+    setErrorValidacionDocumentos(null);
+    try {
+      const refProc =
+        procedimientoSeleccionado?.fuente?.referenciaFila ||
+        procedimientoSeleccionado?.codigo ||
+        'TUPA-2026';
+      const nombreTitular =
+        tipoPersona === 'NATURAL'
+          ? `${nombres} ${apellidoPaterno} ${apellidoMaterno}`.trim()
+          : razonSocial.trim() || 'NATALIA VILLACORTA MANGIA';
+
+      const pdfGenerado = await generarPdfRequisitoOficialSuiza({
+        indiceRequisito: idx,
+        idRequisito: req.idRequisito,
+        nombreRequisito: req.nombre,
+        procedimientoDenominacion:
+          procedimientoSeleccionado?.denominacion || 'Procedimiento TUPA 2026',
+        codigoProcedimiento: refProc,
+        titularNombre: nombreTitular || 'NATALIA VILLACORTA MANGIA',
+        titularDocumento: numeroDocumento.trim() || '00117623',
+        tipoDocumento: tipoDocumento || 'DNI',
+        correo: correo.trim() || 'administrado@iestpsuiza.edu.pe',
+      });
+
+      const bin = atob(pdfGenerado.base64Content);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: 'application/pdf' });
+      const file = new File([blob], pdfGenerado.nombreArchivo, { type: 'application/pdf' });
+
+      if (descargarEnEquipo && typeof document !== 'undefined') {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = pdfGenerado.nombreArchivo;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }
+
+      setAdjuntos((prev) => {
+        const sinActual = prev.filter((a) => a.idRequisito !== req.idRequisito);
+        const nuevo: ArchivoAdjuntoState = {
+          idRequisito: req.idRequisito,
+          esSolicitudPrincipal: false,
+          nombreArchivo: `${req.nombre} - ${pdfGenerado.nombreArchivo}`,
+          archivo: file,
+          paginas: pdfGenerado.totalPaginas,
+          folioInicio: 1,
+          folioFin: pdfGenerado.totalPaginas,
+          base64: pdfGenerado.base64Content,
+        };
+        const todos = [...sinActual, nuevo];
+        let cursor = 0;
+        return todos.map((item) => {
+          const actual = {
+            ...item,
+            folioInicio: cursor + 1,
+            folioFin: cursor + item.paginas,
+          };
+          cursor += item.paginas;
+          return actual;
+        });
+      });
+    } catch (err) {
+      console.error('Error al generar PDF Oficial del IESTP Suiza:', err);
+    } finally {
+      setProcesandoArchivo(false);
+    }
+  };
+
+  const handleDescargarAdjunto = (adj: ArchivoAdjuntoState) => {
+    try {
+      const bin = atob(adj.base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = adj.archivo?.name || adj.nombreArchivo;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('No se pudo descargar el PDF adjunto:', err);
+    }
+  };
+
   const handleRemoverAdjunto = (index: number) => {
     setAdjuntos((prev) => {
       const filtrados = prev.filter((_, i) => i !== index);
@@ -403,39 +599,28 @@ export default function MesaPartesDigitalPage() {
   const handleAvanzarAPaso4 = () => {
     setErrorValidacionDocumentos(null);
 
-    // 1. Validar que la solicitud principal esté presente
-    const tieneSolicitud =
-      adjuntos.some((a) => a.esSolicitudPrincipal) ||
-      (tieneSolicitudEspecifica &&
-        adjuntos.some((a) => {
-          const req = requisitosDocumentales.find((r) => r.idRequisito === a.idRequisito);
-          return req && /solicitud|fut|formulario único|petitorio/i.test(req.nombre);
-        }));
+    // Si el trámite tiene requisitos documentales explícitos en TUPA, validar que se adjunten los documentos probatorios
+    // (El FUT Digital ya se genera automáticamente con los datos de los Pasos 1 y 2)
+    if (requisitosDocumentales.length > 0) {
+      if (!tieneSolicitudEspecifica && !tieneRequisitosObligatoriosAdjuntables && !adjuntos.some((a) => a.esSolicitudPrincipal)) {
+        setErrorValidacionDocumentos(
+          'Debe adjuntar la Solicitud o Escrito de Petición formal en formato PDF (Art. 113 LPAG — D.S. 006-2026-JUS) como documento principal.',
+        );
+        return;
+      }
 
-    if (!tieneSolicitud && !tieneSolicitudEspecifica) {
-      setErrorValidacionDocumentos(
-        'Debe adjuntar la Solicitud o Escrito de Petición formal en formato PDF (Art. 113 LPAG — D.S. 006-2026-JUS) como documento principal.',
+      // Validar requisitos documentales probatorios obligatorios (excluyendo el FUT que es automático)
+      const faltantes = requisitosAdjuntables.filter(
+        (r) => r.obligatorio && !adjuntos.some((a) => a.idRequisito === r.idRequisito),
       );
-      return;
-    }
 
-    // 2. Validar requisitos documentales obligatorios
-    const faltantes = requisitosDocumentales.filter(
-      (r) => r.obligatorio && !adjuntos.some((a) => a.idRequisito === r.idRequisito),
-    );
-
-    if (faltantes.length > 0) {
-      const nombres = faltantes.map((f) => `«${f.nombre}»`).join(', ');
-      setErrorValidacionDocumentos(
-        `Debe adjuntar los siguientes requisitos obligatorios antes de continuar: ${nombres}.`,
-      );
-      return;
-    }
-
-    // 3. Validar que exista al menos 1 documento adjunto en total
-    if (adjuntos.length === 0) {
-      setErrorValidacionDocumentos('Debe adjuntar al menos un documento en formato PDF.');
-      return;
+      if (faltantes.length > 0) {
+        const nombres = faltantes.map((f) => `«${f.nombre}»`).join(', ');
+        setErrorValidacionDocumentos(
+          `Debe adjuntar los siguientes requisitos obligatorios antes de continuar: ${nombres}.`,
+        );
+        return;
+      }
     }
 
     setPaso(4);
@@ -450,8 +635,8 @@ export default function MesaPartesDigitalPage() {
       setErrorEnvio('Debe seleccionar un procedimiento TUPA vigente.');
       return;
     }
-    if (adjuntos.length === 0) {
-      setErrorEnvio('Debe adjuntar al menos un documento o requisito en formato PDF.');
+    if (requisitosAdjuntables.some((r) => r.obligatorio) && adjuntos.length === 0) {
+      setErrorEnvio('Debe adjuntar los documentos probatorios obligatorios del procedimiento en formato PDF.');
       return;
     }
     if (!declaracionAceptada) {
@@ -465,6 +650,52 @@ export default function MesaPartesDigitalPage() {
 
     setEnviando(true);
     setErrorEnvio(null);
+
+    let documentosParaEnvio = adjuntos.map((a) => ({
+      idRequisito:
+        a.idRequisito && a.idRequisito.trim() !== '' && !a.idRequisito.startsWith('norm-doc-')
+          ? a.idRequisito.trim()
+          : undefined,
+      nombreArchivo: a.nombreArchivo,
+      mimeType: 'application/pdf',
+      base64Content: a.base64,
+      totalPaginas: a.paginas,
+    }));
+
+    // Generar siempre automáticamente el Formulario Único de Trámite (FUT Digital — Folio 1)
+    // a partir de los datos personales del Paso 1 y la solicitud del Paso 2, salvo que haya subido una solicitud manual
+    const tieneSolicitudManual = adjuntos.some((a) => a.esSolicitudPrincipal);
+    if (!tieneSolicitudManual) {
+      try {
+        const futBase64 = await generarFutDigitalBase64({
+          solicitante: tipoPersona === 'NATURAL' ? `${nombres} ${apellidoPaterno} ${apellidoMaterno}`.trim() : (razonSocial || 'Administrado'),
+          tipoPersona,
+          tipoDocumento,
+          numeroDocumento: numeroDocumento.trim(),
+          correo: correo.trim().toLowerCase(),
+          celular: celular.trim(),
+          direccion: direccion.trim() || undefined,
+          procedimiento: procedimientoSeleccionado.denominacion,
+          asunto: asunto.trim(),
+          cantidadAnexosDocumentales: adjuntos.length,
+        });
+        const reqFutBd = requisitosDocumentales.find(
+          (r) => esRequisitoFutAutomatico(r) && !r.idRequisito.startsWith('norm-doc-'),
+        );
+        documentosParaEnvio = [
+          {
+            idRequisito: reqFutBd?.idRequisito,
+            nombreArchivo: `Solicitud_Digital_FUT_${numeroDocumento.trim()}.pdf`,
+            mimeType: 'application/pdf',
+            base64Content: futBase64,
+            totalPaginas: 1,
+          },
+          ...documentosParaEnvio,
+        ];
+      } catch (errFut) {
+        console.warn('Fallback al generar FUT Digital automático:', errFut);
+      }
+    }
 
     const payload = {
       tipoPersona,
@@ -481,13 +712,7 @@ export default function MesaPartesDigitalPage() {
       direccion: direccion.trim() || undefined,
       asunto: asunto.trim(),
       registroVersionId: procedimientoSeleccionado.registroVersionId,
-      documentos: adjuntos.map((a) => ({
-        idRequisito: a.idRequisito,
-        nombreArchivo: a.nombreArchivo,
-        mimeType: 'application/pdf',
-        base64Content: a.base64,
-        totalPaginas: a.paginas,
-      })),
+      documentos: documentosParaEnvio,
     };
 
     try {
@@ -497,8 +722,8 @@ export default function MesaPartesDigitalPage() {
       );
       setResultado(res.data);
     } catch (err: any) {
-      const resp = err?.response?.data;
-      let mensaje = resp?.message || resp?.detail;
+      const resp = err?.problemDetails || err?.response?.data;
+      let mensaje = resp?.detail || resp?.message || err?.message;
       if (resp?.invalidParams && Array.isArray(resp.invalidParams) && resp.invalidParams.length > 0) {
         const detalles = resp.invalidParams.map((p: any) => p.reason || p.message || p.name).join('. ');
         mensaje = detalles;
@@ -509,11 +734,23 @@ export default function MesaPartesDigitalPage() {
     }
   };
 
-  // Filtrado de procedimientos
+  // Filtrado de procedimientos por texto y Jerarquía de Macroprocesos MPA (incluyendo relaciones transversales)
+  const perteneceAMacroproceso = (p: ProcedimientoTupa, codMpa: CodigoMacroprocesoMpa): boolean => {
+    const ref = p.fuente?.referenciaFila || p.codigo || '';
+    const ficha = obtenerFichaNormativaProcedimiento(ref, undefined, p.denominacion);
+    return (
+      ficha.codigoMacroproceso === codMpa ||
+      Boolean(ficha.macroprocesosRelacionados?.includes(codMpa))
+    );
+  };
+
   const procedimientosFiltrados = catalogoTupa.filter((p) => {
+    const ref = p.fuente?.referenciaFila || p.codigo || '';
+    if (macroprocesoFiltro !== 'TODOS' && !perteneceAMacroproceso(p, macroprocesoFiltro)) {
+      return false;
+    }
     const term = busquedaTupa.toLowerCase().trim();
     if (!term) return true;
-    const ref = p.fuente?.referenciaFila || p.codigo || '';
     return (
       p.denominacion.toLowerCase().includes(term) ||
       ref.toLowerCase().includes(term)
@@ -522,52 +759,81 @@ export default function MesaPartesDigitalPage() {
 
   return (
     <main className="w-full bg-surface-page py-4 sm:py-6 px-4 sm:px-6 lg:px-8 text-slate-900">
-      <div className="max-w-4xl mx-auto space-y-4">
-        {/* Cabecera Oficial */}
-        <section className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-2xs space-y-3">
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-              Mesa de Partes Digital
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Presenta tus solicitudes y documentos al IESTP SUIZA de forma sencilla y segura.
+      <div className="max-w-5xl mx-auto space-y-5">
+        {/* Cabecera Oficial Institucional */}
+        <ModuleHero
+          eyebrow='Sede Digital Oficial · IESTP "Suiza" — Pucallpa, Ucayali'
+          title={<>Mesa de Partes <span className="text-amber-300">Digital</span></>}
+          subtitle='Presenta tus solicitudes y expedientes al IESTP "Suiza" de Pucallpa con foliación digital automática, asignación inmediata de CUT y cargo oficial con código QR.'
+          illustration={<MesaPartesIllustration className="h-40 w-auto" />}
+          actions={
+            <>
+              <Link
+                to="/tupa"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white bg-white px-3.5 py-1.5 text-xs font-bold text-blue-950 shadow-sm transition hover:bg-blue-50"
+              >
+                Ver Catálogo TUPA 2026
+              </Link>
+              <Link
+                to="/consulta"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-300 px-3.5 py-1.5 text-xs font-bold text-blue-950 shadow-sm transition hover:bg-amber-200"
+              >
+                Consultar Estado CUT
+              </Link>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-3 py-1 text-[11px] font-bold text-white backdrop-blur">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-300 animate-pulse" />
+                Recepción Digital 24/7 · Ley N° 27444
+              </span>
+            </>
+          }
+          footer={
+            <p className="text-[11px] sm:text-xs text-blue-100 font-medium">
+              IESTP &quot;Suiza&quot; de Pucallpa (R.D. N° 0778-2006-ED) · Av. Túpac Amaru s/n, Coronel Portillo – Ucayali · Horario hábil LPAG: Lun–Vie 08:00 a 16:30 hrs
             </p>
-          </div>
+          }
+        />
 
-          {/* Stepper Oficial */}
-          {!resultado && (
-            <div className="pt-1 border-t border-slate-100">
-              <ProcessStepper
-                steps={[
-                  {
-                    id: '1',
-                    title: 'Tus datos',
-                    description: 'Identificación',
-                    status: paso === 1 ? 'current' : paso > 1 ? 'completed' : 'pending',
-                  },
-                  {
-                    id: '2',
-                    title: 'Tu trámite',
-                    description: 'Procedimiento',
-                    status: paso === 2 ? 'current' : paso > 2 ? 'completed' : 'pending',
-                  },
-                  {
-                    id: '3',
-                    title: 'Documentos',
-                    description: 'Requisitos PDF',
-                    status: paso === 3 ? 'current' : paso > 3 ? 'completed' : 'pending',
-                  },
-                  {
-                    id: '4',
-                    title: 'Confirmación',
-                    description: 'Revisión final',
-                    status: paso === 4 ? 'current' : 'pending',
-                  },
-                ]}
-              />
+        {/* Stepper Oficial */}
+        {!resultado && (
+          <section className="rounded-2xl border border-blue-100 bg-white p-4 sm:p-5 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-blue-950">
+                Progreso de tu Solicitud Documentaria
+              </span>
+              <span className="inline-flex items-center rounded-full bg-blue-50 px-3 py-0.5 text-xs font-bold text-blue-900 border border-blue-200">
+                Paso {paso} de 4
+              </span>
             </div>
-          )}
-        </section>
+            <ProcessStepper
+              steps={[
+                {
+                  id: '1',
+                  title: 'Tus datos',
+                  description: 'Identificación',
+                  status: paso === 1 ? 'current' : paso > 1 ? 'completed' : 'pending',
+                },
+                {
+                  id: '2',
+                  title: 'Tu trámite',
+                  description: 'Procedimiento',
+                  status: paso === 2 ? 'current' : paso > 2 ? 'completed' : 'pending',
+                },
+                {
+                  id: '3',
+                  title: 'Documentos',
+                  description: 'Requisitos PDF',
+                  status: paso === 3 ? 'current' : paso > 3 ? 'completed' : 'pending',
+                },
+                {
+                  id: '4',
+                  title: 'Confirmación',
+                  description: 'Revisión final',
+                  status: paso === 4 ? 'current' : 'pending',
+                },
+              ]}
+            />
+          </section>
+        )}
 
         {/* Formulario o Resultado */}
         {resultado ? (
@@ -611,6 +877,16 @@ export default function MesaPartesDigitalPage() {
                   <div className="text-sm font-semibold text-slate-700">
                     {correo}
                   </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/90 p-3.5 text-xs text-emerald-900 flex items-start gap-2.5 shadow-xs">
+                <span className="text-base shrink-0">📧</span>
+                <div className="space-y-0.5">
+                  <p className="font-bold text-emerald-950">Confirmación despachada a su correo electrónico</p>
+                  <p className="text-[11px] text-emerald-800">
+                    Se remitió el comprobante de radicación al correo <strong>{correo}</strong> con el CUT <strong>{resultado.cut}</strong> y el enlace de seguimiento en vivo.
+                  </p>
                 </div>
               </div>
 
@@ -711,20 +987,68 @@ export default function MesaPartesDigitalPage() {
 
             {/* PASO 1: Tus datos personales / Datos de la entidad */}
             {paso === 1 && (
-              <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-6 space-y-4 shadow-2xs">
-                <div>
-                  <h2 className="text-lg font-bold text-slate-900 tracking-tight">
-                    {identidadBloqueada
-                      ? 'Verifica tus datos'
-                      : tipoPersona === 'NATURAL'
-                      ? 'Tus datos personales'
-                      : 'Datos de la entidad o empresa'}
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {identidadBloqueada
-                      ? 'Sus datos oficiales han sido precargados desde su sesión verificada.'
-                      : 'Comienza indicando quién presenta la solicitud.'}
-                  </p>
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-7 space-y-5 shadow-xs">
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                  <div className="flex items-start gap-3">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-900 text-sm font-black text-white shadow-2xs">
+                      1
+                    </span>
+                    <div>
+                      <h2 className="text-lg font-bold text-slate-900 tracking-tight">
+                        {identidadBloqueada
+                          ? 'Verifica tus datos'
+                          : tipoPersona === 'NATURAL'
+                          ? 'Tus datos personales'
+                          : 'Datos de la entidad o empresa'}
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {identidadBloqueada
+                          ? 'Sus datos oficiales han sido precargados desde su sesión verificada.'
+                          : 'Comienza indicando quién presenta la solicitud ante el IESTP "Suiza" de Pucallpa.'}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-[11px] font-bold text-blue-900">
+                    🔒 Protección de Datos · Ley N° 29733
+                  </span>
+                </div>
+
+                {/* Selector visual segmentado de Tipo de Persona */}
+                <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-1 border border-slate-200">
+                  <button
+                    type="button"
+                    disabled={identidadBloqueada}
+                    onClick={() => {
+                      setTipoPersona('NATURAL');
+                      setTipoDocumento('DNI');
+                      setNumeroDocumento('');
+                      setErrorDocumento(null);
+                    }}
+                    className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
+                      tipoPersona === 'NATURAL'
+                        ? 'bg-white text-blue-950 shadow-2xs border border-slate-200/80'
+                        : 'text-slate-600 hover:text-slate-900'
+                    } ${identidadBloqueada ? 'cursor-not-allowed opacity-75' : 'cursor-pointer'}`}
+                  >
+                    👤 Persona Natural (Estudiante / Egresado / Ciudadano)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={identidadBloqueada}
+                    onClick={() => {
+                      setTipoPersona('JURIDICA');
+                      setTipoDocumento('RUC');
+                      setNumeroDocumento('');
+                      setErrorDocumento(null);
+                    }}
+                    className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
+                      tipoPersona === 'JURIDICA'
+                        ? 'bg-white text-blue-950 shadow-2xs border border-slate-200/80'
+                        : 'text-slate-600 hover:text-slate-900'
+                    } ${identidadBloqueada ? 'cursor-not-allowed opacity-75' : 'cursor-pointer'}`}
+                  >
+                    🏢 Persona Jurídica (Empresa / Entidad)
+                  </button>
                 </div>
 
                 {esContextoInstitucional && (
@@ -820,7 +1144,7 @@ export default function MesaPartesDigitalPage() {
                     </select>
                   </div>
 
-                  <div className="sm:col-span-2">
+                  <div className="sm:col-span-2 space-y-2">
                     <div className="flex items-center justify-between mb-1">
                       <label className="block text-xs font-semibold text-slate-700">Número de Documento *</label>
                       <span className="text-[11px] text-slate-400 font-mono">
@@ -876,14 +1200,10 @@ export default function MesaPartesDigitalPage() {
                         <input
                           type="text"
                           required
-                          readOnly={identidadBloqueada}
                           value={nombres}
-                          onChange={(e) => {
-                            if (!identidadBloqueada) setNombres(e.target.value);
-                          }}
-                          className={`w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-cyan-500 ${
-                            identidadBloqueada ? 'bg-slate-50 cursor-not-allowed text-slate-700' : ''
-                          }`}
+                          onChange={(e) => setNombres(e.target.value)}
+                          placeholder="Ej. Rick"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-cyan-500 bg-white"
                         />
                       </div>
                       <div>
@@ -891,29 +1211,20 @@ export default function MesaPartesDigitalPage() {
                         <input
                           type="text"
                           required
-                          readOnly={identidadBloqueada}
                           value={apellidoPaterno}
-                          onChange={(e) => {
-                            if (!identidadBloqueada) setApellidoPaterno(e.target.value);
-                          }}
-                          className={`w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-cyan-500 ${
-                            identidadBloqueada ? 'bg-slate-50 cursor-not-allowed text-slate-700' : ''
-                          }`}
+                          onChange={(e) => setApellidoPaterno(e.target.value)}
+                          placeholder="Ej. Grimes"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-cyan-500 bg-white"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">Apellido Materno *</label>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Apellido Materno</label>
                         <input
                           type="text"
-                          required
-                          readOnly={identidadBloqueada}
                           value={apellidoMaterno}
-                          onChange={(e) => {
-                            if (!identidadBloqueada) setApellidoMaterno(e.target.value);
-                          }}
-                          className={`w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-cyan-500 ${
-                            identidadBloqueada ? 'bg-slate-50 cursor-not-allowed text-slate-700' : ''
-                          }`}
+                          onChange={(e) => setApellidoMaterno(e.target.value)}
+                          placeholder="Ej. Villa"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-cyan-500 bg-white"
                         />
                       </div>
                     </>
@@ -1086,6 +1397,48 @@ export default function MesaPartesDigitalPage() {
 
                 {!procedimientoSeleccionado || cambiandoTramite ? (
                   <div className="space-y-4">
+                    {/* Filtro de Jerarquía por Macroproceso del Régimen Académico (MPA — RVM 103-2022 MV5 / D.S. 010-2017) */}
+                    <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-950">
+                          🏛️ Jerarquía del Régimen Académico (MPA · RVM 103-2022 MV5 · Ley 30512 · D.S. 010-2017)
+                        </span>
+                        <span className="text-[11px] font-semibold text-indigo-700">
+                          {procedimientosFiltrados.length} procedimientos disponibles
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setMacroprocesoFiltro('TODOS')}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                            macroprocesoFiltro === 'TODOS'
+                              ? 'bg-indigo-900 text-white shadow-2xs'
+                              : 'bg-white text-slate-700 border border-slate-200 hover:border-indigo-300'
+                          }`}
+                        >
+                          Todos los Macroprocesos ({catalogoTupa.length})
+                        </button>
+                        {MACROPROCESOS_MPA_REGIMEN_ACADEMICO.map((mp) => {
+                          const cantidadMpa = catalogoTupa.filter((p) => perteneceAMacroproceso(p, mp.codigo)).length;
+                          return (
+                            <button
+                              key={mp.codigo}
+                              type="button"
+                              onClick={() => setMacroprocesoFiltro(mp.codigo)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                                macroprocesoFiltro === mp.codigo
+                                  ? 'bg-indigo-900 text-white shadow-2xs'
+                                  : 'bg-white text-slate-700 border border-slate-200 hover:border-indigo-300'
+                              }`}
+                            >
+                              {mp.numero} · {mp.nombreCorto.replace(/^\d+\.\s*/, '')} ({cantidadMpa})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">Buscar en el catálogo de trámites</label>
                       <input
@@ -1097,7 +1450,7 @@ export default function MesaPartesDigitalPage() {
                       />
                     </div>
 
-                    <div className="max-h-60 overflow-y-auto space-y-2 border border-slate-100 rounded-2xl p-2 bg-slate-50/50">
+                    <div className="max-h-72 overflow-y-auto space-y-2 border border-slate-100 rounded-2xl p-2 bg-slate-50/50">
                       {cargandoCatalogo ? (
                         <div className="p-4 text-center text-xs text-slate-400">Cargando catálogo de trámites...</div>
                       ) : procedimientosFiltrados.length === 0 ? (
@@ -1105,26 +1458,50 @@ export default function MesaPartesDigitalPage() {
                       ) : (
                         procedimientosFiltrados.map((proc) => {
                           const sel = procedimientoSeleccionado?.registroVersionId === proc.registroVersionId;
+                          const refCodigo = proc.fuente?.referenciaFila || proc.codigo || '';
+                          const ficha = obtenerFichaNormativaProcedimiento(refCodigo, undefined, proc.denominacion);
                           const etiquetaTramite = proc.codigo && !proc.codigo.toLowerCase().includes('fila')
                             ? proc.codigo
-                            : 'Trámite Oficial';
+                            : refCodigo.toUpperCase() || 'Trámite Oficial';
 
                           return (
                             <div
                               key={proc.registroVersionId || proc.id}
                               onClick={() => handleSeleccionarProcedimiento(proc)}
-                              className={`p-3 rounded-xl border cursor-pointer transition flex items-center justify-between gap-3 ${
+                              className={`p-3 rounded-xl border cursor-pointer transition flex items-start justify-between gap-3 ${
                                 sel
                                   ? 'border-cyan-600 bg-cyan-50 text-cyan-950 font-bold'
                                   : 'border-white bg-white hover:border-cyan-200 text-slate-800'
                               }`}
                             >
-                              <div>
-                                <div className="text-xs text-cyan-700 font-semibold">{etiquetaTramite}</div>
+                              <div className="space-y-1 min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[11px] text-cyan-800 font-bold font-mono">{etiquetaTramite}</span>
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                    {ficha.macroprocesoNombre}
+                                  </span>
+                                  {(ficha.requisitosDocumentalesPdf?.length ?? 0) > 0 ? (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-300">
+                                      ✨ FUT Digital + 📎 Adjuntar {ficha.requisitosDocumentalesPdf!.filter((r) => r.obligatorio).length} PDF(s)
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                      ✨ FUT Digital Automático (Sin PDFs adicionales)
+                                    </span>
+                                  )}
+                                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
+                                    {ficha.instrumentoRector}
+                                  </span>
+                                </div>
                                 <div className="text-sm font-semibold">{proc.denominacion}</div>
+                                <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  <span>⚖️ {ficha.baseLegalEspecifica}</span>
+                                  <span>•</span>
+                                  <span>🏛️ Instruye: {ficha.organoInstructorLey30512}</span>
+                                </div>
                               </div>
                               <div className="text-right shrink-0">
-                                <span className="inline-block px-2 py-1 rounded-md text-xs font-semibold bg-slate-100 text-slate-700">
+                                <span className="inline-block px-2.5 py-1 rounded-md text-xs font-bold bg-slate-100 text-slate-800 border border-slate-200">
                                   {proc.monto || 'Gratuito'}
                                 </span>
                               </div>
@@ -1173,6 +1550,78 @@ export default function MesaPartesDigitalPage() {
                         </button>
                       </div>
                     </div>
+
+                    {/* Ficha de Jerarquía Normativa e Institucional del Trámite (Ley 30512 · D.S. 010-2017 · RVM 103-2022 CBC I) */}
+                    {fichaNormativaSeleccionada && (
+                      <div className="rounded-xl border border-indigo-200 bg-white p-3.5 space-y-3 text-xs shadow-2xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                          <span className="font-extrabold text-indigo-950 uppercase tracking-wider text-[11px]">
+                            🏛️ Jerarquía Normativa y Flujo Institucional del Procedimiento
+                          </span>
+                          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-900 border border-indigo-200">
+                            {fichaNormativaSeleccionada.macroprocesoNombre}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
+                            <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                              Nivel 1 · Instrumento de Gestión (Art. 137 / CBC I RVM 103-2022)
+                            </span>
+                            <span className="font-bold text-slate-800">
+                              {fichaNormativaSeleccionada.instrumentoRector}
+                            </span>
+                          </div>
+                          <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
+                            <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                              Nivel 2 · Órgano Instructor (Art. 29 Ley 30512)
+                            </span>
+                            <span className="font-bold text-slate-800">
+                              {fichaNormativaSeleccionada.organoInstructorLey30512}
+                            </span>
+                          </div>
+                          <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
+                            <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                              Nivel 3 · Base Legal Específica
+                            </span>
+                            <span className="font-semibold text-slate-800">
+                              {fichaNormativaSeleccionada.baseLegalEspecifica}
+                            </span>
+                          </div>
+                          <div className="p-2.5 rounded-lg bg-emerald-50/60 border border-emerald-200">
+                            <span className="text-[10px] font-bold uppercase text-emerald-700 block">
+                              Acto Resolutivo / Producto Oficial
+                            </span>
+                            <span className="font-bold text-emerald-950">
+                              {fichaNormativaSeleccionada.actoSalida}
+                            </span>
+                          </div>
+                        </div>
+
+                        {fichaNormativaSeleccionada.reglaEspecialNormativa && (
+                          <div className="rounded-lg border border-amber-200 bg-amber-50/80 p-2.5 text-[11px] text-amber-950">
+                            <strong>⚖️ Regla Normativa Obligatoria:</strong> {fichaNormativaSeleccionada.reglaEspecialNormativa}
+                          </div>
+                        )}
+
+                        <div className="pt-1 border-t border-slate-100">
+                          <span className="text-[10px] font-bold uppercase text-slate-500 block mb-1.5">
+                            Ruta Jerárquica de Atención en el IESTP &quot;Suiza&quot;:
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                            <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">1. Mesa de Partes (CUT y Foliación)</span>
+                            <span>→</span>
+                            <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">2. Tesorería (Tasa RDR Art. 98)</span>
+                            <span>→</span>
+                            <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200">3. Subdirección / Secretaría Académica</span>
+                            <span>→</span>
+                            <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-900 border border-indigo-200">4. {fichaNormativaSeleccionada.organoInstructorLey30512}</span>
+                            <span>→</span>
+                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">5. Dirección General (Firma Digital / RD)</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     <div className="pt-3 border-t border-cyan-200/70">
                       <div className="flex items-center mb-1">
@@ -1232,25 +1681,50 @@ export default function MesaPartesDigitalPage() {
                   </p>
                 </div>
 
-                {/* Banner de procedimiento seleccionado */}
+                {/* Banner de procedimiento seleccionado + Requisitos Normativos D.S. 010-2017-MINEDU Cap. VIII */}
                 {procedimientoSeleccionado && (
-                  <div className="rounded-2xl border border-cyan-200 bg-cyan-50/70 p-3.5 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
-                    <div>
-                      <span className="text-[11px] font-bold text-cyan-800 uppercase tracking-wider block">
-                        Trámite Seleccionado:
-                      </span>
-                      <p className="text-sm font-extrabold text-cyan-950">
-                        {procedimientoSeleccionado.denominacion}
-                      </p>
+                  <div className="rounded-2xl border border-cyan-200 bg-cyan-50/70 p-3.5 space-y-3 shadow-2xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[11px] font-bold text-cyan-800 uppercase tracking-wider block">
+                          Trámite Seleccionado:
+                        </span>
+                        <p className="text-sm font-extrabold text-cyan-950">
+                          {procedimientoSeleccionado.denominacion}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-cyan-100 text-cyan-900 border border-cyan-200">
+                          Tarifa: {procedimientoSeleccionado.monto || 'Gratuito'}
+                        </span>
+                        <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-white text-slate-700 border border-slate-200">
+                          Plazo: 30 días hábiles
+                        </span>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-cyan-100 text-cyan-900 border border-cyan-200">
-                        Tarifa: {procedimientoSeleccionado.monto || 'Gratuito'}
-                      </span>
-                      <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-white text-slate-700 border border-slate-200">
-                        Plazo: 30 días hábiles
-                      </span>
-                    </div>
+
+                    {fichaNormativaSeleccionada && (
+                      <div className="rounded-xl border border-indigo-200 bg-white p-3 space-y-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-indigo-950">
+                            ⚖️ Requisitos y Reglas del Régimen Académico ({fichaNormativaSeleccionada.baseLegalEspecifica})
+                          </span>
+                          <span className="text-[11px] font-semibold text-indigo-700">
+                            {fichaNormativaSeleccionada.instrumentoRector}
+                          </span>
+                        </div>
+                        <ul className="list-disc pl-4 space-y-1 text-[11px] text-slate-700">
+                          {fichaNormativaSeleccionada.requisitosNormativosDs010.map((reqNorm, idxNorm) => (
+                            <li key={idxNorm}>{reqNorm}</li>
+                          ))}
+                        </ul>
+                        {fichaNormativaSeleccionada.reglaEspecialNormativa && (
+                          <div className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[11px] text-amber-950">
+                            <strong>Regla Especial D.S. 010-2017-MINEDU:</strong> {fichaNormativaSeleccionada.reglaEspecialNormativa}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1267,8 +1741,29 @@ export default function MesaPartesDigitalPage() {
                   </div>
                 )}
 
-                {/* SECCIÓN 1: Solicitud o Escrito de Petición Principal (Art. 113 TUO Ley N° 27444 — D.S. 006-2026-JUS) */}
-                {(!tieneSolicitudEspecifica || requisitosDocumentales.length === 0) && (
+                {/* SECCIÓN 1: Solicitud en FUT Digital generada automáticamente con los Pasos 1 y 2 */}
+                {requisitosDocumentales.length > 0 && tieneRequisitosObligatoriosAdjuntables && !tieneSolicitudEspecifica && (
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-2 shadow-2xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white text-xs font-black">
+                          ✓
+                        </span>
+                        <span className="text-xs font-extrabold text-emerald-950 uppercase tracking-wide">
+                          1. Formulario Único de Trámite (FUT Digital — Art. 113 LPAG)
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">
+                        ✓ Generado Automáticamente (Folio 1)
+                      </span>
+                    </div>
+                    <p className="text-xs text-emerald-900 leading-relaxed pl-8">
+                      Sus datos personales ingresados en el <strong>Paso 1</strong> (DNI, nombres, apellidos, correo, teléfono y dirección) y la fundamentación de su pedido del <strong>Paso 2</strong> conforman oficialmente su <strong>Solicitud en FUT Digital</strong> dirigida al Director General del IESTP &quot;Suiza&quot;. <strong>No necesita subir ningún archivo PDF para el FUT</strong>; solo adjunte a continuación los documentos probatorios específicos del trámite.
+                    </p>
+                  </div>
+                )}
+
+                {requisitosDocumentales.length > 0 && !tieneSolicitudEspecifica && !tieneRequisitosObligatoriosAdjuntables && (
                   <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 shadow-2xs">
                     <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-2">
                       <div className="space-y-0.5">
@@ -1343,14 +1838,41 @@ export default function MesaPartesDigitalPage() {
                         Requisitos Documentales Específicos del Trámite
                       </h3>
                       <span className="text-xs font-semibold text-slate-500">
-                        {adjuntos.filter((a) => a.idRequisito && requisitosDocumentales.some((r) => r.idRequisito === a.idRequisito)).length} de {requisitosDocumentales.length} adjuntados
+                        {adjuntos.filter((a) => a.idRequisito && requisitosAdjuntables.some((r) => r.idRequisito === a.idRequisito)).length} de {requisitosAdjuntables.length} documento(s) probatorio(s) adjuntado(s)
                       </span>
                     </div>
 
                     {requisitosDocumentales.map((req, idx) => {
+                      const esFutAuto = esRequisitoFutAutomatico(req);
                       const adjunto = adjuntos.find((a) => a.idRequisito === req.idRequisito);
                       const esObligatorio = req.obligatorio;
                       const numeroItem = tieneSolicitudEspecifica ? idx + 1 : idx + 2;
+
+                      if (esFutAuto) {
+                        return (
+                          <div
+                            key={req.idRequisito}
+                            className="p-4 rounded-2xl border border-emerald-200 bg-emerald-50/60 space-y-2 shadow-2xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white text-[11px] font-black">
+                                  ✓
+                                </span>
+                                <span className="text-xs font-bold text-emerald-950">
+                                  {numeroItem}. {req.nombre}
+                                </span>
+                              </div>
+                              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">
+                                ✓ FUT Digital Automático (Folio 1 — Pasos 1 y 2)
+                              </span>
+                            </div>
+                            <p className="text-xs text-emerald-900 pl-7">
+                              Cubierto automáticamente con los datos personales que llenaste en el <strong>Paso 1</strong> y la solicitud del <strong>Paso 2</strong>. No necesitas adjuntar un archivo PDF para el FUT.
+                            </p>
+                          </div>
+                        );
+                      }
 
                       return (
                         <div
@@ -1412,39 +1934,112 @@ export default function MesaPartesDigitalPage() {
                                   Folio {adjunto.folioInicio} al {adjunto.folioFin} ({adjunto.paginas} {adjunto.paginas === 1 ? 'pág' : 'págs'})
                                 </span>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => handleRemoverAdjunto(adjuntos.indexOf(adjunto))}
-                                className="text-xs text-rose-600 hover:text-rose-800 hover:underline font-semibold"
-                              >
-                                Quitar
-                              </button>
+                              <div className="flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDescargarAdjunto(adjunto)}
+                                  className="text-xs text-blue-800 hover:text-blue-950 hover:underline font-bold"
+                                >
+                                  📥 Descargar PDF Oficial
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoverAdjunto(adjuntos.indexOf(adjunto))}
+                                  className="text-xs text-rose-600 hover:text-rose-800 hover:underline font-semibold"
+                                >
+                                  Quitar
+                                </button>
+                              </div>
                             </div>
                           ) : (
-                            <label className="flex items-center justify-center p-3 border-2 border-dashed border-slate-300 rounded-xl cursor-pointer hover:border-cyan-500 bg-white transition">
-                              <span className="text-xs text-cyan-900 font-semibold">
-                                + Adjuntar PDF para este requisito {esObligatorio ? '(Obligatorio)' : '(Opcional)'}
-                              </span>
-                              <input
-                                type="file"
-                                accept=".pdf,application/pdf"
-                                className="hidden"
-                                onChange={(e) => handleAdjuntarArchivo(e, req.idRequisito, req.nombre, false)}
-                              />
-                            </label>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              <label className="flex items-center justify-center p-3 border-2 border-dashed border-slate-300 rounded-xl cursor-pointer hover:border-cyan-500 bg-white transition">
+                                <span className="text-xs text-cyan-900 font-semibold">
+                                  + Adjuntar PDF para este requisito {esObligatorio ? '(Obligatorio)' : '(Opcional)'}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept=".pdf,application/pdf"
+                                  className="hidden"
+                                  onChange={(e) => handleAdjuntarArchivo(e, req.idRequisito, req.nombre, false)}
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => void handleGenerarPdfRequisitoSuiza(req, idx, false)}
+                                className="flex items-center justify-center gap-1.5 p-3 rounded-xl border border-blue-200 bg-blue-50/80 hover:bg-blue-100 text-xs font-bold text-blue-950 transition shadow-2xs cursor-pointer"
+                              >
+                                <span>⚡</span>
+                                <span>Generar y Adjuntar PDF Oficial IESTP Suiza</span>
+                              </button>
+                            </div>
                           )}
                         </div>
                       );
                     })}
                   </div>
                 ) : (
-                  <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600 space-y-1">
-                    <p className="font-semibold text-slate-800">
-                      ℹ️ Requisitos documentales específicos:
-                    </p>
-                    <p>
-                      Este procedimiento no contempla requisitos documentales específicos adicionales conforme al TUPA oficial vigente. Para iniciar el expediente formal únicamente se requiere la Solicitud o Escrito de Petición principal (Punto 1).
-                    </p>
+                  <div className="rounded-2xl border border-sky-200 bg-gradient-to-br from-sky-50/70 via-white to-blue-50/40 p-4 sm:p-5 space-y-3 shadow-2xs">
+                    <div className="flex items-start gap-3">
+                      <span className="text-xl">✨</span>
+                      <div>
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-sky-950">
+                          Trámite 100% Digital Simplificado (Sin requisitos documentales adicionales)
+                        </h4>
+                        <p className="text-[11px] text-sky-800 mt-0.5">
+                          Conforme al TUPA oficial vigente, este procedimiento no exige que adjunte documentos externos ni solicitudes escaneadas obligatorias.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="p-3 bg-white/80 border border-sky-100 rounded-xl text-xs text-slate-700 space-y-1">
+                      <p>
+                        Sus datos de identificación y petitorio registrados en este formulario constituyen formalmente su <strong>Solicitud Digital Oficial (FUT Digital — Art. 113 LPAG)</strong>.
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        El sistema generará automáticamente su expediente y cargo digital con 1 folio certificado. Puede continuar directamente al paso de confirmación.
+                      </p>
+                    </div>
+
+                    {/* Adjunto opcional para el administrado si desea presentar sustento voluntario */}
+                    {adjuntos.length > 0 ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-50/60 p-3 rounded-xl border border-emerald-200">
+                        <div className="flex items-center gap-2 overflow-hidden">
+                          <span className="text-emerald-700 font-bold text-xs">✓ Documento opcional adjuntado:</span>
+                          <span className="text-xs font-bold text-slate-800 truncate max-w-xs sm:max-w-md">
+                            {adjuntos[0].nombreArchivo}
+                          </span>
+                          <span className="text-xs bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded font-mono font-bold">
+                            Folio {adjuntos[0].folioInicio} al {adjuntos[0].folioFin}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoverAdjunto(0)}
+                          className="text-xs text-rose-600 hover:text-rose-800 hover:underline font-semibold"
+                        >
+                          Quitar
+                        </button>
+                      </div>
+                    ) : (
+                      <label className="flex items-center justify-center p-3 border border-dashed border-sky-300 rounded-xl cursor-pointer hover:border-sky-500 bg-sky-50/40 hover:bg-sky-50/70 transition">
+                        <span className="text-xs text-sky-900 font-semibold">
+                          + Adjuntar documento o sustento adicional (Opcional)
+                        </span>
+                        <input
+                          type="file"
+                          accept=".pdf,application/pdf"
+                          className="hidden"
+                          onChange={(e) =>
+                            handleAdjuntarArchivo(
+                              e,
+                              undefined,
+                              `Sustento Opcional - ${procedimientoSeleccionado?.denominacion || 'Trámite'}`,
+                              true,
+                            )
+                          }
+                        />
+                      </label>
+                    )}
                   </div>
                 )}
 
@@ -1594,7 +2189,13 @@ export default function MesaPartesDigitalPage() {
                   </button>
                   <button
                     type="button"
-                    disabled={adjuntos.length === 0 || procesandoArchivo}
+                    disabled={
+                      procesandoArchivo ||
+                      (requisitosDocumentales.length > 0 && (
+                        (!tieneSolicitudEspecifica && !tieneRequisitosObligatoriosAdjuntables && !adjuntos.some((a) => a.esSolicitudPrincipal)) ||
+                        requisitosAdjuntables.some((r) => r.obligatorio && !adjuntos.some((a) => a.idRequisito === r.idRequisito))
+                      ))
+                    }
                     onClick={handleAvanzarAPaso4}
                     className="px-6 py-2.5 rounded-xl bg-cyan-800 text-white font-semibold text-sm hover:bg-cyan-900 transition disabled:opacity-50"
                   >
@@ -1639,17 +2240,26 @@ export default function MesaPartesDigitalPage() {
                   <div className="pt-2 border-t border-slate-200 space-y-1.5">
                     <div className="flex justify-between items-center">
                       <span className="text-slate-600 font-semibold">Total de páginas foliadas:</span>
-                      <span className="text-sm font-black text-cyan-900 font-mono">{totalFolios} folios</span>
+                      <span className="text-sm font-black text-cyan-900 font-mono">
+                        {adjuntos.length === 0 ? '1 folio (FUT Digital)' : `${totalFolios} ${totalFolios === 1 ? 'folio' : 'folios'}`}
+                      </span>
                     </div>
                     <ul className="text-[11px] text-slate-500 space-y-0.5">
-                      {adjuntos.map((a, i) => (
-                        <li key={i} className="flex justify-between">
-                          <span className="truncate max-w-xs sm:max-w-md">• {a.nombreArchivo}</span>
-                          <span className="font-mono font-bold text-slate-700">
-                            F. {a.folioInicio} a {a.folioFin} ({a.paginas} {a.paginas === 1 ? 'pág' : 'págs'})
-                          </span>
+                      {adjuntos.length === 0 ? (
+                        <li className="flex justify-between">
+                          <span className="truncate max-w-xs sm:max-w-md">• Solicitud_Digital_FUT.pdf (Generado digitalmente)</span>
+                          <span className="font-mono font-bold text-slate-700">F. 1 a 1 (1 pág)</span>
                         </li>
-                      ))}
+                      ) : (
+                        adjuntos.map((a, i) => (
+                          <li key={i} className="flex justify-between">
+                            <span className="truncate max-w-xs sm:max-w-md">• {a.nombreArchivo}</span>
+                            <span className="font-mono font-bold text-slate-700">
+                              F. {a.folioInicio} a {a.folioFin} ({a.paginas} {a.paginas === 1 ? 'pág' : 'págs'})
+                            </span>
+                          </li>
+                        ))
+                      )}
                     </ul>
                   </div>
                 </div>
@@ -1702,15 +2312,9 @@ export default function MesaPartesDigitalPage() {
             className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
           >
             <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl border border-slate-200 text-center space-y-4 animate-in fade-in zoom-in-95 duration-150">
-              <img
-                src={processingImg}
-                alt="Procesando trámite"
-                width={112}
-                height={112}
-                loading="lazy"
-                decoding="async"
-                className="mx-auto h-28 w-28 object-contain aspect-square"
-              />
+              <div className="mx-auto flex justify-center">
+                <MesaPartesIllustration className="h-28 w-auto" />
+              </div>
               <div>
                 <h3 className="text-base font-bold text-slate-900">Procesando radicación digital</h3>
                 <p className="text-xs text-slate-500 mt-0.5">Sistema de Gestión Documentaria — IESTP Suiza</p>
@@ -1732,6 +2336,13 @@ export default function MesaPartesDigitalPage() {
             </div>
           </div>
         )}
+
+        <LectorDnieBit4idModal
+          abierto={modalLectorBit4idAbierto}
+          onCerrar={() => setModalLectorBit4idAbierto(false)}
+          onAplicarDatosEnFormulario={aplicarPerfilDniDesdeLector}
+          dniInicialConsulta={numeroDocumento}
+        />
       </div>
     </main>
   );

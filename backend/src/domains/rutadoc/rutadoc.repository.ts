@@ -49,7 +49,16 @@ const BASE = `
 
 const FILTROS = `
   WHERE ($1::text IS NULL OR position(lower($1::text) in lower(e.codigo_expediente || ' ' || COALESCE(t.asunto, ''))) > 0)
-    AND ($2::text IS NULL OR COALESCE(ultimo.area_actual_id, e.area_destino_id::text) = $2::text)
+    AND (
+      $2::text IS NULL
+      OR COALESCE(ultimo.area_actual_id, e.area_destino_id::text) = $2::text
+      OR COALESCE(ultimo.area_actual_id, e.area_destino_id::text) IN (
+        SELECT a_sub.area_id::text FROM sigd_org.area a_sub WHERE a_sub.area_padre_id::text = $2::text
+      )
+      OR COALESCE(ultimo.area_actual_id, e.area_destino_id::text) IN (
+        SELECT a_pad.area_padre_id::text FROM sigd_org.area a_pad WHERE a_pad.area_id::text = $2::text AND a_pad.area_padre_id IS NOT NULL
+      )
+    )
     AND ($3::date IS NULL OR e.fecha_radicacion >= ($3::date::timestamp AT TIME ZONE 'UTC'))
     AND ($4::date IS NULL OR e.fecha_radicacion < (($4::date + 1)::timestamp AT TIME ZONE 'UTC'))`;
 
@@ -60,8 +69,14 @@ export const SQL_LISTAR_RUTADOC = `
          COALESCE(ultimo.area_actual_id, e.area_destino_id::text) AS area_actual_id,
          a.nombre AS area_actual_nombre,
          a.codigo AS area_actual_codigo,
-         ultimo.persona_asignada_id::text AS persona_asignada_id,
-         ultimo.usuario_asignado_id::text AS usuario_asignado_id
+         COALESCE(
+           ultimo.persona_asignada_id::text,
+           (SELECT ea.id_persona::text FROM sigd_rut.expediente_asignacion ea WHERE ea.expediente_id = e.expediente_id AND ea.activo = true ORDER BY ea.asignado_en DESC LIMIT 1)
+         ) AS persona_asignada_id,
+         COALESCE(
+           ultimo.usuario_asignado_id::text,
+           (SELECT ea.id_usuario::text FROM sigd_rut.expediente_asignacion ea WHERE ea.expediente_id = e.expediente_id AND ea.activo = true ORDER BY ea.asignado_en DESC LIMIT 1)
+         ) AS usuario_asignado_id
   ${BASE} ${FILTROS}
     AND COALESCE(ultimo.estado_nuevo, NULLIF(btrim(e.estado), ''), 'REGISTRADO') = ANY($5::text[])
     AND ($6::timestamptz IS NULL OR
@@ -91,7 +106,16 @@ export const SQL_CONTADORES_SIN_TERMINO_RUTADOC = `
   FROM sigd_tra.expediente e
   LEFT JOIN sigd_rut.estado_actual_expediente ultimo ON ultimo.expediente_id = e.expediente_id
   WHERE $1::text IS NULL
-    AND ($2::text IS NULL OR COALESCE(ultimo.area_actual_id, e.area_destino_id::text) = $2::text)
+    AND (
+      $2::text IS NULL
+      OR COALESCE(ultimo.area_actual_id, e.area_destino_id::text) = $2::text
+      OR COALESCE(ultimo.area_actual_id, e.area_destino_id::text) IN (
+        SELECT a_sub.area_id::text FROM sigd_org.area a_sub WHERE a_sub.area_padre_id::text = $2::text
+      )
+      OR COALESCE(ultimo.area_actual_id, e.area_destino_id::text) IN (
+        SELECT a_pad.area_padre_id::text FROM sigd_org.area a_pad WHERE a_pad.area_id::text = $2::text AND a_pad.area_padre_id IS NOT NULL
+      )
+    )
     AND ($3::date IS NULL OR e.fecha_radicacion >= ($3::date::timestamp AT TIME ZONE 'UTC'))
     AND ($4::date IS NULL OR e.fecha_radicacion < (($4::date + 1)::timestamp AT TIME ZONE 'UTC'))`;
 
@@ -186,10 +210,26 @@ export class RepositorioPostgresRutaDoc implements RepositorioRutaDoc {
              COALESCE(ultimo.area_actual_id, e.area_destino_id::text) AS area_actual_id,
              a.nombre AS area_actual_nombre,
              a.codigo AS area_actual_codigo,
-             ultimo.persona_asignada_id::text AS persona_asignada_id,
-             ultimo.usuario_asignado_id::text AS usuario_asignado_id,
+             COALESCE(
+               ultimo.persona_asignada_id::text,
+               (SELECT ea.id_persona::text FROM sigd_rut.expediente_asignacion ea WHERE ea.expediente_id = e.expediente_id AND ea.activo = true ORDER BY ea.asignado_en DESC LIMIT 1)
+             ) AS persona_asignada_id,
+             COALESCE(
+               ultimo.usuario_asignado_id::text,
+               (SELECT ea.id_usuario::text FROM sigd_rut.expediente_asignacion ea WHERE ea.expediente_id = e.expediente_id AND ea.activo = true ORDER BY ea.asignado_en DESC LIMIT 1)
+             ) AS usuario_asignado_id,
              e.solicitante_id::text,
-             ultimo.id_movimiento::text, ultimo.evento, ultimo.fecha_hora,
+             ultimo.id_movimiento::text,
+             CASE
+               WHEN ultimo.evento = 'INASISTENCIA_NSP' THEN 'INASISTENCIA_NSP'
+               WHEN EXISTS (
+                 SELECT 1 FROM sigd_rut.workflow_instancia wi
+                  WHERE wi.expediente_id = e.expediente_id
+                    AND (wi.historial_pasos::text ILIKE '%no se present%' OR wi.historial_pasos::text ILIKE '%INASISTENCIA%')
+               ) THEN 'INASISTENCIA_NSP'
+               ELSE ultimo.evento
+             END AS evento,
+             ultimo.fecha_hora,
              ultimo.usuario_operador_id::text
       ${BASE}
       WHERE e.expediente_id = $1::uuid`, [idExpediente]);

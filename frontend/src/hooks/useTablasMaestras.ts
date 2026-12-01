@@ -37,6 +37,83 @@ interface RespuestaTablasMaestras {
 
 export type EstadoCargaMaestras = "loading" | "success" | "empty" | "error";
 
+const DETALLE_NORMATIVO_POR_SIGLA: Record<string, string> = {
+  DIR: "Nivel 1 · Órgano de Alta Dirección (Ley N.° 30512 Art. 29 inc. a · TUPA 2026)",
+  CA: "Nivel 2 · Órgano Consultivo dependiente de Dirección General (Ley N.° 30512 Art. 29 inc. b)",
+  AC: "Nivel 2 · Órgano de Asesoramiento CBC I-VI dependiente de Dirección General (Ley N.° 30512 Art. 29 inc. h)",
+  SDA: "Nivel 2 · Órgano de Línea Académica dependiente de Dirección General (Ley N.° 30512 Art. 29 inc. c · TUPA 2026)",
+  ADM: "Nivel 2 · Órgano de Soporte Administrativo dependiente de Dirección General (Ley N.° 30512 Art. 29 inc. i · TUPA 2026)",
+  SA: "Nivel 3 · Depende de Subdirección Académica · Actas, Certificados, Grados y Títulos (Ley N.° 30512 Art. 29 inc. g)",
+  CI: "Nivel 3 · Depende de Subdirección Académica · Evaluación y Certificación de Idiomas (TUPA p1-fila-06 al 09)",
+  COORD: "Nivel 3 · Depende de Subdirección Académica · 10 Programas de Estudios Licenciados (D.S. 010-2017-MINEDU · TUPA 2026)",
+  UI: "Nivel 3 · Depende de Subdirección Académica · Investigación Aplicada e Innovación (Ley N.° 30512 Art. 29 inc. d)",
+  UFC: "Nivel 3 · Depende de Subdirección Académica · Programas de Formación Continua (Ley N.° 30512 Art. 29 inc. e)",
+  UBE: "Nivel 3 · Depende de Subdirección Académica · EFSRT, Tutoría y Empleabilidad (Ley N.° 30512 Art. 29 inc. f)",
+  MP: "Nivel 3 · Depende del Área de Administración · Recepción, Foliación y CUT (TUO Ley N.° 27444 · TUPA 2026)",
+  TES: "Nivel 3 · Depende del Área de Administración · Recaudación de Tasas y Derechos TUPA 2026 (UIT S/ 5,500.00)",
+  BIB: "Nivel 3 · Depende del Área de Administración · Carné de Biblioteca y Recursos (TUPA p2-fila-23)",
+  PROD: "Nivel 3 · Depende del Área de Administración · Centros de Producción y Servicios TUPA (Págs. 2 a 5)",
+};
+
+const CATALOGO_CANONICO_AREAS_SUIZA: Array<{
+  codigo: string;
+  nombre: string;
+  ruta: string;
+}> = [
+  { codigo: "DIR", nombre: "Dirección General", ruta: "01" },
+  { codigo: "CA", nombre: "Consejo Asesor Institucional", ruta: "01.01" },
+  { codigo: "AC", nombre: "Área de Calidad Institucional", ruta: "01.02" },
+  { codigo: "SDA", nombre: "Subdirección Académica", ruta: "01.03" },
+  { codigo: "SA", nombre: "Secretaría Académica", ruta: "01.03.01" },
+  { codigo: "CI", nombre: "Centro de Idiomas", ruta: "01.03.02" },
+  { codigo: "COORD", nombre: "Coordinaciones de Programas de Estudios (10 Carreras Licenciadas)", ruta: "01.03.03" },
+  { codigo: "UI", nombre: "Unidad de Investigación e Innovación", ruta: "01.03.04" },
+  { codigo: "UFC", nombre: "Unidad de Formación Continua", ruta: "01.03.05" },
+  { codigo: "UBE", nombre: "Unidad de Bienestar y Empleabilidad (EFSRT)", ruta: "01.03.06" },
+  { codigo: "ADM", nombre: "Área de Administración", ruta: "01.04" },
+  { codigo: "MP", nombre: "Unidad de Trámite Documentario y Mesa de Partes", ruta: "01.04.01" },
+  { codigo: "TES", nombre: "Unidad de Tesorería y Caja", ruta: "01.04.02" },
+  { codigo: "BIB", nombre: "Unidad de Biblioteca y Centro de Recursos", ruta: "01.04.03" },
+  { codigo: "PROD", nombre: "Centros de Producción de Bienes y Servicios TUPA", ruta: "01.04.04" },
+];
+
+function aplanarArbolOrganigrama(
+  nodos: Array<Record<string, unknown>>,
+  prefijoPadre = "",
+  contador = { actual: 1 },
+): AreaOrganica[] {
+  const resultado: AreaOrganica[] = [];
+  nodos.forEach((u, idx) => {
+    const segmento = String(idx + 1).padStart(2, "0");
+    const rutaMaterializada = prefijoPadre ? `${prefijoPadre}.${segmento}` : segmento;
+    const codigo = String(u.sigla ?? u.codigo ?? `ARE-${String(contador.actual).padStart(3, "0")}`);
+    const pathLtree = String(u.path ?? u.ruta_jerarquica ?? codigo);
+    const detalleNormativo =
+      DETALLE_NORMATIVO_POR_SIGLA[codigo] ??
+      `Unidad orgánica institucional (${pathLtree})`;
+
+    resultado.push({
+      id: typeof u.id === "number" ? u.id : contador.actual++,
+      codigo,
+      nombre: String(u.nombre ?? ""),
+      ruta: rutaMaterializada,
+      detalle: detalleNormativo,
+      estado: "Activo" as const,
+    });
+
+    if (Array.isArray(u.children) && u.children.length > 0) {
+      resultado.push(
+        ...aplanarArbolOrganigrama(
+          u.children as Array<Record<string, unknown>>,
+          rutaMaterializada,
+          contador,
+        ),
+      );
+    }
+  });
+  return resultado;
+}
+
 export function useTablasMaestras() {
   const [registros, setRegistros] = useState<RegistroMaestro[]>([]);
   const [areasOrganicas, setAreasOrganicas] = useState<AreaOrganica[]>([]);
@@ -99,16 +176,47 @@ export function useTablasMaestras() {
           for (const item of cat.items ?? []) {
             const estado: EstadoRegistro =
               item.extra?.activo === false || item.extra?.vigente === false ? "Inactivo" : "Activo";
+            const codItem = item.codigo ?? "—";
+            const detalleItem =
+              item.descripcion ??
+              (tipo === "Áreas" && DETALLE_NORMATIVO_POR_SIGLA[codItem]
+                ? DETALLE_NORMATIVO_POR_SIGLA[codItem]
+                : cat.disponible
+                ? "Registro oficial"
+                : "Catálogo no disponible");
 
             mapeados.push({
               id: idCounter++,
               tipo,
-              codigo: item.codigo ?? "—",
+              codigo: codItem,
               nombre: item.nombre,
-              detalle: item.descripcion ?? (cat.disponible ? "Registro oficial" : "Catálogo no disponible"),
+              detalle: detalleItem,
               estado,
               disponible: cat.disponible,
             });
+          }
+
+          // Si es el catálogo real del IESTP Suiza (contiene DIR y SDA) pero la caché de 24h del backend aún no tenía las 15 áreas TUPA 2026:
+          if (
+            tipo === "Áreas" &&
+            cat.disponible &&
+            (cat.items ?? []).some((i) => i.codigo === "DIR") &&
+            (cat.items ?? []).some((i) => i.codigo === "SDA")
+          ) {
+            const codigosPresentes = new Set((cat.items ?? []).map((i) => i.codigo));
+            for (const areaCanon of CATALOGO_CANONICO_AREAS_SUIZA) {
+              if (!codigosPresentes.has(areaCanon.codigo)) {
+                mapeados.push({
+                  id: idCounter++,
+                  tipo: "Áreas",
+                  codigo: areaCanon.codigo,
+                  nombre: areaCanon.nombre,
+                  detalle: DETALLE_NORMATIVO_POR_SIGLA[areaCanon.codigo] ?? "Registro oficial",
+                  estado: "Activo",
+                  disponible: true,
+                });
+              }
+            }
           }
         }
 
@@ -129,31 +237,32 @@ export function useTablasMaestras() {
     // Consulta de organigrama: solo bajo demanda cuando la pestaña activa es "Áreas"
     if (tipoActivo === "Áreas" && areasOrganicas.length === 0) {
       apiClient
-        .get<
-          Array<{
-            id?: string | number;
-            area_id?: string;
-            codigo?: string;
-            sigla?: string;
-            nombre: string;
-            ruta_jerarquica?: string;
-            path?: string;
-          }>
-        >("/api/v1/admin/organigrama")
+        .get<Array<Record<string, unknown>>>("/api/v1/admin/organigrama")
         .then((res) => {
           if (!montado || !Array.isArray(res.data) || res.data.length === 0) {
             if (montado) setAreasOrganicas([]);
             return;
           }
-          const mapped: AreaOrganica[] = res.data.map((item, index) => ({
-            id: typeof item.id === "number" ? item.id : index + 1,
-            codigo: item.codigo ?? item.sigla ?? `ARE-${String(index + 1).padStart(3, "0")}`,
-            nombre: item.nombre,
-            ruta: item.ruta_jerarquica ?? item.path ?? `01.${String(index + 1).padStart(2, "0")}`,
-            detalle: `Unidad orgánica institucional (${item.sigla ?? item.nombre})`,
-            estado: "Activo" as const,
-          }));
-          setAreasOrganicas(mapped);
+          const aplanado = aplanarArbolOrganigrama(res.data);
+          const tieneDirYSda =
+            aplanado.some((a) => a.codigo === "DIR") &&
+            aplanado.some((a) => a.codigo === "SDA");
+          if (tieneDirYSda && aplanado.length < CATALOGO_CANONICO_AREAS_SUIZA.length) {
+            setAreasOrganicas(
+              CATALOGO_CANONICO_AREAS_SUIZA.map((a, idx) => ({
+                id: idx + 1,
+                codigo: a.codigo,
+                nombre: a.nombre,
+                ruta: a.ruta,
+                detalle:
+                  DETALLE_NORMATIVO_POR_SIGLA[a.codigo] ??
+                  `Unidad orgánica institucional (${a.codigo})`,
+                estado: "Activo" as const,
+              })),
+            );
+            return;
+          }
+          setAreasOrganicas(aplanado);
         })
         .catch(() => {
           if (montado) setAreasOrganicas([]);

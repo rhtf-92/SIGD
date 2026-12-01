@@ -21,10 +21,13 @@ import ResolverModal from "../../components/expedientes/ResolverModal";
 import ArchivadoModal from "../../components/expedientes/ArchivadoModal";
 import AsignacionModal from "../../components/expedientes/AsignacionModal";
 import ExpedienteActionToast from "../../components/expedientes/ExpedienteActionToast";
+import RecorridoTramiteStepper from "../../components/expedientes/RecorridoTramiteStepper";
+import { obtenerFichaNormativaProcedimiento } from "../../data/jerarquiaNormativaIes";
 import { ReciboPagoPrintable } from "../../components/tesoreria/ReciboPagoPrintable";
 import { useExpedienteActions } from "../../hooks/useExpedienteActions";
 import { servicioExpedienteActionsReal } from "../../api/expedienteActions";
 import { useAuthStore } from "../../stores/authStore";
+import { formatearSoles } from "../../utils/monedaUtils";
 import { apiClient } from "../../api/client";
 import {
   tesoreriaService,
@@ -154,11 +157,18 @@ export default function ExpedienteDetallePage() {
   const [expandirShaDoc, setExpandirShaDoc] = useState<Record<string, boolean>>({});
   const [copiadoId, setCopiadoId] = useState<string | null>(null);
 
+  const cerrarPreviewModal = () => {
+    if (documentoPreview?.url && documentoPreview.url.startsWith("blob:")) {
+      URL.revokeObjectURL(documentoPreview.url);
+    }
+    setDocumentoPreview(null);
+  };
+
   // Manejador tecla Escape para cerrar modales
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (documentoPreview) setDocumentoPreview(null);
+        if (documentoPreview) cerrarPreviewModal();
         if (verDatosSolicitante) setVerDatosSolicitante(false);
       }
     };
@@ -186,10 +196,12 @@ export default function ExpedienteDetallePage() {
     setCargandoAccionDoc({ id: doc.idDocumento, tipo: 'preview' });
     try {
       const data = await rutaDoc.obtenerUrlArchivo(id, doc.idDocumento);
+      const resBlob = await apiClient.get<Blob>(data.url, { responseType: 'blob' });
+      const blobUrl = URL.createObjectURL(new Blob([resBlob.data], { type: 'application/pdf' }));
       setDocumentoPreview({
         idDocumento: doc.idDocumento,
         nombreArchivo: data.nombreArchivo || doc.nombreArchivo,
-        url: data.url,
+        url: blobUrl,
       });
     } catch (err) {
       setErrorDoc(err instanceof Error ? err.message : "No se pudo obtener la vista previa del documento.");
@@ -204,14 +216,15 @@ export default function ExpedienteDetallePage() {
     setCargandoAccionDoc({ id: doc.idDocumento, tipo: 'download' });
     try {
       const data = await rutaDoc.obtenerUrlArchivo(id, doc.idDocumento);
+      const resBlob = await apiClient.get<Blob>(data.downloadUrl || data.url, { responseType: 'blob' });
+      const blobUrl = URL.createObjectURL(new Blob([resBlob.data], { type: 'application/pdf' }));
       const a = document.createElement("a");
-      a.href = data.downloadUrl || data.url;
+      a.href = blobUrl;
       a.download = data.nombreArchivo || doc.nombreArchivo;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
     } catch (err) {
       setErrorDoc(err instanceof Error ? err.message : "No se pudo generar el enlace de descarga.");
     } finally {
@@ -302,6 +315,17 @@ export default function ExpedienteDetallePage() {
     ["DIRECTOR", "SECRETARIO", "MESA_PARTES"].includes(usuario.rol)
   );
   const esEspecialista = usuario?.rol === "ESPECIALISTA";
+  const esCoordinadorIdiomas = Boolean(
+    usuario &&
+      (usuario.perfiles?.includes("GESTOR_AREA_ACADEMICA") ||
+        (usuario as any).funcion === "COORDINADOR_IDIOMAS" ||
+        (usuario as any).perfilOperativoCodigo === "GESTOR_AREA_ACADEMICA" ||
+        (usuario as any).perfilCodigo === "GESTOR_AREA_ACADEMICA" ||
+        usuario.correo?.startsWith("coordinador.idiomas") ||
+        usuario.correo?.startsWith("responsable_ingles") ||
+        usuario.correo?.startsWith("ingles.demo"))
+  );
+  const esDocenteEspecialista = Boolean(esEspecialista && !esCoordinadorIdiomas);
 
   // Regla PM-5H-21: Módulo y acciones financieras requieren perfil operativo explícito
   const tieneCapacidadTesoreria = Boolean(
@@ -316,6 +340,7 @@ export default function ExpedienteDetallePage() {
   );
 
   const [modal, setModal] = useState<"derivacion" | "observacion" | "subsanacion" | "acumulacion" | "atender" | "enviar-a-firma" | "resolver" | "archivar" | "asignacion" | null>(null);
+  const [modoAtencionModal, setModoAtencionModal] = useState<"dictamen" | "nsp">("dictamen");
   const [verRequisitos, setVerRequisitos] = useState(false);
 
   const requisitosQuery = useQuery({
@@ -389,6 +414,10 @@ export default function ExpedienteDetallePage() {
           personaNombre?: string | null;
           motivo: string;
           asignadoEn: string;
+          rolCodigo?: string | null;
+          perfilCodigo?: string | null;
+          alcance?: any;
+          esCoordinador?: boolean;
         } | null;
       }>(`/api/v1/expedientes/${encodeURIComponent(id!)}/asignacion`, { signal });
       return data;
@@ -815,6 +844,9 @@ export default function ExpedienteDetallePage() {
     if (areaId === "a0000000-0000-0000-0000-000000000002" || areaId === "DIR") {
       return "Dirección General";
     }
+    if (areaId === "a0000000-0000-0000-0000-000000000003" || areaId === "CI") {
+      return "Centro de Idiomas";
+    }
     if (detalleData?.areaActualId === areaId && detalleData?.areaActualNombre) {
       return detalleData.areaActualNombre;
     }
@@ -825,17 +857,33 @@ export default function ExpedienteDetallePage() {
 
   // Coherencia estricta con backend: custodia orgánica, asignación activa y estado FSM
   const AREA_DIR_ID = "a0000000-0000-0000-0000-000000000002";
+  const AREA_SDA_ID = "a0000000-0000-0000-0000-000000000001";
+  const AREA_CI_ID = "a0000000-0000-0000-0000-000000000003";
+
   const areaExpedienteId = detalleData?.areaActualId ?? null;
   const nombreAreaCustodia = resolverNombreArea(areaExpedienteId);
+  const estaEnSubdireccionAcademica =
+    areaExpedienteId === AREA_SDA_ID || areaExpedienteId === "SDA";
+  const estaEnCentroIdiomas =
+    areaExpedienteId === AREA_CI_ID || areaExpedienteId === "CI";
   const esAreaMesaODir =
     !areaExpedienteId ||
     areaExpedienteId === "Mesa de Partes" ||
     areaExpedienteId === "DIR" ||
     areaExpedienteId === AREA_DIR_ID;
+
+  const sonAreasAcademicasCompatibles = Boolean(
+    usuario?.areaId &&
+      areaExpedienteId &&
+      [AREA_SDA_ID, AREA_CI_ID].includes(usuario.areaId) &&
+      [AREA_SDA_ID, AREA_CI_ID].includes(areaExpedienteId)
+  );
+
   const esMismaArea = Boolean(
     usuario?.areaId && areaExpedienteId
       ? usuario.areaId === areaExpedienteId ||
-          (usuario.areaId === AREA_DIR_ID && areaExpedienteId === "DIR")
+          (usuario.areaId === AREA_DIR_ID && areaExpedienteId === "DIR") ||
+          sonAreasAcademicasCompatibles
       : !usuario?.areaId && (!areaExpedienteId || areaExpedienteId === "Mesa de Partes")
   );
 
@@ -929,14 +977,50 @@ export default function ExpedienteDetallePage() {
   const estaEnAreaTecnica = Boolean(
     requiereAtencionTecnica &&
     areaExpedienteId &&
-    areaResponsableTecnicaId &&
-    areaExpedienteId === areaResponsableTecnicaId
+    (
+      (areaResponsableTecnicaId && areaExpedienteId === areaResponsableTecnicaId) ||
+      ([AREA_SDA_ID, AREA_CI_ID].includes(areaExpedienteId) &&
+        [AREA_SDA_ID, AREA_CI_ID].includes(areaResponsableTecnicaId ?? AREA_SDA_ID))
+    )
   );
   const evaluacionAcademicaPendiente = Boolean(
     requiereAtencionTecnica && !atencionTecnicaYaCompletada
   );
   const hayAsignacionEfectiva = Boolean(
     hayAsignacionActiva || flujoAtencion?.tieneAsignacion
+  );
+  const esAsignadoACoordinador = Boolean(
+    asignacionActiva &&
+      (asignacionActiva.esCoordinador ||
+        asignacionActiva.perfilCodigo === "GESTOR_AREA_ACADEMICA" ||
+        asignacionActiva.alcance?.funcion === "COORDINADOR_IDIOMAS" ||
+        asignacionActiva.usuario === "responsable_ingles_demo" ||
+        asignacionActiva.usuario === "coordinador_idiomas")
+  );
+  const hayDocenteEspecialistaAsignado = Boolean(
+    hayAsignacionEfectiva && !esAsignadoACoordinador
+  );
+  const fichaNormativaExpediente = useMemo(() => {
+    const cod = tupaResumen?.codigo || "";
+    const den = tupaResumen?.denominacion || detalleData?.asunto || "";
+    return obtenerFichaNormativaProcedimiento(cod, tupaResumen?.clasificacion, den);
+  }, [tupaResumen, detalleData?.asunto]);
+  const esTramiteIdiomas = useMemo(() => {
+    const cod = (tupaResumen?.codigo || "").toLowerCase().trim();
+    const den = (tupaResumen?.denominacion || detalleData?.asunto || "").toLowerCase().trim();
+    if (!cod && !den) return true;
+    return (
+      ["p1-fila-06", "p1-fila-07", "p1-fila-08", "p1-fila-09"].includes(cod) ||
+      /idioma|ingl[eé]s|portugu[eé]s/i.test(den)
+    );
+  }, [tupaResumen, detalleData?.asunto]);
+  const perteneceAlAreaExactaDestino = Boolean(
+    usuario &&
+      (estaEnCentroIdiomas
+        ? usuario.areaId === AREA_CI_ID || esCoordinadorIdiomas || esDocenteEspecialista
+        : estaEnSubdireccionAcademica
+          ? usuario.areaId === AREA_SDA_ID || usuario.rol === "SECRETARIO"
+          : esMismaArea)
   );
 
   // Solo el ESPECIALISTA en procedimientos con evaluación técnica intermedia emite dictamen técnico (/atender).
@@ -960,8 +1044,8 @@ export default function ExpedienteDetallePage() {
   const requiereAtencionPendienteFirma = evaluacionAcademicaPendiente;
   const puedeEnviarAFirmaFallback =
     puedeOperar &&
-    tieneFacultadDespacho &&
-    !esEspecialista &&
+    (tieneFacultadDespacho || esCoordinadorIdiomas) &&
+    !esDocenteEspecialista &&
     esMismaArea &&
     detalleData?.estadoActual === "EN_REVISION" &&
     !requiereAtencionPendienteFirma;
@@ -1003,7 +1087,7 @@ export default function ExpedienteDetallePage() {
 
   const puedeRecepcionarFallback =
     puedeOperar &&
-    esMismaArea &&
+    perteneceAlAreaExactaDestino &&
     detalleData?.estadoActual === "DERIVADO";
   const puedeRecepcionar = capacidadesBackend?.recepcionar
     ? capacidadesBackend.recepcionar.habilitado
@@ -1242,7 +1326,7 @@ export default function ExpedienteDetallePage() {
       return "Archivo Central (Custodia Física)";
     }
     if (detalleData?.estadoActual === "RESUELTO") {
-      return "Subdirección Académica / Casilla Ciudadana";
+      return "Mesa de Partes (Atención y Notificación) / Casilla Electrónica";
     }
     if (detalleData?.estadoActual === "EN_FIRMA") {
       return "Dirección General (Despacho de Firma)";
@@ -1288,11 +1372,24 @@ export default function ExpedienteDetallePage() {
       return "Mesa de entrada / Despacho de área receptora";
     }
     return "Operador de Mesa de Partes";
-  }, [detalleData, asignacionActiva, hayAsignacionActiva]);
+  }, [
+    detalleData,
+    asignacionActiva,
+    hayAsignacionActiva,
+    esAsignadoACoordinador,
+    esTramiteIdiomas,
+    estaEnSubdireccionAcademica,
+    fichaNormativaExpediente,
+  ]);
+
+  const esInasistenciaNsp = detalleData?.ultimoMovimiento?.evento === "INASISTENCIA_NSP";
 
   const ultimaActuacion = useMemo(() => {
     if (detalleData?.estadoActual === "ARCHIVADO") {
       return "Archivado formalmente en legajo institucional";
+    }
+    if (esInasistenciaNsp) {
+      return "Memorándum de Inasistencia (NSP) emitido y notificado al correo";
     }
     if (detalleData?.estadoActual === "RESUELTO") {
       return "Acto administrativo emitido y depositado en Casilla";
@@ -1315,14 +1412,17 @@ export default function ExpedienteDetallePage() {
       return `Orden de pago emitida (${ordenPago?.codigoPago || "Pendiente"})`;
     }
     return `Expediente radicado formalmente (${formatearFechaLarga(detalleData?.fechaRadicacion || "")})`;
-  }, [detalleData, pagoConfirmado, bloqueadoPorPago, ordenPago]);
+  }, [detalleData, esInasistenciaNsp, pagoConfirmado, bloqueadoPorPago, ordenPago]);
 
   const siguienteAccion = useMemo(() => {
     if (detalleData?.estadoActual === "ARCHIVADO") {
       return "Trámite concluido (custodia pasiva definitiva)";
     }
+    if (esInasistenciaNsp) {
+      return "Trámite concluido por inasistencia a evaluación (NSP). Archivar legajo.";
+    }
     if (detalleData?.estadoActual === "RESUELTO") {
-      return "Inventariar y archivar legajo en custodia física";
+      return "Trámite resuelto formalmente. Notificar y entregar al solicitante o archivar legajo.";
     }
     if (detalleData?.estadoActual === "EN_FIRMA") {
       if (evaluacionAcademicaPendiente) {
@@ -1336,8 +1436,16 @@ export default function ExpedienteDetallePage() {
           if (!estaEnAreaTecnica) {
             return `Derivar a ${resolverNombreArea(areaResponsableTecnicaId)} (SDA) para evaluación académica`;
           }
-          if (!hayAsignacionEfectiva) {
-            return "Asignar especialista en Subdirección Académica";
+          if (!esTramiteIdiomas) {
+            return hayDocenteEspecialistaAsignado
+              ? "Registrar dictamen técnico (Especialista asignado)"
+              : `Registrar evaluación académica en ${fichaNormativaExpediente.organoInstructorLey30512} y elevar a Dirección`;
+          }
+          if (estaEnSubdireccionAcademica && !hayDocenteEspecialistaAsignado) {
+            return "Asignar especialista en Subdirección Académica o enviar al Área de Centro de Idiomas";
+          }
+          if (!hayAsignacionEfectiva || esAsignadoACoordinador) {
+            return "Coordinador Centro de Idiomas: Derivar / Asignar a Docente Especialista";
           }
           return "Registrar dictamen técnico (Especialista asignado)";
         }
@@ -1382,15 +1490,38 @@ export default function ExpedienteDetallePage() {
     estaEnAreaTecnica,
     hayAsignacionEfectiva,
     areaResponsableTecnicaId,
+    esInasistenciaNsp,
+    esTramiteIdiomas,
+    estaEnSubdireccionAcademica,
+    hayDocenteEspecialistaAsignado,
+    esAsignadoACoordinador,
+    fichaNormativaExpediente,
   ]);
 
-  // Regla PM-5H-23 / PM-5H-24: Solo sugerir destino si proviene de configuración explícita verificable
-  const destinoSugeridoId = tupaResumen?.unidadResponsableId ?? undefined;
+  // Regla PM-5H-23 / PM-5H-24: Solo para procedimientos de idiomas (esTramiteIdiomas), si el expediente
+  // está en Subdirección Académica (SDA) pendiente de evaluación, el destino sugerido es Centro de Idiomas (CI).
+  // Para los otros 17 procedimientos académicos en SDA, jamás se sugiere derivar al Centro de Idiomas.
+  const destinoSugeridoId =
+    esTramiteIdiomas && estaEnSubdireccionAcademica && evaluacionAcademicaPendiente
+      ? AREA_CI_ID
+      : !esTramiteIdiomas && estaEnSubdireccionAcademica
+        ? AREA_DIR_ID
+        : (tupaResumen?.unidadResponsableId ?? undefined);
   const destinoSugeridoNombre =
-    tupaResumen?.unidadResponsableNombre ??
-    (destinoSugeridoId ? resolverNombreArea(destinoSugeridoId) : undefined);
+    esTramiteIdiomas && estaEnSubdireccionAcademica && evaluacionAcademicaPendiente
+      ? "Centro de Idiomas"
+      : !esTramiteIdiomas && estaEnSubdireccionAcademica
+        ? "Dirección General"
+        : (tupaResumen?.unidadResponsableNombre ??
+           (destinoSugeridoId ? resolverNombreArea(destinoSugeridoId) : undefined));
 
-  const estadoInfo = humanizarEstado(detalleData?.estadoActual, esTitular);
+  const estadoInfo = esInasistenciaNsp
+    ? {
+        texto: "Improcedente por Inasistencia (NSP)",
+        badgeClass: "bg-rose-50 text-rose-800 border-rose-300",
+        dotClass: "bg-rose-600",
+      }
+    : humanizarEstado(detalleData?.estadoActual, esTitular);
   const cantidadDocs = foliacionResumen?.cantidadDocumentos ?? detalleData?.resumenDocumentos?.cantidadDocumentos ?? documentosAdjuntos.length ?? 0;
   const foliosAsignados = foliacionResumen?.totalFolios ?? detalleData?.resumenDocumentos?.totalFolios ?? 0;
   const esFoliadoCompleto = foliacionResumen?.cantidadFoliados ? foliacionResumen.cantidadFoliados >= cantidadDocs : foliosAsignados > 0;
@@ -1721,33 +1852,44 @@ export default function ExpedienteDetallePage() {
                   </div>
                 )}
 
-                {/* BANNER OPERACIONAL SDA / ATENCIÓN SEGÚN ESTADO FSM */}
+                {/* BANNER OPERACIONAL SDA / CENTRO DE IDIOMAS / ATENCIÓN SEGÚN ESTADO FSM */}
                 {detalleData.estadoActual === "DERIVADO" && (
-                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/90 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs">
-                    <div className="space-y-1">
+                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/90 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 shadow-xs">
+                    <div className="flex-1 min-w-0 space-y-1.5">
                       <div className="flex items-center gap-2">
                         <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 animate-pulse"></span>
                         <h3 className="text-sm font-bold text-indigo-950 uppercase tracking-wide">
                           Atención del Expediente — Pendiente de Recepción ({nombreAreaCustodia})
                         </h3>
                       </div>
-                      <p className="text-xs text-indigo-900">
-                        Este expediente fue derivado a su área. Debe confirmar la recepción formal para iniciar la evaluación técnica y sustantiva.
+                      <p className="text-xs text-indigo-900 leading-relaxed">
+                        {estaEnCentroIdiomas
+                          ? "Este expediente fue enviado por Subdirección Académica al Área de Centro de Idiomas. El Coordinador del Centro de Idiomas debe confirmar la recepción formal del trámite para derivarlo/asignarlo al Docente Especialista."
+                          : "Este expediente fue derivado a su área. Debe confirmar la recepción formal para continuar con el flujo institucional."}
                       </p>
                     </div>
                     {puedeOperar && (
-                      <div className="shrink-0 flex flex-col items-end gap-1">
+                      <div className="shrink-0 flex flex-col items-start lg:items-end gap-1.5 pt-3 lg:pt-0 border-t lg:border-t-0 border-indigo-200/70">
                         <button
                           type="button"
                           disabled={acciones.recepcion.pending || !puedeRecepcionar}
                           onClick={puedeRecepcionar ? () => void acciones.recepcion.ejecutar({ expediente: refExpediente }) : undefined}
-                          className="shrink-0 rounded-xl bg-indigo-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-900 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
+                          className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-indigo-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-900 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
                         >
-                          {acciones.recepcion.pending ? "Recepcionando..." : "📥 Recepcionar Expediente"}
+                          <span>📥</span>
+                          <span>
+                            {acciones.recepcion.pending
+                              ? "Recepcionando..."
+                              : estaEnCentroIdiomas
+                                ? "Recepcionar en Centro de Idiomas"
+                                : "Recepcionar Expediente"}
+                          </span>
                         </button>
                         {!puedeRecepcionar && (
-                          <span className="text-[11px] text-indigo-900">
-                            Solo personal de {nombreAreaCustodia} puede recepcionar
+                          <span className="text-[11px] font-medium text-indigo-900">
+                            {estaEnCentroIdiomas
+                              ? "Pendiente de recepción por el Coordinador del Centro de Idiomas"
+                              : `Solo personal de ${nombreAreaCustodia} puede recepcionar`}
                           </span>
                         )}
                       </div>
@@ -1756,28 +1898,36 @@ export default function ExpedienteDetallePage() {
                 )}
 
                 {detalleData.estadoActual === "EN_REVISION" && (
-                  <div className="rounded-2xl border border-amber-200 bg-amber-50/90 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs">
-                    <div className="space-y-1">
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50/90 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 shadow-xs">
+                    <div className="flex-1 min-w-0 space-y-1.5">
                       <div className="flex items-center gap-2">
-                        <span className="w-2.5 h-2.5 rounded-full bg-amber-600 animate-pulse"></span>
-                        <h3 className="text-sm font-bold text-amber-950 uppercase tracking-wide">
+                        <span className="w-2.5 h-2.5 shrink-0 rounded-full bg-amber-600 animate-pulse"></span>
+                        <h3 className="text-sm font-bold text-amber-950 uppercase tracking-wide leading-snug">
                           {requiereAtencionTecnica
                             ? atencionTecnicaYaCompletada
-                              ? "Revisión Académica: Dictamen Técnico Registrado"
+                              ? esTramiteIdiomas
+                                ? "Centro de Idiomas / Subdirección Académica: Dictamen Técnico Registrado"
+                                : `${fichaNormativaExpediente.organoInstructorLey30512}: Evaluación Académica Registrada`
                               : !estaEnAreaTecnica
-                                ? "Evaluación Académica Pendiente — Remitir a SDA"
-                                : !hayAsignacionEfectiva
-                                  ? "Calificación Académica (SDA) — Pendiente de Asignación"
-                                  : "Calificación Académica (SDA) — Evaluación por Especialista"
+                                ? "Evaluación Académica Pendiente — Remitir a Subdirección Académica"
+                                : !esTramiteIdiomas
+                                  ? `${fichaNormativaExpediente.organoInstructorLey30512} — Calificación y Evaluación Académica (${fichaNormativaExpediente.baseLegalEspecifica})`
+                                  : estaEnSubdireccionAcademica && !hayDocenteEspecialistaAsignado
+                                    ? "Subdirección Académica (SDA) — Enviar al Área de Centro de Idiomas"
+                                    : !hayDocenteEspecialistaAsignado
+                                      ? "Área Centro de Idiomas — Coordinador: Derivar / Asignar a Docente Especialista"
+                                      : "Área Centro de Idiomas — Evaluación Técnica por Docente Especialista"
                             : "Expediente en Calificación y Revisión"}
                         </h3>
                       </div>
-                      <p className="text-xs text-amber-900">
+                      <p className="text-xs text-amber-900 leading-relaxed">
                         {requiereAtencionTecnica
                           ? atencionTecnicaYaCompletada
-                            ? esEspecialista
-                              ? "✓ El dictamen de atención técnica fue registrado. El expediente se encuentra a disposición de la Secretaría del área para elevar a Despacho de Dirección."
-                              : "✓ El dictamen de atención técnica fue registrado por el especialista. Proceda a elevar el expediente a Despacho de Dirección mediante 'Enviar a Firma'."
+                            ? !esTramiteIdiomas
+                              ? `✓ La evaluación académica y verificación de requisitos fue registrada en ${fichaNormativaExpediente.organoInstructorLey30512}. Proceda a elevar el expediente a Despacho de Dirección General mediante 'Enviar a Firma' para la emisión de: ${fichaNormativaExpediente.actoSalida}.`
+                              : esDocenteEspecialista
+                                ? "✓ El dictamen de atención técnica fue registrado. El expediente queda a disposición del Coordinador del Centro de Idiomas o Subdirección Académica para elevarlo a Dirección General."
+                                : "✓ El dictamen de atención técnica fue registrado por el Docente Especialista. Proceda a elevar el expediente a Despacho de Dirección mediante 'Enviar a Firma'."
                             : !estaEnAreaTecnica
                               ? `El procedimiento requiere asignación y dictamen técnico obligatorio en ${resolverNombreArea(areaResponsableTecnicaId)} antes de poder elevarse a firma o resolverse. Derive el expediente a dicha unidad.`
                               : !hayAsignacionEfectiva
@@ -1793,9 +1943,10 @@ export default function ExpedienteDetallePage() {
                             type="button"
                             disabled={!puedeDerivar}
                             onClick={puedeDerivar ? () => setModal("derivacion") : undefined}
-                            className="shrink-0 rounded-xl bg-blue-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-900 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
+                            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-blue-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-900 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
                           >
-                            🚀 Derivar a SDA
+                            <span>🚀</span>
+                            <span>Derivar a SDA (Subdirección Académica)</span>
                           </button>
                         )}
                         {esAccionVisible("asignacion") && (!requiereAtencionTecnica || estaEnAreaTecnica) && (
@@ -1804,9 +1955,28 @@ export default function ExpedienteDetallePage() {
                             disabled={!puedeAsignar}
                             onClick={puedeAsignar ? () => setModal("asignacion") : undefined}
                             title={!puedeAsignar ? `Custodia actual en ${nombreAreaCustodia}` : undefined}
-                            className="shrink-0 rounded-xl bg-indigo-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-800 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
+                            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-indigo-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-800 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
                           >
-                            👤 Asignar Especialista
+                            <span>👤</span>
+                            <span>
+                              {!hayDocenteEspecialistaAsignado
+                                ? "Derivar / Asignar a Docente Especialista"
+                                : "Reasignar Docente Especialista"}
+                            </span>
+                          </button>
+                        )}
+                        {!esTramiteIdiomas &&
+                          requiereAtencionTecnica &&
+                          !atencionTecnicaYaCompletada &&
+                          estaEnAreaTecnica && (
+                          <button
+                            type="button"
+                            disabled={!puedeAtender}
+                            onClick={puedeAtender ? () => { setModoAtencionModal("dictamen"); setModal("atender"); } : undefined}
+                            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-emerald-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-900 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
+                          >
+                            <span>📝</span>
+                            <span>Registrar Evaluación Académica (SDA)</span>
                           </button>
                         )}
                         {requiereAtencionTecnica && !atencionTecnicaYaCompletada && estaEnAreaTecnica && esAccionVisible("atender") && (
@@ -1834,9 +2004,10 @@ export default function ExpedienteDetallePage() {
                             type="button"
                             disabled={!puedeEnviarAFirma}
                             onClick={puedeEnviarAFirma ? () => setModal("enviar-a-firma") : undefined}
-                            className="shrink-0 rounded-xl bg-violet-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-violet-800 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
+                            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-violet-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-violet-800 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
                           >
-                            🚀 Enviar a Firma (Dirección)
+                            <span>🚀</span>
+                            <span>Enviar a Firma (Dirección)</span>
                           </button>
                         )}
                       </div>
@@ -1844,17 +2015,17 @@ export default function ExpedienteDetallePage() {
                   </div>
                 )}
 
-                {detalleData.estadoActual === "RESUELTO" && (
-                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs">
+                {detalleData.estadoActual === "EN_FIRMA" && (
+                  <div className="rounded-2xl border border-violet-300 bg-violet-50/90 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
-                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
-                        <h3 className="text-sm font-bold text-emerald-950 uppercase tracking-wide">
-                          Expediente Atendido y Resuelto
+                        <span className="w-2.5 h-2.5 rounded-full bg-violet-600 animate-pulse"></span>
+                        <h3 className="text-sm font-bold text-violet-950 uppercase tracking-wide">
+                          Despacho de Dirección General — Pendiente de Firma Digital y Resolución
                         </h3>
                       </div>
-                      <p className="text-xs text-emerald-900">
-                        El acto administrativo fue emitido y depositado en la Casilla Electrónica del administrado. El legajo está listo para su inventario y archivo formal en custodia física.
+                      <p className="text-xs text-violet-900">
+                        El expediente cuenta con evaluación técnica completada y fue elevado a Dirección General para Visto Bueno (V/B), suscripción con Firma Digital DNIe y emisión del acto resolutivo oficial.
                       </p>
                     </div>
                     {puedeArchivar && esAccionVisible("archivar") && (
@@ -1866,6 +2037,54 @@ export default function ExpedienteDetallePage() {
                         🗄️ Archivar Expediente
                       </button>
                     )}
+                  </div>
+                )}
+
+                {detalleData.estadoActual === "RESUELTO" && (
+                  <div
+                    className={`rounded-2xl border p-4 sm:p-5 flex flex-col gap-3 shadow-xs ${
+                      esInasistenciaNsp
+                        ? "border-rose-300 bg-rose-50/90"
+                        : "border-emerald-200 bg-emerald-50/90"
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`w-2.5 h-2.5 rounded-full ${
+                              esInasistenciaNsp ? "bg-rose-600" : "bg-emerald-600"
+                            }`}
+                          ></span>
+                          <h3
+                            className={`text-sm font-bold uppercase tracking-wide ${
+                              esInasistenciaNsp ? "text-rose-950" : "text-emerald-950"
+                            }`}
+                          >
+                            {esInasistenciaNsp
+                              ? "Trámite Desestimado por Inasistencia a Evaluación (NSP)"
+                              : "Expediente Resuelto con Firma Digital y Notificado al Solicitante"}
+                          </h3>
+                        </div>
+                        <p className={`text-xs ${esInasistenciaNsp ? "text-rose-900" : "text-emerald-900"}`}>
+                          {esInasistenciaNsp
+                            ? "Se emitió el Memorándum Oficial de Inasistencia (PDF con código CVD y sello QR) tras registrarse que el solicitante no se presentó a la evaluación técnica programada, y fue notificado a su correo electrónico."
+                            : "El documento oficial ha sido suscrito con firma digital por la Dirección General y notificado automáticamente a la Casilla Electrónica y al correo del solicitante."}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                        {puedeArchivar && (
+                          <button
+                            type="button"
+                            onClick={() => setModal("archivar")}
+                            className="shrink-0 rounded-xl bg-amber-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-amber-900 transition shadow-xs cursor-pointer"
+                          >
+                            🗄️ Archivar Expediente
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 )}
 
@@ -2063,6 +2282,88 @@ export default function ExpedienteDetallePage() {
           ) : (
             /* MODO MODERNO OPERACIONAL */
             <>
+              {/* FICHA DE JERARQUÍA NORMATIVA E INSTITUCIONAL (LEY 30512 · D.S. 010-2017 · RVM 103-2022 CBC I) */}
+              {detalleData && (
+                <section
+                  aria-label="Jerarquía normativa e institucional del procedimiento"
+                  className="rounded-2xl border border-indigo-200 bg-white p-5 sm:p-6 shadow-xs space-y-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-base" aria-hidden="true">🏛️</span>
+                        <h2 className="text-sm sm:text-base font-bold text-indigo-950 uppercase tracking-wide">
+                          Jerarquía Normativa e Institucional (Ley N.° 30512 · D.S. N.° 010-2017 · RVM N.° 103-2022)
+                        </h2>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Articulación del procedimiento con los Instrumentos de Gestión (Art. 137 D.S. 011-2012-ED y CBC I) y el Régimen Académico
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-900 border border-indigo-200">
+                      {fichaNormativaExpediente.macroprocesoNombre}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                        Nivel 1 · Instrumento Rector (CBC I)
+                      </span>
+                      <p className="font-bold text-slate-900">
+                        {fichaNormativaExpediente.instrumentoRector}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                        Nivel 2 · Órgano Instructor (Art. 29 Ley 30512)
+                      </span>
+                      <p className="font-bold text-slate-900">
+                        {fichaNormativaExpediente.organoInstructorLey30512}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                        Nivel 3 · Base Legal Específica
+                      </span>
+                      <p className="font-semibold text-slate-800">
+                        {fichaNormativaExpediente.baseLegalEspecifica}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">
+                        Acto Resolutivo / Producto Oficial
+                      </span>
+                      <p className="font-bold text-emerald-950">
+                        {fichaNormativaExpediente.actoSalida}
+                      </p>
+                    </div>
+                  </div>
+
+                  {fichaNormativaExpediente.reglaEspecialNormativa && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-xs text-amber-950">
+                      <strong>⚖️ Regla Normativa Especial (D.S. N.° 010-2017-MINEDU):</strong>{" "}
+                      {fichaNormativaExpediente.reglaEspecialNormativa}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* RECORRIDO Y PASOS DEL TRÁMITE INSTITUCIONAL */}
+              {detalleData && (
+                <RecorridoTramiteStepper
+                  estadoActual={detalleData.estadoActual}
+                  tieneCostoTupa={Boolean(tupaResumen && tupaResumen.costo && tupaResumen.costo > 0)}
+                  pagoConfirmado={Boolean(ordenPago && ordenPago.estado === "CONFIRMADO")}
+                  areaActualNombre={nombreAreaCustodia}
+                  especialistaAsignado={asignacionActiva?.nombreCompleto || null}
+                  esInasistenciaNsp={esInasistenciaNsp}
+                  codigoProcedimiento={tupaResumen?.codigo || null}
+                  denominacionProcedimiento={tupaResumen?.denominacion || detalleData.asunto || null}
+                  unidadResponsableNombre={tupaResumen?.unidadResponsableNombre || null}
+                />
+              )}
+
               {/* 4. DOCUMENTOS ADJUNTOS */}
               <section aria-label="Documentos adjuntos" className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-4">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -2338,7 +2639,7 @@ export default function ExpedienteDetallePage() {
                                     )}
                                     {evid.ordenPago && (
                                       <span className="text-slate-600 font-mono text-[11px]">
-                                        💳 Recibo {evid.ordenPago.codigoPago} (S/ {evid.ordenPago.monto.toFixed(2)}) - {evid.ordenPago.estado}
+                                        💳 Recibo {evid.ordenPago.codigoPago} ({formatearSoles(evid.ordenPago.monto)}) - {evid.ordenPago.estado}
                                       </span>
                                     )}
                                   </div>
@@ -2524,13 +2825,13 @@ export default function ExpedienteDetallePage() {
                                   </span>
                                 </div>
                                 <p className="text-[11px] text-slate-600 font-mono">
-                                  Monto: <strong>S/ {ord.monto.toFixed(2)}</strong>
+                                  Monto: <strong>{formatearSoles(ord.monto)}</strong>
                                   {ord.codigoRecibo ? ` · Recibo: ${ord.codigoRecibo}` : ""}
                                   {ord.fechaPago ? ` · Fecha: ${formatearFechaLarga(ord.fechaPago)}` : ""}
                                 </p>
                                 {ord.estado === "CONFIRMADO" && (
                                   <p className="text-[11px] text-teal-800">
-                                    Saldo devolvible de esta orden: <strong>S/ {ord.saldoDevolvible.toFixed(2)}</strong>
+                                    Saldo devolvible de esta orden: <strong>{formatearSoles(ord.saldoDevolvible)}</strong>
                                   </p>
                                 )}
                               </div>
@@ -2553,7 +2854,7 @@ export default function ExpedienteDetallePage() {
                                           concepto: tupaResumen?.denominacion || ordenPago?.concepto || "Derecho de tramitación TUPA",
                                           codigoTupa: tupaResumen?.codigo || ordenPago?.codigoTupa || null,
                                           monto: ord.monto,
-                                          moneda: "PEN",
+                                          moneda: "S/.",
                                           estado: ord.estado,
                                           tipoOrden: ord.tipoOrden,
                                           metodoPago: ordenPago?.metodoPago ?? "EFECTIVO",
@@ -3156,6 +3457,11 @@ export default function ExpedienteDetallePage() {
             expediente={refExpediente}
             accion={acciones.atencion}
             esIntermediaTecnica={Boolean(resumen.data?.flujoAtencion?.requiereAtencionTecnica)}
+            modoInicial={modoAtencionModal}
+            esTramiteIdiomas={esTramiteIdiomas}
+            organoInstructor={fichaNormativaExpediente.organoInstructorLey30512}
+            baseLegal={fichaNormativaExpediente.baseLegalEspecifica}
+            actoSalida={fichaNormativaExpediente.actoSalida}
           />
           <AsignacionModal
             open={modal === "asignacion" && puedeAsignar}
@@ -3290,7 +3596,7 @@ export default function ExpedienteDetallePage() {
                 </a>
                 <button
                   type="button"
-                  onClick={() => setDocumentoPreview(null)}
+                  onClick={cerrarPreviewModal}
                   className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
                   aria-label="Cerrar visor PDF"
                 >
@@ -3298,12 +3604,25 @@ export default function ExpedienteDetallePage() {
                 </button>
               </div>
             </div>
-            <div className="flex-1 bg-slate-100 p-1">
-              <iframe
-                src={documentoPreview.url}
-                title={`Visor de ${documentoPreview.nombreArchivo}`}
+            <div className="flex-1 bg-slate-100 p-1 relative flex flex-col items-center justify-center">
+              <object
+                data={documentoPreview.url}
+                type="application/pdf"
                 className="w-full h-full border-0 rounded"
-              />
+              >
+                <div className="flex flex-col items-center justify-center p-8 text-center text-slate-600 gap-3">
+                  <p className="font-semibold text-slate-800">
+                    El documento está disponible para su visualización y descarga.
+                  </p>
+                  <a
+                    href={documentoPreview.url}
+                    download={documentoPreview.nombreArchivo}
+                    className="inline-flex items-center gap-2 rounded-xl bg-blue-800 px-4 py-2 text-sm font-bold text-white hover:bg-blue-900 transition"
+                  >
+                    ⬇️ Descargar {documentoPreview.nombreArchivo}
+                  </a>
+                </div>
+              </object>
             </div>
           </div>
         </dialog>

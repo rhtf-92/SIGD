@@ -19,7 +19,8 @@ import { EmptyState } from '../../components/ui/EmptyState';
 import { TechnicalDetails } from '../../components/ui/TechnicalDetails';
 import { SkeletonCard } from '../../components/ui/Skeleton';
 import { ContextualHelp } from '../../components/ui/ContextualHelp';
-import consultaCutImg from '../../assets/sigd/consulta-cut.webp';
+import ConsultaCutIllustration from '../../components/tramite/ConsultaCutIllustration';
+import logoSuiza from '../../assets/sigd/logo-suiza.webp';
 
 export interface DtoDocumentoPublico {
   nombreArchivo: string;
@@ -82,15 +83,15 @@ export default function ConsultaPublicaPage() {
   useEffect(() => {
     if (cut) {
       setCutInput(cut);
-      const docParam = searchParams.get('documento');
+      const docParam = searchParams.get('documento') ?? '';
       if (docParam) {
         setDocumentoInput(docParam);
-        consultar(cut, docParam);
       }
+      void consultar(cut, docParam, true);
     }
   }, [cut, searchParams]);
 
-  const consultar = async (codigoCut: string, documento: string) => {
+  const consultar = async (codigoCut: string, documento: string, permitirSinDocumentoPorQr = false) => {
     const trimmedCut = codigoCut.trim().toUpperCase();
     const trimmedDoc = documento.trim().replace(/[-\s]/g, '');
 
@@ -99,7 +100,7 @@ export default function ConsultaPublicaPage() {
       return;
     }
 
-    if (!trimmedDoc) {
+    if (!trimmedDoc && !permitirSinDocumentoPorQr) {
       setError('Por protección de datos (Ley N° 29733), debe ingresar el documento de identidad del solicitante (DNI, CE o RUC).');
       return;
     }
@@ -108,18 +109,29 @@ export default function ConsultaPublicaPage() {
     setError(null);
 
     try {
+      const configReq: Record<string, unknown> = {};
+      if (trimmedDoc) {
+        configReq.params = { documento: trimmedDoc };
+      }
+      if (permitirSinDocumentoPorQr) {
+        configReq.headers = { 'X-Origen-Qr': '1' };
+      }
       const res = await apiClient.get<DtoConsultaPublica>(
         `/api/v1/tramites/consulta-publica/${encodeURIComponent(trimmedCut)}`,
-        {
-          params: { documento: trimmedDoc },
-        }
+        configReq
       );
       setResultado(res.data);
-    } catch {
+    } catch (err: any) {
       setResultado(null);
-      setError(
-        'No se encontró ningún expediente con los datos provistos o los datos de identidad no coinciden.'
-      );
+      if (err.response?.status === 429) {
+        setError('Ha realizado demasiadas consultas seguidas. Por favor intente más tarde.');
+      } else {
+        setError(
+          err.response?.data?.detail ||
+          err.response?.data?.message ||
+          'No se encontró ningún expediente con los datos provistos o los datos de identidad no coinciden.'
+        );
+      }
     } finally {
       setCargando(false);
     }
@@ -163,6 +175,11 @@ export default function ConsultaPublicaPage() {
     const estado = (r.estadoTramite || '').toUpperCase();
     const pago = (r.estadoPago || '').toUpperCase();
     const pagoCompletado = pago === 'CONFIRMADO' || pago === 'PAGADO' || pago === 'EXONERADO' || pago === 'NO_APLICA';
+    const esInasistenciaNsp =
+      estado === 'IMPROCEDENTE_NSP' ||
+      estado === 'IMPROCEDENTE' ||
+      estado === 'DESESTIMADO' ||
+      estado === 'RECHAZADO';
 
     return [
       {
@@ -180,36 +197,37 @@ export default function ConsultaPublicaPage() {
       {
         id: '3',
         title: 'En evaluación',
-        description: 'Revisión técnica de requisitos',
-        status:
-          estado === 'RESUELTO' || estado === 'ARCHIVADO' || estado === 'ATENDIDO'
+        description: esInasistenciaNsp ? 'Inasistencia a evaluación (NSP)' : 'Revisión técnica de requisitos',
+        status: esInasistenciaNsp
+          ? 'error'
+          : estado === 'RESUELTO' || estado === 'ARCHIVADO' || estado === 'ATENDIDO'
             ? 'completed'
             : estado === 'OBSERVADO'
-            ? 'error'
-            : estado === 'EN_TRAMITE' || estado === 'ASIGNADO' || estado === 'EN_REVISION'
-            ? 'current'
-            : 'pending',
+              ? 'error'
+              : estado === 'EN_TRAMITE' || estado === 'ASIGNADO' || estado === 'EN_REVISION'
+                ? 'current'
+                : 'pending',
       },
       {
         id: '4',
         title: 'Pendiente de resolución',
-        description: 'Acto resolutivo formal',
-        status:
-          estado === 'RESUELTO' || estado === 'ARCHIVADO'
+        description: esInasistenciaNsp ? 'No aplica por inasistencia' : 'Acto resolutivo formal',
+        status: esInasistenciaNsp
+          ? 'pending'
+          : estado === 'RESUELTO' || estado === 'ARCHIVADO'
             ? 'completed'
-            : estado === 'POR_FIRMAR'
-            ? 'current'
-            : 'pending',
+            : estado === 'POR_FIRMAR' || estado === 'EN_FIRMA'
+              ? 'current'
+              : 'pending',
       },
       {
         id: '5',
         title: 'Resultado disponible',
-        description: 'Notificación oficial emitida',
-        status:
-          estado === 'RESUELTO' || estado === 'ATENDIDO'
+        description: esInasistenciaNsp ? 'Desestimado por Inasistencia (NSP)' : 'Notificación oficial emitida',
+        status: esInasistenciaNsp
+          ? 'error'
+          : estado === 'RESUELTO' || estado === 'ATENDIDO'
             ? 'completed'
-            : estado === 'RECHAZADO'
-            ? 'error'
             : 'pending',
       },
     ];
@@ -219,36 +237,77 @@ export default function ConsultaPublicaPage() {
     <main className="min-h-screen bg-surface-page py-8 px-4 sm:px-6 lg:px-8 text-slate-900">
       <div className="max-w-4xl mx-auto space-y-6">
         {/* Cabecera Institucional */}
-        <header className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-2xs space-y-5">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-100 pb-5">
-            <div>
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700 mb-2">
-                <ShieldCheck className="h-3.5 w-3.5 text-suiza-primary" />
-                Consulta Pública de Trámites y Expedientes
+        <header className="rounded-3xl border border-slate-200 bg-white shadow-lg overflow-hidden">
+          {/* Cinta tricolor institucional IESTP "Suiza" Pucallpa */}
+          <div className="h-1.5 w-full bg-gradient-to-r from-[#0072bc] via-[#e6007e] to-[#f9e000]" />
+          {/* Banner institucional */}
+          <div className="relative bg-gradient-to-br from-[#042454] via-[#00559e] to-[#0072bc] px-6 py-7 sm:px-9 sm:py-8 text-white">
+            <div className="pointer-events-none absolute -right-10 -top-12 h-52 w-52 rounded-full bg-white/10" />
+            <div className="pointer-events-none absolute right-24 -bottom-16 h-40 w-40 rounded-full bg-[#e6007e]/15" />
+            <div className="pointer-events-none absolute left-0 bottom-0 h-1 w-full bg-gradient-to-r from-[#f9e000] via-[#e6007e] to-[#0072bc]" />
+
+            <div className="relative flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2.5 mb-3">
+                  <img
+                    src={logoSuiza}
+                    alt='Escudo oficial del IESTP "Suiza" de Pucallpa'
+                    width={36}
+                    height={36}
+                    className="h-9 w-9 shrink-0 rounded-full bg-white object-contain p-0.5 shadow-sm ring-2 ring-[#e6007e]/70"
+                  />
+                  <span className="inline-flex items-center rounded-full border border-[#f9e000]/40 bg-[#f9e000]/15 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-[#fef08a]">
+                    IESTP &quot;SUIZA&quot; · PUCALLPA
+                  </span>
+                  <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 backdrop-blur px-3 py-1 text-xs font-bold text-white border border-white/25">
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#f9e000]" />
+                    Consulta Pública de Trámites y Expedientes
+                  </div>
+                </div>
+                <h1 className="text-2xl sm:text-4xl font-black tracking-tight leading-tight">
+                  Consulta tu trámite <span className="text-[#f9e000]">en línea</span>
+                </h1>
+                <p className="text-xs sm:text-sm text-blue-100 mt-2 max-w-xl">
+                  IESTP &quot;Suiza&quot; de Pucallpa — Sede Digital y Transparencia Documentaria
+                  <span className="block text-[11px] text-blue-200/90 mt-0.5">Av. Túpac Amaru s/n, Ucayali · Ley N° 27444 · Ley N° 29733</span>
+                </p>
               </div>
-              <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-                Consulta tu trámite
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                IESTP &quot;Suiza&quot; — Sede Digital y Transparencia Documentaria (Ley N° 27444 / Ley N° 29733)
-              </p>
+              <div className="flex items-center gap-2 shrink-0">
+                <Link to="/mesa-partes">
+                  <Button variant="secondary" size="sm" className="bg-white text-blue-950 border-white hover:bg-blue-50 font-bold shadow-sm">
+                    Mesa de Partes
+                  </Button>
+                </Link>
+                <Link to="/">
+                  <Button variant="ghost" size="sm" className="text-white hover:bg-white/15">
+                    <ArrowLeft className="h-3.5 w-3.5 mr-1" />
+                    Inicio
+                  </Button>
+                </Link>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <Link to="/mesa-partes">
-                <Button variant="secondary" size="sm">
-                  Mesa de Partes
-                </Button>
-              </Link>
-              <Link to="/">
-                <Button variant="ghost" size="sm">
-                  <ArrowLeft className="h-3.5 w-3.5 mr-1" />
-                  Inicio
-                </Button>
-              </Link>
-            </div>
+
+            {/* Pasos guiados */}
+            <ol className="relative mt-6 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              {[
+                ['1', 'Ingresa tu CUT', 'Lo encuentras en tu cargo de recepción'],
+                ['2', 'Valida tu documento', 'DNI, CE o RUC del titular'],
+                ['3', 'Revisa el avance', 'Estado, área y pago en tiempo real'],
+              ].map(([n, t, d]) => (
+                <li key={n} className="flex items-center gap-3 rounded-xl bg-white/10 border border-white/20 px-3 py-2.5 backdrop-blur-sm">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-amber-300 text-blue-950 font-black">{n}</span>
+                  <span>
+                    <strong className="block text-white">{t}</strong>
+                    <span className="text-blue-100">{d}</span>
+                  </span>
+                </li>
+              ))}
+            </ol>
           </div>
 
-          {/* Formulario de Búsqueda Seguro (CUT + Documento) con Ilustración Secundaria */}
+          <div className="p-6 sm:p-8 space-y-6">
+
+          {/* Formulario de Búsqueda Seguro (CUT + Documento) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
             <form onSubmit={handleBuscar} className="space-y-4 lg:col-span-8">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -287,16 +346,17 @@ export default function ConsultaPublicaPage() {
               </div>
 
               <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2">
-                <p className="text-xs text-slate-500">
-                  🔒 Por seguridad y confidencialidad (Ley N° 29733), se valida que el número de documento corresponda al titular del expediente.
-                </p>
+                <div className="flex items-center gap-2 text-xs text-slate-500 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                  <span className="text-sm">🔒</span>
+                  <span>Por seguridad y confidencialidad (Ley N° 29733), se valida que el número de documento corresponda al titular del expediente.</span>
+                </div>
                 <Button
                   type="submit"
                   variant="primary"
                   size="md"
                   isLoading={cargando}
                   loadingText="Consultando..."
-                  className="w-full sm:w-auto shrink-0"
+                  className="w-full sm:w-auto shrink-0 bg-blue-900 hover:bg-blue-800 text-white font-bold shadow-sm"
                 >
                   <Search className="h-4 w-4 mr-1.5" />
                   Consultar Estado
@@ -304,28 +364,20 @@ export default function ConsultaPublicaPage() {
               </div>
             </form>
 
-            <div className="hidden lg:flex lg:col-span-4 justify-center items-center p-2">
-              <img
-                src={consultaCutImg}
-                alt="Consulta CUT SIGD"
-                width={176}
-                height={176}
-                loading="lazy"
-                decoding="async"
-                className="h-44 w-auto object-contain drop-shadow-xs aspect-square"
-              />
+            <div className="flex lg:col-span-4 justify-center items-center p-2 rounded-2xl bg-gradient-to-br from-blue-50 via-white to-amber-50/60 border border-blue-100 shadow-2xs">
+              <ConsultaCutIllustration className="h-56 w-auto" />
             </div>
           </div>
 
           {error && (
             <div className="mt-4">
               <EmptyState
-                imageSrc={consultaCutImg}
                 title="No encontramos un trámite con esos datos"
                 description={error}
               />
             </div>
           )}
+          </div>
         </header>
 
         {/* Loading skeleton */}

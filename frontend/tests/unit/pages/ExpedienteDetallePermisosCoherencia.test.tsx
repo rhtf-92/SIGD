@@ -296,8 +296,77 @@ describe("ExpedienteDetallePage — Coherencia de permisos e impresión de recib
     const card = dialog.querySelector('[data-print-target="recibo-card"]');
     expect(card).not.toBeNull();
     expect(card).toHaveClass("break-inside-avoid");
-    const printBtn = screen.getByRole("button", { name: /Imprimir Recibo/i });
+    const printBtn = screen.getByRole("button", { name: /Imprimir (Recibo|Comprobante)/i });
     expect(printBtn.closest(".print\\:hidden")).not.toBeNull();
+  });
+
+  it("no deriva al Centro de Idiomas trámites académicos generales (ej. p1-fila-05 Certificado Modular) y permite a Subdirección Académica registrar su evaluación directamente", async () => {
+    useAuthStore.setState({
+      accessToken: "jwt-sec-sda",
+      refreshToken: null,
+      isAuthenticated: true,
+      contextoActivo: "INSTITUCIONAL",
+      contextosDisponibles: [{ tipo: "INSTITUCIONAL", descripcion: "Institucional", rol: "SECRETARIO", areaId: AREA_SDA }],
+      usuario: {
+        id: "u-sec-sda",
+        idPersona: "p-sec-sda",
+        nombreCompleto: "Subdirección Académica",
+        correo: "sda@iestp-suiza.edu.pe",
+        rol: "SECRETARIO",
+        areaId: AREA_SDA,
+      },
+    });
+
+    vi.spyOn(apiClient, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/resumen")) {
+        const base = crearResumenBase({
+          estadoActual: "EN_REVISION",
+          areaActualId: AREA_SDA,
+          pagoEstado: "CONFIRMADO",
+          flujoAtencion: {
+            requiereAtencionTecnica: true,
+            atencionTecnicaCompletada: false,
+            areaResponsableId: AREA_SDA,
+            areaResolutivaId: AREA_DIR,
+          },
+        });
+        return {
+          data: {
+            ...base,
+            expediente: {
+              ...base.expediente,
+              cut: "EXP-2026-000026",
+              asunto: "Solicitud de Certificado Modular (I, II, III y IV) Por cada Módulo",
+            },
+            tupaResumen: {
+              registroVersionId: "22720d13-da80-433c-8a24-d02cfd2cb5de",
+              codigo: "p1-fila-05",
+              denominacion: "Solicitud de Certificado Modular (I, II, III y IV) Por cada Módulo",
+              clasificacion: "EVALUACION_PREVIA_POSITIVO",
+              plazoDias: 30,
+              costo: 30,
+            },
+          },
+        } as any;
+      }
+      if (url.includes("/asignacion")) {
+        return { data: { ok: true, activa: null, historial: [], candidatos: [] } } as any;
+      }
+      return { data: [] } as any;
+    });
+
+    renderDetalle();
+    expect(await screen.findByText("EXP-2026-000026")).toBeInTheDocument();
+
+    // Jamás debe pedir enviar al Centro de Idiomas para Certificado Modular (p1-fila-05)
+    expect(screen.queryByRole("button", { name: /Enviar al Área de Centro de Idiomas/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Enviar \/ Derivar expediente al Área de Centro de Idiomas/i)).not.toBeInTheDocument();
+
+    // Debe indicar evaluación directa en Secretaría Académica / Unidad Académica (SDA) y habilitar el botón
+    expect(screen.getByText(/NO requiere derivación al Centro de Idiomas/i)).toBeInTheDocument();
+    const btnRegistrarEvalSda = screen.getByRole("button", { name: /Registrar Evaluación Académica \(SDA\)/i });
+    expect(btnRegistrarEvalSda).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Atender" })).toBeEnabled();
   });
 
   it("muestra acciones y siguiente acción reales en todas las etapas de Certificado de Inglés (DIR sin dictamen -> SDA -> firma)", async () => {

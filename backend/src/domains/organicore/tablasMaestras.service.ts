@@ -212,20 +212,38 @@ export const CATALOGOS: readonly DefinicionCatalogo[] = [
     clave: 'unidades_organicas',
     esquema: 'sigd_org',
     tabla: 'area',
-    descripcion: 'Unidades orgánicas del IESTP "Suiza" con su nivel jerárquico.',
+    descripcion: 'Unidades orgánicas del IESTP "Suiza" con su nivel jerárquico (Ley N.° 30512 Art. 29 y TUPA 2026).',
     soloActivos: true,
     sql: `
       SELECT a.codigo       AS codigo,
              a.nombre       AS nombre,
-             NULL::text     AS descripcion,
+             CASE
+               WHEN a.codigo = 'DIR' THEN 'Nivel 1 · Órgano de Alta Dirección (Ley N.° 30512 Art. 29 inc. a · TUPA 2026)'
+               WHEN a.codigo = 'CA' THEN 'Nivel 2 · Órgano Consultivo dependiente de Dirección General (Ley N.° 30512 Art. 29 inc. b)'
+               WHEN a.codigo = 'AC' THEN 'Nivel 2 · Órgano de Asesoramiento CBC I-VI dependiente de Dirección General (Ley N.° 30512 Art. 29 inc. h)'
+               WHEN a.codigo = 'SDA' THEN 'Nivel 2 · Órgano de Línea Académica dependiente de Dirección General (Ley N.° 30512 Art. 29 inc. c · TUPA 2026)'
+               WHEN a.codigo = 'ADM' THEN 'Nivel 2 · Órgano de Soporte Administrativo dependiente de Dirección General (Ley N.° 30512 Art. 29 inc. i · TUPA 2026)'
+               WHEN a.codigo = 'SA' THEN 'Nivel 3 · Depende de Subdirección Académica · Actas, Certificados, Grados y Títulos (Ley N.° 30512 Art. 29 inc. g)'
+               WHEN a.codigo = 'CI' THEN 'Nivel 3 · Depende de Subdirección Académica · Evaluación y Certificación de Idiomas (TUPA p1-fila-06 al 09)'
+               WHEN a.codigo = 'COORD' THEN 'Nivel 3 · Depende de Subdirección Académica · 10 Programas de Estudios Licenciados (D.S. 010-2017-MINEDU · TUPA 2026)'
+               WHEN a.codigo = 'UI' THEN 'Nivel 3 · Depende de Subdirección Académica · Investigación Aplicada e Innovación (Ley N.° 30512 Art. 29 inc. d)'
+               WHEN a.codigo = 'UFC' THEN 'Nivel 3 · Depende de Subdirección Académica · Programas de Formación Continua (Ley N.° 30512 Art. 29 inc. e)'
+               WHEN a.codigo = 'UBE' THEN 'Nivel 3 · Depende de Subdirección Académica · EFSRT, Tutoría y Empleabilidad (Ley N.° 30512 Art. 29 inc. f)'
+               WHEN a.codigo = 'MP' THEN 'Nivel 3 · Depende del Área de Administración · Recepción, Foliación y CUT (TUO Ley N.° 27444 · TUPA 2026)'
+               WHEN a.codigo = 'TES' THEN 'Nivel 3 · Depende del Área de Administración · Recaudación de Tasas y Derechos TUPA 2026 (UIT S/ 5,500.00)'
+               WHEN a.codigo = 'BIB' THEN 'Nivel 3 · Depende del Área de Administración · Carné de Biblioteca y Recursos (TUPA p2-fila-23)'
+               WHEN a.codigo = 'PROD' THEN 'Nivel 3 · Depende del Área de Administración · Centros de Producción y Servicios TUPA (Págs. 2 a 5)'
+               ELSE 'Unidad Orgánica Institucional (' || a.path::text || ')'
+             END AS descripcion,
              jsonb_build_object(
                  'area_id', a.area_id,
                  'path', a.path::text,
-                 'nivel', a.nivel
+                 'nivel', GREATEST(1, nlevel(a.path) - 1),
+                 'vigente', a.vigente
              ) AS extra
         FROM sigd_org.area AS a
        WHERE ($1::boolean = FALSE OR a.vigente = TRUE)
-       ORDER BY a.nivel, a.nombre`,
+       ORDER BY nlevel(a.path) ASC, a.path ASC, a.nombre ASC`,
   },
   {
     clave: 'cargos',

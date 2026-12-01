@@ -19,6 +19,12 @@ export interface DtoExpedienteAsignacion {
   nombreCompleto?: string | null;
   usuario?: string | null;
   areaNombre?: string;
+  usuario?: string;
+  nombreCompleto?: string;
+  rolCodigo?: string | null;
+  perfilCodigo?: string | null;
+  alcance?: any;
+  esCoordinador?: boolean;
 }
 
 export interface AsignarExpedienteInput {
@@ -38,6 +44,7 @@ export interface CandidatoAsignacionDTO {
   perfilCodigo: string | null;
   alcance: any;
   esPrioritario: boolean;
+  esCoordinador?: boolean;
 }
 
 export class ExpedienteAsignacionService {
@@ -122,34 +129,51 @@ export class ExpedienteAsignacionService {
       });
     }
 
-    // 5. Validar que el funcionario pertenezca o tenga perfil/responsabilidad en el área actual del expediente
+    // 5. Validar que el funcionario pertenezca o tenga perfil/responsabilidad en el área actual del expediente (o área jerárquica padre/hija)
     const resPertenenciaArea = await db.query<{ valida: boolean }>(
       `SELECT (
         EXISTS (
           SELECT 1 FROM sigd_org.asignacion_personal ap
            WHERE ap.id_persona = $1::uuid
-             AND ap.area_id = $2::uuid
+             AND (
+               ap.area_id = $2::uuid
+               OR ap.area_id IN (SELECT area_id FROM sigd_org.area WHERE area_padre_id = $2::uuid)
+               OR ap.area_id IN (SELECT area_padre_id FROM sigd_org.area WHERE area_id = $2::uuid AND area_padre_id IS NOT NULL)
+             )
              AND ap.estado = 'ACTIVO'
              AND ap.vigente_desde <= now()
              AND (ap.vigente_hasta IS NULL OR ap.vigente_hasta > now())
         ) OR EXISTS (
           SELECT 1 FROM sigd_org.asignacion_perfil_operativo apo
            WHERE apo.id_usuario = $3::uuid
-             AND (apo.area_id = $2::uuid OR apo.scope = 'INSTITUCIONAL')
+             AND (
+               apo.area_id = $2::uuid
+               OR apo.area_id IN (SELECT area_id FROM sigd_org.area WHERE area_padre_id = $2::uuid)
+               OR apo.area_id IN (SELECT area_padre_id FROM sigd_org.area WHERE area_id = $2::uuid AND area_padre_id IS NOT NULL)
+               OR apo.scope = 'INSTITUCIONAL'
+             )
              AND apo.estado = 'ACTIVO'
              AND apo.vigente_desde <= now()
              AND (apo.vigente_hasta IS NULL OR apo.vigente_hasta > now())
         ) OR EXISTS (
           SELECT 1 FROM sigd_org.responsabilidad_temporal rt
            WHERE (rt.id_persona = $1::uuid OR rt.id_usuario = $3::uuid)
-             AND rt.area_id = $2::uuid
+             AND (
+               rt.area_id = $2::uuid
+               OR rt.area_id IN (SELECT area_id FROM sigd_org.area WHERE area_padre_id = $2::uuid)
+               OR rt.area_id IN (SELECT area_padre_id FROM sigd_org.area WHERE area_id = $2::uuid AND area_padre_id IS NOT NULL)
+             )
              AND rt.estado = 'ACTIVO'
              AND rt.vigente_desde <= now()
              AND (rt.vigente_hasta IS NULL OR rt.vigente_hasta > now())
         ) OR EXISTS (
           SELECT 1 FROM sigd_org.usuario_rol ur
            WHERE ur.id_usuario = $3::uuid
-             AND ur.area_id = $2::uuid
+             AND (
+               ur.area_id = $2::uuid
+               OR ur.area_id IN (SELECT area_id FROM sigd_org.area WHERE area_padre_id = $2::uuid)
+               OR ur.area_id IN (SELECT area_padre_id FROM sigd_org.area WHERE area_id = $2::uuid AND area_padre_id IS NOT NULL)
+             )
              AND ur.vigente_desde <= now()
              AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
         )
@@ -324,6 +348,12 @@ export class ExpedienteAsignacionService {
 
     if (rows.length === 0) return null;
     const r = rows[0];
+    const esCoordinador = Boolean(
+      r.perfil_codigo === 'GESTOR_AREA_ACADEMICA' ||
+      r.alcance?.funcion === 'COORDINADOR_IDIOMAS' ||
+      r.usuario === 'responsable_ingles_demo' ||
+      r.usuario === 'coordinador_idiomas',
+    );
     return {
       idAsignacion: r.id_asignacion,
       expedienteId: r.expediente_id,
@@ -475,10 +505,18 @@ export class ExpedienteAsignacionService {
          AND (
            ur.area_id = $1::uuid
            OR apo.area_id = $1::uuid
+           OR ur.area_id IN (SELECT area_id FROM sigd_org.area WHERE area_padre_id = $1::uuid)
+           OR ur.area_id IN (SELECT area_padre_id FROM sigd_org.area WHERE area_id = $1::uuid AND area_padre_id IS NOT NULL)
+           OR apo.area_id IN (SELECT area_id FROM sigd_org.area WHERE area_padre_id = $1::uuid)
+           OR apo.area_id IN (SELECT area_padre_id FROM sigd_org.area WHERE area_id = $1::uuid AND area_padre_id IS NOT NULL)
            OR EXISTS (
              SELECT 1 FROM sigd_org.asignacion_personal ap
               WHERE ap.id_persona = cu.id_persona
-                AND ap.area_id = $1::uuid
+                AND (
+                  ap.area_id = $1::uuid
+                  OR ap.area_id IN (SELECT area_id FROM sigd_org.area WHERE area_padre_id = $1::uuid)
+                  OR ap.area_id IN (SELECT area_padre_id FROM sigd_org.area WHERE area_id = $1::uuid AND area_padre_id IS NOT NULL)
+                )
                 AND ap.estado = 'ACTIVO'
                 AND ap.vigente_desde <= now()
                 AND (ap.vigente_hasta IS NULL OR ap.vigente_hasta > now())
@@ -489,8 +527,19 @@ export class ExpedienteAsignacionService {
       [areaId],
     );
 
-    return rows.map((r) => {
+    const hayEspecialistas = rows.some((r) => r.rol_codigo === 'ESPECIALISTA');
+    const filasFiltradas = hayEspecialistas
+      ? rows.filter((r) => r.rol_codigo === 'ESPECIALISTA')
+      : rows;
+
+    return filasFiltradas.map((r) => {
       const coincidePerfil = Boolean(perfilRequeridoCodigo && r.perfil_codigo === perfilRequeridoCodigo);
+      const esCoordinador = Boolean(
+        r.perfil_codigo === 'GESTOR_AREA_ACADEMICA' ||
+        r.alcance?.funcion === 'COORDINADOR_IDIOMAS' ||
+        r.usuario === 'responsable_ingles_demo' ||
+        r.usuario === 'coordinador_idiomas',
+      );
       return {
         idUsuario: r.id_usuario,
         idPersona: r.id_persona,
@@ -500,6 +549,7 @@ export class ExpedienteAsignacionService {
         perfilCodigo: r.perfil_codigo,
         alcance: r.alcance,
         esPrioritario: coincidePerfil,
+        esCoordinador,
       };
     }).sort((a, b) => {
       if (a.esPrioritario && !b.esPrioritario) return -1;

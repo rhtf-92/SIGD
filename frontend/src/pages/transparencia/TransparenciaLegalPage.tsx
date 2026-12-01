@@ -15,7 +15,14 @@ import {
   FileText,
   KeyRound,
   FileCode2,
+  Layers,
+  GitBranch,
 } from "lucide-react";
+import {
+  INSTRUMENTOS_GESTION_IES,
+  JERARQUIA_ORGANICA_LEY_30512,
+  MACROPROCESOS_MPA_REGIMEN_ACADEMICO,
+} from "../../data/jerarquiaNormativaIes";
 
 type SeccionLegal =
   | "normativa"
@@ -290,11 +297,182 @@ export default function TransparenciaLegalPage() {
                       <span className="text-xs font-bold text-blue-950">RVM N.° 177-2021-MINEDU</span>
                     </div>
                     <h3 className="text-xs font-bold text-slate-900">
-                      Lineamientos Académicos de Educación Superior Tecnológica
+                      Lineamientos Académicos Generales (LAG) para IES y EEST
                     </h3>
                     <p className="text-xs text-slate-600 leading-relaxed">
                       Regula los procedimientos y requisitos oficiales para la emisión de certificados modulares, constancias de egresado, convalidaciones y titulación profesional técnica en institutos públicos.
                     </p>
+                  </div>
+
+                  {/* Base Legal 7: Ley 30512 (Págs. 1 a 10) */}
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 space-y-2 hover:border-blue-300 transition">
+                    <div className="flex items-center gap-2">
+                      <div className="p-1.5 rounded-lg bg-blue-100 text-blue-900 border border-blue-300">
+                        <Scale className="h-4 w-4" />
+                      </div>
+                      <span className="text-xs font-bold text-blue-950">Ley N.° 30512 (Arts. 1 al 64)</span>
+                    </div>
+                    <h3 className="text-xs font-bold text-slate-900">
+                      Ley de Institutos y Escuelas de Educación Superior y Carrera Pública Docente
+                    </h3>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Establece el régimen académico (Arts. 10-21), grados de Bachiller Técnico y títulos a nombre de la Nación (Arts. 15-16), régimen de gobierno y organización de IES públicos (Arts. 29-36), registro auditable y transparencia en portal institucional (Arts. 38-42).
+                    </p>
+                  </div>
+
+                  {/* Base Legal 8: D.S. 010-2017-MINEDU */}
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 space-y-2 hover:border-blue-300 transition">
+                    <div className="flex items-center gap-2">
+                      <div className="p-1.5 rounded-lg bg-blue-100 text-blue-900 border border-blue-300">
+                        <FileText className="h-4 w-4" />
+                      </div>
+                      <span className="text-xs font-bold text-blue-950">Decreto Supremo N.° 010-2017-MINEDU</span>
+                    </div>
+                    <h3 className="text-xs font-bold text-slate-900">
+                      Reglamento de la Ley N.° 30512
+                    </h3>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Regula los requisitos y plazos de todos los procedimientos de régimen académico (Cap. IV-VIII, Arts. 24-48: admisión, matrícula, reserva, licencia hasta 4 ciclos, reincorporación, convalidación con RD, traslados, grados, títulos, rectificaciones y duplicados) y el Registro Nacional (Arts. 83-96).
+                    </p>
+                  </div>
+
+                  {/* Base Legal 9: RVM 103-2022-MINEDU (Págs. 11, 22 y 23) */}
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 space-y-2 hover:border-blue-300 transition">
+                    <div className="flex items-center gap-2">
+                      <div className="p-1.5 rounded-lg bg-blue-100 text-blue-900 border border-blue-300">
+                        <Layers className="h-4 w-4" />
+                      </div>
+                      <span className="text-xs font-bold text-blue-950">RVM N.° 103-2022-MINEDU (Págs. 11, 22 y 23)</span>
+                    </div>
+                    <h3 className="text-xs font-bold text-slate-900">
+                      Condiciones Básicas de Calidad (CBC I: Gestión Institucional, MV1 a MV9)
+                    </h3>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Exige la articulación coherente de los instrumentos de gestión (PEI, PAT, RI, MPP y Manual de Procesos Académicos — MPA en versión secuencial y gráfica), el Sistema de Registro de Información Académica auditable y el Portal Institucional.
+                    </p>
+                  </div>
+
+                  {/* Base Legal 10: D.S. 011-2012-ED Art. 137 */}
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 space-y-2 hover:border-blue-300 transition">
+                    <div className="flex items-center gap-2">
+                      <div className="p-1.5 rounded-lg bg-blue-100 text-blue-900 border border-blue-300">
+                        <BookOpen className="h-4 w-4" />
+                      </div>
+                      <span className="text-xs font-bold text-blue-950">D.S. N.° 011-2012-ED (Artículo 137)</span>
+                    </div>
+                    <h3 className="text-xs font-bold text-slate-900">
+                      Reglamento de la Ley N.° 28044, Ley General de Educación
+                    </h3>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Establece la base general de los instrumentos que orientan la gestión de toda institución educativa: Proyecto Educativo Institucional (PEI), Proyecto Curricular (PCI, integrado en la propuesta pedagógica y planes de estudio), Reglamento Interno (RI) y Plan Anual de Trabajo (PAT).
+                    </p>
+                  </div>
+                </div>
+
+                {/* JERARQUÍA 1: Instrumentos de Gestión Institucional (Art. 137 D.S. 011-2012-ED + RVM 103-2022 CBC I) */}
+                <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+                  <div className="border-b border-slate-100 pb-3">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800 border border-indigo-200">
+                      <Layers className="h-3.5 w-3.5" /> Nivel 1 · Jerarquía de Instrumentos de Gestión (Art. 137 LGE + RVM 103-2022 Págs. 11, 22 y 23)
+                    </span>
+                    <h3 className="text-base font-bold text-slate-900 mt-1.5">
+                      Pirámide Documental de Gestión Institucional (CBC I: MV1 a MV9)
+                    </h3>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      Todo trámite del SIGD nace de la jerarquía normativa que articula el Art. 137 del Reglamento de la Ley General de Educación con la Matriz de la CBC I (Anexos I, II y V de la RVM N.° 103-2022-MINEDU):
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {INSTRUMENTOS_GESTION_IES.map((inst) => (
+                      <div key={inst.codigo} className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-950">
+                            <span className="rounded bg-blue-900 text-white px-2 py-0.5 font-mono text-[11px]">{inst.sigla}</span>
+                            {inst.nombre}
+                          </span>
+                          <span className="text-[10px] font-semibold text-slate-500">{inst.vigencia}</span>
+                        </div>
+                        <p className="text-[11px] font-semibold text-indigo-700">{inst.medioVerificacionRvm}</p>
+                        <p className="text-xs text-slate-600 leading-relaxed">{inst.proposito}</p>
+                        <p className="text-[10px] text-slate-500 pt-1 border-t border-slate-200/70">
+                          <strong>Base legal:</strong> {inst.baseLegal}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* JERARQUÍA 2: Estructura Orgánica Oficial del IES Público (Ley 30512 Art. 29-30 + MPP MV4) */}
+                <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+                  <div className="border-b border-slate-100 pb-3">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-800 border border-sky-200">
+                      <GitBranch className="h-3.5 w-3.5" /> Nivel 2 · Jerarquía Organizacional de Atención (Ley 30512 Arts. 29-36 + RVM 103-2022 MV4 MPP)
+                    </span>
+                    <h3 className="text-base font-bold text-slate-900 mt-1.5">
+                      Régimen de Gobierno y Unidades Orgánicas Responsables de los Trámites
+                    </h3>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      Distribución jerárquica de competencias para la recepción, instrucción técnica, emisión de dictámenes y resolución de expedientes en un IES público:
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {JERARQUIA_ORGANICA_LEY_30512.map((unidad) => (
+                      <div key={unidad.codigo} className="rounded-lg border border-slate-200 bg-slate-50/50 p-3.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-900">
+                            <span className="font-mono text-blue-800 mr-1.5">[{unidad.codigo}]</span>
+                            {unidad.nombre}
+                          </span>
+                          <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                            Nivel {unidad.nivelJerarquico}
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-medium text-blue-800">{unidad.baseLegal}</p>
+                        <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-600">
+                          {unidad.funcionesClave.map((fn, idx) => (
+                            <li key={idx} className="leading-snug">{fn}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* JERARQUÍA 3: Los 6 Macroprocesos del Manual de Procesos Académicos (MPA - RVM 103-2022 MV5 + D.S. 010-2017) */}
+                <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+                  <div className="border-b border-slate-100 pb-3">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 border border-emerald-200">
+                      <FileCheck2 className="h-3.5 w-3.5" /> Nivel 3 · Jerarquía de Trámites del Régimen Académico (RVM 103-2022 MV5 MPA + D.S. 010-2017)
+                    </span>
+                    <h3 className="text-base font-bold text-slate-900 mt-1.5">
+                      Familias de Procedimientos Institucionales en el SIGD
+                    </h3>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      Los 72 procedimientos y servicios del catálogo TUPA se agrupan jerárquicamente en los 6 macroprocesos exigidos por el Anexo V (numeral 5: MPA) de la RVM N.° 103-2022-MINEDU y el Decreto Supremo N.° 010-2017-MINEDU:
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {MACROPROCESOS_MPA_REGIMEN_ACADEMICO.map((mp) => (
+                      <div key={mp.codigo} className="rounded-lg border border-slate-200 bg-slate-50/40 p-3.5 flex flex-col justify-between space-y-2">
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold ${mp.badgeClass}`}>
+                              {mp.numero}
+                            </span>
+                            <span className="text-[10px] font-semibold text-slate-500">{mp.instrumentoRector}</span>
+                          </div>
+                          <h4 className="text-xs font-bold text-slate-900">{mp.nombre}</h4>
+                          <p className="text-[11px] text-slate-600 leading-relaxed">{mp.descripcion}</p>
+                        </div>
+                        <div className="pt-2 border-t border-slate-200/70 space-y-1 text-[10px] text-slate-500">
+                          <p><strong>Base legal:</strong> {mp.baseLegal}</p>
+                          <p><strong>Instruye:</strong> {mp.organoResponsableLey30512} · <strong>Resuelve:</strong> {mp.organoResolutivo}</p>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
 
