@@ -122,6 +122,7 @@ export default function FirmaDniePage() {
       setAgenteConectado(true);
       if (certs.length > 0) {
         const preferido =
+          certs.find((c) => c.isReniecDnie && !c.isExpired && /\bFIR\b/i.test(c.commonName)) ??
           certs.find((c) => c.isReniecDnie && !c.isExpired) ??
           certs.find((c) => !c.isExpired) ??
           certs[0]!;

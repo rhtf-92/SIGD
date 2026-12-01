@@ -292,7 +292,9 @@ internal static class Program
             }
 
             return list
-                .OrderByDescending(c => c.IsReniecDnie)
+                .OrderByDescending(c => c.IsReniecDnie && !c.IsExpired)
+                .ThenByDescending(c => Regex.IsMatch(c.CommonName ?? "", @"\bFIR\b", RegexOptions.IgnoreCase))
+                .ThenByDescending(c => c.IsReniecDnie)
                 .ThenByDescending(c => c.IsSmartCard)
                 .ThenBy(c => c.IsExpired)
                 .ThenBy(c => c.CommonName, StringComparer.OrdinalIgnoreCase)
