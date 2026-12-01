@@ -10,6 +10,11 @@ function getRolBadge(rol?: string) {
         label: "Mesa de Partes",
         className: "bg-[#e58435] text-white border border-amber-500/30 shadow-xs",
       };
+    case "TESORERO":
+      return {
+        label: "Tesorero",
+        className: "bg-emerald-700 text-white border border-emerald-600/30 shadow-xs",
+      };
     case "ADMINISTRADOR":
       return {
         label: "Administrador",
@@ -44,7 +49,9 @@ export default function HeaderInstitucional() {
   const navigate = useNavigate();
   const location = useLocation();
   const { isAuthenticated, usuario, logout } = useAuthStore();
-  const [menuAbierto, setMenuAbierto] = useState(true);
+  const [menuAbierto, setMenuAbierto] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 640 : true,
+  );
 
   const rol = usuario?.rol;
   const rolBadge = getRolBadge(rol);
@@ -114,13 +121,6 @@ export default function HeaderInstitucional() {
               </button>
               <button
                 type="button"
-                onClick={() => navigate("/administracion/tesoreria/caja")}
-                className={`header-nav-link ${location.pathname === "/administracion/tesoreria/caja" ? "header-nav-active" : ""}`}
-              >
-                Caja y Pagos
-              </button>
-              <button
-                type="button"
                 onClick={() => navigate("/tramite/mesa-partes-virtual")}
                 className={`header-nav-link ${location.pathname.startsWith("/tramite/mesa-partes") ? "header-nav-active" : ""}`}
               >
@@ -132,6 +132,37 @@ export default function HeaderInstitucional() {
                 className={`header-nav-link ${location.pathname === "/tupa" ? "header-nav-active" : ""}`}
               >
                 TUPA
+              </button>
+            </>
+          ) : isAuthenticated && rol === "TESORERO" ? (
+            <>
+              <button
+                type="button"
+                onClick={() => navigate("/administracion/tesoreria/caja")}
+                className={`header-nav-link ${location.pathname === "/administracion/tesoreria/caja" ? "header-nav-active" : ""}`}
+              >
+                Caja y Pagos
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate("/administracion/tesoreria")}
+                className={`header-nav-link ${location.pathname === "/administracion/tesoreria" ? "header-nav-active" : ""}`}
+              >
+                Configurar Tesorería
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate("/tupa")}
+                className={`header-nav-link ${location.pathname === "/tupa" ? "header-nav-active" : ""}`}
+              >
+                TUPA vigente
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate("/casilla")}
+                className={`header-nav-link ${location.pathname === "/casilla" || location.pathname === "/casilla-electronica" ? "header-nav-active" : ""}`}
+              >
+                Casilla Electrónica
               </button>
             </>
           ) : isAuthenticated && (rol === "ADMINISTRADOR" || rol === "DIRECTOR") ? (
@@ -146,10 +177,19 @@ export default function HeaderInstitucional() {
               <button
                 type="button"
                 onClick={() => navigate("/administracion")}
-                className={`header-nav-link ${location.pathname.startsWith("/administracion") ? "header-nav-active" : ""}`}
+                className={`header-nav-link ${location.pathname.startsWith("/administracion") && !location.pathname.startsWith("/administracion/tesoreria") ? "header-nav-active" : ""}`}
               >
                 Administración
               </button>
+              {rol === "ADMINISTRADOR" && (
+                <button
+                  type="button"
+                  onClick={() => navigate("/administracion/tesoreria")}
+                  className={`header-nav-link ${location.pathname.startsWith("/administracion/tesoreria") ? "header-nav-active" : ""}`}
+                >
+                  Tesorería
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => navigate("/tupa")}
@@ -190,6 +230,13 @@ export default function HeaderInstitucional() {
               </button>
               <button
                 type="button"
+                onClick={() => navigate("/tesoreria")}
+                className={`header-nav-link ${location.pathname === "/tesoreria" ? "header-nav-active" : ""}`}
+              >
+                Tesorería y Pagos
+              </button>
+              <button
+                type="button"
                 onClick={() => navigate("/casilla")}
                 className={`header-nav-link ${location.pathname === "/casilla" || location.pathname === "/casilla-electronica" ? "header-nav-active" : ""}`}
               >
@@ -204,6 +251,13 @@ export default function HeaderInstitucional() {
                 className={`header-nav-link ${location.pathname === "/tupa" ? "header-nav-active" : ""}`}
               >
                 TUPA vigente
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate("/tesoreria")}
+                className={`header-nav-link ${location.pathname === "/tesoreria" ? "header-nav-active" : ""}`}
+              >
+                Tesorería y Pagos
               </button>
               <button
                 type="button"

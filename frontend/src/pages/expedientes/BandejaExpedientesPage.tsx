@@ -2,9 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import BandejaTabFilter from "../../components/expedientes/BandejaTabFilter";
+import DerivacionModal from "../../components/expedientes/DerivacionModal";
+import ExpedienteActionToast from "../../components/expedientes/ExpedienteActionToast";
 import ExpedienteTable from "../../components/expedientes/ExpedienteTable";
 import CcdTreeSelector from "../../components/expedientes/CcdTreeSelector";
+import { crearServicioExpedienteActions } from "../../api/expedienteActions";
 import { useBandejaExpedientes, useExpedientesBase } from "../../hooks/useBandejaExpedientes";
+import { useExpedienteActions } from "../../hooks/useExpedienteActions";
+import { useUnidadesDestino } from "../../hooks/useUnidadesDestino";
 import {
   ORDEN_PESTANAS_BANDEJA,
   type EstadoFlujoExpediente,
@@ -82,7 +87,31 @@ export default function BandejaExpedientesPage() {
   const [busqueda, setBusqueda] = useState("");
   const [filtroCcd, setFiltroCcd] = useState<RutaCcdSeleccionada | null>(null);
   const [mostrarFiltroCcd, setMostrarFiltroCcd] = useState(false);
+  const [expedienteADerivar, setExpedienteADerivar] = useState<ExpedienteSGD | null>(null);
   const [ahora, setAhora] = useState(() => Date.now());
+
+  const { unidades: unidadesDestino } = useUnidadesDestino();
+
+  const servicioExpediente = useMemo(
+    () =>
+      crearServicioExpedienteActions({
+        derivacion: {
+          construirPayload: (entrada) => ({
+            destinos: [{ area_destino_id: entrada.unidadDestinoId, es_copia: false }],
+            proveido: entrada.proveido || "Derivación de expediente",
+          }),
+        },
+      }),
+    [],
+  );
+
+  const acciones = useExpedienteActions({
+    servicio: servicioExpediente,
+    obtenerClavesAfectadas: (ids) => [
+      ["expedientes", "base"],
+      ...ids.map((expId) => ["expedientes", expId, "timeline"]),
+    ],
+  });
 
   useEffect(() => {
     const interval = window.setInterval(() => setAhora(Date.now()), 60_000);
@@ -273,8 +302,30 @@ export default function BandejaExpedientesPage() {
             onVerExpediente={(expediente) =>
               navigate(`/expedientes/${expediente.id}`)
             }
+            onDerivarExpediente={(expediente) => setExpedienteADerivar(expediente)}
           />
         )}
+
+        <DerivacionModal
+          open={Boolean(expedienteADerivar)}
+          onClose={() => setExpedienteADerivar(null)}
+          expediente={
+            expedienteADerivar
+              ? {
+                  id: expedienteADerivar.id,
+                  codigo: expedienteADerivar.codigoExpediente,
+                  unidadOrigenId: expedienteADerivar.areaOrigen,
+                }
+              : { id: "", codigo: "", unidadOrigenId: "" }
+          }
+          unidades={{ estado: "listo", datos: unidadesDestino }}
+          accion={acciones.derivacion}
+        />
+
+        <ExpedienteActionToast
+          notificacion={acciones.notificacion}
+          onClose={acciones.limpiarNotificacion}
+        />
       </section>
     </main>
   );

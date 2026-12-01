@@ -8,6 +8,8 @@ import type {
   ListadoOrdenesRespuesta,
   MedioPagoDto,
   OrdenPagoResumen,
+  PagoPublicoDto,
+  RegistrarComprobantePublicoPayload,
   TarifaTramiteDto,
   ValidarPagoPayload,
 } from "../types/tesoreria";
@@ -26,6 +28,17 @@ export async function obtenerLiquidacionTramite(
     `${BASE}/tramites/${encodeURIComponent(tramiteVersionId)}/liquidacion`,
   );
   return res.data;
+}
+
+export async function registrarComprobantePublico(
+  cut: string,
+  payload: RegistrarComprobantePublicoPayload,
+): Promise<PagoPublicoDto> {
+  const res = await apiClient.post<{ pago: PagoPublicoDto }>(
+    `${BASE}/consulta/${encodeURIComponent(cut.trim().toUpperCase())}/comprobante`,
+    payload,
+  );
+  return res.data.pago;
 }
 
 export async function listarMediosPagoAdmin(): Promise<MedioPagoDto[]> {

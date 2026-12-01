@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ConsultaPublicaPage, {
@@ -11,6 +11,7 @@ import ConsultaPublicaPage, {
 vi.mock("../../api/client", () => ({
   apiClient: {
     get: vi.fn(),
+    post: vi.fn(),
   },
 }));
 
@@ -359,5 +360,98 @@ describe("LineaTiempoExpediente y ConsultaPublicaPage", () => {
     await waitFor(() => expect(screen.getByText('EXP-2026-000205')).toBeInTheDocument());
     expect(screen.getByText(/16:30/)).toBeInTheDocument();
     expect(screen.getByText(/siguiente día hábil/)).toBeInTheDocument();
+  });
+
+  it('muestra medios de pago activos y permite registrar comprobante en línea pasando a En verificación', async () => {
+    const mockConPago: DtoConsultaPublica = {
+      cut: 'EXP-2026-000301',
+      anioFiscal: 2026,
+      estadoTramite: 'RECEPCIONADO',
+      tipoTramite: 'Constancia de egresado',
+      unidadOrganica: 'Mesa de Partes',
+      asunto: 'Solicito constancia de egresado',
+      fechaEnvioReal: '2026-11-30T16:00:00.000Z',
+      fechaRadicacionLegal: '2026-11-30T16:00:00.000Z',
+      fueraDeHorario: false,
+      canalRecepcion: 'MESA_VIRTUAL',
+      totalFolios: 0,
+      administrado: {
+        documentoEnmascarado: '90***543',
+        nombreEnmascarado: 'M***** A*****',
+      },
+      documentos: [],
+      proveidos: [],
+      pago: {
+        codigoOrden: 'ORD-2026-000001',
+        estado: 'PENDIENTE_PAGO',
+        monto: 5,
+        moneda: 'PEN',
+        requierePago: true,
+        medioPagoNombre: null,
+        validadoEn: null,
+        motivoObservacion: null,
+        mediosPagoActivos: [
+          {
+            medioPagoId: 'mp-1',
+            codigo: 'YAPE',
+            nombre: 'Yape Institucional',
+            activo: true,
+            beneficiario: 'IESTP Suiza',
+            entidadFinanciera: 'Yape (BCP)',
+            numeroCuentaODestino: '999888777',
+            instrucciones: 'Indique su CUT en el mensaje.',
+            requiereNumeroOperacion: true,
+            ordenVisual: 1,
+            actualizadoEn: '2026-11-30T16:00:00.000Z',
+          },
+        ],
+      },
+      mensajeLegal: 'Información pública.',
+    };
+
+    vi.mocked(apiClient.get).mockResolvedValue({ data: mockConPago });
+    vi.mocked(apiClient.post).mockResolvedValue({
+      data: {
+        pago: {
+          ...mockConPago.pago!,
+          estado: 'EN_VERIFICACION',
+          medioPagoCodigo: 'YAPE',
+          medioPagoNombre: 'Yape Institucional',
+          numeroComprobante: 'OP-778899',
+          montoPagado: 5,
+          mediosPagoActivos: [],
+        },
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/consulta/EXP-2026-000301']}>
+        <Routes>
+          <Route path="/consulta/:cut" element={<ConsultaPublicaPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(screen.getByText(/ORD-2026-000001/)).toBeInTheDocument());
+    expect(screen.getByText(/Yape Institucional \(YAPE\)/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Número de operación o recibo'), {
+      target: { value: 'OP-778899' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar comprobante para verificación' }));
+
+    await waitFor(() => {
+      expect(apiClient.post).toHaveBeenCalledWith(
+        '/api/v1/tesoreria/consulta/EXP-2026-000301/comprobante',
+        {
+          medioPagoCodigo: 'YAPE',
+          numeroComprobante: 'OP-778899',
+          montoPagado: 5,
+        },
+      );
+    });
+
+    expect(await screen.findByText('En verificación')).toBeInTheDocument();
+    expect(screen.getByText('OP-778899')).toBeInTheDocument();
   });
 });

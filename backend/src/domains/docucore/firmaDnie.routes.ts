@@ -507,6 +507,36 @@ export function crearRouterFirmaDnie(pool: Pool): Router {
       const fila = rows[0]!;
 
       if (sesion.codigoExpediente) {
+        // Si el expediente vinculado está en EN_FIRMA, avanzar automáticamente a RESUELTO.
+        if (operadorId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(operadorId)) {
+          try {
+            const expEstadoRes = await pool.query<{ expediente_id: string; estado: string }>(
+              `SELECT e.expediente_id, COALESCE(ea.estado_nuevo, e.estado) AS estado
+                 FROM sigd_tra.expediente e
+                 LEFT JOIN sigd_rut.estado_actual_expediente ea ON ea.expediente_id = e.expediente_id
+                WHERE e.codigo_expediente = $1
+                LIMIT 1`,
+              [sesion.codigoExpediente],
+            );
+            const expFila = expEstadoRes.rows[0];
+            if (expFila?.estado === 'EN_FIRMA') {
+              await pool.query(
+                `INSERT INTO sigd_rut.movimiento_tramite
+                   (expediente_id, estado_anterior, evento, estado_nuevo, usuario_operador_id, datos)
+                 VALUES ($1::uuid, 'EN_FIRMA', 'FIRMA', 'RESUELTO', $2::uuid, jsonb_build_object('resumen', $3::text, 'cvd', $4::text))`,
+                [
+                  expFila.expediente_id,
+                  operadorId,
+                  `Documento ${sesion.datos.numeroDocumento} firmado digitalmente con DNIe (CVD ${sesion.cvd}).`,
+                  sesion.cvd,
+                ],
+              );
+            }
+          } catch (errTrans) {
+            console.warn('[dnie->rutadoc]', errTrans instanceof Error ? errTrans.message : errTrans);
+          }
+        }
+
         const mapaTipoCvd: Record<
           (typeof TIPOS_DOCUMENTO_CVD)[number],
           { tipoCategoria: TipoNotificacionCasilla; tipoActo: string }

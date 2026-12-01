@@ -71,8 +71,9 @@ describe("HeaderInstitucional - Navegación según Rol", () => {
     expect(btnTupa).toBeInTheDocument();
     expect(btnCerrar).toBeInTheDocument();
 
-    // No debe mostrar "Administración" (evita acceso denegado)
+    // No debe mostrar "Administración" ni "Caja y Pagos" (exclusivo de Tesorero/Admin)
     expect(screen.queryByRole("button", { name: "Administración" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Caja y Pagos" })).not.toBeInTheDocument();
 
     // La pestaña activa debe ser Bandeja de Expedientes en /expedientes
     expect(btnExpedientes).toHaveClass("header-nav-active");
@@ -80,6 +81,37 @@ describe("HeaderInstitucional - Navegación según Rol", () => {
     // Al hacer clic en Ventanilla Presencial debe navegar a /ventanilla
     fireEvent.click(btnVentanilla);
     expect(screen.getByTestId("location-display")).toHaveTextContent("/ventanilla");
+  });
+
+  it("muestra módulos exclusivos de Tesorería al autenticar como TESORERO", () => {
+    useAuthStore.setState({
+      accessToken: "token-tes",
+      isAuthenticated: true,
+      usuario: {
+        id: "usr-tes",
+        nombreCompleto: "Marcos - Tesorería",
+        correo: "tesorero@iestpsuiza.edu.pe",
+        rol: "TESORERO",
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/administracion/tesoreria/caja"]}>
+        <HeaderInstitucional />
+        <LocationDisplay />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText("Tesorero")).toBeInTheDocument();
+    const btnCaja = screen.getByRole("button", { name: "Caja y Pagos" });
+    const btnConfig = screen.getByRole("button", { name: "Configurar Tesorería" });
+    expect(btnCaja).toHaveClass("header-nav-active");
+    expect(btnConfig).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Administración" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Bandeja de Expedientes" })).not.toBeInTheDocument();
+
+    fireEvent.click(btnConfig);
+    expect(screen.getByTestId("location-display")).toHaveTextContent("/administracion/tesoreria");
   });
 
   it("muestra módulo de Administración para ADMINISTRADOR", () => {

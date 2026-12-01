@@ -7,6 +7,7 @@ import type {
   ConfigurarTarifaInput,
   EstadoOrdenPago,
   ListarOrdenesQueryInput,
+  RegistrarComprobantePublicoInput,
   ValidarPagoInput,
 } from './tesoreria.schemas.js';
 
@@ -93,7 +94,10 @@ export interface PagoPublicoDto {
   monto: number;
   moneda: 'PEN';
   requierePago: boolean;
+  medioPagoCodigo?: string | null;
   medioPagoNombre: string | null;
+  numeroComprobante?: string | null;
+  montoPagado?: number | null;
   validadoEn: string | null;
   motivoObservacion: string | null;
   mediosPagoActivos: MedioPagoDto[];
@@ -880,13 +884,16 @@ export class TesoreriaService {
     return resumen;
   }
 
-  async obtenerPagoPublicoPorCut(cliente: PoolClient, cut: string): Promise<PagoPublicoDto | null> {
+  async obtenerPagoPublicoPorCut(cliente: Pool | PoolClient, cut: string): Promise<PagoPublicoDto | null> {
     const res = await cliente.query<{
       codigo_orden: string;
       estado: EstadoOrdenPago;
       monto_requerido: string | number;
       moneda: 'PEN';
+      medio_pago_codigo: string | null;
       medio_pago_nombre: string | null;
+      numero_comprobante: string | null;
+      monto_pagado: string | number | null;
       validado_en: Date | string | null;
       motivo_observacion: string | null;
     }>(
@@ -894,7 +901,10 @@ export class TesoreriaService {
               op.estado,
               op.monto_requerido,
               op.moneda,
+              mp.codigo AS medio_pago_codigo,
               mp.nombre AS medio_pago_nombre,
+              op.numero_comprobante,
+              op.monto_pagado,
               op.validado_en,
               op.motivo_observacion
          FROM sigd_tes.orden_pago op
@@ -917,11 +927,161 @@ export class TesoreriaService {
       monto,
       moneda: fila.moneda ?? 'PEN',
       requierePago: monto > 0,
+      medioPagoCodigo: fila.medio_pago_codigo,
       medioPagoNombre: fila.medio_pago_nombre,
+      numeroComprobante: fila.numero_comprobante,
+      montoPagado:
+        fila.monto_pagado === null || fila.monto_pagado === undefined
+          ? null
+          : redondearMoneda(fila.monto_pagado),
       validadoEn: aIso(fila.validado_en),
       motivoObservacion: fila.motivo_observacion,
       mediosPagoActivos,
     };
+  }
+
+  async registrarComprobantePublicoPorCut(
+    cut: string,
+    datos: RegistrarComprobantePublicoInput,
+  ): Promise<PagoPublicoDto> {
+    const cutNormalizado = cut.trim().toUpperCase();
+    const cliente = await this.pool.connect();
+    try {
+      await cliente.query('BEGIN');
+
+      const ordenRes = await cliente.query<{
+        orden_pago_id: string;
+        codigo_orden: string;
+        expediente_id: string;
+        monto_requerido: string | number;
+        estado: EstadoOrdenPago;
+      }>(
+        `SELECT op.orden_pago_id, op.codigo_orden, op.expediente_id, op.monto_requerido, op.estado
+           FROM sigd_tes.orden_pago op
+           JOIN sigd_tra.expediente e ON e.expediente_id = op.expediente_id
+          WHERE e.codigo_expediente = $1
+            FOR UPDATE OF op`,
+        [cutNormalizado],
+      );
+      const orden = ordenRes.rows[0];
+      if (!orden) {
+        throw new NotFoundError({
+          detail: `No se encontró una orden de pago asociada al código CUT ${cutNormalizado}.`,
+        });
+      }
+
+      if (orden.estado !== 'PENDIENTE_PAGO' && orden.estado !== 'RECHAZADO') {
+        throw new AppError({
+          status: 409,
+          code: 'ORDEN_NO_REGISTRABLE',
+          message: `La orden ${orden.codigo_orden} está en estado ${orden.estado} y no admite nuevo comprobante.`,
+        });
+      }
+
+      const medioRes = await cliente.query<FilaMedioPago>(
+        `SELECT medio_pago_id, codigo, nombre, activo, beneficiario, entidad_financiera,
+                numero_cuenta_o_destino, instrucciones, requiere_numero_operacion,
+                orden_visual, actualizado_en
+           FROM sigd_tes.medio_pago
+          WHERE codigo = $1
+          LIMIT 1`,
+        [datos.medioPagoCodigo],
+      );
+      const medio = medioRes.rows[0];
+      if (!medio) {
+        throw new ValidationError({
+          invalidParams: [{ name: 'medioPagoCodigo', reason: 'El medio de pago indicado no existe.' }],
+        });
+      }
+      if (!medio.activo) {
+        throw new AppError({
+          status: 409,
+          code: 'MEDIO_PAGO_INACTIVO',
+          message: `El medio de pago ${medio.nombre} (${medio.codigo}) no está habilitado actualmente.`,
+        });
+      }
+
+      const montoRequerido = redondearMoneda(orden.monto_requerido);
+      const montoPagado = redondearMoneda(datos.montoPagado);
+      if (montoPagado < montoRequerido) {
+        throw new ValidationError({
+          invalidParams: [
+            {
+              name: 'montoPagado',
+              reason: `El monto pagado (S/ ${montoPagado.toFixed(2)}) es menor al monto requerido (S/ ${montoRequerido.toFixed(2)}).`,
+            },
+          ],
+        });
+      }
+
+      const comprobante = datos.numeroComprobante.trim();
+      const fechaPago = datos.fechaPago ? new Date(datos.fechaPago) : new Date();
+
+      await cliente.query(
+        `UPDATE sigd_tes.orden_pago
+            SET estado = 'EN_VERIFICACION',
+                medio_pago_id = $2::uuid,
+                numero_comprobante = $3,
+                monto_pagado = $4,
+                fecha_pago = $5,
+                motivo_observacion = NULL
+          WHERE orden_pago_id = $1::uuid`,
+        [orden.orden_pago_id, medio.medio_pago_id, comprobante, montoPagado, fechaPago],
+      );
+
+      await cliente.query(
+        `INSERT INTO sigd_tes.evento_pago
+           (orden_pago_id, expediente_id, accion, estado_anterior, estado_nuevo,
+            medio_pago_codigo, monto, numero_comprobante, usuario_operador_id, correlation_id, detalle)
+         VALUES ($1::uuid, $2::uuid, 'COMPROBANTE_REGISTRADO', $3, 'EN_VERIFICACION', $4, $5, $6, NULL, $7::uuid, $8::jsonb)`,
+        [
+          orden.orden_pago_id,
+          orden.expediente_id,
+          orden.estado,
+          medio.codigo,
+          montoPagado,
+          comprobante,
+          obtenerCorrelationUuid(),
+          JSON.stringify({
+            codigoOrden: orden.codigo_orden,
+            origen: 'PORTAL_CIUDADANO',
+            observacion: datos.observacion ?? null,
+          }),
+        ],
+      );
+
+      await registrarAuditoriaTesoreria(cliente, {
+        tabla: 'orden_pago',
+        operacion: 'UPDATE',
+        usuarioId: null,
+        datosAntes: {
+          ordenPagoId: orden.orden_pago_id,
+          codigoOrden: orden.codigo_orden,
+          estado: orden.estado,
+        },
+        datosDespues: {
+          ordenPagoId: orden.orden_pago_id,
+          codigoOrden: orden.codigo_orden,
+          expedienteId: orden.expediente_id,
+          estado: 'EN_VERIFICACION',
+          medioPagoCodigo: medio.codigo,
+          numeroComprobante: comprobante,
+          montoPagado,
+        },
+      });
+
+      const pagoActualizado = await this.obtenerPagoPublicoPorCut(cliente, cutNormalizado);
+      await cliente.query('COMMIT');
+      if (!pagoActualizado) {
+        throw new Error('No se pudo recuperar el estado actualizado del pago.');
+      }
+      return pagoActualizado;
+    } catch (error) {
+      await cliente.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      cliente.release();
+    }
   }
 
   async validarPago(

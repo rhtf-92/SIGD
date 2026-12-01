@@ -3,7 +3,11 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { apiClient } from '../../api/client';
 import InsigniaEstadoTramite from '../../components/tramite/InsigniaEstadoTramite';
 import LineaTiempoExpediente from '../../components/tramite/LineaTiempoExpediente';
-import { etiquetaEstadoPago } from '../../services/tesoreriaService';
+import {
+  etiquetaEstadoPago,
+  mensajeErrorTesoreria,
+  registrarComprobantePublico,
+} from '../../services/tesoreriaService';
 import type { PagoPublicoDto } from '../../types/tesoreria';
 
 export interface DtoDocumentoPublico {
@@ -61,6 +65,12 @@ export default function ConsultaPublicaPage() {
   const [resultado, setResultado] = useState<DtoConsultaPublica | null>(null);
   const [cargando, setCargando] = useState(() => Boolean(cut));
   const [error, setError] = useState<string | null>(null);
+  const [medioCodigo, setMedioCodigo] = useState('');
+  const [numeroComprobante, setNumeroComprobante] = useState('');
+  const [montoPagado, setMontoPagado] = useState('');
+  const [enviandoComprobante, setEnviandoComprobante] = useState(false);
+  const [errorComprobante, setErrorComprobante] = useState<string | null>(null);
+  const [mensajeComprobante, setMensajeComprobante] = useState<string | null>(null);
 
   useEffect(() => {
     const trimmed = (cut || '').trim().toUpperCase();
@@ -75,6 +85,12 @@ export default function ConsultaPublicaPage() {
         if (!activo) return;
         setResultado(res.data);
         setError(null);
+        setErrorComprobante(null);
+        setMensajeComprobante(null);
+        const pago = res.data.pago;
+        setMedioCodigo(pago?.mediosPagoActivos[0]?.codigo ?? '');
+        setNumeroComprobante(pago?.numeroComprobante ?? '');
+        setMontoPagado(pago ? pago.monto.toFixed(2) : '');
       })
       .catch(() => {
         if (!activo) return;
@@ -98,6 +114,45 @@ export default function ConsultaPublicaPage() {
     e.preventDefault();
     if (cutInput.trim()) {
       navigate(`/consulta/${encodeURIComponent(cutInput.trim().toUpperCase())}`);
+    }
+  };
+
+  const handleRegistrarComprobante = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resultado?.pago) return;
+    if (!medioCodigo) {
+      setErrorComprobante('Seleccione el medio de pago utilizado.');
+      return;
+    }
+    if (numeroComprobante.trim().length < 3) {
+      setErrorComprobante('Ingrese el número de operación, voucher o recibo (mínimo 3 caracteres).');
+      return;
+    }
+    const montoNum = Number(montoPagado);
+    if (!Number.isFinite(montoNum) || montoNum < resultado.pago.monto) {
+      setErrorComprobante(
+        `El monto pagado debe ser al menos S/ ${resultado.pago.monto.toFixed(2)}.`,
+      );
+      return;
+    }
+
+    setErrorComprobante(null);
+    setMensajeComprobante(null);
+    setEnviandoComprobante(true);
+    try {
+      const pagoActualizado = await registrarComprobantePublico(resultado.cut, {
+        medioPagoCodigo: medioCodigo,
+        numeroComprobante: numeroComprobante.trim(),
+        montoPagado: montoNum,
+      });
+      setResultado((prev) => (prev ? { ...prev, pago: pagoActualizado } : prev));
+      setMensajeComprobante(
+        'Comprobante enviado correctamente. Tesorería validará el pago en Caja para habilitar la atención de su trámite.',
+      );
+    } catch (err) {
+      setErrorComprobante(mensajeErrorTesoreria(err));
+    } finally {
+      setEnviandoComprobante(false);
     }
   };
 
@@ -270,7 +325,13 @@ export default function ConsultaPublicaPage() {
 
                     {resultado.pago.medioPagoNombre && (
                       <p className="text-xs text-slate-700">
-                        Medio validado: <strong>{resultado.pago.medioPagoNombre}</strong>
+                        Medio de pago: <strong>{resultado.pago.medioPagoNombre}</strong>
+                        {resultado.pago.numeroComprobante && (
+                          <>
+                            {' '}· Comprobante / Operación:{' '}
+                            <strong className="font-mono">{resultado.pago.numeroComprobante}</strong>
+                          </>
+                        )}
                       </p>
                     )}
 
@@ -280,53 +341,158 @@ export default function ConsultaPublicaPage() {
                       </p>
                     )}
 
+                    {resultado.pago.estado === 'EN_VERIFICACION' && (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                        Su comprobante fue enviado y se encuentra <strong>en verificación por Tesorería</strong>. Una vez validado en Caja, el expediente continuará su trámite regular.
+                      </div>
+                    )}
+
+                    {mensajeComprobante && (
+                      <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
+                        {mensajeComprobante}
+                      </p>
+                    )}
+
                     {resultado.pago.mediosPagoActivos.length > 0 ? (
-                      <div className="space-y-2 pt-1">
-                        <p className="text-xs font-semibold text-slate-800">
-                          A quién y cómo pagar (medios habilitados):
-                        </p>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                          {resultado.pago.mediosPagoActivos.map((mp) => {
-                            const destino = [mp.entidadFinanciera, mp.numeroCuentaODestino]
-                              .map((v) => v?.trim())
-                              .filter(Boolean)
-                              .join(' · ');
-                            const beneficiario = mp.beneficiario?.trim() ?? '';
-                            const instrucciones = mp.instrucciones?.trim() ?? '';
-                            const tieneDetalle = Boolean(beneficiario || destino || instrucciones);
-                            return (
-                              <div key={mp.codigo} className="rounded-lg border border-blue-200 bg-white p-3 space-y-1">
-                                <p className="font-bold text-slate-900">
-                                  {mp.nombre} ({mp.codigo})
-                                </p>
-                                {beneficiario && (
-                                  <p className="text-slate-700">
-                                    <span className="font-semibold">Beneficiario:</span> {beneficiario}
+                      <div className="space-y-4 pt-1">
+                        <div className="space-y-2">
+                          <p className="text-xs font-semibold text-slate-800">
+                            A quién y cómo pagar (medios habilitados):
+                          </p>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                            {resultado.pago.mediosPagoActivos.map((mp) => {
+                              const destino = [mp.entidadFinanciera, mp.numeroCuentaODestino]
+                                .map((v) => v?.trim())
+                                .filter(Boolean)
+                                .join(' · ');
+                              const beneficiario = mp.beneficiario?.trim() ?? '';
+                              const instrucciones = mp.instrucciones?.trim() ?? '';
+                              const tieneDetalle = Boolean(beneficiario || destino || instrucciones);
+                              return (
+                                <div key={mp.codigo} className="rounded-lg border border-blue-200 bg-white p-3 space-y-1">
+                                  <p className="font-bold text-slate-900">
+                                    {mp.nombre} ({mp.codigo})
                                   </p>
-                                )}
-                                {destino && (
-                                  <p className="text-slate-700">
-                                    <span className="font-semibold">Cuenta / Destino:</span> {destino}
-                                  </p>
-                                )}
-                                {instrucciones && <p className="text-slate-600">{instrucciones}</p>}
-                                {!tieneDetalle && (
-                                  <p className="text-slate-500">
-                                    Consulte en Tesorería las indicaciones para este medio de pago.
-                                  </p>
-                                )}
-                              </div>
-                            );
-                          })}
+                                  {beneficiario && (
+                                    <p className="text-slate-700">
+                                      <span className="font-semibold">Beneficiario:</span> {beneficiario}
+                                    </p>
+                                  )}
+                                  {destino && (
+                                    <p className="text-slate-700">
+                                      <span className="font-semibold">Cuenta / Destino:</span> {destino}
+                                    </p>
+                                  )}
+                                  {instrucciones && <p className="text-slate-600">{instrucciones}</p>}
+                                  {!tieneDetalle && (
+                                    <p className="text-slate-500">
+                                      Consulte en Tesorería las indicaciones para este medio de pago.
+                                    </p>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
+
+                        {resultado.pago.requierePago &&
+                          (resultado.pago.estado === 'PENDIENTE_PAGO' ||
+                            resultado.pago.estado === 'RECHAZADO') && (
+                            <form
+                              onSubmit={handleRegistrarComprobante}
+                              className="rounded-lg border border-blue-200 bg-white p-4 space-y-3"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-xs font-bold text-slate-900">
+                                  Registrar comprobante / N° de operación en línea
+                                </p>
+                                <Link
+                                  to={`/tesoreria?cut=${encodeURIComponent(resultado.cut)}`}
+                                  className="text-xs font-semibold text-blue-700 hover:underline"
+                                >
+                                  Ir al Portal de Tesorería y Pagos →
+                                </Link>
+                              </div>
+
+                              {errorComprobante && (
+                                <p role="alert" className="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                                  {errorComprobante}
+                                </p>
+                              )}
+
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                                <label className="block font-semibold text-slate-700">
+                                  Medio utilizado
+                                  <select
+                                    aria-label="Medio de pago utilizado"
+                                    value={medioCodigo}
+                                    onChange={(e) => setMedioCodigo(e.target.value)}
+                                    disabled={enviandoComprobante}
+                                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-normal"
+                                  >
+                                    {resultado.pago.mediosPagoActivos.map((mp) => (
+                                      <option key={mp.codigo} value={mp.codigo}>
+                                        {mp.nombre}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+
+                                <label className="block font-semibold text-slate-700">
+                                  N° de operación o recibo
+                                  <input
+                                    type="text"
+                                    aria-label="Número de operación o recibo"
+                                    placeholder="Ej: OP-984512"
+                                    value={numeroComprobante}
+                                    onChange={(e) => setNumeroComprobante(e.target.value)}
+                                    disabled={enviandoComprobante}
+                                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm font-normal"
+                                  />
+                                </label>
+
+                                <label className="block font-semibold text-slate-700">
+                                  Monto pagado (S/)
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="0.50"
+                                    aria-label="Monto pagado"
+                                    value={montoPagado}
+                                    onChange={(e) => setMontoPagado(e.target.value)}
+                                    disabled={enviandoComprobante}
+                                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono text-sm font-normal"
+                                  />
+                                </label>
+                              </div>
+
+                              <button
+                                type="submit"
+                                disabled={enviandoComprobante}
+                                className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-60"
+                              >
+                                {enviandoComprobante
+                                  ? 'Enviando comprobante...'
+                                  : 'Enviar comprobante para verificación'}
+                              </button>
+                            </form>
+                          )}
                       </div>
                     ) : (
                       resultado.pago.requierePago &&
                       (resultado.pago.estado === 'PENDIENTE_PAGO' ||
                         resultado.pago.estado === 'RECHAZADO') && (
-                        <p className="rounded-lg border border-blue-200 bg-white p-3 text-xs text-slate-600">
-                          Aún no hay medios de pago habilitados en línea. Consulte en Tesorería con su código CUT.
-                        </p>
+                        <div className="rounded-lg border border-blue-200 bg-white p-3 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            Aún no hay medios de pago habilitados en línea. Consulte en Tesorería con su código CUT.
+                          </span>
+                          <Link
+                            to={`/tesoreria?cut=${encodeURIComponent(resultado.cut)}`}
+                            className="font-semibold text-blue-700 hover:underline"
+                          >
+                            Ver Portal de Tesorería →
+                          </Link>
+                        </div>
                       )
                     )}
                   </div>

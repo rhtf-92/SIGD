@@ -14,9 +14,9 @@ export default defineConfig({
   },
   server: {
     watch: {
-      usePolling: true,
-      interval: 1500,
-      ignored: ["**/node_modules/**", "**/.git/**", "**/dist/**", "**/coverage/**"],
+      usePolling: process.env.VITE_WATCH_POLLING === "true",
+      interval: 2000,
+      ignored: ["**/node_modules/**", "**/.git/**", "**/dist/**", "**/coverage/**", "**/docs/**"],
     },
     proxy: {
       "/api": {

@@ -52,6 +52,14 @@ const CUENTAS_DEMO_CLOUD: CuentaDemoCloud[] = [
     rolCodigo: 'ESPECIALISTA',
   },
   {
+    usuario: 'tesorero',
+    correo: 'tesorero@iestpsuiza.edu.pe',
+    dni: '90000007',
+    nombres: 'Tesorero',
+    apellidos: 'IESTP Suiza',
+    rolCodigo: 'TESORERO',
+  },
+  {
     usuario: 'ciudadano',
     correo: 'ciudadano@iestpsuiza.edu.pe',
     dni: '90000006',

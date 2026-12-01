@@ -4,6 +4,7 @@ import SlaBadge from "./SlaBadge";
 interface ExpedienteTableProps {
   expedientes: ExpedienteSGD[];
   onVerExpediente: (expediente: ExpedienteSGD) => void;
+  onDerivarExpediente?: (expediente: ExpedienteSGD) => void;
 }
 
 const formateadorFecha = new Intl.DateTimeFormat("es-PE", {
@@ -15,6 +16,7 @@ const formateadorFecha = new Intl.DateTimeFormat("es-PE", {
 export default function ExpedienteTable({
   expedientes,
   onVerExpediente,
+  onDerivarExpediente,
 }: ExpedienteTableProps) {
   if (expedientes.length === 0) {
     return (
@@ -68,13 +70,24 @@ export default function ExpedienteTable({
                   />
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-right">
-                  <button
-                    type="button"
-                    onClick={() => onVerExpediente(expediente)}
-                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
-                  >
-                    Ver
-                  </button>
+                  <div className="inline-flex items-center justify-end gap-2">
+                    {onDerivarExpediente && expediente.estadoFlujo !== "ARCHIVADO" && (
+                      <button
+                        type="button"
+                        onClick={() => onDerivarExpediente(expediente)}
+                        className="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-800"
+                      >
+                        Derivar
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onVerExpediente(expediente)}
+                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                    >
+                      Ver
+                    </button>
+                  </div>
                 </td>
               </tr>
             );

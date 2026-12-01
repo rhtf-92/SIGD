@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import axios from "axios";
 
+import { apiClient } from "../../api/client";
 import AdminPageHeader from "../../components/administracion/AdminPageHeader";
 import {
   TIPOS_DOCUMENTO_CVD,
@@ -21,6 +22,25 @@ import {
 } from "../../services/dnieAgentService";
 import { useAuthStore } from "../../stores/authStore";
 import type { ApiProblemDetails } from "../../types/api";
+import type { ExpedienteSGD } from "../../types/expediente";
+
+function inferirTipoDocumento(asuntoTexto: string, tipoParam?: string | null): TipoDocumentoCvd {
+  const paramUpper = (tipoParam ?? "").trim().toUpperCase() as TipoDocumentoCvd;
+  if ((TIPOS_DOCUMENTO_CVD as readonly string[]).includes(paramUpper)) {
+    return paramUpper;
+  }
+  const lower = asuntoTexto.toLowerCase();
+  if (lower.includes("constancia")) return "CONST";
+  if (lower.includes("certificado")) return "CERT";
+  if (lower.includes("oficio")) return "OFICIO";
+  if (lower.includes("informe")) return "INF";
+  return "RD";
+}
+
+function sugerirNumeroDocumento(tipo: TipoDocumentoCvd, cut: string): string {
+  const sufijo = cut.replace(/^EXP-?/i, "").trim() || `${new Date().getFullYear()}-000001`;
+  return `${tipo} N° ${sufijo}-IESTP-SUIZA`;
+}
 
 type PasoFirma =
   | "INACTIVO"
@@ -59,6 +79,11 @@ function extraerMensajeError(err: unknown): string {
 
 export default function FirmaDniePage() {
   const { usuario } = useAuthStore();
+  const [searchParams] = useSearchParams();
+
+  const cutParam = (searchParams.get("cut") ?? "").trim().toUpperCase();
+  const asuntoParam = (searchParams.get("asunto") ?? "").trim();
+  const tipoInicial = inferirTipoDocumento(asuntoParam, searchParams.get("tipo"));
 
   const [cargandoAgente, setCargandoAgente] = useState(true);
   const [agenteConectado, setAgenteConectado] = useState(false);
@@ -66,14 +91,17 @@ export default function FirmaDniePage() {
   const [certificados, setCertificados] = useState<DnieCertificateInfo[]>([]);
   const [thumbprintSeleccionado, setThumbprintSeleccionado] = useState("");
 
-  const [tipoDocumento, setTipoDocumento] = useState<TipoDocumentoCvd>("RD");
-  const [numeroDocumento, setNumeroDocumento] = useState("");
-  const [asunto, setAsunto] = useState("");
-  const [codigoExpediente, setCodigoExpediente] = useState("");
+  const [tipoDocumento, setTipoDocumento] = useState<TipoDocumentoCvd>(tipoInicial);
+  const [numeroDocumento, setNumeroDocumento] = useState(() =>
+    cutParam ? sugerirNumeroDocumento(tipoInicial, cutParam) : "",
+  );
+  const [asunto, setAsunto] = useState(asuntoParam);
+  const [codigoExpediente, setCodigoExpediente] = useState(cutParam);
   const [firmanteNombre, setFirmanteNombre] = useState(usuario?.nombreCompleto ?? "");
   const [firmanteCargo, setFirmanteCargo] = useState("Director General");
   const [motivoFirma, setMotivoFirma] = useState("Aprobación y suscripción digital con DNIe");
   const [archivoPdf, setArchivoPdf] = useState<File | null>(null);
+  const [expedientesDisponibles, setExpedientesDisponibles] = useState<ExpedienteSGD[]>([]);
 
   const [pasoFirma, setPasoFirma] = useState<PasoFirma>("INACTIVO");
   const [errorFirma, setErrorFirma] = useState<string | null>(null);
@@ -127,7 +155,30 @@ export default function FirmaDniePage() {
   useEffect(() => {
     void consultarAgenteYCertificados();
     void cargarHistorial();
+    apiClient
+      .get<ExpedienteSGD[]>("/api/v1/expedientes")
+      .then((res) => {
+        if (Array.isArray(res.data)) {
+          const ordenados = [...res.data].sort((a, b) => {
+            const prioridadA = a.estadoFlujo === "EN_PROCESO" ? 0 : 1;
+            const prioridadB = b.estadoFlujo === "EN_PROCESO" ? 0 : 1;
+            return prioridadA - prioridadB;
+          });
+          setExpedientesDisponibles(ordenados);
+        }
+      })
+      .catch(() => setExpedientesDisponibles([]));
   }, [consultarAgenteYCertificados, cargarHistorial]);
+
+  function aplicarExpedienteSeleccionado(cutElegido: string) {
+    setCodigoExpediente(cutElegido);
+    const exp = expedientesDisponibles.find((e) => e.codigoExpediente === cutElegido);
+    if (!exp) return;
+    const tipoInf = inferirTipoDocumento(exp.asunto);
+    setTipoDocumento(tipoInf);
+    setAsunto(exp.asunto);
+    setNumeroDocumento(sugerirNumeroDocumento(tipoInf, exp.codigoExpediente));
+  }
 
   const certificadoActivo =
     certificados.find((c) => c.thumbprint === thumbprintSeleccionado) ?? null;
@@ -339,6 +390,27 @@ export default function FirmaDniePage() {
           </p>
 
           <form onSubmit={handleFirmarConDnie} className="mt-5 grid gap-4 md:grid-cols-2">
+            {expedientesDisponibles.length > 0 && (
+              <div className="md:col-span-2 rounded-lg border border-blue-200 bg-blue-50/70 p-3.5">
+                <label htmlFor="vincularExpedienteDnie" className="block text-xs font-bold uppercase text-blue-950">
+                  Vincular con expediente del sistema (precarga CUT, tipo y asunto)
+                </label>
+                <select
+                  id="vincularExpedienteDnie"
+                  value={codigoExpediente}
+                  onChange={(e) => aplicarExpedienteSeleccionado(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                >
+                  <option value="">-- Emisión libre o selecciona un expediente --</option>
+                  {expedientesDisponibles.map((exp) => (
+                    <option key={exp.id} value={exp.codigoExpediente}>
+                      {exp.codigoExpediente} · {exp.asunto} ({exp.estadoFlujo.replace(/_/g, " ")})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="md:col-span-2">
               <label htmlFor="certificadoSelect" className="block text-xs font-bold uppercase text-slate-600">
                 Certificado digital del firmante (DNIe / Smart Card)

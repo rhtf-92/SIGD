@@ -106,10 +106,20 @@ export interface PagoPublicoDto {
   monto: number;
   moneda: "PEN";
   requierePago: boolean;
+  medioPagoCodigo?: string | null;
   medioPagoNombre: string | null;
+  numeroComprobante?: string | null;
+  montoPagado?: number | null;
   validadoEn: string | null;
   motivoObservacion: string | null;
   mediosPagoActivos: MedioPagoDto[];
+}
+
+export interface RegistrarComprobantePublicoPayload {
+  medioPagoCodigo: string;
+  numeroComprobante: string;
+  montoPagado: number;
+  observacion?: string;
 }
 
 export interface ValidarPagoPayload {

@@ -183,6 +183,35 @@ export default function HomePage() {
       ];
     }
 
+    if (usuario?.rol === "TESORERO") {
+      return [
+        {
+          ruta: "/administracion/tesoreria/caja",
+          titulo: "Caja y Validación de Pagos",
+          descripcion: "Valida comprobantes de operación, registra cobros y habilita trámites.",
+          icono: "dashboard" as const,
+        },
+        {
+          ruta: "/administracion/tesoreria",
+          titulo: "Medios de Pago y Tarifas",
+          descripcion: "Configura canales (Caja, Banco, Yape) y tarifas por trámite del TUPA.",
+          icono: "admin" as const,
+        },
+        {
+          ruta: "/tesoreria",
+          titulo: "Portal de Tesorería",
+          descripcion: "Consulta pública de órdenes de pago por CUT y canales habilitados.",
+          icono: "busqueda" as const,
+        },
+        {
+          ruta: "/tupa",
+          titulo: "TUPA Vigente",
+          descripcion: "Revisa los procedimientos y derechos de tramitación oficiales.",
+          icono: "tupa" as const,
+        },
+      ];
+    }
+
     if (usuario?.rol === "CIUDADANO") {
       return [
         {

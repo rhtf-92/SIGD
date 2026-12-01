@@ -15,6 +15,7 @@ export const ROLES_CANONICOS = [
   { id: "SECRETARIO", label: "SECRETARIO - Secretario", destino: "/" },
   { id: "ESPECIALISTA", label: "ESPECIALISTA - Especialista", destino: "/" },
   { id: "MESA_PARTES", label: "MESA_PARTES - Mesa de Partes", destino: "/" },
+  { id: "TESORERO", label: "TESORERO - Tesorero", destino: "/" },
   { id: "CIUDADANO", label: "CIUDADANO - Ciudadano", destino: "/" },
 ];
 

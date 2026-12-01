@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import AdminPageHeader from "../../components/administracion/AdminPageHeader";
 import {
   etiquetaEstadoPago,
@@ -8,6 +9,7 @@ import {
   rechazarOrdenPago,
   validarOrdenPago,
 } from "../../services/tesoreriaService";
+import { useAuthStore } from "../../stores/authStore";
 import type {
   EstadoOrdenPago,
   MedioPagoDto,
@@ -22,13 +24,16 @@ interface FormValidacion {
 }
 
 export default function TesoreriaCajaPage() {
+  const { usuario } = useAuthStore();
+  const esAdmin = usuario?.rol === "ADMINISTRADOR";
   const [ordenes, setOrdenes] = useState<OrdenPagoResumen[]>([]);
   const [mediosActivos, setMediosActivos] = useState<MedioPagoDto[]>([]);
-  const [estadoFiltro, setEstadoFiltro] = useState<EstadoOrdenPago | "">("PENDIENTE_PAGO");
+  const [estadoFiltro, setEstadoFiltro] = useState<EstadoOrdenPago | "">("");
   const [cutFiltro, setCutFiltro] = useState("");
   const [formularios, setFormularios] = useState<Record<string, FormValidacion>>({});
   const [cargando, setCargando] = useState(true);
   const [procesandoId, setProcesandoId] = useState<string | null>(null);
+  const [cutValidado, setCutValidado] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [mensaje, setMensaje] = useState("");
 
@@ -47,9 +52,9 @@ export default function TesoreriaCajaPage() {
       const iniciales: Record<string, FormValidacion> = {};
       for (const ord of respOrdenes.items) {
         iniciales[ord.ordenPagoId] = {
-          medioPagoCodigo: medioPorDefecto,
-          numeroComprobante: "",
-          montoPagado: ord.montoRequerido.toFixed(2),
+          medioPagoCodigo: ord.medioPagoCodigo ?? medioPorDefecto,
+          numeroComprobante: ord.numeroComprobante ?? "",
+          montoPagado: (ord.montoPagado ?? ord.montoRequerido).toFixed(2),
           motivoRechazo: "",
         };
       }
@@ -84,6 +89,7 @@ export default function TesoreriaCajaPage() {
 
     setError("");
     setMensaje("");
+    setCutValidado(null);
     setProcesandoId(orden.ordenPagoId);
     try {
       const actualizada = await validarOrdenPago(orden.ordenPagoId, {
@@ -91,6 +97,7 @@ export default function TesoreriaCajaPage() {
         numeroComprobante: form.numeroComprobante.trim(),
         montoPagado: monto,
       });
+      setCutValidado(actualizada.cut ?? orden.cut ?? null);
       setMensaje(`Pago validado para ${actualizada.cut ?? actualizada.codigoOrden}. El expediente ya puede avanzar.`);
       await cargar();
     } catch (err) {
@@ -139,6 +146,7 @@ export default function TesoreriaCajaPage() {
               className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
             >
               <option value="">Todos</option>
+              <option value="EN_VERIFICACION">En verificación (comprobante enviado)</option>
               <option value="PENDIENTE_PAGO">Pendiente de pago</option>
               <option value="RECHAZADO">Comprobante rechazado</option>
               <option value="VALIDADO">Pago validado</option>
@@ -175,9 +183,34 @@ export default function TesoreriaCajaPage() {
           </p>
         )}
         {mensaje && (
-          <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-            {mensaje}
-          </p>
+          <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+            <span>{mensaje}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              {esAdmin && cutValidado && (
+                <Link
+                  to={`/administracion/atencion?cut=${encodeURIComponent(cutValidado)}`}
+                  className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800"
+                >
+                  Atender expediente →
+                </Link>
+              )}
+              {esAdmin ? (
+                <Link
+                  to="/expedientes"
+                  className="rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                >
+                  Ir a Bandeja de Expedientes
+                </Link>
+              ) : (
+                <Link
+                  to="/administracion/tesoreria"
+                  className="rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                >
+                  Configurar Medios y Tarifas
+                </Link>
+              )}
+            </div>
+          </div>
         )}
 
         {cargando ? (
@@ -192,7 +225,10 @@ export default function TesoreriaCajaPage() {
           <div className="space-y-4">
             {ordenes.map((orden) => {
               const form = formularios[orden.ordenPagoId];
-              const puedeValidar = orden.estado === "PENDIENTE_PAGO" || orden.estado === "RECHAZADO";
+              const puedeValidar =
+                orden.estado === "PENDIENTE_PAGO" ||
+                orden.estado === "EN_VERIFICACION" ||
+                orden.estado === "RECHAZADO";
               const ocupado = procesandoId === orden.ordenPagoId;
 
               return (
@@ -230,15 +266,33 @@ export default function TesoreriaCajaPage() {
                   </div>
 
                   {!puedeValidar ? (
-                    <div className="mt-3 text-xs text-slate-600">
-                      {orden.medioPagoNombre && (
-                        <span>
-                          Medio: <strong>{orden.medioPagoNombre}</strong> · Comprobante:{" "}
-                          <strong className="font-mono">{orden.numeroComprobante ?? "—"}</strong>
-                        </span>
-                      )}
-                      {orden.motivoObservacion && (
-                        <p className="mt-1 text-slate-500">Observación: {orden.motivoObservacion}</p>
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                      <div>
+                        {orden.medioPagoNombre && (
+                          <span>
+                            Medio: <strong>{orden.medioPagoNombre}</strong> · Comprobante:{" "}
+                            <strong className="font-mono">{orden.numeroComprobante ?? "—"}</strong>
+                          </span>
+                        )}
+                        {orden.motivoObservacion && (
+                          <p className="mt-1 text-slate-500">Observación: {orden.motivoObservacion}</p>
+                        )}
+                      </div>
+                      {(orden.estado === "VALIDADO" || orden.estado === "EXONERADO") && orden.cut && esAdmin && (
+                        <div className="flex flex-wrap gap-2">
+                          <Link
+                            to={`/administracion/atencion?cut=${encodeURIComponent(orden.cut)}`}
+                            className="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-800"
+                          >
+                            Atender expediente →
+                          </Link>
+                          <Link
+                            to="/expedientes"
+                            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            Ir a Bandeja de Expedientes
+                          </Link>
+                        </div>
                       )}
                     </div>
                   ) : (

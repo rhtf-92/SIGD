@@ -7,8 +7,10 @@ import {
   codigoMedioPagoSchema,
   configurarSubdireccionSchema,
   configurarTarifaSchema,
+  cutParamSchema,
   listarOrdenesQuerySchema,
   rechazarPagoSchema,
+  registrarComprobantePublicoSchema,
   uuidParamSchema,
   validarPagoSchema,
 } from './tesoreria.schemas.js';
@@ -45,10 +47,21 @@ export function crearRouterTesoreria(pool: Pool): Router {
     }),
   );
 
-  // Administración de medios de pago configurables
+  // Registro público del comprobante / N° de operación por código CUT (pasa a EN_VERIFICACION)
+  router.post(
+    '/consulta/:cut/comprobante',
+    manejar(async (req, res) => {
+      const cut = cutParamSchema.parse(req.params['cut']);
+      const datos = registrarComprobantePublicoSchema.parse(req.body);
+      const pago = await service.registrarComprobantePublicoPorCut(cut, datos);
+      res.status(200).json({ pago });
+    }),
+  );
+
+  // Administración de medios de pago configurables (solo Tesorero y Administrador)
   router.get(
     '/admin/medios-pago',
-    exigirRoles('ADMINISTRADOR', 'DIRECTOR'),
+    exigirRoles('ADMINISTRADOR', 'TESORERO'),
     manejar(async (_req, res) => {
       const items = await service.listarMediosPago(false);
       res.status(200).json({ items });
@@ -57,7 +70,7 @@ export function crearRouterTesoreria(pool: Pool): Router {
 
   router.put(
     '/admin/medios-pago/:codigo',
-    exigirRoles('ADMINISTRADOR'),
+    exigirRoles('ADMINISTRADOR', 'TESORERO'),
     manejar(async (req, res) => {
       const codigo = codigoMedioPagoSchema.parse(req.params['codigo']);
       const datos = actualizarMedioPagoSchema.parse(req.body);
@@ -70,7 +83,7 @@ export function crearRouterTesoreria(pool: Pool): Router {
   // Administración de tarifas por trámite del TUPA vigente
   router.get(
     '/admin/tarifas',
-    exigirRoles('ADMINISTRADOR', 'DIRECTOR'),
+    exigirRoles('ADMINISTRADOR', 'TESORERO'),
     manejar(async (_req, res) => {
       const items = await service.listarTarifasTupaVigente();
       res.status(200).json({ items });
@@ -79,7 +92,7 @@ export function crearRouterTesoreria(pool: Pool): Router {
 
   router.put(
     '/admin/tarifas/:tramiteVersionId',
-    exigirRoles('ADMINISTRADOR'),
+    exigirRoles('ADMINISTRADOR', 'TESORERO'),
     manejar(async (req, res) => {
       const tramiteVersionId = uuidParamSchema.parse(req.params['tramiteVersionId']);
       const datos = configurarTarifaSchema.parse(req.body);
@@ -92,7 +105,7 @@ export function crearRouterTesoreria(pool: Pool): Router {
   // Administración del enlace orgánico con Subdirección
   router.get(
     '/admin/flujo',
-    exigirRoles('ADMINISTRADOR', 'DIRECTOR'),
+    exigirRoles('ADMINISTRADOR', 'TESORERO'),
     manejar(async (_req, res) => {
       const flujo = await service.obtenerConfiguracionFlujo();
       res.status(200).json(flujo);
@@ -101,7 +114,7 @@ export function crearRouterTesoreria(pool: Pool): Router {
 
   router.put(
     '/admin/flujo/subdireccion',
-    exigirRoles('ADMINISTRADOR'),
+    exigirRoles('ADMINISTRADOR', 'TESORERO'),
     manejar(async (req, res) => {
       const { areaId } = configurarSubdireccionSchema.parse(req.body);
       const actorId = String(res.locals['idOperador'] ?? '');
@@ -110,10 +123,10 @@ export function crearRouterTesoreria(pool: Pool): Router {
     }),
   );
 
-  // Operación de Caja / Validación de pagos
+  // Operación de Caja / Validación de pagos (exclusivo Tesorero y Administrador)
   router.get(
     '/ordenes',
-    exigirRoles('ADMINISTRADOR', 'DIRECTOR', 'MESA_PARTES'),
+    exigirRoles('ADMINISTRADOR', 'TESORERO'),
     manejar(async (req, res) => {
       const filtros = listarOrdenesQuerySchema.parse(req.query);
       const resultado = await service.listarOrdenes(filtros);
@@ -123,7 +136,7 @@ export function crearRouterTesoreria(pool: Pool): Router {
 
   router.get(
     '/ordenes/expediente/:expedienteId',
-    exigirRoles('ADMINISTRADOR', 'DIRECTOR', 'MESA_PARTES', 'SECRETARIO', 'ESPECIALISTA'),
+    exigirRoles('ADMINISTRADOR', 'TESORERO', 'DIRECTOR', 'MESA_PARTES', 'SECRETARIO', 'ESPECIALISTA'),
     manejar(async (req, res) => {
       const expedienteId = uuidParamSchema.parse(req.params['expedienteId']);
       const orden = await service.obtenerOrdenPorExpediente(expedienteId);
@@ -133,7 +146,7 @@ export function crearRouterTesoreria(pool: Pool): Router {
 
   router.post(
     '/ordenes/:ordenPagoId/validar',
-    exigirRoles('ADMINISTRADOR', 'DIRECTOR', 'MESA_PARTES'),
+    exigirRoles('ADMINISTRADOR', 'TESORERO'),
     manejar(async (req, res) => {
       const ordenPagoId = uuidParamSchema.parse(req.params['ordenPagoId']);
       const datos = validarPagoSchema.parse(req.body);
@@ -145,7 +158,7 @@ export function crearRouterTesoreria(pool: Pool): Router {
 
   router.post(
     '/ordenes/:ordenPagoId/rechazar',
-    exigirRoles('ADMINISTRADOR', 'DIRECTOR', 'MESA_PARTES'),
+    exigirRoles('ADMINISTRADOR', 'TESORERO'),
     manejar(async (req, res) => {
       const ordenPagoId = uuidParamSchema.parse(req.params['ordenPagoId']);
       const { motivo } = rechazarPagoSchema.parse(req.body);
@@ -157,7 +170,7 @@ export function crearRouterTesoreria(pool: Pool): Router {
 
   router.post(
     '/ordenes/:ordenPagoId/anular',
-    exigirRoles('ADMINISTRADOR', 'DIRECTOR'),
+    exigirRoles('ADMINISTRADOR', 'TESORERO'),
     manejar(async (req, res) => {
       const ordenPagoId = uuidParamSchema.parse(req.params['ordenPagoId']);
       const { motivo } = anularOrdenSchema.parse(req.body);

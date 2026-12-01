@@ -13,6 +13,13 @@ export type EstadoOrdenPago = (typeof ESTADOS_ORDEN_PAGO)[number];
 
 export const uuidParamSchema = z.string().trim().uuid('El identificador debe ser un UUID válido.');
 
+export const cutParamSchema = z
+  .string()
+  .trim()
+  .min(5, 'El código CUT debe tener al menos 5 caracteres.')
+  .max(30, 'El código CUT no puede superar los 30 caracteres.')
+  .transform((v) => v.toUpperCase());
+
 export const codigoMedioPagoSchema = z
   .string()
   .trim()
@@ -88,6 +95,20 @@ export const validarPagoSchema = z
   })
   .strict();
 
+export const registrarComprobantePublicoSchema = z
+  .object({
+    medioPagoCodigo: codigoMedioPagoSchema,
+    numeroComprobante: z
+      .string()
+      .trim()
+      .min(3, 'El número de operación o comprobante debe tener al menos 3 caracteres.')
+      .max(80, 'El número de operación o comprobante no puede superar los 80 caracteres.'),
+    montoPagado: z.number().min(0, 'El monto pagado no puede ser negativo.').max(99_999_999.99),
+    fechaPago: z.string().datetime({ message: 'La fecha de pago debe estar en formato ISO-8601.' }).optional(),
+    observacion: z.string().trim().max(300).optional(),
+  })
+  .strict();
+
 export const rechazarPagoSchema = z
   .object({
     motivo: z
@@ -121,6 +142,7 @@ export type ActualizarMedioPagoInput = z.infer<typeof actualizarMedioPagoSchema>
 export type ConfigurarTarifaInput = z.infer<typeof configurarTarifaSchema>;
 export type ConfigurarSubdireccionInput = z.infer<typeof configurarSubdireccionSchema>;
 export type ValidarPagoInput = z.infer<typeof validarPagoSchema>;
+export type RegistrarComprobantePublicoInput = z.infer<typeof registrarComprobantePublicoSchema>;
 export type RechazarPagoInput = z.infer<typeof rechazarPagoSchema>;
 export type AnularOrdenInput = z.infer<typeof anularOrdenSchema>;
 export type ListarOrdenesQueryInput = z.infer<typeof listarOrdenesQuerySchema>;

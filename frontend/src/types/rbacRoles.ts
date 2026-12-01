@@ -7,6 +7,7 @@ export type RolCanonicoId =
   | "SECRETARIO"
   | "ESPECIALISTA"
   | "MESA_PARTES"
+  | "TESORERO"
   | "CIUDADANO";
 
 export interface Rol {

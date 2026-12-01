@@ -9,6 +9,7 @@ export type RolSistema =
   | 'SECRETARIO'
   | 'ESPECIALISTA'
   | 'MESA_PARTES'
+  | 'TESORERO'
   | 'CIUDADANO';
 
 export interface UsuarioPerfil {

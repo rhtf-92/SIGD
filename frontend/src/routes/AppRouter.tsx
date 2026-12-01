@@ -8,6 +8,7 @@ import AtencionPage from "../pages/administracion/AtencionPage";
 import FirmaDniePage from "../pages/administracion/FirmaDniePage";
 import GestionCvdPage from "../pages/administracion/GestionCvdPage";
 import TesoreriaCajaPage from "../pages/administracion/TesoreriaCajaPage";
+import TesoreriaConfigPage from "../pages/administracion/TesoreriaConfigPage";
 import DashboardEjecutivoPage from "../pages/DashboardEjecutivoPage";
 import FlujoValidezLegalPage from "../pages/flujos/FlujoValidezLegalPage";
 import PasarelaFirmaPage from "../pages/flujos/PasarelaFirmaPage";
@@ -23,6 +24,7 @@ import MesaPartesVirtualPage from "../pages/MesaPartesVirtualPage";
 import VentanillaPresencialPage from "../pages/tramite/VentanillaPresencialPage";
 import TramitePage from "../pages/tramite/TramitePage";
 import ConsultaPublicaPage from "../pages/tramite/ConsultaPublicaPage";
+import PortalTesoreriaPage from "../pages/tramite/PortalTesoreriaPage";
 import ProyectorResolucionesPage from "../pages/flujos/ProyectorResolucionesPage";
 import AdminRoutes from "./AdminRoutes";
 import ProtectedRoute from "./ProtectedRoute";
@@ -36,6 +38,7 @@ export default function AppRouter() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/acceso-denegado" element={<AccesoDenegadoPage />} />
       <Route path="/tupa" element={<TupaVigentePage />} />
+      <Route path="/tesoreria" element={<PortalTesoreriaPage />} />
             <Route
         path="/tupa/gestion"
         element={
@@ -110,10 +113,20 @@ export default function AppRouter() {
         }
       />
       <Route
+        path="/administracion/tesoreria"
+        element={
+          <ProtectedRoute
+            requiredRoles={["ADMINISTRADOR", "TESORERO"]}
+          >
+            <TesoreriaConfigPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/administracion/tesoreria/caja"
         element={
           <ProtectedRoute
-            requiredRoles={["ADMINISTRADOR", "DIRECTOR", "MESA_PARTES"]}
+            requiredRoles={["ADMINISTRADOR", "TESORERO"]}
           >
             <TesoreriaCajaPage />
           </ProtectedRoute>
