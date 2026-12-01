@@ -137,3 +137,5 @@ backend\docs\PLAN_DE_TRABAJO_BACKEND_100_CONFORMIDAD.md
 backend\docs\INFORME_AUDITORIA_CONFORMIDAD_100_BACKEND.md
 # Cache local de npm
 frontend/.npm-cache/
+
+backend/certs/

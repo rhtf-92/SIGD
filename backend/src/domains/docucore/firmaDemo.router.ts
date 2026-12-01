@@ -32,6 +32,7 @@ export function crearRouterFirmaDemo(pool: Pool): Router {
       page.drawText(`Firmado por: ${sin(firmante)}`, { x: 50, y: y - 20, size: 10, font });
       page.drawText(`Fecha: ${new Date().toISOString()}`, { x: 50, y: y - 36, size: 10, font });
       let bytes = Buffer.from(await pdf.save());
+      let firmaCripto = false;
       const key = `resoluciones/firma-${Date.now()}.pdf`;
 
       const s3 = new S3Client({ region: 'us-east-1', endpoint: process.env.S3_ENDPOINT, forcePathStyle: true,
@@ -65,13 +66,26 @@ export function crearRouterFirmaDemo(pool: Pool): Router {
       try {
         const { CvdStampService } = await import('./cvdStamp.service.js');
         bytes = await new CvdStampService(process.env.HOST_PUBLICO ?? 'http://localhost:3000').estampar(bytes, cvd);
+        try {
+          const modSign: any = await import('@signpdf/signpdf');
+          const signpdf: any = modSign.default?.sign ? modSign.default : (modSign.default?.default ?? modSign);
+          const { P12Signer } = await import('@signpdf/signer-p12');
+          const { pdflibAddPlaceholder } = await import('@signpdf/placeholder-pdf-lib');
+          const fs = await import('node:fs');
+          const doc = await PDFDocument.load(bytes);
+          pdflibAddPlaceholder({ pdfDoc: doc, reason: 'Firma digital de documento oficial', contactInfo: 'sigd@iestp-suiza.edu.pe', name: 'Director General IESTP Suiza', location: 'Pucallpa, Ucayali' });
+          const conPlaceholder = Buffer.from(await doc.save({ useObjectStreams: false }));
+          const signer = new P12Signer(fs.readFileSync(process.env.FIRMA_P12_PATH ?? '/app/certs/firmante-demo.p12'), { passphrase: process.env.FIRMA_P12_PASS ?? 'demo-p12-2026' });
+          bytes = Buffer.from(await signpdf.sign(conPlaceholder, signer));
+          firmaCripto = true;
+        } catch (e) { console.error('[firmar-demo] No se pudo aplicar la firma criptografica:', (e as Error).message); }
         const sha1 = sha(bytes);
         await pool.query('UPDATE sigd_doc.firma_digital_documento SET sha256_firmado=$1 WHERE documento_id=$2', [sha1, docId]);
         await pool.query('UPDATE sigd_doc.documento_adjunto SET sha256=$1, tamano_bytes=$2 WHERE documento_adjunto_id=$3', [sha1, bytes.length, docId]);
       } catch (e) { console.error('[firmar-demo] No se pudo estampar el QR/CVD:', (e as Error).message); }
 
       await s3.send(new PutObjectCommand({ Bucket: BUCKET, Key: key, Body: bytes, ContentType: 'application/pdf' }));
-      res.status(200).json({ cvd, urlFirmado: `/api/v1/storage/download/${encodeURIComponent(BUCKET)}/${encodeURIComponent(key)}`, timestamp: new Date().toISOString() });
+      res.status(200).json({ cvd, firmaCriptografica: firmaCripto, urlFirmado: `/api/v1/storage/download/${encodeURIComponent(BUCKET)}/${encodeURIComponent(key)}`, timestamp: new Date().toISOString() });
     } catch (e) {
       console.error('[firmar-demo]', e);
       res.status(500).json({ message: (e as Error).message });
