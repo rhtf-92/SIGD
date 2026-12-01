@@ -38,6 +38,10 @@ export default function ExpedienteTable({
     );
   }
 
+  const expedientesOrdenados = [...expedientes].sort((a, b) =>
+    a.cut.localeCompare(b.cut, undefined, { numeric: true, sensitivity: "base" }),
+  );
+
   return (
     <div
       role="region"
@@ -54,7 +58,7 @@ export default function ExpedienteTable({
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
-          {expedientes.map((e) => {
+          {expedientesOrdenados.map((e) => {
             const area = obtenerInfoArea(e.areaActualId, e.areaActualNombre);
             const estadoSla = estadosSla.get(e.idExpediente);
             const terminal = esEstadoSlaTerminal(e.estadoActual);
