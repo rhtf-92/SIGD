@@ -91,6 +91,7 @@ export function useRefirmaGateway(
 
   const documentoRef = useRef<DocumentoOficial | null>(null);
   const dniRef = useRef<string>("");
+  const resultadoRealRef = useRef<RefirmaRespuestaDTO | null>(null);
   const secuenciaActivaRef = useRef(false);
   const pasoRef = useRef<number | null>(null);
   const temporizadorLargoRef = useRef<number | null>(null);
@@ -133,11 +134,13 @@ export function useRefirmaGateway(
         setSegundosRestantes(null);
         const doc = documentoRef.current;
         if (!doc) return;
-        const respuesta: RefirmaRespuestaDTO = {
-          cvd: generarCvdDocumento(doc),
-          urlFirmado: doc.urlPdfOriginal,
-          timestamp: new Date().toISOString(),
-        };
+        const respuesta = resultadoRealRef.current;
+        if (!respuesta) {
+          setPasoActual(null);
+          setMensajeError("El servidor no devolvio el CVD de la firma.");
+          setEstado("ERROR");
+          return;
+        }
         setResultado(respuesta);
         setPasoActual(null);
         setEstado("COMPLETADO");
@@ -167,6 +170,7 @@ export function useRefirmaGateway(
       secuenciaActivaRef.current = true;
       documentoRef.current = doc;
       dniRef.current = firmanteDni;
+      resultadoRealRef.current = null;
 
       setDocumento(doc);
       setResultado(null);
@@ -201,40 +205,22 @@ export function useRefirmaGateway(
 
       // Invocación a pasarela real
       void (async () => {
-        let uriProtocolarFinal: string;
         try {
-          const res = await apiClient.post<{
-            sesionId: string;
-            token: string;
-            uriProtocolar: string;
-            urlDocumento: string;
-            hashDocumento: string;
-          }>("/api/v1/firma/invocar-refirma", {
-            documentoId: String(doc.idDocumento),
-            firmante: {
-              id: firmanteDni,
-              nombre: "Director General",
-              documento: firmanteDni,
-            },
-            hostPublico: typeof window !== "undefined" ? window.location.host : "localhost:3000",
+          const res = await apiClient.post<{ cvd: string; urlFirmado: string; timestamp: string }>("/api/v1/firma/firmar-demo", {
+            numero: doc.numeroCorrelativo,
+            asunto: doc.asunto,
+            tipoActo: doc.tipoActo,
+            firmante: { nombre: "Director General", documento: firmanteDni },
           });
-          uriProtocolarFinal = res.data.uriProtocolar;
+          resultadoRealRef.current = { cvd: res.data.cvd, urlFirmado: res.data.urlFirmado, timestamp: res.data.timestamp };
         } catch {
-          const parametros: RefirmaParamDTO = {
-            idDocumento: doc.idDocumento,
-            firmanteDni,
-            tokenSesion: generarTokenSesion(),
-            hashSha256: doc.hashSha256,
-            urlCallback: `${window.location.origin}/api/v1/firma/callback-refirma`,
-            proveedor: "REFIRMA_RENIEC",
-          };
-          uriProtocolarFinal = construirUriRefirma(parametros);
-        }
-
-        try {
-          dispararProtocoloViaIframe(uriProtocolarFinal);
-        } catch {
-          // El navegador carece de un manejador registrado para refirma://.
+          if (!secuenciaActivaRef.current) return;
+          secuenciaActivaRef.current = false;
+          limpiarTemporizadores();
+          setPasoActual(null);
+          setSegundosRestantes(null);
+          setMensajeError("No se pudo completar la firma en el servidor. Verifique que el backend este activo.");
+          setEstado("ERROR");
         }
       })();
     },

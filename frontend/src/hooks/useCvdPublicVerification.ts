@@ -135,7 +135,7 @@ async function consultarMock(codigoCvd: string): Promise<ValidacionCVDResult> {
 async function consultarApi(codigoCvd: string): Promise<ValidacionCVDResult> {
   const normalizado = normalizarCvd(codigoCvd);
   const { data } = await apiClient.get<RespuestaValidadorApi>(
-    `/api/v1/validador/cvd/${encodeURIComponent(normalizado)}`,
+    `/api/v1/validador-cvd/verificar/${encodeURIComponent(normalizado)}`,
   );
   const esValido = Boolean(data.esValido ?? data.valido);
   const selloTiempoTsa =

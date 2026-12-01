@@ -60,10 +60,10 @@ export async function registrarCallbackRefirma(
     throw new Error('Los datos recibidos desde Refirma son inválidos.');
   }
 
-  const documento = await cliente.query<{ id_documento_adjunto: string }>(
-    `SELECT id_documento_adjunto
+  const documento = await cliente.query<{ documento_adjunto_id: string }>(
+    `SELECT documento_adjunto_id
        FROM sigd_doc.documento_adjunto
-      WHERE id_documento_adjunto = $1
+      WHERE documento_adjunto_id = $1
       FOR UPDATE`,
     [datos.documento_id],
   );

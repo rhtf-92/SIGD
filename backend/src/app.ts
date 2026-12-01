@@ -1,3 +1,4 @@
+import { crearRouterFirmaDemo } from './domains/docucore/firmaDemo.router.js';
 import express, { Express } from 'express';
 import type { Pool } from 'pg';
 import { contextMiddleware } from './middleware/context-middleware.js';
@@ -279,6 +280,7 @@ export function construirApp(
    * DocuCore - Foliación continua AGN, Callback Refirma y Validador CVD/QR (#31, #35, #36)
    */
   app.use('/api', crearRouterDocuCore(pool));
+app.use('/api/v1/firma', crearRouterFirmaDemo(pool));
   const verificadorCvd = crearVerificadorCvd(pool);
   app.get('/api/v1/validador/cvd/:codigo', (req, res, next) => {
     (req.params as Record<string, string>).cvd = req.params.codigo;

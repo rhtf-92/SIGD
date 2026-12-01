@@ -21,6 +21,7 @@ services:
   minio:
     image: cgr.dev/chainguard/minio:latest
     container_name: sigd_minio
+    command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadminpassword
@@ -60,6 +61,10 @@ services:
       S3_BUCKET: sigd-expedientes
       REDIS_URL: redis://redis:6379
       OUTBOX_POLL_INTERVAL_MS: 5000
+      REFIRMA_WEBHOOK_SECRET: demo-secret-refirma-2026
+      REFIRMA_EXIGIR_HTTPS: "false"
+      REFIRMA_HOSTS_PERMITIDOS: localhost
+      HOST_PUBLICO: http://localhost:3000
     ports:
       - "3000:3000"
     depends_on:

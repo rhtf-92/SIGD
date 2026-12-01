@@ -20,7 +20,7 @@ import {
   validarCvd,
 } from "../../utils/cvdValidator";
 
-const PATRON_CVD = /CVD-\d{2,4}-[A-Z]{2,6}-\d{4,6}-[A-Z0-9]{4}/;
+const PATRON_CVD = /CVD-\d{2,4}-(?:[A-Z]{2,6}-\d{4,6}-[A-Z0-9]{4}|[A-Z0-9]{16})/;
 
 export default function ValidadorPublicoCvdPage() {
   const [codigo, setCodigo] = useState("");
@@ -193,10 +193,10 @@ export default function ValidadorPublicoCvdPage() {
               onKeyDown={(e) => {
                 if (e.key === "Enter") verificarCodigo();
               }}
-              placeholder="CVD-2026-RD-000412-892F"
+              placeholder="CVD-2026-C896E2332DD925E9"
               spellCheck={false}
               autoComplete="off"
-              maxLength={26}
+              maxLength={40}
               aria-describedby="ayuda-cvd"
               aria-invalid={mensaje ? true : undefined}
               className="min-w-0 flex-1 rounded-lg border border-slate-300 px-4 py-2.5 font-mono text-sm uppercase placeholder:font-sans placeholder:normal-case focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none"
