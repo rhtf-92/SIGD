@@ -626,7 +626,7 @@ export class MesaPartesDigitalService {
         transaccionAbierta = false;
       }
 
-      // Notificación automática e inmediata al correo del administrado
+      // Notificación automática e inmediata al correo del administrado con su Cargo Oficial PDF adjunto
       if (datos.correo) {
         void notificadorInstitucional.notificarRadicacionDigital({
           correo: datos.correo,
@@ -638,6 +638,13 @@ export class MesaPartesDigitalService {
           totalFolios: totalPaginasFoliadas,
           montoPago: ordenPagoInfo?.monto,
           codigoPago: ordenPagoInfo?.codigoPago,
+          adjuntos: [
+            {
+              nombreArchivo: `Cargo_Mesa_Digital_${cut}.pdf`,
+              contenidoBuffer: cargoPdfBuffer,
+              mimeType: 'application/pdf',
+            },
+          ],
         }).catch((err) => {
           console.warn('[AVISO] No se pudo enviar el correo de confirmación de radicación:', err);
         });

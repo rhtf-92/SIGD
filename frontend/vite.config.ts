@@ -1,12 +1,79 @@
 /// <reference types="vitest/config" />
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+
+const requireCjs = createRequire(import.meta.url);
+
+/**
+ * Garantiza compatibilidad visual 100% en navegadores de Windows 7 / 8.1 (Chrome <= 109),
+ * Android WebView y Safari antiguos convirtiendo colores oklch(), color-mix() y gradientes
+ * "in oklab" de Tailwind CSS v4 a equivalentes universales HEX / RGBA + CSS3 estándar.
+ */
+function compatibilidadCssUniversalPlugin(): Plugin {
+  const transformarCssLegacy = (cssTexto: string, nombreArchivo: string, minificar: boolean): string => {
+    const sinGradienteOklab = cssTexto.replace(
+      /(--tw-gradient-position\s*:\s*[^;}]+?)\s+in\s+(?:oklab|oklch|srgb|hsl)\b/g,
+      "$1",
+    );
+    try {
+      const { transform } = requireCjs("lightningcss") as {
+        transform: (opts: {
+          filename: string;
+          code: Buffer;
+          minify: boolean;
+          targets: Record<string, number>;
+          errorRecovery?: boolean;
+        }) => { code: Uint8Array };
+      };
+      const resultado = transform({
+        filename: nombreArchivo,
+        code: Buffer.from(sinGradienteOklab, "utf8"),
+        minify: minificar,
+        errorRecovery: true,
+        targets: {
+          chrome: 85 << 16,
+          edge: 85 << 16,
+          firefox: 78 << 16,
+          safari: 13 << 16,
+          ios_saf: 13 << 16,
+        },
+      });
+      return Buffer.from(resultado.code).toString("utf8");
+    } catch {
+      return sinGradienteOklab;
+    }
+  };
+
+  return {
+    name: "sigd-css-universal-compat",
+    enforce: "post",
+    transform(code, id) {
+      if (!id.includes(".css")) return null;
+      return {
+        code: transformarCssLegacy(code, "styles.css", false),
+        map: null,
+      };
+    },
+    generateBundle(_options, bundle) {
+      for (const [fileName, item] of Object.entries(bundle)) {
+        if (item.type === "asset" && fileName.endsWith(".css")) {
+          const fuente =
+            typeof item.source === "string"
+              ? item.source
+              : Buffer.from(item.source).toString("utf8");
+          item.source = transformarCssLegacy(fuente, fileName, true);
+        }
+      }
+    },
+  };
+}
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), compatibilidadCssUniversalPlugin()],
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),
@@ -32,6 +99,7 @@ export default defineConfig({
     },
   },
   build: {
+    target: ["es2020", "chrome87", "edge88", "firefox78", "safari14"],
     chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {

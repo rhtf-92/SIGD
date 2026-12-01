@@ -49,3 +49,7 @@ services:
         value: "true"
       - key: REFIRMA_EXIGIR_HTTPS
         value: "false"
+      - key: SMTP_FROM
+        value: "SIGD - IESTP Suiza <arevalovillacortar@gmail.com>"
+      - key: GOOGLE_SCRIPT_EMAIL_URL
+        sync: false

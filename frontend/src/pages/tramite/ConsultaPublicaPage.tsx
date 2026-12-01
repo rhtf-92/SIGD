@@ -239,9 +239,9 @@ export default function ConsultaPublicaPage() {
         {/* Cabecera Institucional */}
         <header className="rounded-3xl border border-slate-200 bg-white shadow-lg overflow-hidden">
           {/* Cinta tricolor institucional IESTP "Suiza" Pucallpa */}
-          <div className="h-1.5 w-full bg-gradient-to-r from-[#0072bc] via-[#e6007e] to-[#f9e000]" />
+          <div className="h-1.5 w-full bg-[#0072bc] bg-gradient-to-r from-[#0072bc] via-[#e6007e] to-[#f9e000]" />
           {/* Banner institucional */}
-          <div className="relative bg-gradient-to-br from-[#042454] via-[#00559e] to-[#0072bc] px-6 py-7 sm:px-9 sm:py-8 text-white">
+          <div className="relative bg-[#042454] bg-gradient-to-br from-[#042454] via-[#00559e] to-[#0072bc] px-6 py-7 sm:px-9 sm:py-8 text-white">
             <div className="pointer-events-none absolute -right-10 -top-12 h-52 w-52 rounded-full bg-white/10" />
             <div className="pointer-events-none absolute right-24 -bottom-16 h-40 w-40 rounded-full bg-[#e6007e]/15" />
             <div className="pointer-events-none absolute left-0 bottom-0 h-1 w-full bg-gradient-to-r from-[#f9e000] via-[#e6007e] to-[#0072bc]" />

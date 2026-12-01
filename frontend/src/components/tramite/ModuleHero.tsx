@@ -73,9 +73,9 @@ export function ModuleHero({
   footer?: ReactNode;
 }) {
   return (
-    <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#042454] via-[#00559e] to-[#0072bc] text-white shadow-lg ring-1 ring-white/15">
+    <section className="relative overflow-hidden rounded-3xl bg-[#042454] bg-gradient-to-br from-[#042454] via-[#00559e] to-[#0072bc] text-white shadow-lg ring-1 ring-white/15">
       {/* Cinta tricolor institucional superior */}
-      <div className="h-1.5 w-full bg-gradient-to-r from-[#0072bc] via-[#e6007e] to-[#f9e000]" />
+      <div className="h-1.5 w-full bg-[#0072bc] bg-gradient-to-r from-[#0072bc] via-[#e6007e] to-[#f9e000]" />
 
       {/* Marca de agua del engranaje institucional */}
       <SuizaGearWatermark />

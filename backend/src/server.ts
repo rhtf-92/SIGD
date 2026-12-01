@@ -27,6 +27,15 @@ const databaseUrl =
   process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/sigd_prueba';
 const port = Number(process.env.PORT ?? 3000);
 
+// En despliegues públicos en la nube (ej. Render), propagar automáticamente el dominio HTTPS real
+// hacia FRONTEND_URL y DEMO_QR_PUBLIC_URL para que los QR, cargos PDF y botones de correo abran el dominio público.
+if (process.env.RENDER_EXTERNAL_URL && !process.env.FRONTEND_URL) {
+  process.env.FRONTEND_URL = process.env.RENDER_EXTERNAL_URL;
+}
+if (process.env.RENDER_EXTERNAL_URL && !process.env.DEMO_QR_PUBLIC_URL) {
+  process.env.DEMO_QR_PUBLIC_URL = process.env.RENDER_EXTERNAL_URL;
+}
+
 const pool = crearPool(databaseUrl);
 const busSse = new BusSse();
 

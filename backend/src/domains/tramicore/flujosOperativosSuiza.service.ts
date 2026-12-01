@@ -753,6 +753,13 @@ export class FlujosOperativosSuizaService {
             totalFolios: 1,
             montoPago: ordenPagoInfo?.monto,
             codigoPago: ordenPagoInfo?.codigoPago,
+            adjuntos: [
+              {
+                nombreArchivo: `Cargo_Mesa_Digital_${cut}.pdf`,
+                contenidoBuffer: cargoPdfBuffer,
+                mimeType: 'application/pdf',
+              },
+            ],
           })
           .catch(() => undefined);
       }

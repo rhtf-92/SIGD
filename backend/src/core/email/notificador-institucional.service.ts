@@ -123,14 +123,181 @@ export class NotificadorInstitucionalService {
   }
 
   /**
-   * Envía un correo electrónico formal usando SMTP o fallback auditado.
+   * Diagnóstico del canal de transporte de correo activo (HTTPS Puerto 443 para nube o SMTP local).
+   */
+  obtenerEstadoConfiguracion() {
+    const tieneGoogleScript = Boolean(process.env.GOOGLE_SCRIPT_EMAIL_URL?.trim());
+    const tieneBrevo = Boolean(process.env.BREVO_API_KEY?.trim());
+    const tieneResend = Boolean(process.env.RESEND_API_KEY?.trim());
+    const tieneSmtp = Boolean(process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim());
+    const enRenderFree = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL);
+
+    let canalActivo = 'NINGUNO_CONFIGURADO';
+    if (tieneGoogleScript) canalActivo = 'GOOGLE_APPS_SCRIPT_HTTPS_443';
+    else if (tieneBrevo) canalActivo = 'BREVO_API_HTTPS_443';
+    else if (tieneResend) canalActivo = 'RESEND_API_HTTPS_443';
+    else if (tieneSmtp) canalActivo = enRenderFree ? 'SMTP_BLOQUEADO_EN_RENDER_FREE' : 'SMTP_DIRECTO_LOCAL';
+
+    return {
+      canalActivo,
+      listoParaEnviarEnNube: tieneGoogleScript || tieneBrevo || tieneResend,
+      tieneGoogleScript,
+      tieneBrevo,
+      tieneResend,
+      tieneSmtp,
+      enRenderFree,
+      avisoRender:
+        enRenderFree && !tieneGoogleScript && !tieneBrevo && !tieneResend
+          ? 'Render Free bloquea los puertos SMTP 25, 465 y 587. Configure GOOGLE_SCRIPT_EMAIL_URL (gratis con Gmail por puerto HTTPS 443) o BREVO_API_KEY.'
+          : null,
+    };
+  }
+
+  /**
+   * Envío por HTTPS (Puerto 443) mediante Google Apps Script Web App usando la propia cuenta Gmail institucional.
+   * No sufre bloqueo de puertos SMTP en Render Free, Railway ni otros servicios gratuitos en la nube.
+   */
+  private async enviarViaGoogleAppsScriptHttps(
+    scriptUrl: string,
+    opciones: OpcionesCorreo,
+    remitenteNombre: string,
+  ): Promise<void> {
+    const payload = {
+      secret: process.env.GOOGLE_SCRIPT_EMAIL_SECRET?.trim() || undefined,
+      to: opciones.para.trim(),
+      subject: opciones.asunto,
+      html: opciones.cuerpoHtml,
+      text: opciones.cuerpoTexto,
+      senderName: remitenteNombre,
+      attachments: (opciones.adjuntos || []).map((adj) => ({
+        filename: adj.nombreArchivo,
+        mimeType: adj.mimeType || 'application/pdf',
+        base64: adj.contenidoBuffer.toString('base64'),
+      })),
+    };
+
+    const respuesta = await fetch(scriptUrl.trim(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      redirect: 'follow',
+      signal: AbortSignal.timeout(15000),
+    });
+
+    if (!respuesta.ok) {
+      const detalle = await respuesta.text().catch(() => '');
+      throw new Error(`HTTP ${respuesta.status} en Google Apps Script Relay: ${detalle.slice(0, 200)}`);
+    }
+
+    const textoResp = await respuesta.text().catch(() => '');
+    if (textoResp) {
+      try {
+        const json = JSON.parse(textoResp) as { ok?: boolean; error?: string };
+        if (json.ok === false) {
+          throw new Error(json.error || 'Google Apps Script reportó fallo de envío.');
+        }
+      } catch (e) {
+        if (e instanceof Error && e.message.includes('Google Apps Script')) throw e;
+      }
+    }
+  }
+
+  /**
+   * Envío por HTTPS (Puerto 443) mediante API transaccional de Brevo (300 correos/día gratis a cualquier destinatario).
+   */
+  private async enviarViaBrevoHttps(
+    apiKey: string,
+    opciones: OpcionesCorreo,
+    fromEmail: string,
+    fromName: string,
+  ): Promise<void> {
+    const body: Record<string, unknown> = {
+      sender: { name: fromName, email: fromEmail },
+      to: [{ email: opciones.para.trim() }],
+      subject: opciones.asunto,
+      htmlContent: opciones.cuerpoHtml,
+      textContent: opciones.cuerpoTexto,
+    };
+    if (opciones.adjuntos && opciones.adjuntos.length > 0) {
+      body.attachment = opciones.adjuntos.map((adj) => ({
+        name: adj.nombreArchivo,
+        content: adj.contenidoBuffer.toString('base64'),
+      }));
+    }
+
+    const respuesta = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'api-key': apiKey.trim(),
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    if (!respuesta.ok) {
+      const errTxt = await respuesta.text().catch(() => '');
+      throw new Error(`Brevo HTTP ${respuesta.status}: ${errTxt.slice(0, 240)}`);
+    }
+  }
+
+  /**
+   * Envío por HTTPS (Puerto 443) mediante API de Resend.
+   */
+  private async enviarViaResendHttps(
+    apiKey: string,
+    opciones: OpcionesCorreo,
+    fromHeader: string,
+  ): Promise<void> {
+    const remitenteResend = process.env.RESEND_FROM?.trim() || fromHeader;
+    const body: Record<string, unknown> = {
+      from: remitenteResend,
+      to: [opciones.para.trim()],
+      subject: opciones.asunto,
+      html: opciones.cuerpoHtml,
+      text: opciones.cuerpoTexto,
+    };
+    if (opciones.adjuntos && opciones.adjuntos.length > 0) {
+      body.attachments = opciones.adjuntos.map((adj) => ({
+        filename: adj.nombreArchivo,
+        content: adj.contenidoBuffer.toString('base64'),
+      }));
+    }
+
+    const respuesta = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey.trim()}`,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    if (!respuesta.ok) {
+      const errTxt = await respuesta.text().catch(() => '');
+      throw new Error(`Resend HTTP ${respuesta.status}: ${errTxt.slice(0, 240)}`);
+    }
+  }
+
+  /**
+   * Envía un correo electrónico formal priorizando canales HTTPS Puerto 443 (compatibles con Render Free)
+   * y manteniendo soporte completo de SMTP directo para ejecución local.
    */
   async enviarCorreo(opciones: OpcionesCorreo): Promise<boolean> {
     const smtpHost = process.env.SMTP_HOST || 'smtp.gmail.com';
     const smtpPort = Number(process.env.SMTP_PORT || 465);
     const smtpUser = process.env.SMTP_USER;
     const smtpPass = process.env.SMTP_PASS;
-    const remitente = process.env.SMTP_FROM || 'arevalovillacortar@gmail.com';
+    const remitente = process.env.SMTP_FROM || 'SIGD - IESTP Suiza <arevalovillacortar@gmail.com>';
+    const fromEmail = (remitente.match(/<([^>]+)>/)?.[1] || smtpUser || 'arevalovillacortar@gmail.com').trim();
+    const fromName = (remitente.replace(/<[^>]+>/g, '').replace(/"/g, '').trim()) || 'SIGD - IESTP Suiza de Pucallpa';
+
+    const googleScriptUrl = process.env.GOOGLE_SCRIPT_EMAIL_URL?.trim();
+    const brevoApiKey = process.env.BREVO_API_KEY?.trim();
+    const resendApiKey = process.env.RESEND_API_KEY?.trim();
+
     let entregadoSmtp = false;
 
     console.info(
@@ -145,7 +312,41 @@ export class NotificadorInstitucionalService {
       `=======================================================\n`
     );
 
-    if (smtpHost && smtpUser && smtpPass) {
+    // 1. Canal HTTPS Puerto 443 vía Google Apps Script (ideal para Gmail gratis en Render Free)
+    if (!entregadoSmtp && googleScriptUrl) {
+      try {
+        await this.enviarViaGoogleAppsScriptHttps(googleScriptUrl, opciones, fromName);
+        entregadoSmtp = true;
+        console.info(`✅ [CORREO ENTREGADO VÍA GOOGLE APPS SCRIPT HTTPS:443] A ${opciones.para}`);
+      } catch (err) {
+        console.warn(`⚠️ [FALLO GOOGLE APPS SCRIPT]`, err);
+      }
+    }
+
+    // 2. Canal HTTPS Puerto 443 vía Brevo API
+    if (!entregadoSmtp && brevoApiKey) {
+      try {
+        await this.enviarViaBrevoHttps(brevoApiKey, opciones, fromEmail, fromName);
+        entregadoSmtp = true;
+        console.info(`✅ [CORREO ENTREGADO VÍA BREVO API HTTPS:443] A ${opciones.para}`);
+      } catch (err) {
+        console.warn(`⚠️ [FALLO BREVO API]`, err);
+      }
+    }
+
+    // 3. Canal HTTPS Puerto 443 vía Resend API
+    if (!entregadoSmtp && resendApiKey) {
+      try {
+        await this.enviarViaResendHttps(resendApiKey, opciones, remitente);
+        entregadoSmtp = true;
+        console.info(`✅ [CORREO ENTREGADO VÍA RESEND API HTTPS:443] A ${opciones.para}`);
+      } catch (err) {
+        console.warn(`⚠️ [FALLO RESEND API]`, err);
+      }
+    }
+
+    // 4. Canal SMTP directo (funciona en PC local o VPS sin bloqueo de puerto 465/587)
+    if (!entregadoSmtp && smtpHost && smtpUser && smtpPass) {
       try {
         await this.enviarViaSmtpSocket({
           host: smtpHost,
@@ -191,6 +392,7 @@ export class NotificadorInstitucionalService {
     totalFolios: number;
     montoPago?: number;
     codigoPago?: string;
+    adjuntos?: AdjuntoCorreoPdf[];
   }): Promise<void> {
     datos = {
       ...datos,
@@ -287,6 +489,7 @@ Av. Túpac Amaru s/n, Pucallpa - Ucayali
       asunto,
       cuerpoTexto,
       cuerpoHtml,
+      adjuntos: datos.adjuntos,
     });
   }
 
@@ -404,6 +607,7 @@ Av. Túpac Amaru Km. 4.200, Callería, Pucallpa - Ucayali
     trackingUrl: string;
     documentoUrl?: string;
     cvd?: string;
+    adjuntos?: AdjuntoCorreoPdf[];
   }): Promise<void> {
     datos = {
       ...datos,
@@ -487,6 +691,7 @@ IESTP "Suiza" - Pucallpa
       asunto,
       cuerpoTexto,
       cuerpoHtml,
+      adjuntos: datos.adjuntos,
     });
   }
 

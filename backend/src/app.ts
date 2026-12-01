@@ -233,8 +233,16 @@ export function construirApp(
   app.get('/api/v1/sistema/correos-salida', (_req, res) => {
     res.json({
       ok: true,
+      estadoTransporte: notificadorInstitucional.obtenerEstadoConfiguracion(),
       total: notificadorInstitucional.obtenerCorreosSalida().length,
       correos: notificadorInstitucional.obtenerCorreosSalida(),
+    });
+  });
+
+  app.get('/api/v1/sistema/estado-correo', (_req, res) => {
+    res.json({
+      ok: true,
+      ...notificadorInstitucional.obtenerEstadoConfiguracion(),
     });
   });
 
@@ -560,6 +568,7 @@ export function construirApp(
           next();
           return;
         }
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.sendFile(path.join(frontendDistPath, 'index.html'));
       });
     }
