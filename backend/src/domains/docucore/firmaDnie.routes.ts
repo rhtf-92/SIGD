@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { exigirRoles } from '../../core/auth/exigirRol.js';
@@ -19,13 +21,46 @@ import { registrarAuditoriaSistema } from '../organicore/seguridadAuditoria.rout
 import { TIPOS_DOCUMENTO_CVD } from './cvdRegistro.routes.js';
 import { CvdStampService } from './cvdStamp.service.js';
 import {
+  extraerInfoCertificadoX509,
+  formatearFechaHoraPeru,
   inyectarFirmaCmsEnPdf,
   prepararPdfParaFirmaDnie,
+  sanitizarWinAnsi,
   verificarCertificadoYFirmaDnie,
+  type InfoCertificadoX509,
 } from './padesPdf.service.js';
 
 const MAX_PDF_BYTES = 8 * 1024 * 1024;
 const SESSION_TTL_MS = 5 * 60 * 1000;
+
+let logoInstitucionalCache: Buffer | null | undefined;
+
+function cargarLogoInstitucional(): Buffer | null {
+  if (logoInstitucionalCache !== undefined) {
+    return logoInstitucionalCache;
+  }
+  const candidatos = [
+    process.env['FRONTEND_DIST_DIR'] ? path.join(process.env['FRONTEND_DIST_DIR'], 'img', 'logo.jpg') : '',
+    path.resolve(process.cwd(), 'assets', 'logo-iestp-suiza.jpg'),
+    path.resolve(process.cwd(), 'backend', 'assets', 'logo-iestp-suiza.jpg'),
+    path.resolve(process.cwd(), 'frontend', 'dist', 'img', 'logo.jpg'),
+    path.resolve(process.cwd(), '..', 'frontend', 'public', 'img', 'logo.jpg'),
+    path.resolve(process.cwd(), 'frontend', 'public', 'img', 'logo.jpg'),
+  ].filter(Boolean);
+
+  for (const ruta of candidatos) {
+    try {
+      if (fs.existsSync(ruta)) {
+        logoInstitucionalCache = fs.readFileSync(ruta);
+        return logoInstitucionalCache;
+      }
+    } catch {
+      // Continuar con la siguiente ruta candidata.
+    }
+  }
+  logoInstitucionalCache = null;
+  return null;
+}
 
 const esquemaPreparar = z.object({
   numeroDocumento: z
@@ -47,6 +82,9 @@ const esquemaPreparar = z.object({
     .min(2, 'El cargo del firmante es obligatorio.')
     .max(160),
   firmanteDni: z.string().trim().max(20).optional().nullable(),
+  certificatePem: z.string().trim().max(16384).optional(),
+  certificadoThumbprint: z.string().trim().max(128).optional(),
+  certificadoProveedor: z.string().trim().max(200).optional(),
   motivoFirma: z.string().trim().max(250).optional(),
   pdfBase64: z.string().optional(),
   nombreArchivo: z.string().trim().max(255).optional(),
@@ -79,14 +117,6 @@ function manejar(fn: (req: Request, res: Response) => Promise<void>) {
   return (req: Request, res: Response, next: NextFunction): void => {
     fn(req, res).catch(next);
   };
-}
-
-function sanitizarWinAnsi(texto: string): string {
-  return texto
-    .replace(/[\u2013\u2014]/g, '-')
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
-    .replace(/[^\x20-\x7E\xA0-\xFF]/g, ' ');
 }
 
 function envolverLineas(texto: string, maxCaracteres: number): string[] {
@@ -135,7 +165,58 @@ function decodificarPdfBase64(raw: string): Buffer {
   return buf;
 }
 
-async function construirPdfBaseDnie(datos: {
+function formatearFechaCortaPeru(fechaIso: string | null | undefined): string {
+  if (!fechaIso) return 'Vigente';
+  const fecha = new Date(fechaIso);
+  if (Number.isNaN(fecha.getTime())) return 'Vigente';
+  return new Intl.DateTimeFormat('es-PE', {
+    timeZone: 'America/Lima',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(fecha);
+}
+
+const ETIQUETAS_TIPO_DOC: Record<(typeof TIPOS_DOCUMENTO_CVD)[number], string> = {
+  CONST: 'CONSTANCIA OFICIAL',
+  RD: 'RESOLUCIÓN DIRECTORAL',
+  CERT: 'CERTIFICADO OFICIAL',
+  OFICIO: 'OFICIO INSTITUCIONAL',
+  INF: 'INFORME TÉCNICO OFICIAL',
+  MEMO: 'MEMORANDO INSTITUCIONAL',
+  ACTA: 'ACTA INSTITUCIONAL',
+  OTRO: 'DOCUMENTO ELECTRÓNICO OFICIAL',
+};
+
+function dibujarCeldaTabla(
+  pagina: PDFPage,
+  fontBold: PDFFont,
+  fontRegular: PDFFont,
+  x: number,
+  yTop: number,
+  etiqueta: string,
+  valor: string,
+  maxValorChars: number,
+  valorBold = false,
+): void {
+  pagina.drawText(sanitizarWinAnsi(etiqueta), {
+    x,
+    y: yTop - 10,
+    size: 6.5,
+    font: fontBold,
+    color: rgb(0.36, 0.42, 0.52),
+  });
+  const valorSeguro = sanitizarWinAnsi(valor).slice(0, maxValorChars);
+  pagina.drawText(valorSeguro, {
+    x,
+    y: yTop - 21,
+    size: 8.3,
+    font: valorBold ? fontBold : fontRegular,
+    color: rgb(0.08, 0.11, 0.17),
+  });
+}
+
+export async function construirPdfBaseDnie(datos: {
   cvd: string;
   numeroDocumento: string;
   tipoDocumento: string;
@@ -143,118 +224,533 @@ async function construirPdfBaseDnie(datos: {
   codigoExpediente: string | null;
   firmanteNombre: string;
   firmanteCargo: string;
+  firmanteDni?: string | null;
+  motivoFirma?: string | null;
   fechaEmisionIso: string;
+  portalPublico?: string;
+  solicitanteNombre?: string | null;
+  solicitanteDni?: string | null;
+  tramiteNombre?: string | null;
+  certificadoInfo?: InfoCertificadoX509 | null;
 }): Promise<Buffer> {
   const pdf = await PDFDocument.create();
   const pagina = pdf.addPage([595.28, 841.89]);
+  const { width, height } = pagina.getSize();
   const fontRegular = await pdf.embedFont(StandardFonts.Helvetica);
   const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold);
 
-  const left = 52;
-  let y = 785;
+  const navy = rgb(0.06, 0.16, 0.33);
+  const azul = rgb(0.11, 0.30, 0.58);
+  const dorado = rgb(0.78, 0.58, 0.15);
+  const textoOscuro = rgb(0.08, 0.11, 0.17);
+  const textoGris = rgb(0.34, 0.40, 0.49);
+  const esmeralda = rgb(0.06, 0.46, 0.43);
 
-  pagina.drawText('IESTP "SUIZA" - DOCUMENTO OFICIAL SUSCRITO CON FIRMA DIGITAL DNIe', {
-    x: left,
-    y,
-    size: 10.5,
-    font: fontBold,
-    color: rgb(0.1, 0.25, 0.55),
-  });
-  y -= 24;
+  // Zona útil izquierda: evita la franja derecha del código QR (x >= 519)
+  const left = 44;
+  const contentW = 462;
+  const right = left + contentW;
 
-  pagina.drawText(sanitizarWinAnsi(`${datos.tipoDocumento} - ${datos.numeroDocumento}`), {
-    x: left,
-    y,
-    size: 14,
-    font: fontBold,
-    color: rgb(0.08, 0.1, 0.14),
-  });
-  y -= 18;
+  // 1. Franja institucional superior
+  pagina.drawRectangle({ x: 0, y: height - 5, width, height: 5, color: navy });
+  pagina.drawRectangle({ x: 0, y: height - 7, width, height: 2, color: dorado });
 
-  pagina.drawText(sanitizarWinAnsi(`CVD: ${datos.cvd}`), {
-    x: left,
-    y,
-    size: 10,
-    font: fontBold,
-    color: rgb(0.2, 0.24, 0.3),
-  });
-  y -= 16;
-
-  pagina.drawText(sanitizarWinAnsi(`Fecha de emision: ${datos.fechaEmisionIso}`), {
-    x: left,
-    y,
-    size: 9.5,
-    font: fontRegular,
-    color: rgb(0.3, 0.34, 0.4),
-  });
-  y -= 14;
-
-  if (datos.codigoExpediente) {
-    pagina.drawText(sanitizarWinAnsi(`Expediente vinculado: ${datos.codigoExpediente}`), {
-      x: left,
-      y,
-      size: 9.5,
-      font: fontRegular,
-      color: rgb(0.3, 0.34, 0.4),
-    });
-    y -= 14;
+  // 2. Cabecera con escudo oficial IESTP Suiza
+  const logoBytes = cargarLogoInstitucional();
+  let logoImg: PDFImage | null = null;
+  if (logoBytes) {
+    try {
+      logoImg = await pdf.embedJpg(logoBytes);
+    } catch {
+      try {
+        logoImg = await pdf.embedPng(logoBytes);
+      } catch {
+        logoImg = null;
+      }
+    }
   }
 
-  y -= 12;
-  pagina.drawLine({
-    start: { x: left, y },
-    end: { x: 500, y },
-    thickness: 1,
-    color: rgb(0.8, 0.84, 0.9),
-  });
-  y -= 22;
+  const textHeaderX = logoImg ? left + 56 : left;
+  if (logoImg) {
+    pagina.drawImage(logoImg, {
+      x: left,
+      y: 771,
+      width: 48,
+      height: 48,
+    });
+  }
 
-  pagina.drawText('ASUNTO', {
-    x: left,
-    y,
-    size: 9,
+  pagina.drawText(sanitizarWinAnsi('REPUBLICA DEL PERU  |  MINISTERIO DE EDUCACION  |  DRE UCAYALI'), {
+    x: textHeaderX,
+    y: 814,
+    size: 6.8,
     font: fontBold,
-    color: rgb(0.35, 0.4, 0.48),
+    color: dorado,
   });
-  y -= 16;
+  pagina.drawText(sanitizarWinAnsi('INSTITUTO DE EDUCACION SUPERIOR TECNOLOGICO PUBLICO "SUIZA"'), {
+    x: textHeaderX,
+    y: 800,
+    size: 10.2,
+    font: fontBold,
+    color: navy,
+  });
+  pagina.drawText(
+    sanitizarWinAnsi('Pucallpa, Coronel Portillo, Ucayali  |  Sistema Integral de Gestion Documentaria (SIGD)'),
+    {
+      x: textHeaderX,
+      y: 787,
+      size: 7.7,
+      font: fontRegular,
+      color: textoGris,
+    },
+  );
+  pagina.drawText(sanitizarWinAnsi('DOCUMENTO ELECTRONICO OFICIAL CON VALOR LEGAL (LEY N° 27269)'), {
+    x: textHeaderX,
+    y: 774,
+    size: 7.2,
+    font: fontBold,
+    color: azul,
+  });
 
-  for (const linea of envolverLineas(datos.asunto, 72)) {
-    if (y < 160) break;
+  pagina.drawLine({
+    start: { x: left, y: 762 },
+    end: { x: right, y: 762 },
+    thickness: 1.1,
+    color: rgb(0.78, 0.83, 0.90),
+  });
+
+  // 3. Banner de título del documento
+  const bannerY = 696;
+  const bannerH = 56;
+  pagina.drawRectangle({
+    x: left,
+    y: bannerY,
+    width: contentW,
+    height: bannerH,
+    color: rgb(0.945, 0.965, 0.992),
+    borderColor: rgb(0.76, 0.83, 0.92),
+    borderWidth: 0.9,
+  });
+  pagina.drawRectangle({
+    x: left,
+    y: bannerY,
+    width: 4.5,
+    height: bannerH,
+    color: navy,
+  });
+
+  const tipoUpper = datos.tipoDocumento.toUpperCase() as (typeof TIPOS_DOCUMENTO_CVD)[number];
+  const etiquetaDoc = ETIQUETAS_TIPO_DOC[tipoUpper] ?? 'DOCUMENTO ELECTRÓNICO OFICIAL';
+  pagina.drawText(sanitizarWinAnsi(etiquetaDoc), {
+    x: left + 14,
+    y: 737,
+    size: 7.8,
+    font: fontBold,
+    color: azul,
+  });
+  pagina.drawText(sanitizarWinAnsi(datos.numeroDocumento).slice(0, 48), {
+    x: left + 14,
+    y: 719,
+    size: 13.5,
+    font: fontBold,
+    color: navy,
+  });
+  pagina.drawText(sanitizarWinAnsi(`Codigo de Verificacion Digital (CVD): ${datos.cvd}`), {
+    x: left + 14,
+    y: 704,
+    size: 8.3,
+    font: fontBold,
+    color: textoOscuro,
+  });
+
+  // 4. Tabla de metadatos oficiales (3 filas x 2 columnas)
+  const tablaY = 602;
+  const tablaH = 84;
+  const midX = left + 232;
+  pagina.drawRectangle({
+    x: left,
+    y: tablaY,
+    width: contentW,
+    height: tablaH,
+    color: rgb(1, 1, 1),
+    borderColor: rgb(0.80, 0.84, 0.90),
+    borderWidth: 0.8,
+  });
+  pagina.drawLine({
+    start: { x: midX, y: tablaY },
+    end: { x: midX, y: tablaY + tablaH },
+    thickness: 0.6,
+    color: rgb(0.84, 0.88, 0.93),
+  });
+  pagina.drawLine({
+    start: { x: left, y: tablaY + 56 },
+    end: { x: right, y: tablaY + 56 },
+    thickness: 0.6,
+    color: rgb(0.84, 0.88, 0.93),
+  });
+  pagina.drawLine({
+    start: { x: left, y: tablaY + 28 },
+    end: { x: right, y: tablaY + 28 },
+    thickness: 0.6,
+    color: rgb(0.84, 0.88, 0.93),
+  });
+
+  dibujarCeldaTabla(
+    pagina,
+    fontBold,
+    fontRegular,
+    left + 10,
+    tablaY + 84,
+    'EXPEDIENTE VINCULADO (CUT)',
+    datos.codigoExpediente ?? 'Emision directa institucional',
+    36,
+    true,
+  );
+  dibujarCeldaTabla(
+    pagina,
+    fontBold,
+    fontRegular,
+    midX + 10,
+    tablaY + 84,
+    'FECHA Y HORA DE EMISION',
+    formatearFechaHoraPeru(datos.fechaEmisionIso),
+    36,
+  );
+  dibujarCeldaTabla(
+    pagina,
+    fontBold,
+    fontRegular,
+    left + 10,
+    tablaY + 56,
+    'SOLICITANTE / ADMINISTRADO',
+    datos.solicitanteNombre?.trim() || 'Interesado / Uso institucional',
+    38,
+  );
+  dibujarCeldaTabla(
+    pagina,
+    fontBold,
+    fontRegular,
+    midX + 10,
+    tablaY + 56,
+    'DNI / DOC. DEL SOLICITANTE',
+    datos.solicitanteDni?.trim() || 'No consignado',
+    34,
+  );
+  dibujarCeldaTabla(
+    pagina,
+    fontBold,
+    fontRegular,
+    left + 10,
+    tablaY + 28,
+    'PROCEDIMIENTO / TRAMITE',
+    datos.tramiteNombre?.trim() || etiquetaDoc,
+    38,
+  );
+  dibujarCeldaTabla(
+    pagina,
+    fontBold,
+    fontRegular,
+    midX + 10,
+    tablaY + 28,
+    'SEDE / JURISDICCION',
+    'Pucallpa - Coronel Portillo, Ucayali',
+    36,
+  );
+
+  // 5. Sección I: ASUNTO
+  pagina.drawText('I. ASUNTO', {
+    x: left,
+    y: 582,
+    size: 8.8,
+    font: fontBold,
+    color: navy,
+  });
+  pagina.drawLine({
+    start: { x: left, y: 577 },
+    end: { x: right, y: 577 },
+    thickness: 0.7,
+    color: navy,
+  });
+  pagina.drawRectangle({
+    x: left,
+    y: 530,
+    width: contentW,
+    height: 43,
+    color: rgb(0.975, 0.982, 0.992),
+    borderColor: rgb(0.84, 0.88, 0.93),
+    borderWidth: 0.6,
+  });
+  pagina.drawRectangle({ x: left, y: 530, width: 3, height: 43, color: azul });
+
+  const lineasAsunto = envolverLineas(datos.asunto, 68).slice(0, 3);
+  let yAsunto = 561;
+  for (const linea of lineasAsunto) {
+    pagina.drawText(linea, {
+      x: left + 10,
+      y: yAsunto,
+      size: 9.2,
+      font: fontBold,
+      color: textoOscuro,
+    });
+    yAsunto -= 12;
+  }
+
+  // 6. Sección II: DISPOSICIÓN Y CONSTANCIA OFICIAL
+  pagina.drawText('II. DISPOSICION Y CONSTANCIA OFICIAL', {
+    x: left,
+    y: 511,
+    size: 8.8,
+    font: fontBold,
+    color: navy,
+  });
+  pagina.drawLine({
+    start: { x: left, y: 506 },
+    end: { x: right, y: 506 },
+    thickness: 0.7,
+    color: navy,
+  });
+
+  const motivoTexto =
+    datos.motivoFirma?.trim() || 'Aprobacion y suscripcion digital oficial con DNIe';
+  const cuerpoFormal =
+    `El Instituto de Educacion Superior Tecnologico Publico "Suiza" emite el presente documento electronico ` +
+    `${datos.codigoExpediente ? `en atencion al expediente ${datos.codigoExpediente}` : 'de caracter oficial'}` +
+    `${datos.solicitanteNombre ? `, a favor de ${datos.solicitanteNombre.trim()}` : ''}` +
+    `${datos.solicitanteDni ? ` (DNI N° ${datos.solicitanteDni.trim()})` : ''}. ` +
+    `Motivo de suscripcion: ${motivoTexto}. Validez legal garantizada conforme a la Ley N° 27269 y el D.S. N° 070-2013-PCM.`;
+
+  let yCuerpo = 491;
+  for (const linea of envolverLineas(cuerpoFormal, 84).slice(0, 5)) {
     pagina.drawText(linea, {
       x: left,
-      y,
-      size: 10.5,
+      y: yCuerpo,
+      size: 8.8,
       font: fontRegular,
-      color: rgb(0.1, 0.12, 0.16),
+      color: textoOscuro,
     });
-    y -= 15;
+    yCuerpo -= 13;
   }
 
-  y -= 22;
-  pagina.drawText('AUTORIDAD FIRMANTE:', {
+  // 7. Sección III: AUTORIDAD EMISORA
+  pagina.drawText('III. AUTORIDAD EMISORA', {
     x: left,
-    y,
-    size: 9,
+    y: 418,
+    size: 8.8,
     font: fontBold,
-    color: rgb(0.35, 0.4, 0.48),
+    color: navy,
   });
-  y -= 16;
-
-  pagina.drawText(sanitizarWinAnsi(datos.firmanteNombre), {
-    x: left,
-    y,
-    size: 11,
-    font: fontBold,
-    color: rgb(0.1, 0.12, 0.16),
+  pagina.drawLine({
+    start: { x: left, y: 413 },
+    end: { x: right, y: 413 },
+    thickness: 0.7,
+    color: navy,
   });
-  y -= 15;
-
-  pagina.drawText(sanitizarWinAnsi(datos.firmanteCargo), {
+  pagina.drawRectangle({
     x: left,
-    y,
+    y: 374,
+    width: contentW,
+    height: 34,
+    color: rgb(0.975, 0.982, 0.992),
+    borderColor: rgb(0.84, 0.88, 0.93),
+    borderWidth: 0.6,
+  });
+  pagina.drawText(sanitizarWinAnsi(datos.firmanteNombre).slice(0, 68), {
+    x: left + 12,
+    y: 394,
     size: 10,
+    font: fontBold,
+    color: navy,
+  });
+  pagina.drawText(
+    sanitizarWinAnsi(`${datos.firmanteCargo}  |  IESTP "Suiza" - Pucallpa`).slice(0, 82),
+    {
+      x: left + 12,
+      y: 381,
+      size: 8.3,
+      font: fontRegular,
+      color: textoGris,
+    },
+  );
+
+  // 8. Sección IV: DATOS DEL CERTIFICADO DIGITAL ESCANEADO (DNIe - RENIEC)
+  const cert = datos.certificadoInfo ?? null;
+  const esReniec = cert?.esReniec ?? false;
+  const dniCert = cert?.dni ?? datos.firmanteDni ?? null;
+  const titularDnie = cert?.titularLimpio || datos.firmanteNombre;
+  const tipoCert = cert?.tipoCertificado || 'Certificado Digital X.509';
+  const emisorCert = cert?.issuerCn || 'Autoridad Certificadora X.509';
+  const serialCert = cert?.serialNumber || 'Incrustado en firma CMS';
+  const vigenciaCert = cert
+    ? `${formatearFechaCortaPeru(cert.validFrom)} al ${formatearFechaCortaPeru(cert.validTo)}`
+    : 'Certificado vigente al momento de firma';
+  const huellaCert = cert?.fingerprint256
+    ? `${cert.fingerprint256.replace(/:/g, '').slice(0, 32)}...`
+    : 'Validado en firma CMS PKCS#7';
+
+  const cardY = 216;
+  const cardH = 148;
+  pagina.drawRectangle({
+    x: left,
+    y: cardY,
+    width: contentW,
+    height: cardH,
+    color: rgb(0.945, 0.985, 0.973),
+    borderColor: rgb(0.45, 0.74, 0.67),
+    borderWidth: 0.9,
+  });
+  pagina.drawRectangle({
+    x: left,
+    y: cardY,
+    width: 4.5,
+    height: cardH,
+    color: esmeralda,
+  });
+
+  const tituloCard = esReniec
+    ? 'IV. DATOS DEL CERTIFICADO DIGITAL ESCANEADO (DNIe - RENIEC)'
+    : 'IV. DATOS DEL CERTIFICADO DIGITAL UTILIZADO (X.509)';
+  pagina.drawText(sanitizarWinAnsi(tituloCard), {
+    x: left + 12,
+    y: 348,
+    size: 8.6,
+    font: fontBold,
+    color: rgb(0.04, 0.34, 0.31),
+  });
+  pagina.drawLine({
+    start: { x: left + 12, y: 341 },
+    end: { x: right - 10, y: 341 },
+    thickness: 0.6,
+    color: rgb(0.68, 0.85, 0.80),
+  });
+
+  const col1X = left + 12;
+  const col2X = left + 244;
+
+  dibujarCeldaTabla(
+    pagina,
+    fontBold,
+    fontRegular,
+    col1X,
+    336,
+    'TITULAR DEL CERTIFICADO / DNIe',
+    titularDnie,
+    36,
+    true,
+  );
+  dibujarCeldaTabla(
+    pagina,
+    fontBold,
+    fontRegular,
+    col2X,
+    336,
+    'N° DE DNI (CHIP DNIe)',
+    dniCert ?? 'No consignado en certificado',
+    32,
+    true,
+  );
+  dibujarCeldaTabla(
+    pagina,
+    fontBold,
+    fontRegular,
+    col1X,
+    307,
+    'TIPO DE CERTIFICADO DIGITAL',
+    tipoCert,
+    36,
+  );
+  dibujarCeldaTabla(
+    pagina,
+    fontBold,
+    fontRegular,
+    col2X,
+    307,
+    'ENTIDAD CERTIFICADORA (CA)',
+    emisorCert,
+    34,
+  );
+  dibujarCeldaTabla(
+    pagina,
+    fontBold,
+    fontRegular,
+    col1X,
+    278,
+    'N° DE SERIE X.509',
+    serialCert,
+    34,
+  );
+  dibujarCeldaTabla(
+    pagina,
+    fontBold,
+    fontRegular,
+    col2X,
+    278,
+    'VIGENCIA DEL CERTIFICADO',
+    vigenciaCert,
+    34,
+  );
+  dibujarCeldaTabla(
+    pagina,
+    fontBold,
+    fontRegular,
+    col1X,
+    249,
+    'HUELLA SHA-256 DEL CERTIFICADO',
+    huellaCert,
+    36,
+  );
+  dibujarCeldaTabla(
+    pagina,
+    fontBold,
+    fontRegular,
+    col2X,
+    249,
+    'ESTANDAR DE FIRMA CRIPTOGRAFICA',
+    'PAdES-BES (adbe.pkcs7.detached / SHA-256)',
+    45,
+  );
+
+  // 9. Nota legal previa al sello PAdES-BES (zona y=42..116 reservada al sello)
+  pagina.drawText(
+    sanitizarWinAnsi(
+      'Nota: La clave privada del DNIe permanecio dentro del chip criptografico durante la suscripcion.',
+    ),
+    {
+      x: left,
+      y: 194,
+      size: 7.5,
+      font: fontRegular,
+      color: textoGris,
+    },
+  );
+  pagina.drawText(
+    sanitizarWinAnsi(
+      'La integridad de este archivo PDF puede validarse mediante el sello digital inferior y el codigo QR lateral.',
+    ),
+    {
+      x: left,
+      y: 182,
+      size: 7.5,
+      font: fontRegular,
+      color: textoGris,
+    },
+  );
+
+  // 10. Pie institucional de verificación
+  const urlBase = (datos.portalPublico ?? 'https://sigd-suiza.onrender.com').replace(/\/$/, '');
+  const urlVerif = `${urlBase}/validador-cvd?cvd=${encodeURIComponent(datos.cvd)}`;
+
+  pagina.drawLine({
+    start: { x: left, y: 33 },
+    end: { x: right, y: 33 },
+    thickness: 0.6,
+    color: rgb(0.80, 0.84, 0.90),
+  });
+  pagina.drawText(sanitizarWinAnsi(`Verificacion publica oficial: ${urlVerif}`).slice(0, 125), {
+    x: left,
+    y: 20,
+    size: 6.7,
     font: fontRegular,
-    color: rgb(0.25, 0.28, 0.34),
+    color: textoGris,
   });
 
   return Buffer.from(await pdf.save());
@@ -296,6 +792,64 @@ export function crearRouterFirmaDnie(pool: Pool): Router {
       const fechaEmisionIso = new Date().toISOString();
       const codigoExpediente = datos.codigoExpediente?.trim() || null;
 
+      let infoCertPre: InfoCertificadoX509 | null = null;
+      if (datos.certificatePem) {
+        try {
+          infoCertPre = extraerInfoCertificadoX509(datos.certificatePem);
+        } catch {
+          throw new ValidationError({
+            invalidParams: [
+              { name: 'certificatePem', reason: 'El certificado X.509 seleccionado no tiene formato PEM válido.' },
+            ],
+          });
+        }
+      }
+
+      let metaExpediente: {
+        solicitanteNombre: string | null;
+        solicitanteDni: string | null;
+        tramiteNombre: string | null;
+      } = { solicitanteNombre: null, solicitanteDni: null, tramiteNombre: null };
+
+      if (codigoExpediente) {
+        try {
+          const expMetaRes = await pool.query<{
+            dni_solicitante: string | null;
+            solicitante_nombre: string | null;
+            tramite_nombre: string | null;
+          }>(
+            `SELECT e.dni_solicitante,
+                    COALESCE(
+                      NULLIF(TRIM(CONCAT_WS(' ', pn.nombres, pn.apellidos)), ''),
+                      pj.razon_social
+                    ) AS solicitante_nombre,
+                    COALESCE(tv.nombre, td.nombre) AS tramite_nombre
+               FROM sigd_tra.expediente e
+               LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = e.solicitante_id
+               LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = e.solicitante_id
+               LEFT JOIN sigd_tupa.tramite_version tv ON tv.tramite_version_id = e.tramite_version_id
+               LEFT JOIN sigd_doc.tipo_documento td ON td.tipo_documental_id = e.tipo_documental_id
+              WHERE e.codigo_expediente = $1
+              LIMIT 1`,
+            [codigoExpediente],
+          );
+          const filaMeta = expMetaRes.rows[0];
+          if (filaMeta) {
+            metaExpediente = {
+              solicitanteNombre: filaMeta.solicitante_nombre,
+              solicitanteDni: filaMeta.dni_solicitante,
+              tramiteNombre: filaMeta.tramite_nombre,
+            };
+          }
+        } catch {
+          // Continuar sin bloquear la firma si algún campo opcional no está disponible.
+        }
+      }
+
+      const dniEfectivo = infoCertPre?.dni ?? datos.firmanteDni ?? null;
+      const titularDnie = infoCertPre?.titularLimpio ?? null;
+      const portalPublico = process.env['PORTAL_PUBLICO_URL'] ?? 'http://localhost:5173';
+
       const pdfBase = datos.pdfBase64
         ? decodificarPdfBase64(datos.pdfBase64)
         : await construirPdfBaseDnie({
@@ -306,16 +860,26 @@ export function crearRouterFirmaDnie(pool: Pool): Router {
             codigoExpediente,
             firmanteNombre: datos.firmanteNombre,
             firmanteCargo: datos.firmanteCargo,
+            firmanteDni: dniEfectivo,
+            motivoFirma: datos.motivoFirma ?? null,
             fechaEmisionIso,
+            portalPublico,
+            solicitanteNombre: metaExpediente.solicitanteNombre,
+            solicitanteDni: metaExpediente.solicitanteDni,
+            tramiteNombre: metaExpediente.tramiteNombre,
+            certificadoInfo: infoCertPre,
           });
 
-      const portalPublico = process.env['PORTAL_PUBLICO_URL'] ?? 'http://localhost:5173';
       const pdfConCvd = await new CvdStampService(portalPublico).estampar(pdfBase, cvd);
       const preparado = await prepararPdfParaFirmaDnie(pdfConCvd, {
         cvd,
         firmanteNombre: datos.firmanteNombre,
         firmanteCargo: datos.firmanteCargo,
-        firmanteDni: datos.firmanteDni ?? null,
+        firmanteDni: dniEfectivo,
+        titularDnie,
+        emisorCertificado: infoCertPre?.issuerCn ?? null,
+        serialCertificado: infoCertPre?.serialNumber ?? null,
+        tipoCertificado: infoCertPre?.tipoCertificado ?? null,
         motivoFirma: datos.motivoFirma ?? `Aprobación y suscripción de ${datos.numeroDocumento}`,
         fechaIso: fechaEmisionIso,
       });
@@ -423,10 +987,13 @@ export function crearRouterFirmaDnie(pool: Pool): Router {
 
       sesiones.delete(datos.sessionId);
 
-      const firmanteFinal = sesion.datos.firmanteNombre || infoCert.commonName;
-      const entidadCertificadora = infoCert.issuerCn
-        ? `DNIe / ${infoCert.issuerCn}`.slice(0, 160)
-        : 'DNIe RENIEC';
+      const firmanteFinal = sesion.datos.firmanteNombre || infoCert.titularLimpio || infoCert.commonName;
+      const entidadCertificadora =
+        infoCert.esReniec && (infoCert.dni ?? datos.signerDni)
+          ? `RENIEC (${infoCert.issuerCn}) - DNI ${infoCert.dni ?? datos.signerDni}`.slice(0, 160)
+          : infoCert.issuerCn
+            ? `DNIe / ${infoCert.issuerCn}`.slice(0, 160)
+            : 'DNIe RENIEC';
 
       const { rows } = await pool.query<{
         cvd_id: string;
@@ -573,7 +1140,7 @@ export function crearRouterFirmaDnie(pool: Pool): Router {
           plazoImpugnacionDiasHabiles: sesion.datos.tipoDocumento === 'RD' ? 15 : null,
           firmantes: [
             {
-              nombre: infoCert.commonName || firmanteFinal,
+              nombre: infoCert.titularLimpio || firmanteFinal,
               cargo: sesion.datos.firmanteCargo,
               fechaFirma: sesion.fechaEmisionIso,
               entidadCertificadora,

@@ -62,6 +62,9 @@ export interface PrepararFirmaDniePayload {
   firmanteNombre: string;
   firmanteCargo: string;
   firmanteDni?: string | null;
+  certificatePem?: string;
+  certificadoThumbprint?: string;
+  certificadoProveedor?: string;
   motivoFirma?: string;
   pdfBase64?: string;
   nombreArchivo?: string;

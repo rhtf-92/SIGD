@@ -36,6 +36,7 @@ COPY --from=backend-build /src/backend/package*.json ./
 COPY --from=backend-build /src/backend/node_modules ./node_modules
 COPY --from=backend-build /src/backend/dist ./dist
 COPY --from=backend-build /src/backend/migraciones ./migraciones
+COPY --from=backend-build /src/backend/assets ./assets
 COPY --from=frontend-build /src/frontend/dist ./frontend/dist
 
 EXPOSE 3000

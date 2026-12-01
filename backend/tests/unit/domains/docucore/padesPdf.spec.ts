@@ -2,7 +2,9 @@ import crypto from 'node:crypto';
 import { PDFDocument } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import {
+  extraerInfoCertificadoX509,
   inyectarFirmaCmsEnPdf,
+  limpiarNombreTitularDnie,
   prepararPdfParaFirmaDnie,
   verificarCertificadoYFirmaDnie,
 } from '../../../../src/domains/docucore/padesPdf.service.js';
@@ -124,5 +126,38 @@ describe('padesPdf.service', () => {
         sha256ByteRange: 'd'.repeat(64),
       }),
     ).toThrow(/resumen SHA-256 exacto/i);
+  });
+
+  it('extrae información X.509 previa a la firma, detecta RENIEC y limpia sufijos FIR/AUT/CIF', () => {
+    expect(limpiarNombreTitularDnie('SALAS ORMEÑO GERIC ALDAIR FIR 61006146 hard')).toBe(
+      'SALAS ORMEÑO GERIC ALDAIR',
+    );
+    expect(limpiarNombreTitularDnie('PEREZ QUISPE ANA AUT 71234567 soft')).toBe(
+      'PEREZ QUISPE ANA',
+    );
+
+    const info = extraerInfoCertificadoX509(TEST_CERT_PEM);
+    expect(info.dni).toBe('74561238');
+    expect(info.esReniec).toBe(true);
+    expect(info.titularLimpio).toBe('JUAN PEREZ QUISPE');
+  });
+
+  it('prepara el PDF con metadatos extendidos del DNIe en el sello PAdES-BES', async () => {
+    const base = await crearPdfEjemplo();
+    const preparado = await prepararPdfParaFirmaDnie(base, {
+      cvd: 'CVD-2026-CONST-000003-99AA',
+      firmanteNombre: 'Renato Tarazona Flores',
+      firmanteCargo: 'Director General',
+      firmanteDni: '61006146',
+      titularDnie: 'SALAS ORMEÑO GERIC ALDAIR',
+      emisorCertificado: 'ECEP-RENIEC CA Class 2 II',
+      serialCertificado: '1234567890ABCDEF',
+      fechaIso: '2026-12-01T23:00:00.000Z',
+    });
+
+    const texto = preparado.pdfPreparado.toString('latin1');
+    expect(texto).toContain('/Type /Sig');
+    expect(texto).toContain('/T (FirmaDNIe_CVD-2026-CONST-000003-99AA)');
+    expect(preparado.sha256ByteRange).toHaveLength(64);
   });
 });

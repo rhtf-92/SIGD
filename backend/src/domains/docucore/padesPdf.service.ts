@@ -18,6 +18,10 @@ export interface MetadatosSelloDnie {
   firmanteNombre: string;
   firmanteCargo: string;
   firmanteDni?: string | null;
+  titularDnie?: string | null;
+  emisorCertificado?: string | null;
+  serialCertificado?: string | null;
+  tipoCertificado?: string | null;
   motivoFirma?: string;
   ubicacion?: string;
   fechaIso: string;
@@ -41,20 +45,60 @@ export interface InfoCertificadoX509 {
   subject: string;
   issuer: string;
   commonName: string;
+  titularLimpio: string;
+  tipoCertificado: string;
   issuerCn: string;
   dni: string | null;
   serialNumber: string;
   fingerprint256: string;
   validFrom: string;
   validTo: string;
+  esReniec: boolean;
 }
 
-function sanitizarWinAnsi(texto: string): string {
+export function sanitizarWinAnsi(texto: string): string {
   return texto
     .replace(/[\u2013\u2014]/g, '-')
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\u2022/g, '|')
     .replace(/[^\x20-\x7E\xA0-\xFF]/g, ' ');
+}
+
+export function formatearFechaHoraPeru(fechaIso: string): string {
+  const fecha = new Date(fechaIso);
+  const d = Number.isNaN(fecha.getTime()) ? new Date() : fecha;
+  const partes = new Intl.DateTimeFormat('es-PE', {
+    timeZone: 'America/Lima',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(d);
+  const mapa: Record<string, string> = {};
+  for (const p of partes) {
+    mapa[p.type] = p.value;
+  }
+  return `${mapa['day'] ?? '01'}/${mapa['month'] ?? '01'}/${mapa['year'] ?? '2026'} ${mapa['hour'] ?? '00'}:${mapa['minute'] ?? '00'}:${mapa['second'] ?? '00'} (Hora Peru)`;
+}
+
+export function limpiarNombreTitularDnie(commonName: string): string {
+  const limpio = commonName
+    .replace(/\s+(?:FIR|AUT|CIF)(?:\s+\d{8})?(?:\s+(?:hard|soft))?\s*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return limpio || commonName.trim();
+}
+
+export function detectarTipoCertificadoDnie(commonName: string, subject: string): string {
+  const texto = `${commonName} ${subject}`;
+  if (/\bFIR\b/i.test(texto)) return 'Firma Digital (FIR)';
+  if (/\bAUT\b/i.test(texto)) return 'Autenticacion (AUT)';
+  if (/\bCIF\b/i.test(texto)) return 'Cifrado (CIF)';
+  return 'Certificado Digital X.509';
 }
 
 function formatearFechaPdf(fechaIso: string): string {
@@ -68,7 +112,7 @@ function formatearFechaPdf(fechaIso: string): string {
 }
 
 /**
- * Estampa un sello visual discreto de firma DNIe y agrega el campo criptográfico
+ * Estampa un sello visual institucional de firma DNIe y agrega el campo criptográfico
  * AcroForm `/Sig` con `/SubFilter /adbe.pkcs7.detached`, `/ByteRange` calculado y
  * marcador `/Contents` listo para inyectar la firma CMS/PKCS#7 real.
  */
@@ -86,57 +130,87 @@ export async function prepararPdfParaFirmaDnie(
   const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const fontRegular = await pdf.embedFont(StandardFonts.Helvetica);
 
-  // Sello visual en esquina inferior izquierda (evita la franja derecha donde va el QR CVD)
-  const selloX = 42;
-  const selloY = 26;
-  const selloW = 315;
-  const selloH = 52;
+  // Sello visual institucional en esquina inferior izquierda (evita la franja derecha del QR CVD)
+  const selloX = 44;
+  const selloY = 42;
+  const selloW = 462;
+  const selloH = 74;
 
   primeraPagina.drawRectangle({
     x: selloX,
     y: selloY,
     width: selloW,
     height: selloH,
-    color: rgb(0.95, 0.98, 1),
-    borderColor: rgb(0.11, 0.35, 0.68),
+    color: rgb(0.945, 0.968, 0.996),
+    borderColor: rgb(0.11, 0.30, 0.58),
     borderWidth: 0.9,
-    opacity: 0.95,
+    opacity: 0.97,
   });
-  primeraPagina.drawText('FIRMADO DIGITALMENTE CON DNIe (LEY N° 27269)', {
-    x: selloX + 8,
-    y: selloY + 38,
-    size: 7.2,
+  primeraPagina.drawRectangle({
+    x: selloX,
+    y: selloY,
+    width: 4,
+    height: selloH,
+    color: rgb(0.06, 0.16, 0.33),
+  });
+
+  primeraPagina.drawText('FIRMADO DIGITALMENTE CON DNIe - LEY N° 27269 (PAdES-BES)', {
+    x: selloX + 12,
+    y: selloY + 59,
+    size: 7.6,
     font: fontBold,
-    color: rgb(0.07, 0.23, 0.5),
+    color: rgb(0.06, 0.16, 0.33),
   });
+
+  const titularEfectivo = meta.titularDnie?.trim();
+  const lineaTitular = titularEfectivo
+    ? `Titular DNIe: ${titularEfectivo}${meta.firmanteDni ? `  |  DNI N°: ${meta.firmanteDni}` : ''}`
+    : `Firmante: ${meta.firmanteNombre}${meta.firmanteDni ? `  |  DNI N°: ${meta.firmanteDni}` : ''}`;
+
+  primeraPagina.drawText(sanitizarWinAnsi(lineaTitular).slice(0, 88), {
+    x: selloX + 12,
+    y: selloY + 46,
+    size: 7.4,
+    font: fontBold,
+    color: rgb(0.08, 0.11, 0.16),
+  });
+
   primeraPagina.drawText(
-    sanitizarWinAnsi(`Firmante: ${meta.firmanteNombre} | ${meta.firmanteCargo}`).slice(0, 68),
+    sanitizarWinAnsi(`Autoridad / Cargo: ${meta.firmanteNombre} - ${meta.firmanteCargo}`).slice(0, 84),
     {
-      x: selloX + 8,
-      y: selloY + 25,
+      x: selloX + 12,
+      y: selloY + 34,
       size: 7,
       font: fontRegular,
-      color: rgb(0.12, 0.16, 0.22),
+      color: rgb(0.16, 0.21, 0.28),
     },
   );
-  const dniEtiqueta = meta.firmanteDni ? `DNI: ${meta.firmanteDni}` : 'Certificado X.509';
+
+  const emisorTexto = meta.emisorCertificado?.trim() || 'Certificado Digital X.509';
+  const serialTexto = meta.serialCertificado?.trim()
+    ? `  |  Serie: ${meta.serialCertificado.trim().slice(0, 24)}`
+    : '';
   primeraPagina.drawText(
-    sanitizarWinAnsi(`${dniEtiqueta} | CVD: ${meta.cvd}`).slice(0, 68),
+    sanitizarWinAnsi(`Emisor: ${emisorTexto}${serialTexto}`).slice(0, 88),
     {
-      x: selloX + 8,
-      y: selloY + 14,
-      size: 6.7,
+      x: selloX + 12,
+      y: selloY + 22,
+      size: 6.8,
       font: fontRegular,
       color: rgb(0.22, 0.28, 0.36),
     },
   );
-  primeraPagina.drawText(sanitizarWinAnsi(`Fecha UTC: ${meta.fechaIso}`), {
-    x: selloX + 8,
-    y: selloY + 4,
-    size: 6.5,
-    font: fontRegular,
-    color: rgb(0.3, 0.36, 0.44),
-  });
+
+  primeraPagina.drawText(
+    sanitizarWinAnsi(`Fecha: ${formatearFechaHoraPeru(meta.fechaIso)}  |  CVD: ${meta.cvd}`).slice(0, 92),
+    {
+      x: selloX + 12,
+      y: selloY + 10,
+      size: 6.6,
+      font: fontRegular,
+      color: rgb(0.28, 0.34, 0.42),
+    },
+  );
 
   // Diccionario de firma estándar ISO 32000-1 (/adbe.pkcs7.detached)
   const contenidoHexPlaceholder = '0'.repeat(SIGNATURE_PLACEHOLDER_HEX_LEN);
@@ -155,7 +229,7 @@ export async function prepararPdfParaFirmaDnie(
     Contents: PDFHexString.of(contenidoHexPlaceholder),
     Reason: PDFString.of(sanitizarWinAnsi(meta.motivoFirma || 'Firma Digital Institucional con DNIe')),
     Location: PDFString.of(sanitizarWinAnsi(meta.ubicacion || 'Pucallpa - IESTP Suiza')),
-    Name: PDFString.of(sanitizarWinAnsi(meta.firmanteNombre)),
+    Name: PDFString.of(sanitizarWinAnsi(titularEfectivo || meta.firmanteNombre)),
     M: PDFString.of(formatearFechaPdf(meta.fechaIso)),
   });
   const sigRef = pdf.context.register(sigDict);
@@ -292,6 +366,36 @@ function extraerDniDeSubject(subject: string): string | null {
 }
 
 /**
+ * Extrae metadatos del certificado X.509 sin requerir todavía la firma CMS.
+ */
+export function extraerInfoCertificadoX509(certificatePem: string): InfoCertificadoX509 {
+  const cert = new crypto.X509Certificate(certificatePem.trim());
+  const commonName = extraerCampoSubject(cert.subject, 'CN') ?? cert.subject;
+  const issuerCn = extraerCampoSubject(cert.issuer, 'CN') ?? cert.issuer;
+  const dni = extraerDniDeSubject(cert.subject);
+  const titularLimpio = limpiarNombreTitularDnie(commonName);
+  const tipoCertificado = detectarTipoCertificadoDnie(commonName, cert.subject);
+  const esReniec =
+    /RENIEC|ECEP|ECEREP|ECERNEP|DNIE/i.test(cert.issuer) ||
+    /RENIEC|DNIE/i.test(cert.subject);
+
+  return {
+    subject: cert.subject,
+    issuer: cert.issuer,
+    commonName,
+    titularLimpio,
+    tipoCertificado,
+    issuerCn,
+    dni,
+    serialNumber: cert.serialNumber,
+    fingerprint256: cert.fingerprint256,
+    validFrom: cert.validFrom,
+    validTo: cert.validTo,
+    esReniec,
+  };
+}
+
+/**
  * Verifica que el certificado X.509 esté vigente, tenga formato válido y que
  * la firma CMS/PKCS#7 (`SignedData`) contenga el digest SHA-256 exacto del
  * `ByteRange` del documento preparado.
@@ -301,11 +405,11 @@ export function verificarCertificadoYFirmaDnie(params: {
   signatureHex: string;
   sha256ByteRange: string;
 }): InfoCertificadoX509 {
-  const cert = new crypto.X509Certificate(params.certificatePem.trim());
+  const infoCert = extraerInfoCertificadoX509(params.certificatePem);
 
   const ahora = Date.now();
-  const validFromMs = new Date(cert.validFrom).getTime();
-  const validToMs = new Date(cert.validTo).getTime();
+  const validFromMs = new Date(infoCert.validFrom).getTime();
+  const validToMs = new Date(infoCert.validTo).getTime();
   if (Number.isNaN(validFromMs) || Number.isNaN(validToMs) || ahora < validFromMs || ahora > validToMs) {
     throw new Error('El certificado digital utilizado está expirado o aún no se encuentra vigente.');
   }
@@ -334,18 +438,5 @@ export function verificarCertificadoYFirmaDnie(params: {
     );
   }
 
-  const commonName = extraerCampoSubject(cert.subject, 'CN') ?? cert.subject;
-  const issuerCn = extraerCampoSubject(cert.issuer, 'CN') ?? cert.issuer;
-
-  return {
-    subject: cert.subject,
-    issuer: cert.issuer,
-    commonName,
-    issuerCn,
-    dni: extraerDniDeSubject(cert.subject),
-    serialNumber: cert.serialNumber,
-    fingerprint256: cert.fingerprint256,
-    validFrom: cert.validFrom,
-    validTo: cert.validTo,
-  };
+  return infoCert;
 }

@@ -42,6 +42,22 @@ function sugerirNumeroDocumento(tipo: TipoDocumentoCvd, cut: string): string {
   return `${tipo} N° ${sufijo}-IESTP-SUIZA`;
 }
 
+function limpiarNombreCertificado(commonName: string): string {
+  const limpio = commonName
+    .replace(/\s+(?:FIR|AUT|CIF)(?:\s+\d{8})?(?:\s+(?:hard|soft))?\s*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return limpio || commonName.trim();
+}
+
+function detectarUsoCertificado(commonName: string, subject: string): string {
+  const texto = `${commonName} ${subject}`;
+  if (/\bFIR\b/i.test(texto)) return "Firma Digital (FIR)";
+  if (/\bAUT\b/i.test(texto)) return "Autenticación (AUT)";
+  if (/\bCIF\b/i.test(texto)) return "Cifrado (CIF)";
+  return "Certificado X.509";
+}
+
 type PasoFirma =
   | "INACTIVO"
   | "PREPARANDO"
@@ -160,11 +176,14 @@ export default function FirmaDniePage() {
       .get<ExpedienteSGD[]>("/api/v1/expedientes")
       .then((res) => {
         if (Array.isArray(res.data)) {
-          const ordenados = [...res.data].sort((a, b) => {
-            const prioridadA = a.estadoFlujo === "EN_PROCESO" ? 0 : 1;
-            const prioridadB = b.estadoFlujo === "EN_PROCESO" ? 0 : 1;
-            return prioridadA - prioridadB;
-          });
+          const pesoEstado = (estado: string) => {
+            if (estado === "EN_FIRMA") return 0;
+            if (estado === "EN_PROCESO") return 1;
+            return 2;
+          };
+          const ordenados = [...res.data].sort(
+            (a, b) => pesoEstado(a.estadoFlujo) - pesoEstado(b.estadoFlujo),
+          );
           setExpedientesDisponibles(ordenados);
         }
       })
@@ -185,8 +204,8 @@ export default function FirmaDniePage() {
     certificados.find((c) => c.thumbprint === thumbprintSeleccionado) ?? null;
 
   useEffect(() => {
-    if (certificadoActivo && !firmanteNombre.trim()) {
-      setFirmanteNombre(certificadoActivo.commonName);
+    if (certificadoActivo && !firmanteNombre.trim() && (certificadoActivo.isReniecDnie || certificadoActivo.isSmartCard)) {
+      setFirmanteNombre(limpiarNombreCertificado(certificadoActivo.commonName));
     }
   }, [certificadoActivo, firmanteNombre]);
 
@@ -220,9 +239,12 @@ export default function FirmaDniePage() {
         numeroDocumento: numeroDocumento.trim(),
         asunto: asunto.trim(),
         codigoExpediente: codigoExpediente.trim() || undefined,
-        firmanteNombre: firmanteNombre.trim() || certificadoActivo.commonName,
+        firmanteNombre: firmanteNombre.trim() || limpiarNombreCertificado(certificadoActivo.commonName),
         firmanteCargo: firmanteCargo.trim(),
         firmanteDni: certificadoActivo.dni,
+        certificatePem: certificadoActivo.certificatePem,
+        certificadoThumbprint: certificadoActivo.thumbprint,
+        certificadoProveedor: certificadoActivo.providerName,
         motivoFirma: motivoFirma.trim() || undefined,
         pdfBase64,
         nombreArchivo: archivoPdf?.name,
@@ -423,8 +445,8 @@ export default function FirmaDniePage() {
                   const tp = e.target.value;
                   setThumbprintSeleccionado(tp);
                   const elegido = certificados.find((c) => c.thumbprint === tp);
-                  if (elegido) {
-                    setFirmanteNombre(elegido.commonName);
+                  if (elegido && (elegido.isReniecDnie || elegido.isSmartCard)) {
+                    setFirmanteNombre(limpiarNombreCertificado(elegido.commonName));
                   }
                 }}
                 disabled={!agenteConectado || certificados.length === 0}
@@ -445,19 +467,48 @@ export default function FirmaDniePage() {
               </select>
 
               {certificadoActivo && (
-                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                  <span
-                    className={`rounded-full border px-2.5 py-0.5 font-bold ${
-                      certificadoActivo.isSmartCard
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                        : "border-blue-200 bg-blue-50 text-blue-800"
-                    }`}
-                  >
-                    {certificadoActivo.isSmartCard ? "Hardware Smart Card" : "Almacén Windows"}
-                  </span>
-                  <span>Proveedor: {certificadoActivo.providerName}</span>
-                  <span>• Válido hasta: {new Date(certificadoActivo.notAfterIso).toLocaleDateString("es-PE")}</span>
-                </div>
+                certificadoActivo.isReniecDnie || certificadoActivo.isSmartCard ? (
+                  <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs text-emerald-950">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-bold text-emerald-900">
+                        Datos del DNIe detectados (se incluirán en el PDF oficial)
+                      </p>
+                      <span className="rounded-full border border-emerald-300 bg-white px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                        {detectarUsoCertificado(certificadoActivo.commonName, certificadoActivo.subject)}
+                      </span>
+                    </div>
+                    <div className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2">
+                      <p>
+                        <strong>Titular DNIe:</strong> {limpiarNombreCertificado(certificadoActivo.commonName)}
+                      </p>
+                      <p>
+                        <strong>N° de DNI:</strong> {certificadoActivo.dni ?? "No especificado"}
+                      </p>
+                      <p>
+                        <strong>Emisor:</strong> {certificadoActivo.issuerCn}
+                      </p>
+                      <p>
+                        <strong>Vigencia:</strong>{" "}
+                        {new Date(certificadoActivo.notBeforeIso).toLocaleDateString("es-PE")} al{" "}
+                        {new Date(certificadoActivo.notAfterIso).toLocaleDateString("es-PE")}
+                      </p>
+                      <p className="sm:col-span-2 text-emerald-800">
+                        <strong>Proveedor Smart Card:</strong> {certificadoActivo.providerName}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
+                    <p className="font-bold text-amber-900">
+                      Advertencia: el certificado seleccionado no corresponde a un DNIe físico de RENIEC
+                    </p>
+                    <p className="mt-1 text-amber-900">
+                      Este certificado proviene de <strong>{certificadoActivo.providerName}</strong> y no contiene
+                      datos de DNI. Inserta el DNIe en el lector USB, verifica que cargue en Windows y pulsa{" "}
+                      <strong>Actualizar lector y certificados</strong> antes de firmar.
+                    </p>
+                  </div>
+                )
               )}
             </div>
 
