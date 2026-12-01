@@ -8,7 +8,7 @@ import {
   DeleteObjectCommand,
   HeadObjectCommand,
 } from '@aws-sdk/client-s3';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { obtenerConfiguracionS3, type ConfiguracionS3 } from '../../config/s3.config.js';
 import { ValidationError, NotFoundError } from '../../shared/domain/errors/index.js';
 import {

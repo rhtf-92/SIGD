@@ -169,7 +169,7 @@ export function crearControladorReportes(
       const { periodo, diasLimite } = filtrosCuellosBotellaSchema.parse(req.query ?? {});
       const periodoConsulta = periodo ? `${periodo}-01` : null;
       const nombres = await repositorio.obtenerNombresUnidades();
-      res.json(await servicio.cuellosBotella(periodoConsulta, diasLimite, nombres));
+      res.json(await servicio.cuellosBotella(periodoConsulta, diasLimite ?? 5, nombres));
     },
 
     tendencias: async (req, res) => {

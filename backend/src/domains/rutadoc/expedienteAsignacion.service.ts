@@ -19,8 +19,6 @@ export interface DtoExpedienteAsignacion {
   nombreCompleto?: string | null;
   usuario?: string | null;
   areaNombre?: string;
-  usuario?: string;
-  nombreCompleto?: string;
   rolCodigo?: string | null;
   perfilCodigo?: string | null;
   alcance?: any;
@@ -335,11 +333,27 @@ export class ExpedienteAsignacionService {
       motivo_desasignacion: string | null;
       area_nombre: string;
       nombre_completo?: string | null;
+      perfil_codigo?: string | null;
+      alcance?: any;
+      usuario?: string | null;
     }>(
-      `SELECT a.*, ar.nombre AS area_nombre, pn.nombre_completo
+      `SELECT a.*, ar.nombre AS area_nombre, pn.nombre_completo, cu.usuario,
+              perfil.perfil_codigo, perfil.alcance
          FROM sigd_rut.expediente_asignacion a
          JOIN sigd_org.area ar ON ar.area_id = a.id_area
          LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = a.id_persona
+         LEFT JOIN sigd_auth.cuenta_usuario cu ON cu.id_usuario = a.id_usuario
+         LEFT JOIN LATERAL (
+           SELECT po.codigo AS perfil_codigo, apo.alcance
+             FROM sigd_org.asignacion_perfil_operativo apo
+             JOIN sigd_org.perfil_operativo po ON po.perfil_id = apo.perfil_id
+            WHERE apo.id_usuario = a.id_usuario
+              AND apo.estado = 'ACTIVO'
+              AND (apo.vigente_hasta IS NULL OR apo.vigente_hasta > now())
+              AND (apo.area_id = a.id_area OR apo.area_id IS NULL)
+            ORDER BY (apo.area_id = a.id_area) DESC, apo.vigente_desde DESC
+            LIMIT 1
+         ) perfil ON true
         WHERE a.expediente_id = $1::uuid
           AND a.activo = true
         LIMIT 1`,

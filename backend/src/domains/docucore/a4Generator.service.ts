@@ -1378,6 +1378,9 @@ export class A4GeneratorService {
     membrete: MembreteInstitucional,
     logoImagen?: PDFImage,
   ): void {
+    const colorAzulSuiza = rgb(0.05, 0.18, 0.38);
+    const colorVerdeSuiza = rgb(0.06, 0.42, 0.25);
+    const colorDoradoSuiza = rgb(0.82, 0.62, 0.12);
     const ySuperior = A4_PUNTOS.alto - MARGEN_PUNTOS;
     let y = ySuperior;
 
@@ -1459,18 +1462,18 @@ export class A4GeneratorService {
     }
 
     // Bloque central de identidad institucional (centrado con respecto a la página completa)
-    let y = logoY - 12;
+    let yCentral = logoY - 12;
 
     const centrarEnCabecera = (texto: string, estilo: EstiloFuente, cuerpo: number, color: RGB): void => {
       const ancho = fuentes[estilo].widthOfTextAtSize(texto, cuerpo);
       hoja.drawText(texto, {
         x: (A4_PUNTOS.ancho - ancho) / 2,
-        y,
+        y: yCentral,
         size: cuerpo,
         font: fuentes[estilo],
         color,
       });
-      y -= cuerpo * 1.30;
+      yCentral -= cuerpo * 1.30;
     };
 
     centrarCabecera(membrete.institucion, "negrita", 10.5, COLOR_TEXTO);
@@ -1486,11 +1489,11 @@ export class A4GeneratorService {
     centrarEnCabecera(direccionOficial, "normal", 7.0, COLOR_SECUNDARIO);
 
     if (logoImagen) {
-      y = Math.min(y, ySuperior - altoLogo + 6);
+      yCentral = Math.min(yCentral, ySuperior - altoLogo + 6);
     }
-    y -= 6;
-    this.regla(hoja, MARGEN_PUNTOS, A4_PUNTOS.ancho - MARGEN_PUNTOS, y, 1.4, COLOR_REGLA);
-    this.regla(hoja, MARGEN_PUNTOS, A4_PUNTOS.ancho - MARGEN_PUNTOS, y - 3, 0.5, COLOR_REGLA);
+    const reglaY = Math.min(y, yCentral) - 6;
+    this.regla(hoja, MARGEN_PUNTOS, A4_PUNTOS.ancho - MARGEN_PUNTOS, reglaY, 1.4, COLOR_REGLA);
+    this.regla(hoja, MARGEN_PUNTOS, A4_PUNTOS.ancho - MARGEN_PUNTOS, reglaY - 3, 0.5, COLOR_REGLA);
 
     if (membrete.tipoDocumento !== undefined) {
       const boxTop = reglaY - 8;

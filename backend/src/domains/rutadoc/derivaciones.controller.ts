@@ -59,6 +59,7 @@ export function crearRouterDerivaciones(
   const workflowSvc = new WorkflowService(pool);
   const enrutabilidadSvc = new EnrutabilidadService(pool);
   const tupaDestinoSvc = new TupaDestinoService(pool, enrutabilidadSvc);
+  const ciAreaId = 'a0000000-0000-0000-0000-000000000003';
 
   async function resolverActor(req: Request): Promise<ActorRutaDoc | null> {
     if ((req as any).actor) {
