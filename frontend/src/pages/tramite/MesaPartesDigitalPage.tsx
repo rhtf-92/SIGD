@@ -10,11 +10,12 @@ import {
   type PerfilDniLector,
 } from '../../components/firma/LectorDnieBit4idModal';
 import {
-  obtenerCatalogoProcedimientosTupa,
+  obtenerCatalogoAmpliadoMesaPartes,
   obtenerRequisitosProcedimiento,
   type DtoRequisitosProcedimiento,
   type DtoRequisitoTupa,
 } from '../../services/procedimientosTupa.service';
+import NuevoTramiteInterareaModal from '../../components/expedientes/NuevoTramiteInterareaModal';
 import type { ProcedimientoTupa } from '../../types/procedimientoTupa';
 import { Button } from '../../components/ui/Button';
 import { ProcessStepper } from '../../components/ui/ProcessStepper';
@@ -212,6 +213,8 @@ export default function MesaPartesDigitalPage() {
   const [errorEnvio, setErrorEnvio] = useState<string | null>(null);
   const [resultado, setResultado] = useState<ResultadoRadicacionPublica | null>(null);
   const [modalLectorBit4idAbierto, setModalLectorBit4idAbierto] = useState(false);
+  const [modalInterareaAbierto, setModalInterareaAbierto] = useState(false);
+  const [cantidadBien, setCantidadBien] = useState<number>(1);
 
   useEffect(() => {
     limpiarCacheHistoricaLectorDnie();
@@ -301,7 +304,7 @@ export default function MesaPartesDigitalPage() {
     async function cargarProcedimientos() {
       setCargandoCatalogo(true);
       try {
-        const datos = await obtenerCatalogoProcedimientosTupa();
+        const datos = await obtenerCatalogoAmpliadoMesaPartes();
         setCatalogoTupa(datos);
 
         if (paramProcedimiento && datos.length > 0) {
@@ -330,8 +333,13 @@ export default function MesaPartesDigitalPage() {
     setCambiandoTramite(false);
     setRequisitosEstructurados(null);
     setAdjuntos([]);
+    setCantidadBien(1);
     setErrorValidacionDocumentos(null);
-    setAsunto(`Solicitud de ${proc.denominacion}`);
+    setAsunto(
+      proc.categoria === 'BIEN_PRODUCTIVO'
+        ? `Adquisición y autorización de salida TUPA: ${proc.denominacion}`
+        : `Solicitud de ${proc.denominacion}`,
+    );
 
     const idParaBuscar = proc.registroVersionId || proc.codigo;
     if (idParaBuscar) {
@@ -596,12 +604,19 @@ export default function MesaPartesDigitalPage() {
     setErrorValidacionDocumentos(null);
   };
 
+  const esFlujoBienOServicioEspecial = Boolean(
+    procedimientoSeleccionado &&
+      (procedimientoSeleccionado.generaExpediente === false ||
+        ['BIEN_PRODUCTIVO', 'SERVICIO_COMERCIAL', 'SERVICIO_ACADEMICO'].includes(
+          procedimientoSeleccionado.categoria || '',
+        )),
+  );
+
   const handleAvanzarAPaso4 = () => {
     setErrorValidacionDocumentos(null);
 
-    // Si el trámite tiene requisitos documentales explícitos en TUPA, validar que se adjunten los documentos probatorios
-    // (El FUT Digital ya se genera automáticamente con los datos de los Pasos 1 y 2)
-    if (requisitosDocumentales.length > 0) {
+    // Los bienes productivos y servicios especiales generan su Pedido / Papeleta TUPA automáticamente
+    if (!esFlujoBienOServicioEspecial && requisitosDocumentales.length > 0) {
       if (!tieneSolicitudEspecifica && !tieneRequisitosObligatoriosAdjuntables && !adjuntos.some((a) => a.esSolicitudPrincipal)) {
         setErrorValidacionDocumentos(
           'Debe adjuntar la Solicitud o Escrito de Petición formal en formato PDF (Art. 113 LPAG — D.S. 006-2026-JUS) como documento principal.',
@@ -635,7 +650,7 @@ export default function MesaPartesDigitalPage() {
       setErrorEnvio('Debe seleccionar un procedimiento TUPA vigente.');
       return;
     }
-    if (requisitosAdjuntables.some((r) => r.obligatorio) && adjuntos.length === 0) {
+    if (!esFlujoBienOServicioEspecial && requisitosAdjuntables.some((r) => r.obligatorio) && adjuntos.length === 0) {
       setErrorEnvio('Debe adjuntar los documentos probatorios obligatorios del procedimiento en formato PDF.');
       return;
     }
@@ -643,8 +658,8 @@ export default function MesaPartesDigitalPage() {
       setErrorEnvio('Debe aceptar la declaración jurada de veracidad documentaria.');
       return;
     }
-    if (esContextoInstitucional) {
-      setErrorEnvio('Para radicar trámites como usuario autenticado debe cambiar a Contexto Personal.');
+    if (esContextoInstitucional && !esFlujoBienOServicioEspecial) {
+      setErrorEnvio('Para trámites internos entre áreas o requerimientos de abastecimiento use el botón «Trámite entre Áreas / Abastecimiento», o cambie a Contexto Personal para solicitudes personales.');
       return;
     }
 
@@ -716,11 +731,23 @@ export default function MesaPartesDigitalPage() {
     };
 
     try {
-      const res = await apiClient.post<ResultadoRadicacionPublica>(
-        '/api/v1/tramites/mesa-partes-digital',
-        payload
-      );
-      setResultado(res.data);
+      if (esFlujoBienOServicioEspecial) {
+        const resBien = await apiClient.post<ResultadoRadicacionPublica>(
+          '/api/v1/tramites/bienes-servicios-tupa',
+          {
+            ...payload,
+            codigoRef: procedimientoSeleccionado.fuente?.referenciaFila || procedimientoSeleccionado.codigo,
+            cantidad: cantidadBien,
+          },
+        );
+        setResultado(resBien.data);
+      } else {
+        const res = await apiClient.post<ResultadoRadicacionPublica>(
+          '/api/v1/tramites/mesa-partes-digital',
+          payload,
+        );
+        setResultado(res.data);
+      }
     } catch (err: any) {
       const resp = err?.problemDetails || err?.response?.data;
       let mensaje = resp?.detail || resp?.message || err?.message;
@@ -791,6 +818,32 @@ export default function MesaPartesDigitalPage() {
               IESTP &quot;Suiza&quot; de Pucallpa (R.D. N° 0778-2006-ED) · Av. Túpac Amaru s/n, Coronel Portillo – Ucayali · Horario hábil LPAG: Lun–Vie 08:00 a 16:30 hrs
             </p>
           }
+        />
+
+        {/* Banner directo para personal institucional que desea iniciar Trámites entre Áreas o Abastecimiento */}
+        {esContextoInstitucional && !resultado && (
+          <div className="rounded-2xl border-2 border-emerald-300 bg-emerald-50/90 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs">
+            <div className="space-y-0.5">
+              <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-950">
+                🏢 Sesión Institucional Detectada — Trámites entre Áreas y Abastecimiento
+              </p>
+              <p className="text-xs text-emerald-900">
+                ¿Necesita solicitar <strong>Abastecimiento de Bienes/Insumos</strong> (ej. bidones de agua, papel, tóner) o derivar un <strong>Memorándum entre Carreras y Áreas</strong> del IESTP «Suiza»?
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setModalInterareaAbierto(true)}
+              className="shrink-0 rounded-xl bg-emerald-800 hover:bg-emerald-900 px-4 py-2 text-xs font-extrabold text-white shadow-xs transition cursor-pointer"
+            >
+              ➕ Iniciar Trámite entre Áreas / Abastecimiento
+            </button>
+          </div>
+        )}
+
+        <NuevoTramiteInterareaModal
+          abierto={modalInterareaAbierto}
+          onCerrar={() => setModalInterareaAbierto(false)}
         />
 
         {/* Stepper Oficial */}
@@ -1608,17 +1661,55 @@ export default function MesaPartesDigitalPage() {
                           <span className="text-[10px] font-bold uppercase text-slate-500 block mb-1.5">
                             Ruta Jerárquica de Atención en el IESTP &quot;Suiza&quot;:
                           </span>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-700">
-                            <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">1. Mesa de Partes (CUT y Foliación)</span>
-                            <span>→</span>
-                            <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">2. Tesorería (Tasa RDR Art. 98)</span>
-                            <span>→</span>
-                            <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200">3. Subdirección / Secretaría Académica</span>
-                            <span>→</span>
-                            <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-900 border border-indigo-200">4. {fichaNormativaSeleccionada.organoInstructorLey30512}</span>
-                            <span>→</span>
-                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">5. Dirección General (Firma Digital / RD)</span>
-                          </div>
+                          {procedimientoSeleccionado?.categoria === 'BIEN_PRODUCTIVO' ? (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">1. Pago en Tesorería + Boleta A5</span>
+                              <span>→</span>
+                              <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">2. Unidad Administrativa (ADM)</span>
+                              <span>→</span>
+                              <span className="px-2 py-0.5 rounded bg-orange-50 text-orange-900 border border-orange-200">3. Proyectos Productivos / Agropecuaria (PROD)</span>
+                              <span>→</span>
+                              <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200">4. Abastecimiento y Patrimonio (Papeleta 3 Firmas)</span>
+                              <span>→</span>
+                              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200">5. Supervisión de Salida - Vigilancia (VIG)</span>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                              <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">1. Mesa de Partes (CUT y Foliación)</span>
+                              <span>→</span>
+                              <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">2. Tesorería (Tasa RDR Art. 98)</span>
+                              <span>→</span>
+                              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200">3. Subdirección / Secretaría Académica</span>
+                              <span>→</span>
+                              <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-900 border border-indigo-200">4. {fichaNormativaSeleccionada.organoInstructorLey30512}</span>
+                              <span>→</span>
+                              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">5. Dirección General (Firma Digital / RD)</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {procedimientoSeleccionado?.categoria === 'BIEN_PRODUCTIVO' && (
+                      <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
+                        <div>
+                          <p className="font-extrabold text-amber-950">
+                            📦 Cantidad del Bien Productivo Solicitado (TUPA Pág. 2-3)
+                          </p>
+                          <p className="text-[11px] text-amber-900">
+                            El importe de la Orden de Pago en Tesorería se calculará automáticamente según la cantidad solicitada.
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <label className="font-bold text-amber-950">Cantidad:</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={500}
+                            value={cantidadBien}
+                            onChange={(e) => setCantidadBien(Math.max(1, Number(e.target.value || 1)))}
+                            className="w-24 rounded-lg border border-amber-400 bg-white px-2.5 py-1.5 text-center text-sm font-black text-slate-900"
+                          />
                         </div>
                       </div>
                     )}

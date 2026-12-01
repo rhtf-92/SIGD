@@ -376,8 +376,16 @@ export class ExpedienteAsignacionService {
       asignadoPor: r.asignado_por,
       motivo: r.motivo,
       activo: r.activo,
-      asignadoEn: r.asignado_en.toISOString(),
-      desasignadoEn: r.desasignado_en ? r.desasignado_en.toISOString() : null,
+      asignadoEn:
+        r.asignado_en instanceof Date
+          ? r.asignado_en.toISOString()
+          : String(r.asignado_en ?? new Date().toISOString()),
+      desasignadoEn:
+        r.desasignado_en instanceof Date
+          ? r.desasignado_en.toISOString()
+          : r.desasignado_en
+            ? String(r.desasignado_en)
+            : null,
       desasignadoPor: r.desasignado_por,
       motivoDesasignacion: r.motivo_desasignacion,
       areaNombre: r.area_nombre,
@@ -434,8 +442,16 @@ export class ExpedienteAsignacionService {
       asignadoPor: r.asignado_por,
       motivo: r.motivo,
       activo: r.activo,
-      asignadoEn: r.asignado_en.toISOString(),
-      desasignadoEn: r.desasignado_en ? r.desasignado_en.toISOString() : null,
+      asignadoEn:
+        r.asignado_en instanceof Date
+          ? r.asignado_en.toISOString()
+          : String(r.asignado_en ?? new Date().toISOString()),
+      desasignadoEn:
+        r.desasignado_en instanceof Date
+          ? r.desasignado_en.toISOString()
+          : r.desasignado_en
+            ? String(r.desasignado_en)
+            : null,
       desasignadoPor: r.desasignado_por,
       motivoDesasignacion: r.motivo_desasignacion,
       areaNombre: r.area_nombre,

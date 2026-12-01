@@ -532,9 +532,13 @@ export default function CatalogoTupaPage() {
                         <span className="inline-flex items-center rounded-md bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 text-[10px] font-bold">
                           Pendiente
                         </span>
+                      ) : ['BIEN_PRODUCTIVO', 'SERVICIO_COMERCIAL', 'SERVICIO_ACADEMICO'].includes(def.categoria) ? (
+                        <span className="inline-flex items-center rounded-md bg-sky-50 text-sky-800 border border-sky-200 px-2 py-0.5 text-[10px] font-bold">
+                          Solicitud + Boleta TUPA
+                        </span>
                       ) : (
                         <span className="inline-flex items-center rounded-md bg-slate-100 text-slate-600 border border-slate-200 px-2 py-0.5 text-[10px] font-medium">
-                          Ficha Informativa
+                          Gestión Interna
                         </span>
                       )}
                     </div>
@@ -631,15 +635,26 @@ export default function CatalogoTupaPage() {
                   {/* Acciones de la Tarjeta */}
                   <div className="mt-5 pt-3 border-t border-slate-100">
                     {def.categoria === 'ACTUACION_INTERNA' ? (
-                      <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 text-center">
-                        <p className="text-xs font-semibold text-slate-700 flex items-center justify-center gap-1.5">
-                          <Lock className="h-3.5 w-3.5 text-slate-500" />
-                          Gestión Interna Institucional
-                        </p>
-                        <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
-                          Actuación administrativa interna del personal del IESTP Suiza. No sujeta a trámite externo.
-                        </p>
-                      </div>
+                      esInstitucional ? (
+                        <Link
+                          to="/expedientes?nuevoInterarea=true"
+                          className="w-full block"
+                        >
+                          <Button variant="secondary" size="md" className="w-full">
+                            Iniciar Trámite entre Áreas <ArrowRight className="h-4 w-4 ml-1" />
+                          </Button>
+                        </Link>
+                      ) : (
+                        <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 text-center">
+                          <p className="text-xs font-semibold text-slate-700 flex items-center justify-center gap-1.5">
+                            <Lock className="h-3.5 w-3.5 text-slate-500" />
+                            Gestión Interna Institucional
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                            Actuación administrativa interna entre áreas y carreras del IESTP Suiza.
+                          </p>
+                        </div>
+                      )
                     ) : def.categoria === 'PROCEDIMIENTO_PENDIENTE' ? (
                       <div className="rounded-lg bg-amber-50 border border-amber-200/80 p-2.5 text-center">
                         <p className="text-xs font-semibold text-amber-800 flex items-center justify-center gap-1.5">
@@ -659,15 +674,30 @@ export default function CatalogoTupaPage() {
                           Iniciar Trámite con CUT <ArrowRight className="h-4 w-4 ml-1" />
                         </Button>
                       </Link>
-                    ) : esInstitucional ? (
-                      <Button
-                        variant="secondary"
-                        size="md"
-                        onClick={() => handleAbrirFormulario(def.codigoRef)}
-                        className="w-full"
-                      >
-                        Registrar en Ventanilla <ArrowRight className="h-4 w-4 ml-1" />
-                      </Button>
+                    ) : ['BIEN_PRODUCTIVO', 'SERVICIO_COMERCIAL', 'SERVICIO_ACADEMICO'].includes(def.categoria) ? (
+                      <div className="space-y-2">
+                        <Link
+                          to={`/mesa-partes?procedimiento=${encodeURIComponent(def.codigoRef)}`}
+                          className="w-full block"
+                        >
+                          <Button variant="primary" size="md" className="w-full">
+                            {def.categoria === 'BIEN_PRODUCTIVO'
+                              ? 'Solicitar Compra / Salida (CUT)'
+                              : 'Solicitar Servicio TUPA (CUT)'}{' '}
+                            <ArrowRight className="h-4 w-4 ml-1" />
+                          </Button>
+                        </Link>
+                        {esInstitucional && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => handleAbrirFormulario(def.codigoRef)}
+                            className="w-full"
+                          >
+                            Registro Rápido en Ventanilla
+                          </Button>
+                        )}
+                      </div>
                     ) : (
                       <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-2.5 space-y-1">
                         <div className="flex items-center gap-1.5 text-slate-700">

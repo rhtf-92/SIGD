@@ -8,6 +8,7 @@ import { ConsultaPublicaService } from './consultaPublica.service.js';
 import { RadicacionVirtualService, type ProveedorFeriados } from './radicacionVirtual.service.js';
 import { VentanillaPresencialService } from './ventanillaPresencial.service.js';
 import { MesaPartesDigitalService } from './mesaPartesDigital.service.js';
+import { FlujosOperativosSuizaService } from './flujosOperativosSuiza.service.js';
 import { VinculacionHistoricaService } from './vinculacionHistorica.service.js';
 import { TupaVersionadoService } from './tupaVersionado.service.js';
 import { TupaRequisitosService } from './tupaRequisitos.service.js';
@@ -2419,6 +2420,130 @@ export function crearRouterTramites(
       idUsuarioCreador,
       personaAutenticadaId,
     );
+    res.status(201).json(resultado);
+  });
+
+  const flujosOperativosSuizaSvc = new FlujosOperativosSuizaService(pool);
+
+  // Radicación de Venta de Bienes Productivos (ej. Venta de Mangos p2-fila-09) y Servicios TUPA 2026 con CUT + Orden de Pago
+  router.post('/tramites/bienes-servicios-tupa', async (req: Request, res: Response) => {
+    const schemaBienTupa = z.object({
+      tipoPersona: z.enum(['NATURAL', 'JURIDICA']).default('NATURAL'),
+      tipoDocumento: z.enum(['DNI', 'CE', 'RUC']).default('DNI'),
+      numeroDocumento: z.string().min(6).max(20),
+      nombres: z.string().optional(),
+      apellidoPaterno: z.string().optional(),
+      apellidoMaterno: z.string().optional(),
+      razonSocial: z.string().optional(),
+      representanteLegal: z.string().optional(),
+      correo: z.string().email(),
+      celular: z.string().min(6).max(20),
+      direccion: z.string().optional(),
+      asunto: z.string().min(3).max(500),
+      registroVersionId: z.string().optional(),
+      codigoRef: z.string().optional(),
+      cantidad: z.coerce.number().int().min(1).max(500).optional(),
+    });
+
+    const token = extraerTokenBearer(req.get('authorization'));
+    let idUsuarioCreador: string | undefined;
+    let personaAutenticadaId: string | undefined;
+
+    if (token) {
+      try {
+        const claims = verificarTokenAcceso(token);
+        if (z.uuid().safeParse(claims.sub).success) {
+          const cRes = await pool.query<{ id_persona: string | null; activo: boolean }>(
+            `SELECT id_persona::text AS id_persona, activo FROM sigd_auth.cuenta_usuario WHERE id_usuario = $1::uuid`,
+            [claims.sub],
+          );
+          if (cRes.rows[0]?.activo && cRes.rows[0].id_persona) {
+            idUsuarioCreador = claims.sub;
+            personaAutenticadaId = cRes.rows[0].id_persona;
+          }
+        }
+      } catch {
+        // Si el token expiró o no aplica, continuar como solicitud pública
+      }
+    }
+
+    const datos = schemaBienTupa.parse(req.body);
+    const resultado = await flujosOperativosSuizaSvc.radicarBienOServicioTupa(
+      datos,
+      new Date(),
+      idUsuarioCreador,
+      personaAutenticadaId,
+    );
+    res.status(201).json(resultado);
+  });
+
+  // Trámites Internos entre Áreas / Carreras del IESTP "Suiza" y Requerimientos de Abastecimiento (ej. Bidones de agua, insumos)
+  router.post('/tramites/interarea', async (req: Request, res: Response) => {
+    const token = extraerTokenBearer(req.get('authorization'));
+    if (!token) {
+      throw new UnauthorizedError({ detail: 'Debe iniciar sesión institucional para generar un trámite entre áreas o requerimiento de abastecimiento.' });
+    }
+    const claims = verificarTokenAcceso(token);
+    const ROLES_INSTITUCIONALES = [
+      'ADMINISTRADOR',
+      'MESA_PARTES',
+      'DIRECTOR',
+      'SECRETARIO',
+      'ESPECIALISTA',
+      'TESORERIA',
+      'SUPERADMINISTRADOR',
+    ];
+    const tieneRolInstitucional = claims.roles?.some((r) => ROLES_INSTITUCIONALES.includes(r)) ?? false;
+    if (!tieneRolInstitucional) {
+      throw new ForbiddenError({ detail: 'Solo el personal de las áreas y carreras del IESTP "Suiza" puede emitir trámites internos o requerimientos de abastecimiento.' });
+    }
+
+    const cuentaRes = await pool.query<{
+      id_usuario: string;
+      activo: boolean;
+      nombre_completo: string;
+      area_id: string | null;
+    }>(
+      `SELECT c.id_usuario::text,
+              c.activo,
+              COALESCE(pn.nombre_completo, c.usuario) AS nombre_completo,
+              (SELECT ur.area_id::text FROM sigd_org.usuario_rol ur WHERE ur.id_usuario = c.id_usuario AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now()) ORDER BY ur.area_id NULLS LAST LIMIT 1) AS area_id
+         FROM sigd_auth.cuenta_usuario c
+         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = c.id_persona
+        WHERE c.id_usuario = $1::uuid
+        LIMIT 1`,
+      [claims.sub],
+    );
+
+    const cuenta = cuentaRes.rows[0];
+    if (!cuenta || !cuenta.activo) {
+      throw new ForbiddenError({ detail: 'Cuenta institucional inactiva.' });
+    }
+
+    const schemaInterarea = z.object({
+      tipoFlujo: z.enum(['ABASTECIMIENTO_INTERNO', 'INTERAREA_GENERAL']).default('ABASTECIMIENTO_INTERNO'),
+      areaOrigenId: z.string().uuid().optional(),
+      areaDestinoId: z.string().uuid().optional(),
+      asunto: z.string().min(4).max(400),
+      detalleRequerimiento: z.string().min(5).max(2500),
+      bienSolicitado: z.string().max(250).optional(),
+      cantidad: z.coerce.number().int().min(1).max(1000).optional(),
+      unidadMedida: z.string().max(60).optional(),
+      prioridad: z.enum(['NORMAL', 'URGENTE', 'MUY_URGENTE']).optional(),
+    });
+
+    const datos = schemaInterarea.parse(req.body);
+    const resultado = await flujosOperativosSuizaSvc.radicarTramiteInterarea(
+      datos,
+      {
+        idUsuario: cuenta.id_usuario,
+        nombreCompleto: cuenta.nombre_completo,
+        areaId: cuenta.area_id,
+        roles: claims.roles || [],
+      },
+      new Date(),
+    );
+
     res.status(201).json(resultado);
   });
 

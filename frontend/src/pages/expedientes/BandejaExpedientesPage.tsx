@@ -1,12 +1,19 @@
 import { useState, useEffect, useCallback, type FormEvent } from "react";
 import { apiClient } from "../../api/client";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import BandejaTabFilter from "../../components/expedientes/BandejaTabFilter";
 import { ModuleHero, BandejaIllustration } from "../../components/tramite/ModuleHero";
 import ExpedienteTable from "../../components/expedientes/ExpedienteTable";
 import { useBandejaExpedientes } from "../../hooks/useBandejaExpedientes";
 import { useAuthStore } from "../../stores/authStore";
-import { AREA_ID_DIR, AREA_ID_SDA, AREA_ID_CI, obtenerInfoArea } from "../../utils/areaPresentacion";
+import {
+  AREAS_INSTITUCIONALES,
+  AREA_ID_DIR,
+  AREA_ID_SDA,
+  AREA_ID_CI,
+  obtenerInfoArea,
+} from "../../utils/areaPresentacion";
+import NuevoTramiteInterareaModal from "../../components/expedientes/NuevoTramiteInterareaModal";
 import type { Filtros } from "./rutadoc/rutadoc.dto";
 import RutaDocEstado from "./rutadoc/RutaDocEstado";
 import { tesoreriaService, type DtoSolicitudDevolucion } from "../../services/tesoreria.service";
@@ -28,8 +35,12 @@ export interface SolicitudVinculacionPendiente {
 
 export default function BandejaExpedientesPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const usuario = useAuthStore((state) => state.usuario);
   const rol = usuario?.rol;
+  const [modalInterareaOpen, setModalInterareaOpen] = useState(
+    () => searchParams.get("nuevoInterarea") === "true"
+  );
 
   const esAdminOGlobal = rol === "ADMINISTRADOR" || rol === "DIRECTOR";
   const esCoordinadorOGestor =
@@ -144,12 +155,22 @@ export default function BandejaExpedientesPage() {
     let areaIdFiltro = texto("areaId");
     if (areaIdFiltro) {
       const limpia = areaIdFiltro.trim().toUpperCase();
-      if (limpia === "SDA" || limpia.includes("SUBDIRECCIÓN") || limpia.includes("ACADÉMICA")) {
+      const coincidenciaDirecta = AREAS_INSTITUCIONALES.find(
+        (a) => a.codigo.toUpperCase() === limpia || a.id.toUpperCase() === limpia,
+      );
+      if (coincidenciaDirecta) {
+        areaIdFiltro = coincidenciaDirecta.id;
+      } else if (limpia === "SDA" || limpia.includes("SUBDIRECCIÓN") || limpia.includes("SUBDIRECCION")) {
         areaIdFiltro = AREA_ID_SDA;
-      } else if (limpia === "DIR" || limpia.includes("DIRECCIÓN")) {
+      } else if (limpia === "DIR" || limpia.includes("DIRECCIÓN") || limpia.includes("DIRECCION")) {
         areaIdFiltro = AREA_ID_DIR;
       } else if (limpia === "CI" || limpia.includes("IDIOMA")) {
         areaIdFiltro = AREA_ID_CI;
+      } else {
+        const porNombre = AREAS_INSTITUCIONALES.find((a) =>
+          a.nombre.toUpperCase().includes(limpia),
+        );
+        if (porNombre) areaIdFiltro = porNombre.id;
       }
     }
 
@@ -298,12 +319,29 @@ export default function BandejaExpedientesPage() {
             👤 Mi Bandeja (Asignados a Mí)
           </button>
         </div>
-        <span className="text-xs text-slate-500 font-medium">
-          {tipoBandeja === "AREA"
-            ? "Mostrando expedientes bajo custodia formal de la unidad orgánica"
-            : "Mostrando únicamente expedientes asignados para su despacho personal"}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-slate-500 font-medium">
+            {tipoBandeja === "AREA"
+              ? "Mostrando expedientes bajo custodia formal de la unidad orgánica"
+              : "Mostrando únicamente expedientes asignados para su despacho personal"}
+          </span>
+          <button
+            type="button"
+            onClick={() => setModalInterareaOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition cursor-pointer"
+          >
+            <span>➕ Nuevo Trámite entre Áreas / Abastecimiento</span>
+          </button>
+        </div>
       </div>
+
+      <NuevoTramiteInterareaModal
+        abierto={modalInterareaOpen}
+        onCerrar={() => setModalInterareaOpen(false)}
+        onCreado={() => {
+          void consulta.refetch();
+        }}
+      />
 
       {mostrarDevoluciones && (rol === 'MESA_PARTES' || rol === 'ADMINISTRADOR') && (
         <section className="rounded-xl border border-slate-200 bg-white p-4" aria-label="Bandeja de devoluciones">
@@ -375,10 +413,12 @@ export default function BandejaExpedientesPage() {
               aria-label="Área UUID"
               className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-800 focus:border-blue-900 focus:ring-1 focus:ring-blue-900 focus:outline-none transition"
             >
-              <option value="">Todas las áreas (Institucional Global)</option>
-              <option value={AREA_ID_SDA}>Subdirección Académica (SDA)</option>
-              <option value={AREA_ID_DIR}>Dirección General (DIR)</option>
-              <option value={AREA_ID_CI}>Centro de Idiomas (CI)</option>
+              <option value="">Todas las áreas y carreras (Institucional Global)</option>
+              {AREAS_INSTITUCIONALES.map((area) => (
+                <option key={area.id} value={area.id}>
+                  {area.nombre} ({area.codigo})
+                </option>
+              ))}
             </select>
           </div>
         ) : (

@@ -36,6 +36,7 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
   datos,
 }) => {
   const [descargandoPdf, setDescargandoPdf] = useState(false);
+  const [mensajeDescarga, setMensajeDescarga] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null);
 
   if (!abierto || !datos) return null;
 
@@ -69,8 +70,19 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
 
   const handleDescargarPdfA5 = async () => {
     setDescargandoPdf(true);
+    setMensajeDescarga(null);
     try {
       await descargarBoletaPagoA5Pdf(datos);
+      setMensajeDescarga({
+        tipo: 'ok',
+        texto: 'Boleta de pago A5 (PDF) generada y descargada correctamente.',
+      });
+    } catch (err) {
+      const detalle = err instanceof Error ? err.message : 'Error inesperado al generar el PDF.';
+      setMensajeDescarga({
+        tipo: 'error',
+        texto: `No se pudo descargar el PDF: ${detalle}`,
+      });
     } finally {
       setDescargandoPdf(false);
     }
@@ -296,7 +308,10 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
           <div className="grid grid-cols-12 divide-y sm:divide-y-0 sm:divide-x divide-slate-300 border border-slate-300 rounded-lg bg-white overflow-hidden">
             {/* Celda 1: Código QR y Verificación Móvil */}
             <div className="col-span-12 sm:col-span-5 flex items-center gap-2.5 p-2.5">
-              <div className="border border-slate-300 p-1 rounded bg-white shrink-0">
+              <div
+                data-qr-boleta-sigd="true"
+                className="border border-slate-300 p-1 rounded bg-white shrink-0"
+              >
                 <QRCodeSVG value={qrValidationUrl} size={56} level="M" />
               </div>
               <div className="text-[9px] text-slate-600 leading-tight space-y-0.5">
@@ -368,6 +383,19 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
           <p className="text-[8.5px] text-slate-500 text-center font-medium">
             Comprobante oficial de recaudación válido para tramitación académica y administrativa · IESTP «Suiza» de Pucallpa.
           </p>
+
+          {mensajeDescarga && (
+            <div
+              role="status"
+              className={`rounded-lg border px-3 py-1.5 text-[11px] font-semibold print:hidden ${
+                mensajeDescarga.tipo === 'ok'
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                  : 'border-red-300 bg-red-50 text-red-900'
+              }`}
+            >
+              {mensajeDescarga.texto}
+            </div>
+          )}
 
           {/* Botones de Acción (ocultos al imprimir) */}
           <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200 print:hidden">

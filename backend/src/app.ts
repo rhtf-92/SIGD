@@ -1,4 +1,7 @@
 import express, { Express } from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Pool } from 'pg';
 import { contextMiddleware } from './middleware/context-middleware.js';
 import { errorMiddleware } from './middleware/error-middleware.js';
@@ -247,17 +250,18 @@ export function construirApp(
   });
 
   let sesiones: FirmaSessionStore;
+  const permitirMemoriaProd = process.env.ALLOW_INMEMORY_SESSION_IN_PROD === 'true';
   if (process.env.REDIS_URL) {
     try {
       sesiones = RedisFirmaSessionStore.desdeEntorno();
     } catch (error) {
-      if (process.env.NODE_ENV === 'production') {
+      if (process.env.NODE_ENV === 'production' && !permitirMemoriaProd) {
         throw new Error(`REDIS_REQUIRED_IN_PRODUCTION: No se pudo inicializar RedisFirmaSessionStore: ${(error as Error).message}`);
       }
       sesiones = new InMemoryFirmaSessionStore();
     }
   } else {
-    if (process.env.NODE_ENV === 'production') {
+    if (process.env.NODE_ENV === 'production' && !permitirMemoriaProd) {
       throw new Error('REDIS_REQUIRED_IN_PRODUCTION: REDIS_URL es obligatoria en entorno de producción para el almacenamiento distribuido de sesiones de firma (DOC-01).');
     }
     sesiones = new InMemoryFirmaSessionStore();
@@ -529,6 +533,37 @@ export function construirApp(
     req.url = '/tramites/radicacion-virtual';
     routerTramites(req, res, next);
   });
+
+  // Servido unificado de Frontend (SPA React/Vite compilado) para despliegue gratuito en un solo dominio HTTPS
+  if (process.env.SERVE_STATIC_FRONTEND === 'true') {
+    const appDir = path.dirname(fileURLToPath(import.meta.url));
+    const candidatosDist = [
+      path.resolve(appDir, '../../frontend/dist'),
+      path.resolve(appDir, '../../../frontend/dist'),
+      path.resolve(process.cwd(), '../frontend/dist'),
+      path.resolve(process.cwd(), 'frontend/dist'),
+    ];
+    const frontendDistPath = candidatosDist.find((p) => fs.existsSync(path.join(p, 'index.html')));
+    if (frontendDistPath) {
+      app.use(express.static(frontendDistPath, { index: false, maxAge: '1h' }));
+      app.use((req, res, next) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          next();
+          return;
+        }
+        if (
+          req.path.startsWith('/api') ||
+          req.path === '/health' ||
+          req.path === '/ready' ||
+          req.path.startsWith('/checkout-demo')
+        ) {
+          next();
+          return;
+        }
+        res.sendFile(path.join(frontendDistPath, 'index.html'));
+      });
+    }
+  }
 
   app.use(errorMiddleware);
 

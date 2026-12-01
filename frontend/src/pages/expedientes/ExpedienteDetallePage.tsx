@@ -22,6 +22,8 @@ import ArchivadoModal from "../../components/expedientes/ArchivadoModal";
 import AsignacionModal from "../../components/expedientes/AsignacionModal";
 import ExpedienteActionToast from "../../components/expedientes/ExpedienteActionToast";
 import RecorridoTramiteStepper from "../../components/expedientes/RecorridoTramiteStepper";
+import PanelFlujoOperativoSuiza from "../../components/expedientes/PanelFlujoOperativoSuiza";
+import { obtenerInfoArea } from "../../utils/areaPresentacion";
 import { obtenerFichaNormativaProcedimiento } from "../../data/jerarquiaNormativaIes";
 import { ReciboOficialTesoreriaModal } from "../../components/tesoreria/ReciboOficialTesoreriaModal";
 import { formatearSoles } from "../../utils/monedaUtils";
@@ -840,6 +842,8 @@ export default function ExpedienteDetallePage() {
     }
     const encontrada = unidadesQuery.data?.find((u) => u.id === areaId);
     if (encontrada) return encontrada.nombre;
+    const info = obtenerInfoArea(areaId);
+    if (info.codigo !== "INST") return info.nombre;
     return "Mesa de Partes";
   };
 
@@ -1589,6 +1593,24 @@ export default function ExpedienteDetallePage() {
                     </div>
                   </div>
                 </header>
+
+                {/* PANEL GUIADO PARA VENTAS DE BIENES PRODUCTIVOS TUPA (EJ. MANGOS), ABASTECIMIENTO (PECOSA) Y TRÁMITES INTERÁREA */}
+                <PanelFlujoOperativoSuiza
+                  expedienteId={detalleData.idExpediente}
+                  cut={detalleData.cut}
+                  asunto={detalleData.asunto || tupaResumen?.denominacion}
+                  codigoTupa={tupaResumen?.codigo}
+                  estadoActual={detalleData.estadoActual}
+                  areaActualId={detalleData.areaActualId}
+                  pagoConfirmado={pagoConfirmado}
+                  tieneOrdenPago={Boolean(ordenPago)}
+                  esContextoInstitucional={esContextoInstitucional}
+                  usuarioAreaId={usuario?.areaId}
+                  usuarioRol={usuario?.rol}
+                  onRefrescar={async () => {
+                    await queryClient.invalidateQueries({ queryKey: ["rutadoc", id] });
+                  }}
+                />
 
                 {/* TARJETA DE SEGUIMIENTO Y LIVE TRACKING OPERACIONAL */}
                 <section aria-label="Seguimiento operacional en vivo" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">

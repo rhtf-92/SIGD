@@ -1,5 +1,109 @@
 [
   {
+    "id": "EMAIL-1796105570291",
+    "para": "personal@example.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000999",
+    "cuerpoTexto": "ESTIMADO(A) USUARIO PERSONAL:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000999\n- Procedimiento: Trámite autenticado personal\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 1\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttp://192.168.1.50:5173/consulta/EXP-2026-000999?documento=44556677\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-01T06:12:50.291Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796105570112",
+    "para": "visitante@example.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000999",
+    "cuerpoTexto": "ESTIMADO(A) VISITANTE PUBLICO:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000999\n- Procedimiento: Trámite anónimo público\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 1\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttp://192.168.1.50:5173/consulta/EXP-2026-000999?documento=44556677\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-01T06:12:50.112Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796105569853",
+    "para": "juan.auth@example.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000101",
+    "cuerpoTexto": "ESTIMADO(A) JUAN AUTENTICADO PEREZ:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000101\n- Procedimiento: Solicitud formal vinculada\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 1\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttp://192.168.1.50:5173/consulta/EXP-2026-000101?documento=44556677\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-01T06:12:49.853Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796105569683",
+    "para": "juan.perez@example.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000100",
+    "cuerpoTexto": "ESTIMADO(A) JUAN PEREZ:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000100\n- Procedimiento: Solicitud de certificado de estudios\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 1\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttp://192.168.1.50:5173/consulta/EXP-2026-000100?documento=44556677\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-01T06:12:49.683Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796105360586",
+    "para": "personal@example.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000999",
+    "cuerpoTexto": "ESTIMADO(A) USUARIO PERSONAL:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000999\n- Procedimiento: Trámite autenticado personal\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 1\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttp://192.168.1.50:5173/consulta/EXP-2026-000999?documento=44556677\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-01T06:09:20.586Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796105360445",
+    "para": "visitante@example.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000999",
+    "cuerpoTexto": "ESTIMADO(A) VISITANTE PUBLICO:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000999\n- Procedimiento: Trámite anónimo público\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 1\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttp://192.168.1.50:5173/consulta/EXP-2026-000999?documento=44556677\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-01T06:09:20.445Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796105360238",
+    "para": "juan.auth@example.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000101",
+    "cuerpoTexto": "ESTIMADO(A) JUAN AUTENTICADO PEREZ:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000101\n- Procedimiento: Solicitud formal vinculada\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 1\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttp://192.168.1.50:5173/consulta/EXP-2026-000101?documento=44556677\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-01T06:09:20.238Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796105360098",
+    "para": "juan.perez@example.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000100",
+    "cuerpoTexto": "ESTIMADO(A) JUAN PEREZ:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000100\n- Procedimiento: Solicitud de certificado de estudios\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 1\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttp://192.168.1.50:5173/consulta/EXP-2026-000100?documento=44556677\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-01T06:09:20.098Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796105159841",
+    "para": "personal@example.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000999",
+    "cuerpoTexto": "ESTIMADO(A) USUARIO PERSONAL:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000999\n- Procedimiento: Trámite autenticado personal\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 1\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttp://192.168.1.50:5173/consulta/EXP-2026-000999?documento=44556677\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-01T06:05:59.841Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796105159722",
+    "para": "visitante@example.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000999",
+    "cuerpoTexto": "ESTIMADO(A) VISITANTE PUBLICO:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000999\n- Procedimiento: Trámite anónimo público\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 1\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttp://192.168.1.50:5173/consulta/EXP-2026-000999?documento=44556677\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-01T06:05:59.722Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796105159511",
+    "para": "juan.auth@example.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000101",
+    "cuerpoTexto": "ESTIMADO(A) JUAN AUTENTICADO PEREZ:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000101\n- Procedimiento: Solicitud formal vinculada\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 1\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttp://192.168.1.50:5173/consulta/EXP-2026-000101?documento=44556677\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-01T06:05:59.511Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796105159359",
+    "para": "juan.perez@example.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000100",
+    "cuerpoTexto": "ESTIMADO(A) JUAN PEREZ:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000100\n- Procedimiento: Solicitud de certificado de estudios\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 1\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttp://192.168.1.50:5173/consulta/EXP-2026-000100?documento=44556677\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-01T06:05:59.359Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796009156245",
+    "para": "arevalovillacortar@gmail.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000031",
+    "cuerpoTexto": "ESTIMADO(A) JUANCITO CARAMELO SHUÑA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000031\n- Procedimiento: Certificado de Inglés\n- Fecha y Hora Oficial: lunes, 30 de noviembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 1\n- Tasa TUPA por pagar: S/. 100.00 (Código de Orden: PAG-2026-000031)\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttp://192.168.1.50:5173/consulta/EXP-2026-000031?documento=00117623\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-11-30T03:25:56.245Z",
+    "entregadoSmtp": true
+  },
+  {
     "id": "EMAIL-1795813872780",
     "para": "azaneroalexis85@gmail.com",
     "asunto": "[SIGD IESTP SUIZA] Su Documento Oficial / Certificado ha sido emitido - CUT EXP-2026-000030",
@@ -293,54 +397,6 @@
     "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000011",
     "cuerpoTexto": "ESTIMADO(A) RICK GRIMES VILLA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000011\n- Procedimiento: Certificado de Inglés\n- Fecha y Hora Oficial: lunes, 23 de noviembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 4\n- Tasa TUPA por pagar: S/. 100.00 (Código de Orden: PAG-2026-000011)\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd.iestp-suiza.edu.pe/consulta/EXP-2026-000011?documento=60833237\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
     "fecha": "2026-11-21T01:28:54.001Z",
-    "entregadoSmtp": false
-  },
-  {
-    "id": "EMAIL-1795224066417",
-    "para": "arevalovillacortar@gmail.com",
-    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000010",
-    "cuerpoTexto": "ESTIMADO(A) RICK AREVA VILLA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000010\n- Procedimiento: Certificado de Inglés\n- Fecha y Hora Oficial: lunes, 23 de noviembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 1\n- Tasa TUPA por pagar: S/. 100.00 (Código de Orden: PAG-2026-000010)\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd.iestp-suiza.edu.pe/consulta/EXP-2026-000010?documento=60833237\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
-    "fecha": "2026-11-21T01:21:06.417Z",
-    "entregadoSmtp": false
-  },
-  {
-    "id": "EMAIL-1795196053334",
-    "para": "arevalovillacortar@gmail.com",
-    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000009",
-    "cuerpoTexto": "ESTIMADO(A) RICARDO ANDRADE VILLACORTA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000009\n- Procedimiento: Certificado de Inglés\n- Fecha y Hora Oficial: viernes, 20 de noviembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 8\n- Tasa TUPA por pagar: S/. 100.00 (Código de Orden: PAG-2026-000009)\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd.iestp-suiza.edu.pe/consulta/EXP-2026-000009?documento=60833237\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
-    "fecha": "2026-11-20T17:34:13.334Z",
-    "entregadoSmtp": false
-  },
-  {
-    "id": "EMAIL-1795195876872",
-    "para": "arevalovillacortar@gmail.com",
-    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000008",
-    "cuerpoTexto": "ESTIMADO(A) RICARDO AREVALO VILLACORTA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000008\n- Procedimiento: Certificado de Inglés\n- Fecha y Hora Oficial: viernes, 20 de noviembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 1\n- Tasa TUPA por pagar: S/. 100.00 (Código de Orden: PAG-2026-000008)\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd.iestp-suiza.edu.pe/consulta/EXP-2026-000008?documento=60833223\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
-    "fecha": "2026-11-20T17:31:16.872Z",
-    "entregadoSmtp": false
-  },
-  {
-    "id": "EMAIL-1795191333935",
-    "para": "arevalovillacortar@gmail.com",
-    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000007",
-    "cuerpoTexto": "ESTIMADO(A) RICARDO AREVALO VILLACORTA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000007\n- Procedimiento: Certificado de Inglés\n- Fecha y Hora Oficial: viernes, 20 de noviembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 2\n- Tasa TUPA por pagar: S/. 100.00 (Código de Orden: PAG-2026-000007)\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd.iestp-suiza.edu.pe/consulta/EXP-2026-000007?documento=60832237\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
-    "fecha": "2026-11-20T16:15:33.935Z",
-    "entregadoSmtp": false
-  },
-  {
-    "id": "EMAIL-1795127351511",
-    "para": "arevalovillacortar@gmail.com",
-    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000006",
-    "cuerpoTexto": "ESTIMADO(A) RICARO AREVALO VILLACORTA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000006\n- Procedimiento: Certificado de Inglés\n- Fecha y Hora Oficial: viernes, 20 de noviembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 4\n- Tasa TUPA por pagar: S/. 100.00 (Código de Orden: PAG-2026-000006)\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd.iestp-suiza.edu.pe/consulta/EXP-2026-000006?documento=60832237\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
-    "fecha": "2026-11-19T22:29:11.512Z",
-    "entregadoSmtp": false
-  },
-  {
-    "id": "EMAIL-1795121403845",
-    "para": "arevalovillacortar@gmail.com",
-    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000005",
-    "cuerpoTexto": "ESTIMADO(A) ARÉVALO AREVALO VILLACORTA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000005\n- Procedimiento: Certificado de Inglés\n- Fecha y Hora Oficial: jueves, 19 de noviembre de 2026, 8:00:00 a. m.\n- Folios Totales Foliados: 8\n- Tasa TUPA por pagar: S/. 100.00 (Código de Orden: PAG-2026-000005)\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd.iestp-suiza.edu.pe/consulta/EXP-2026-000005?documento=60832237\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
-    "fecha": "2026-11-19T20:50:03.845Z",
     "entregadoSmtp": false
   }
 ]

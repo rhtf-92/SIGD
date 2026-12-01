@@ -19,10 +19,111 @@ export interface DatosBoletaPagoA5 {
   tesoreroNombre?: string | null;
   fechaPago?: string | null;
   fechaCreacion?: string | null;
+  qrPngBytes?: Uint8Array | null;
+}
+
+/**
+ * Normaliza cualquier cadena a caracteres 100% compatibles con WinAnsiEncoding (ISO-8859-1)
+ * para evitar errores en pdf-lib con espacios estrechos de V8 (\u202F), checks Unicode (✓) o viñetas (•).
+ */
+export function sanitizarWinAnsi(texto: string): string {
+  if (!texto) return '';
+  const reemplazado = texto
+    .replace(/[\u00A0\u202F\u2007\u2009\t\r\n]+/g, ' ')
+    .replace(/[✓✔☑]/g, 'VERIFICADO')
+    .replace(/[•●▪◦]/g, '*')
+    .replace(/[—–−]/g, '-')
+    .replace(/[«»“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/…/g, '...');
+
+  let salida = '';
+  for (let i = 0; i < reemplazado.length; i++) {
+    const code = reemplazado.charCodeAt(i);
+    if ((code >= 0x20 && code <= 0x7e) || (code >= 0xa1 && code <= 0xff)) {
+      salida += reemplazado[i];
+    }
+  }
+  return salida;
+}
+
+/**
+ * Convierte un nodo <svg> (por ejemplo de QRCodeSVG) a bytes PNG listos para incrustar en pdf-lib.
+ */
+export async function convertirSvgElementoAPngBytes(
+  svgElement: SVGSVGElement | null | undefined,
+  dimensionPx = 220,
+): Promise<Uint8Array | null> {
+  if (!svgElement || typeof window === 'undefined' || typeof document === 'undefined' || typeof Image === 'undefined') {
+    return null;
+  }
+  return new Promise<Uint8Array | null>((resolve) => {
+    let finalizado = false;
+    let blobUrlActiva: string | null = null;
+    const concluir = (valor: Uint8Array | null) => {
+      if (finalizado) return;
+      finalizado = true;
+      clearTimeout(temporizador);
+      if (blobUrlActiva) {
+        try {
+          URL.revokeObjectURL(blobUrlActiva);
+        } catch {
+          // ignore
+        }
+      }
+      resolve(valor);
+    };
+    const temporizador = setTimeout(() => concluir(null), 1200);
+
+    try {
+      const serializer = new XMLSerializer();
+      let svgMarkup = serializer.serializeToString(svgElement);
+      if (!svgMarkup.includes('xmlns=')) {
+        svgMarkup = svgMarkup.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+      }
+      const svgBlob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
+      blobUrlActiva = URL.createObjectURL(svgBlob);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = dimensionPx;
+          canvas.height = dimensionPx;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            concluir(null);
+            return;
+          }
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, dimensionPx, dimensionPx);
+          ctx.drawImage(img, 0, 0, dimensionPx, dimensionPx);
+          const dataUrl = canvas.toDataURL('image/png');
+          const base64 = dataUrl.split(',')[1];
+          if (!base64) {
+            concluir(null);
+            return;
+          }
+          const bin = atob(base64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) {
+            bytes[i] = bin.charCodeAt(i);
+          }
+          concluir(bytes);
+        } catch {
+          concluir(null);
+        }
+      };
+      img.onerror = () => concluir(null);
+      img.src = blobUrlActiva;
+    } catch {
+      concluir(null);
+    }
+  });
 }
 
 function truncarAjustado(texto: string, font: PDFFont, size: number, maxWidth: number): string {
-  const limpio = (texto || '').trim();
+  const limpio = sanitizarWinAnsi(texto || '').trim();
+  if (!limpio) return '-';
   if (font.widthOfTextAtSize(limpio, size) <= maxWidth) return limpio;
   let actual = limpio;
   while (actual.length > 3 && font.widthOfTextAtSize(`${actual}...`, size) > maxWidth) {
@@ -32,7 +133,7 @@ function truncarAjustado(texto: string, font: PDFFont, size: number, maxWidth: n
 }
 
 function envolverLineas(texto: string, font: PDFFont, size: number, maxWidth: number, maxLineas = 3): string[] {
-  const palabras = (texto || '').trim().split(/\s+/);
+  const palabras = sanitizarWinAnsi(texto || '').trim().split(/\s+/).filter(Boolean);
   const lineas: string[] = [];
   let actual = '';
   for (const p of palabras) {
@@ -50,26 +151,34 @@ function envolverLineas(texto: string, font: PDFFont, size: number, maxWidth: nu
     recortadas[maxLineas - 1] = truncarAjustado(recortadas[maxLineas - 1], font, size, maxWidth);
     return recortadas;
   }
-  return lineas.length > 0 ? lineas : ['—'];
+  return lineas.length > 0 ? lineas : ['-'];
 }
 
 /**
- * Genera y descarga un documento PDF nativo en tamaño exacto Hoja A5 (148 mm x 210 mm = 419.53 x 595.28 pt)
+ * Construye los bytes binarios del documento PDF nativo en tamaño exacto Hoja A5 (148 mm x 210 mm = 419.53 x 595.28 pt)
  * con diseño institucional cuadrado de la Unidad de Tesorería y Caja del IESTP "Suiza" de Pucallpa.
  */
-export async function descargarBoletaPagoA5Pdf(datos: DatosBoletaPagoA5): Promise<void> {
+export async function generarBoletaPagoA5PdfBytes(datos: DatosBoletaPagoA5): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.create();
-  const numRecibo = datos.codigoRecibo || 'REC-2026-OFICIAL';
+  const numRecibo = sanitizarWinAnsi(datos.codigoRecibo || 'REC-2026-OFICIAL') || 'REC-2026-OFICIAL';
 
-  pdfDoc.setTitle(`Boleta / Recibo de Caja A5 - ${numRecibo}`);
-  pdfDoc.setAuthor('IESTP "Suiza" de Pucallpa — Unidad de Tesorería y Caja');
-  pdfDoc.setSubject(`Comprobante Oficial de Pago TUPA 2026 - Expediente ${datos.codigoExpediente}`);
+  pdfDoc.setTitle(sanitizarWinAnsi(`Boleta / Recibo de Caja A5 - ${numRecibo}`));
+  pdfDoc.setAuthor('IESTP "Suiza" de Pucallpa - Unidad de Tesoreria y Caja');
+  pdfDoc.setSubject(sanitizarWinAnsi(`Comprobante Oficial de Pago TUPA 2026 - Expediente ${datos.codigoExpediente}`));
   pdfDoc.setProducer('SIGD 2026 - IESTP Suiza (Formato Oficial Hoja A5)');
 
   // Dimensiones exactas Hoja A5 Vertical: 148 mm x 210 mm (419.53 x 595.28 puntos)
   const width = 419.53;
   const height = 595.28;
-  const page = pdfDoc.addPage([width, height]);
+  const rawPage = pdfDoc.addPage([width, height]);
+  const page = {
+    drawRectangle: rawPage.drawRectangle.bind(rawPage),
+    drawLine: rawPage.drawLine.bind(rawPage),
+    drawImage: rawPage.drawImage.bind(rawPage),
+    drawText: (text: string, options?: Parameters<typeof rawPage.drawText>[1]) => {
+      rawPage.drawText(sanitizarWinAnsi(text), options);
+    },
+  };
 
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
@@ -220,8 +329,9 @@ export async function descargarBoletaPagoA5Pdf(datos: DatosBoletaPagoA5): Promis
   });
 
   const centrarEnCaja = (txt: string, boxX: number, boxW: number, posY: number, sz: number, f: PDFFont, col: ReturnType<typeof rgb>) => {
-    const w = f.widthOfTextAtSize(txt, sz);
-    page.drawText(txt, { x: boxX + Math.max(2, (boxW - w) / 2), y: posY, size: sz, font: f, color: col });
+    const limpio = sanitizarWinAnsi(txt);
+    const w = f.widthOfTextAtSize(limpio, sz);
+    page.drawText(limpio, { x: boxX + Math.max(2, (boxW - w) / 2), y: posY, size: sz, font: f, color: col });
   };
 
   centrarEnCaja('R.U.C. 20496155601', rucBoxX, colRucW, headerY + 44, 7.6, fontBold, colorAzulSuiza);
@@ -475,17 +585,17 @@ export async function descargarBoletaPagoA5Pdf(datos: DatosBoletaPagoA5): Promis
 
   centrarEnCaja(efectivoTxt, margenX, tercioW, y - 14, 6.8, fontBold, colorTextoPrincipal);
   centrarEnCaja(vueltoTxt, margenX + tercioW, tercioW, y - 14, 6.8, fontBold, colorTextoPrincipal);
-  centrarEnCaja('ESTADO: CANCELADO ✓', margenX + tercioW * 2, tercioW, y - 14, 7, fontBold, colorVerdeSuiza);
+  centrarEnCaja('ESTADO: CANCELADO (PAGADO)', margenX + tercioW * 2, tercioW, y - 14, 6.6, fontBold, colorVerdeSuiza);
   y -= cajaH;
 
-  // 8. Pie Cuadrado de la Boleta A5 en 3 Celdas Simétricas (Verificación | Sello de Caja | Firma Tesorería)
+  // 8. Pie Cuadrado de la Boleta A5 en 3 Celdas Simétricas (Verificación QR | Sello de Caja | Firma Tesorería)
   const footerY = 44;
   const footerH = 74;
   const colFoot1W = 132;
   const colFoot2W = 115;
   const colFoot3W = anchoUtil - colFoot1W - colFoot2W;
 
-  // Celda 1: Verificación Digital SIGD
+  // Celda 1: Verificación Digital SIGD + QR embebido
   page.drawRectangle({
     x: margenX,
     y: footerY,
@@ -495,41 +605,105 @@ export async function descargarBoletaPagoA5Pdf(datos: DatosBoletaPagoA5): Promis
     borderColor: colorBorde,
     borderWidth: 0.7,
   });
-  page.drawText('CONSTANCIA DIGITAL SIGD', {
-    x: margenX + 8,
-    y: footerY + 58,
-    size: 6.8,
-    font: fontBold,
-    color: colorAzulSuiza,
-  });
-  page.drawText(`Recibo: ${numRecibo}`, {
-    x: margenX + 8,
-    y: footerY + 45,
-    size: 6.5,
-    font: fontBold,
-    color: colorTextoPrincipal,
-  });
-  page.drawText(`CUT: ${datos.codigoExpediente}`, {
-    x: margenX + 8,
-    y: footerY + 34,
-    size: 6.5,
-    font,
-    color: colorTextoPrincipal,
-  });
-  page.drawText('Verificable mediante código QR', {
-    x: margenX + 8,
-    y: footerY + 21,
-    size: 6,
-    font,
-    color: colorTextoSecundario,
-  });
-  page.drawText('TUO Ley N° 27444 · LPAG', {
-    x: margenX + 8,
-    y: footerY + 10,
-    size: 6,
-    font: fontBold,
-    color: colorVerdeSuiza,
-  });
+
+  let qrEmbed: Awaited<ReturnType<typeof pdfDoc.embedPng>> | null = null;
+  if (datos.qrPngBytes && datos.qrPngBytes.length > 0) {
+    try {
+      qrEmbed = await pdfDoc.embedPng(datos.qrPngBytes);
+    } catch {
+      qrEmbed = null;
+    }
+  }
+
+  if (qrEmbed) {
+    page.drawRectangle({
+      x: margenX + 5,
+      y: footerY + 13,
+      width: 48,
+      height: 48,
+      color: colorBlanco,
+      borderColor: colorBorde,
+      borderWidth: 0.5,
+    });
+    page.drawImage(qrEmbed, {
+      x: margenX + 7,
+      y: footerY + 15,
+      width: 44,
+      height: 44,
+    });
+    const xTxtQr = margenX + 57;
+    page.drawText('CONSTANCIA SIGD', {
+      x: xTxtQr,
+      y: footerY + 55,
+      size: 6.1,
+      font: fontBold,
+      color: colorAzulSuiza,
+    });
+    page.drawText(truncarAjustado(numRecibo, fontBold, 5.6, colFoot1W - 61), {
+      x: xTxtQr,
+      y: footerY + 44,
+      size: 5.6,
+      font: fontBold,
+      color: colorTextoPrincipal,
+    });
+    page.drawText(truncarAjustado(datos.codigoExpediente, font, 5.5, colFoot1W - 61), {
+      x: xTxtQr,
+      y: footerY + 34,
+      size: 5.5,
+      font,
+      color: colorTextoPrincipal,
+    });
+    page.drawText('Valide con QR', {
+      x: xTxtQr,
+      y: footerY + 23,
+      size: 5.4,
+      font,
+      color: colorTextoSecundario,
+    });
+    page.drawText('Ley N° 27444', {
+      x: xTxtQr,
+      y: footerY + 13,
+      size: 5.5,
+      font: fontBold,
+      color: colorVerdeSuiza,
+    });
+  } else {
+    page.drawText('CONSTANCIA DIGITAL SIGD', {
+      x: margenX + 8,
+      y: footerY + 58,
+      size: 6.8,
+      font: fontBold,
+      color: colorAzulSuiza,
+    });
+    page.drawText(`Recibo: ${numRecibo}`, {
+      x: margenX + 8,
+      y: footerY + 45,
+      size: 6.5,
+      font: fontBold,
+      color: colorTextoPrincipal,
+    });
+    page.drawText(`CUT: ${datos.codigoExpediente}`, {
+      x: margenX + 8,
+      y: footerY + 34,
+      size: 6.5,
+      font,
+      color: colorTextoPrincipal,
+    });
+    page.drawText('Verificable mediante codigo QR', {
+      x: margenX + 8,
+      y: footerY + 21,
+      size: 6,
+      font,
+      color: colorTextoSecundario,
+    });
+    page.drawText('TUO Ley N° 27444 - LPAG', {
+      x: margenX + 8,
+      y: footerY + 10,
+      size: 6,
+      font: fontBold,
+      color: colorVerdeSuiza,
+    });
+  }
 
   // Celda 2: Sello Oficial de Caja "CANCELADO"
   const xFoot2 = margenX + colFoot1W;
@@ -639,6 +813,30 @@ export async function descargarBoletaPagoA5Pdf(datos: DatosBoletaPagoA5): Promis
   );
 
   const pdfBytes = await pdfDoc.save();
+  return pdfBytes;
+}
+
+/**
+ * Genera y descarga un documento PDF nativo en tamaño exacto Hoja A5 (148 mm x 210 mm = 419.53 x 595.28 pt)
+ * con diseño institucional cuadrado de la Unidad de Tesorería y Caja del IESTP "Suiza" de Pucallpa.
+ */
+export async function descargarBoletaPagoA5Pdf(datos: DatosBoletaPagoA5): Promise<void> {
+  const numRecibo = (datos.codigoRecibo || 'REC-2026-OFICIAL').replace(/[^A-Za-z0-9_-]/g, '_');
+  const codExp = (datos.codigoExpediente || 'EXP').replace(/[^A-Za-z0-9_-]/g, '_');
+
+  let qrPngBytes = datos.qrPngBytes ?? null;
+  if (!qrPngBytes && typeof document !== 'undefined') {
+    const svgQr = document.querySelector<SVGSVGElement>('[data-qr-boleta-sigd="true"] svg');
+    if (svgQr) {
+      qrPngBytes = await convertirSvgElementoAPngBytes(svgQr, 220);
+    }
+  }
+
+  const pdfBytes = await generarBoletaPagoA5PdfBytes({
+    ...datos,
+    qrPngBytes,
+  });
+
   const ab = pdfBytes.buffer.slice(
     pdfBytes.byteOffset,
     pdfBytes.byteOffset + pdfBytes.byteLength,
@@ -647,9 +845,17 @@ export async function descargarBoletaPagoA5Pdf(datos: DatosBoletaPagoA5): Promis
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `Boleta_Caja_A5_${numRecibo}_${datos.codigoExpediente}.pdf`;
+  a.download = `Boleta_Caja_A5_${numRecibo}_${codExp}.pdf`;
+  a.rel = 'noopener';
+  a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  setTimeout(() => {
+    try {
+      if (a.parentNode) a.parentNode.removeChild(a);
+    } catch {
+      // ignore
+    }
+    URL.revokeObjectURL(url);
+  }, 15000);
 }

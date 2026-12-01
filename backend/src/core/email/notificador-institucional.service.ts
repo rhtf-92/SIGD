@@ -41,6 +41,12 @@ function obtenerIpLanActiva(): string {
 
 export function normalizarEnlaceParaMovil(url?: string): string {
   if (!url) return '';
+  const dominioPublico = (process.env.PUBLIC_APP_URL || process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
+  if (dominioPublico && /^https?:\/\//i.test(dominioPublico)) {
+    return url
+      .replace(/^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+)(:\d+)?/i, dominioPublico)
+      .replace(/^https?:\/\/sigd\.iestp-?suiza\.edu\.pe(:\d+)?/i, dominioPublico);
+  }
   const ipLan = obtenerIpLanActiva();
   return url
     .replace(/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i, (_m, _h, port) => `http://${ipLan}${port || ':5173'}`)

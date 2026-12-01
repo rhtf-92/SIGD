@@ -38,6 +38,7 @@ import { TupaDestinoService } from './tupaDestino.service.js';
 import { verificarFacultadFirma } from '../../core/auth/auth.guard.js';
 import { crearRouterFlujoCertificado } from './flujoCertificado.controller.js';
 import { notificadorInstitucional } from '../../core/email/notificador-institucional.service.js';
+import { FlujosOperativosSuizaService } from '../tramicore/flujosOperativosSuiza.service.js';
 
 interface ContextoExpedienteRutaDoc {
   expedienteId: string;
@@ -133,6 +134,37 @@ export function crearRouterDerivaciones(
       }
     }
     return null;
+  }
+
+  async function verificarAdscripcionOperativaArea(
+    idUsuario: string,
+    areaId: string,
+  ): Promise<boolean> {
+    if (!idUsuario || !areaId) return false;
+    try {
+      const res = await pool.query(
+        `SELECT 1
+           FROM sigd_org.asignacion_perfil_operativo apo
+          WHERE apo.id_usuario = $1::uuid
+            AND apo.area_id = $2::uuid
+            AND apo.estado = 'ACTIVO'
+            AND apo.vigente_desde <= now()
+            AND (apo.vigente_hasta IS NULL OR apo.vigente_hasta > now())
+         UNION ALL
+         SELECT 1
+           FROM sigd_org.responsabilidad_temporal rt
+          WHERE rt.id_usuario = $1::uuid
+            AND rt.area_id = $2::uuid
+            AND rt.estado = 'ACTIVO'
+            AND rt.vigente_desde <= now()
+            AND (rt.vigente_hasta IS NULL OR rt.vigente_hasta > now())
+          LIMIT 1`,
+        [idUsuario, areaId],
+      );
+      return (res.rowCount ?? 0) > 0;
+    } catch {
+      return false;
+    }
   }
 
   async function verificarEncargaturaDespacho(
@@ -283,6 +315,8 @@ export function crearRouterDerivaciones(
           actor.roles.includes('MESA_PARTES') &&
           ['REGISTRADO'].includes(contextoExp.estadoActual)
         ) {
+          tieneCustodia = true;
+        } else if (await verificarAdscripcionOperativaArea(actor.id, contextoExp.areaActualId)) {
           tieneCustodia = true;
         }
 
@@ -596,6 +630,8 @@ export function crearRouterDerivaciones(
         [sdaAreaId, ciAreaId].includes(contextoExp.areaActualId)
       ) {
         tieneCustodia = true;
+      } else if (await verificarAdscripcionOperativaArea(actor.id, contextoExp.areaActualId)) {
+        tieneCustodia = true;
       }
       if (!tieneCustodia) {
         throw new ForbiddenError({
@@ -704,7 +740,8 @@ export function crearRouterDerivaciones(
         ([sdaAreaId, ciAreaId].includes(actor.unidadOrganicaId ?? '') &&
           [sdaAreaId, ciAreaId].includes(contextoExp.areaActualId ?? '')) ||
         actor.roles.includes('ADMINISTRADOR') ||
-        actor.roles.includes('SUPERADMINISTRADOR');
+        actor.roles.includes('SUPERADMINISTRADOR') ||
+        (await verificarAdscripcionOperativaArea(actor.id, contextoExp.areaActualId));
 
       if (!sonAreasCompatibles) {
         throw new ForbiddenError({
@@ -737,15 +774,14 @@ export function crearRouterDerivaciones(
             asignacionActiva.idUsuario === actor.id ||
             (idPersonaActor && asignacionActiva.idPersona === idPersonaActor);
           if (!esAsignado) {
-            const sdaAreaId = 'a0000000-0000-0000-0000-000000000001';
-            const ciAreaId = 'a0000000-0000-0000-0000-000000000003';
-            const areasAcademicas = [sdaAreaId, ciAreaId];
-            const esMismaUnidadAcademica =
-              asignacionActiva.idArea === actor.unidadOrganicaId ||
-              (areasAcademicas.includes(asignacionActiva.idArea ?? '') &&
-                areasAcademicas.includes(actor.unidadOrganicaId ?? ''));
+            const asigRaw = asignacionActiva as unknown as Record<string, unknown>;
+            const esCoordinadorTitular = Boolean(
+              asigRaw.esCoordinador ||
+                asigRaw.usuario === 'coordinador_idiomas' ||
+                asigRaw.usuario === 'responsable_ingles_demo',
+            );
 
-            if (!esMismaUnidadAcademica) {
+            if (!esCoordinadorTitular) {
               throw new ForbiddenError({
                 code: 'EXPEDIENTE_NO_ASIGNADO_AL_ESPECIALISTA',
                 message: 'El expediente se encuentra formalmente asignado a otro especialista para su atención técnica.',
@@ -2319,6 +2355,101 @@ export function crearRouterDerivaciones(
 
   router.get('/:id/acumulaciones', handlerListarAcumulaciones);
   router.get('/:id/movimientos/acumulaciones', handlerListarAcumulaciones);
+
+  // Flujos Operativos Diferenciados del IESTP "Suiza": Bienes Productivos TUPA, Abastecimiento (PECOSA) y Trámites Interárea
+  const flujosSuizaSvc = new FlujosOperativosSuizaService(pool);
+
+  async function construirActorOperativoSuiza(req: Request) {
+    const actor = await resolverActor(req);
+    if (!actor) {
+      throw new UnauthorizedError({ detail: 'Autenticación requerida para ejecutar esta actuación institucional.' });
+    }
+    const contextoOperacion = resolverContextoOperacion(req, actor);
+    if (contextoOperacion === 'PERSONAL') {
+      throw new ForbiddenError({
+        code: 'CONTEXTO_PERSONAL_SIN_FACULTADES_INSTITUCIONALES',
+        detail: 'Debe operar en contexto institucional para ejecutar este acto.',
+      });
+    }
+    if (actor.roles.some((r) => ['CIUDADANO', 'ESTUDIANTE'].includes(r))) {
+      throw new ForbiddenError({ detail: 'Los administrados externos no poseen autorización para esta acción interna.' });
+    }
+    let nombreCompleto = 'Responsable Institucional IESTP Suiza';
+    try {
+      const nRes = await pool.query<{ nombre: string }>(
+        `SELECT COALESCE(pn.nombre_completo, cu.usuario) AS nombre
+           FROM sigd_auth.cuenta_usuario cu
+           LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = cu.id_persona
+          WHERE cu.id_usuario = $1::uuid LIMIT 1`,
+        [actor.id],
+      );
+      if (nRes.rows[0]?.nombre) nombreCompleto = nRes.rows[0].nombre;
+    } catch {
+      // ignore
+    }
+    return {
+      idUsuario: actor.id,
+      nombreCompleto,
+      areaId: actor.unidadOrganicaId,
+      roles: actor.roles,
+    };
+  }
+
+  router.post('/:id/emitir-papeleta-salida', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const actorOp = await construirActorOperativoSuiza(req);
+      const resultado = await flujosSuizaSvc.emitirPapeletaSalidaBienProductivo(
+        String(req.params.id),
+        actorOp,
+        typeof req.body?.observaciones === 'string' ? req.body.observaciones : undefined,
+      );
+      res.status(200).json(resultado);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:id/confirmar-salida-vigilancia', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const actorOp = await construirActorOperativoSuiza(req);
+      const resultado = await flujosSuizaSvc.confirmarSalidaVigilanciaBienProductivo(
+        String(req.params.id),
+        actorOp,
+        typeof req.body?.observaciones === 'string' ? req.body.observaciones : undefined,
+      );
+      res.status(200).json(resultado);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:id/atender-abastecimiento', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const actorOp = await construirActorOperativoSuiza(req);
+      const resultado = await flujosSuizaSvc.atenderAbastecimientoConPecosa(
+        String(req.params.id),
+        actorOp,
+        typeof req.body?.observaciones === 'string' ? req.body.observaciones : undefined,
+      );
+      res.status(200).json(resultado);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:id/cerrar-interarea', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const actorOp = await construirActorOperativoSuiza(req);
+      const resultado = await flujosSuizaSvc.cerrarTramiteInterareaGeneral(
+        String(req.params.id),
+        actorOp,
+        typeof req.body?.resumen === 'string' ? req.body.resumen : 'Trámite interno atendido conforme.',
+      );
+      res.status(200).json(resultado);
+    } catch (err) {
+      next(err);
+    }
+  });
 
   // Flujo de negocio detallado Certificado de Inglés (extensible a otros trámites documentarios)
   router.use(crearRouterFlujoCertificado(pool, actorProviderEfectivo, authSvc));

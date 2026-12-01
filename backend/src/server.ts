@@ -12,7 +12,11 @@ import { construirApp } from './app.js';
 import { API_PREFIX } from './config/rutas.js';
 import { BusSse, HEARTBEAT_SEGUNDOS } from './modules/corelink/sseStream.service.js';
 import { ejecutarMigraciones } from './db/migrate.js';
-import { ejecutarSeedLab } from './tools/seed-lab.js';
+import {
+  DEFAULT_PASSWORDS_LAB,
+  ejecutarSeedLab,
+  sincronizarPadronInstitucionalSuiza,
+} from './tools/seed-lab.js';
 import { generarColeccionPdfsRequisitosSuiza } from './tools/generar-pdfs-requisitos-suiza.js';
 import { OutboxWorker } from './audit/outbox-worker.js';
 import { crearDespachadorPorDefecto } from './audit/despachador-notificaciones.js';
@@ -30,10 +34,19 @@ if (process.env.MIGRATE_ON_BOOT !== 'false') {
   await ejecutarMigraciones(pool);
 }
 
-// Sincronizar cuentas institucionales por módulo/área con contraseña uniforme Suiza#2026
-if (process.env.NODE_ENV !== 'production') {
+// Sincronizar cuentas institucionales por módulo/área y carreras del IESTP "Suiza"
+if (process.env.NODE_ENV !== 'production' || process.env.SEED_DEMO_ON_BOOT === 'true') {
   try {
-    await ejecutarSeedLab(pool);
+    for (const [claveEnv, valorDef] of Object.entries(DEFAULT_PASSWORDS_LAB)) {
+      if (!process.env[claveEnv] || process.env[claveEnv]?.trim() === '') {
+        process.env[claveEnv] = valorDef;
+      }
+    }
+    if (process.env.NODE_ENV !== 'production') {
+      await ejecutarSeedLab(pool);
+    } else {
+      await sincronizarPadronInstitucionalSuiza(pool);
+    }
   } catch (err) {
     console.warn('[SEED-LAB] Aviso al sincronizar cuentas institucionales:', err);
   }
@@ -123,8 +136,8 @@ try {
   // Ignorar si la proyección aún no existe
 }
 
-// DOC-01: Verificación estricta fail-fast de conectividad con Redis en producción
-if (process.env.NODE_ENV === 'production') {
+// DOC-01: Verificación estricta fail-fast de conectividad con Redis en producción (salvo despliegue gratuito unificado con ALLOW_INMEMORY_SESSION_IN_PROD=true)
+if (process.env.NODE_ENV === 'production' && process.env.ALLOW_INMEMORY_SESSION_IN_PROD !== 'true') {
   if (!process.env.REDIS_URL) {
     throw new Error('REDIS_REQUIRED_IN_PRODUCTION: REDIS_URL es obligatoria en entorno de producción para sesiones distribuidas (DOC-01).');
   }
@@ -184,7 +197,12 @@ const frontendDir = path.resolve(__dirname, '../../frontend');
 const viteBin = path.resolve(frontendDir, 'node_modules/vite/bin/vite.js');
 
 let viteProc: ReturnType<typeof spawn> | null = null;
-if (process.env.DISABLE_EMBEDDED_VITE !== 'true' && fs.existsSync(viteBin)) {
+if (
+  process.env.NODE_ENV !== 'production' &&
+  process.env.SERVE_STATIC_FRONTEND !== 'true' &&
+  process.env.DISABLE_EMBEDDED_VITE !== 'true' &&
+  fs.existsSync(viteBin)
+) {
   try {
     viteProc = spawn(process.execPath, [viteBin, '--port', '5173', '--host', '0.0.0.0'], {
       cwd: frontendDir,

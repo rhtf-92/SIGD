@@ -28,6 +28,15 @@ export async function obtenerLogoSuizaPngBytes(): Promise<Uint8Array | null> {
   }
 
   return new Promise<Uint8Array | null>((resolve) => {
+    let finalizado = false;
+    const concluir = (valor: Uint8Array | null) => {
+      if (finalizado) return;
+      finalizado = true;
+      clearTimeout(temporizador);
+      resolve(valor);
+    };
+    const temporizador = setTimeout(() => concluir(null), 1200);
+
     try {
       const img = new Image();
       img.crossOrigin = 'anonymous';
@@ -38,14 +47,14 @@ export async function obtenerLogoSuizaPngBytes(): Promise<Uint8Array | null> {
           canvas.height = img.naturalHeight || 240;
           const ctx = canvas.getContext('2d');
           if (!ctx) {
-            resolve(null);
+            concluir(null);
             return;
           }
           ctx.drawImage(img, 0, 0);
           const dataUrl = canvas.toDataURL('image/png');
           const base64 = dataUrl.split(',')[1];
           if (!base64) {
-            resolve(null);
+            concluir(null);
             return;
           }
           const bin = atob(base64);
@@ -54,15 +63,15 @@ export async function obtenerLogoSuizaPngBytes(): Promise<Uint8Array | null> {
             bytes[i] = bin.charCodeAt(i);
           }
           cacheLogoPngBytes = bytes;
-          resolve(bytes);
+          concluir(bytes);
         } catch {
-          resolve(null);
+          concluir(null);
         }
       };
-      img.onerror = () => resolve(null);
+      img.onerror = () => concluir(null);
       img.src = logoSuizaUrl;
     } catch {
-      resolve(null);
+      concluir(null);
     }
   });
 }

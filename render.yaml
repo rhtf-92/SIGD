@@ -1,0 +1,49 @@
+# ==============================================================================
+# Blueprint Oficial Render.com (Plan 100% Gratuito con Dominio HTTPS Gratis)
+# Despliega automáticamente:
+#   1) Base de datos PostgreSQL gestionada (sigd-iestp-suiza-db)
+#   2) Aplicación Web Unificada SIGD IESTP "Suiza" (https://sigd-iestp-suiza.onrender.com)
+# ==============================================================================
+
+databases:
+  - name: sigd-iestp-suiza-db
+    databaseName: sigd_suiza
+    user: sigd_user
+    plan: free
+
+services:
+  - type: web
+    name: sigd-iestp-suiza
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 3000
+      - key: DATABASE_URL
+        fromDatabase:
+          name: sigd-iestp-suiza-db
+          property: connectionString
+      - key: AUTH_JWT_SECRET
+        generateValue: true
+      - key: DEMO_QR_SECRET
+        generateValue: true
+      - key: DEMO_QR_ENABLED
+        value: "true"
+      - key: SERVE_STATIC_FRONTEND
+        value: "true"
+      - key: ALLOW_INMEMORY_SESSION_IN_PROD
+        value: "true"
+      - key: SEED_DEMO_ON_BOOT
+        value: "true"
+      - key: MIGRATE_ON_BOOT
+        value: "true"
+      - key: STORAGE_DRIVER
+        value: local
+      - key: DISABLE_S3
+        value: "true"
+      - key: REFIRMA_EXIGIR_HTTPS
+        value: "false"

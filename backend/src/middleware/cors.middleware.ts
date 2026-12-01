@@ -11,11 +11,18 @@ const CABECERAS_PERMITIDAS =
 const CABECERAS_EXPUESTAS = 'X-Correlation-ID, x-correlation-id, Date';
 
 function parsearOrigenesPermitidos(): string[] {
-  const origenesEnv = process.env.CORS_ORIGIN;
+  const origenesEnv = [
+    process.env.CORS_ORIGIN,
+    process.env.PUBLIC_APP_URL,
+    process.env.RENDER_EXTERNAL_URL,
+    process.env.FRONTEND_URL,
+  ]
+    .filter(Boolean)
+    .join(',');
   if (!origenesEnv) return ORIGENES_DEFAULT;
   const configurados = origenesEnv
     .split(',')
-    .map((o) => o.trim())
+    .map((o) => o.trim().replace(/\/+$/, ''))
     .filter((o) => o.length > 0);
   return Array.from(new Set([...ORIGENES_DEFAULT, ...configurados]));
 }
