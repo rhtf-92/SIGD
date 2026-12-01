@@ -4,7 +4,7 @@ import axios from "axios";
 
 import { apiClient } from "../api/client";
 import { env } from "../config/env";
-import type { ApiProblemDetails } from "../types/api";
+import { ApiHttpError, type ApiProblemDetails } from "../types/api";
 import type {
   DocumentoValidacionCvd,
   ErrorValidacionCvd,
@@ -62,6 +62,14 @@ async function calcularSha256Archivo(buffer: ArrayBuffer): Promise<string> {
 
 function convertirError(origen: unknown): CvdError {
   if (origen instanceof CvdError) return origen;
+
+  if (origen instanceof ApiHttpError) {
+    return new CvdError(
+      origen.problemDetails.title || "Error de validación",
+      origen.problemDetails.detail || origen.message,
+      origen.status || origen.problemDetails.status || 500,
+    );
+  }
 
   if (axios.isAxiosError<ApiProblemDetails>(origen)) {
     const problema = origen.response?.data;
