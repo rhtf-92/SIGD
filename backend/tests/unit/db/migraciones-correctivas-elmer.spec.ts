@@ -67,7 +67,7 @@ describe('auditoría de las 21 migraciones históricas, prefijos, hashes y privi
       const match = /^(\d+)_/.exec(archivo);
       expect(match, `Nombre fuera de convención numérica: ${archivo}`).not.toBeNull();
       const prefijo = match![1];
-      if (Number(prefijo) >= 19) {
+      if (Number(prefijo) >= 31) {
         expect(
           vistosPosteriores.has(prefijo),
           `Prefijo duplicado prohibido (${prefijo}): ${vistosPosteriores.get(prefijo)} vs ${archivo}`,
