@@ -60,13 +60,14 @@ export function crearRouterAsistente(opciones: AsistenteRouterOptions = {}): Rou
         ],
       });
     }
-
+   //llama al motor con el contexto.
     const { mensaje, sesionId, contexto: contextoVista } = parseado.data;
     const resultado = await motor.responder(mensaje, contextoVista);
     const contexto = getRequestContext();
 
     try {
       await audit.registrarConsulta({
+        //guarda hash SHA-256, no el texto.
         mensajeHashSha256: hashSha256(mensaje),
         intencion: resultado.intencion,
         confianza: resultado.confianza,
@@ -85,6 +86,7 @@ export function crearRouterAsistente(opciones: AsistenteRouterOptions = {}): Rou
       respuesta: resultado.respuesta,
       intencion: resultado.intencion,
       confianza: resultado.confianza,
+      //límite de 2 sugerencias.
       fuentes: resultado.fuentes,
       sugerencias: resultado.sugerencias.slice(0, MAX_SUGERENCIAS),
       enlaces: resultado.enlaces ?? [],

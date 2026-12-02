@@ -42,7 +42,7 @@ export interface UseAsistenteResult {
   enviar: (mensaje: string) => Promise<void>;
   reiniciar: () => void;
 }
-
+//Además del mensaje, enviamos la ruta actual con contexto.ruta; así el bot sabe desde qué pantalla le hablan
 export function useAsistente(): UseAsistenteResult {
   const [mensajes, setMensajes] = useState<MensajeAsistente[]>(() => [
     crearMensaje("asistente", MENSAJE_BIENVENIDA),
@@ -64,6 +64,7 @@ export function useAsistente(): UseAsistenteResult {
     try {
       const respuesta = await asistenteService.consultar({
         mensaje: texto,
+        //Además del mensaje, enviamos la ruta actual con contexto.ruta; así el bot sabe desde qué pantalla le hablan
         contexto: {
           ruta:
             typeof window !== "undefined" ? window.location.pathname : undefined,
