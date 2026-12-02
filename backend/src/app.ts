@@ -308,12 +308,15 @@ app.use('/api/v1/firma', crearRouterFirmaDemo(pool));
    */
   app.get('/api/v1/admin/auditoria/bitacora', async (req, res, next) => {
     try {
+      exigirAdmin(req);
       const limite = Math.min(Number(req.query.limite ?? 50), 100);
       const offset = Number(req.query.offset ?? 0);
       const { rows } = await pool.query(
-        `SELECT id_auditoria, correlation_id, usuario_id, ip_origen, esquema, tabla, operacion, creado_en
+        `SELECT id_auditoria, correlation_id, usuario_id, ip_origen, user_agent,
+                esquema, tabla, operacion, datos_antes, datos_despues,
+                fecha_hora, fecha_hora AS creado_en
          FROM sigd_audit.bitacora_auditoria
-         ORDER BY creado_en DESC
+         ORDER BY fecha_hora DESC
          LIMIT $1 OFFSET $2`,
         [limite, offset],
       );
@@ -323,56 +326,95 @@ app.use('/api/v1/firma', crearRouterFirmaDemo(pool));
     }
   });
 
-  app.get('/api/v1/admin/roles-permisos', async (_req, res, next) => {
+  app.get('/api/v1/admin/roles-permisos', async (req, res, next) => {
     try {
+      exigirAdmin(req);
       const { rows: roles } = await pool.query(
-        `SELECT r.id, r.codigo, r.nombre, r.descripcion,
-                COALESCE(json_agg(p.codigo) FILTER (WHERE p.codigo IS NOT NULL), '[]') as permisos
+        `SELECT r.rol_id AS id, r.codigo, r.nombre, r.descripcion, r.vigente,
+                COALESCE(
+                  json_agg(
+                    json_build_object('id', p.permiso_id, 'codigo', p.codigo, 'nombre', p.nombre, 'ambito', p.ambito)
+                  ) FILTER (WHERE p.permiso_id IS NOT NULL),
+                  '[]'
+                ) AS permisos
          FROM sigd_org.rol_sistema r
-         LEFT JOIN sigd_org.rol_permiso rp ON rp.rol_id = r.id
-         LEFT JOIN sigd_org.permiso_sistema p ON p.id = rp.permiso_id
-         GROUP BY r.id, r.codigo, r.nombre, r.descripcion`,
+         LEFT JOIN sigd_org.rol_permiso rp ON rp.rol_id = r.rol_id
+         LEFT JOIN sigd_org.permiso_sistema p ON p.permiso_id = rp.permiso_id
+         WHERE r.vigente = TRUE
+         GROUP BY r.rol_id, r.codigo, r.nombre, r.descripcion, r.vigente
+         ORDER BY r.codigo ASC`,
       );
-      res.json({ roles });
-    } catch {
-      res.json({
-        roles: [
-          { codigo: 'SUPER_ADMIN', nombre: 'Super Administrador' },
-          { codigo: 'DIRECTOR', nombre: 'Director General' },
-          { codigo: 'DOCENTE', nombre: 'Docente Titular' },
-          { codigo: 'MESA_PARTES', nombre: 'Operador de Mesa de Partes' },
-          { codigo: 'ESTUDIANTE', nombre: 'Estudiante / Administrado' },
-        ],
-      });
+      const { rows: permisos } = await pool.query(
+        `SELECT permiso_id AS id, codigo, nombre, ambito
+         FROM sigd_org.permiso_sistema
+         ORDER BY codigo ASC`,
+      );
+      res.json({ roles, permisos });
+    } catch (error) {
+      next(error);
     }
   });
 
-  app.get('/api/v1/admin/maestras/sede', (_req, res) => {
-    res.json({
-      sedes: [
-        { id: '1', codigo: 'SEDE_CENTRAL', nombre: 'Sede Central Pucallpa - Av. Túpac Amaru Km. 4.5' },
-        { id: '2', codigo: 'SEDE_FILIAL', nombre: 'Filial Yarinacocha' },
-      ],
-    });
+  app.put('/api/v1/admin/roles-permisos', async (req, res, next) => {
+    try {
+      exigirAdmin(req);
+      const { rolId, permisoIds } = (req.body ?? {}) as {
+        rolId?: string;
+        permisoIds?: string[];
+      };
+      if (rolId && Array.isArray(permisoIds)) {
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query('DELETE FROM sigd_org.rol_permiso WHERE rol_id = $1::uuid', [rolId]);
+          for (const permisoId of permisoIds) {
+            await client.query(
+              `INSERT INTO sigd_org.rol_permiso (rol_id, permiso_id)
+               VALUES ($1::uuid, $2::uuid)
+               ON CONFLICT DO NOTHING`,
+              [rolId, permisoId],
+            );
+          }
+          await client.query('COMMIT');
+        } catch (err) {
+          await client.query('ROLLBACK').catch(() => undefined);
+          throw err;
+        } finally {
+          client.release();
+        }
+      }
+      res.json({ ok: true, mensaje: 'Matriz de permisos RBAC actualizada correctamente.' });
+    } catch (error) {
+      next(error);
+    }
   });
 
-  app.get('/api/v1/admin/maestras/tipo-documento', async (_req, res, next) => {
+  app.get('/api/v1/admin/maestras/sede', (req, res, next) => {
     try {
+      exigirAdmin(req);
+      res.json({
+        sedes: [
+          { id: '1', codigo: 'SEDE_CENTRAL', nombre: 'Sede Central Pucallpa - Av. Túpac Amaru Km. 4.5' },
+          { id: '2', codigo: 'SEDE_FILIAL', nombre: 'Filial Yarinacocha' },
+        ],
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/v1/admin/maestras/tipo-documento', async (req, res, next) => {
+    try {
+      exigirAdmin(req);
       const { rows } = await pool.query(
-        `SELECT id, codigo, nombre, descripcion, dias_atencion_legal, vigente
+        `SELECT tipo_documental_id AS id, codigo, nombre, extension, mime_type, tamano_maximo_mb, exige_firma, vigente
          FROM sigd_doc.tipo_documento
          WHERE vigente = TRUE
          ORDER BY nombre ASC`,
       );
       res.json(rows);
-    } catch {
-      res.json([
-        { codigo: 'SOLICITUD', nombre: 'Solicitud' },
-        { codigo: 'OFICIO', nombre: 'Oficio' },
-        { codigo: 'MEMORANDO', nombre: 'Memorando' },
-        { codigo: 'INFORME', nombre: 'Informe Técnico' },
-        { codigo: 'RESOLUCION', nombre: 'Resolución Directoral' },
-      ]);
+    } catch (error) {
+      next(error);
     }
   });
 
