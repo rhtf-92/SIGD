@@ -118,6 +118,23 @@ describe("AsistenteCore - Widget del Asistente Virtual", () => {
     ).toHaveLength(2);
   });
 
+  it("muestra la nube 'Tienes alguna duda' y abre el chat al pulsarla", async () => {
+    const user = userEvent.setup();
+    render(<AsistenteVirtualWidget />);
+
+    const globo = screen.getByRole("button", { name: "Tienes alguna duda" });
+    expect(globo).toBeInTheDocument();
+
+    await user.click(globo);
+
+    expect(
+      screen.queryByRole("button", { name: "Tienes alguna duda" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Cerrar asistente virtual" }),
+    ).toBeInTheDocument();
+  });
+
   it("permite reiniciar la conversación", async () => {
     vi.spyOn(apiClient, "post").mockResolvedValue({
       data: {

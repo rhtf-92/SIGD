@@ -20,6 +20,7 @@ import { useAuthStore } from '../../../stores/authStore';
  */
 
 import React, { useState, useCallback } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import type {
   TramiteWizardState,
   WizardAction,
@@ -68,6 +69,7 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
   onSuccess,
 }) => {
   const [copiado, setCopiado] = useState(false);
+  const enRouter = useInRouterContext();
   const {
     identificacion,
     documentos,
@@ -161,10 +163,13 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
       }
     } catch (err: unknown) {
       console.error('[StepConfirmacion] Error en la radicación formal:', err);
+      const mensaje =
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : 'No se pudo radicar formalmente el expediente en la sede digital. Verifique su conexión y requisitos.';
       dispatch({
         type: 'SET_ERROR',
-        payload:
-          'No se pudo radicar formalmente el expediente en la sede digital. Verifique su conexión y requisitos.',
+        payload: mensaje,
       });
     }
   };
@@ -270,6 +275,21 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
 
           {/* Botonera Posterior */}
           <div className="mt-7 flex flex-wrap justify-center gap-3">
+            {enRouter ? (
+              <Link
+                to={`/consulta/${encodeURIComponent(cargoEmitido.cut)}`}
+                className="inline-flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-5 py-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition cursor-pointer shadow-xs"
+              >
+                🔍 Consultar Estado (CUT)
+              </Link>
+            ) : (
+              <a
+                href={`/consulta/${encodeURIComponent(cargoEmitido.cut)}`}
+                className="inline-flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-5 py-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition cursor-pointer shadow-xs"
+              >
+                🔍 Consultar Estado (CUT)
+              </a>
+            )}
             <button
               type="button"
               onClick={handleImprimir}

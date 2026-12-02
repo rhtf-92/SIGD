@@ -186,7 +186,7 @@ function BurbujaMensaje({
     </div>
   );
 }
-
+//componente principal y estado del chat
 export default function AsistenteVirtualWidget() {
   const [abierto, setAbierto] = useState(false);
   const { mensajes, cargando, error, enviar, reiniciar } = useAsistente();
@@ -257,7 +257,7 @@ export default function AsistenteVirtualWidget() {
   useEffect(() => {
     if (abierto) inputRef.current?.focus();
   }, [abierto]);
-
+//Arrastre del chat bot
   const iniciarArrastre = (evento: ReactPointerEvent<HTMLButtonElement>) => {
     if (evento.pointerType === "mouse" && evento.button !== 0) return;
     arrastre.current = {
@@ -326,7 +326,7 @@ export default function AsistenteVirtualWidget() {
     setTexto("");
     await enviar(mensaje);
   };
-
+//Sugerencia max 2
   const ultimasSugerencias = (
     mensajes[mensajes.length - 1]?.sugerencias ?? []
   ).slice(0, 2);
@@ -335,6 +335,8 @@ export default function AsistenteVirtualWidget() {
     posicion.y < Math.min(PANEL_ALTO, viewport.h - 120) + MARGEN_PANTALLA;
   const alinearIzquierda =
     posicion.x < PANEL_ANCHO - BOTON_TAMANO + MARGEN_PANTALLA;
+  const globoAbajo = posicion.y < 80;
+  const globoIzquierda = posicion.x < 90;
 
   return (
     <div
@@ -348,6 +350,7 @@ export default function AsistenteVirtualWidget() {
     >
       {abierto ? (
         <section
+        //panel que se reposiciona según dónde esté el robot
           className={`sigd-asistente-panel${
             abrirAbajo ? " sigd-asistente-panel--abajo" : ""
           }${alinearIzquierda ? " sigd-asistente-panel--izquierda" : ""}`}
@@ -472,6 +475,18 @@ export default function AsistenteVirtualWidget() {
             </button>
           </form>
         </section>
+      ) : null}
+
+      {!abierto ? (
+        <button
+          type="button"
+          className={`sigd-asistente-globo${
+            globoAbajo ? " sigd-asistente-globo--abajo" : ""
+          }${globoIzquierda ? " sigd-asistente-globo--izquierda" : ""}`}
+          onClick={alternarPanel}
+        >
+          Tienes alguna duda
+        </button>
       ) : null}
 
       <button

@@ -17,6 +17,7 @@
  */
 
 import React, { useId, useMemo, useState, useRef, useEffect } from 'react';
+import { useAuthStore } from '../../../stores/authStore';
 import type {
   IdentificacionData,
   TipoDocumentoIdentidad,
@@ -44,6 +45,7 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
   isSubmitting = false,
 }) => {
   const formId = useId();
+  const usuario = useAuthStore((state) => state.usuario);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const firstFieldRef = useRef<HTMLSelectElement>(null);
 
@@ -51,6 +53,26 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
   useEffect(() => {
     firstFieldRef.current?.focus();
   }, []);
+
+  const handleAutocompletarCuenta = () => {
+    if (!usuario) return;
+    const actualizaciones: Partial<IdentificacionData> = {};
+    if (usuario.correo) {
+      actualizaciones.correo = usuario.correo;
+    }
+    if (usuario.nombreCompleto) {
+      const partes = usuario.nombreCompleto.trim().split(/\s+/);
+      if (partes.length >= 2) {
+        actualizaciones.nombres = partes[0];
+        actualizaciones.apellidos = partes.slice(1).join(' ');
+      } else {
+        actualizaciones.nombres = usuario.nombreCompleto.trim();
+      }
+    }
+    if (Object.keys(actualizaciones).length > 0) {
+      dispatch({ type: 'UPDATE_IDENTIFICACION', payload: actualizaciones });
+    }
+  };
 
   // ===========================================================================
   // VALIDACIÓN REACTIVA EN TIEMPO REAL
@@ -170,16 +192,28 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
       noValidate
       className="space-y-6"
     >
-      <header className="border-b border-slate-200 pb-4">
-        <span className="text-xs font-bold uppercase tracking-wider text-[#006EC7]">
-          Paso 1 de 4
-        </span>
-        <h2 className="text-xl sm:text-2xl font-black text-slate-900 mt-1">
-          Identificación del Solicitante
-        </h2>
-        <p className="mt-1 text-sm text-slate-500">
-          Consigne sus datos de identidad oficial y contacto formal. Sus datos están protegidos conforme a la Ley N° 29733 y el TUO de la Ley N° 27444.
-        </p>
+      <header className="border-b border-slate-200 pb-4 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+        <div>
+          <span className="text-xs font-bold uppercase tracking-wider text-[#006EC7]">
+            Paso 1 de 4
+          </span>
+          <h2 className="text-xl sm:text-2xl font-black text-slate-900 mt-1">
+            Identificación del Solicitante
+          </h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Consigne sus datos de identidad oficial y contacto formal. Sus datos están protegidos conforme a la Ley N° 29733 y el TUO de la Ley N° 27444.
+          </p>
+        </div>
+        {usuario && (
+          <button
+            type="button"
+            onClick={handleAutocompletarCuenta}
+            disabled={isSubmitting}
+            className="shrink-0 self-start sm:self-auto rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-[#006EC7] hover:bg-blue-100 transition cursor-pointer disabled:opacity-50"
+          >
+            Usar datos de mi cuenta
+          </button>
+        )}
       </header>
 
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
