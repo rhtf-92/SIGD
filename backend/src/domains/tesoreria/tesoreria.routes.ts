@@ -2,6 +2,8 @@ import { Router, type Request } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { autorizarPermisos } from '../../core/auth/auth.guard.js';
+import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
+import { generarUrlPresigned } from '../../core/storage/s3-storage.service.js';
 import { ValidationError } from '../../shared/domain/errors/index.js';
 import { TesoreriaService, type EstadoPagoTesoreria } from './tesoreria.service.js';
 
@@ -10,7 +12,12 @@ const PERMISOS_TESORERIA = {
   LEER: 'tesoreria:leer',
   REGISTRAR: 'tesoreria:registrar',
   VALIDAR: 'tesoreria:validar',
+  RESULTADO: 'tesoreria:resultado',
+  CONFIGURAR_RUTAS: 'tesoreria:rutas:configurar',
+  APROBAR_RUTAS: 'tesoreria:rutas:aprobar',
 } as const;
+
+const CUT_PATTERN = /^EXP-\d{4}-\d{6}$/;
 
 const fechaIso = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((valor) => {
   const [anio, mes, dia] = valor.split("-").map(Number);
@@ -19,6 +26,7 @@ const fechaIso = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((valor) => {
 }, "Indique una fecha real con formato AAAA-MM-DD.");
 const filtrosPagosSchema = z.object({
   estado: z.enum(ESTADOS_PAGO).optional(),
+  codigo: z.string().trim().regex(/^(ACA|PRO|BIE)-\d{2}$/i).optional(),
   busqueda: z.string().trim().max(160).optional(),
   desde: fechaIso.optional(),
   hasta: fechaIso.optional(),
@@ -30,7 +38,14 @@ const nuevoPagoSchema = z.object({
   tarifaId: z.string().uuid(),
   documentoPagador: z.string().trim().min(5).max(20).regex(/^[A-Za-z0-9-]+$/),
   nombrePagador: z.string().trim().min(3).max(180),
-  referenciaExpediente: z.string().trim().min(1).max(80).optional(),
+  referenciaExpediente: z.string().trim().regex(CUT_PATTERN).optional(),
+  documentoAdjuntoId: z.string().uuid().optional(),
+  cantidadDesglose: z.object({
+    horas: z.number().finite().positive().max(100000),
+    equipos: z.number().finite().positive().max(100000),
+  }).strict().optional(),
+  adeudosVerificados: z.boolean().optional(),
+  contratoVerificado: z.boolean().optional(),
   cantidad: z.number().finite().positive().max(100000).refine((value) => Number(value.toFixed(3)) === value, {
     message: 'Use hasta tres decimales.',
   }).default(1),
@@ -40,6 +55,38 @@ const nuevoPagoSchema = z.object({
   referenciaPago: z.string().trim().min(1).max(100),
   fechaPago: fechaIso,
 }).strict();
+
+const subsanarPagoSchema = z.object({
+  medioPago: z.enum(['BANCO_NACION', 'TRANSFERENCIA', 'CAJA', 'OTRO']),
+  referenciaPago: z.string().trim().min(1).max(100),
+  documentoAdjuntoId: z.string().uuid().optional(),
+}).strict();
+
+const ETAPAS_RUTA = [
+  'DIRECCION',
+  'MESA_PARTES',
+  'TESORERIA',
+  'SECRETARIA_ACADEMICA',
+  'UNIDAD_ADMINISTRATIVA',
+  'AREA_ACADEMICA',
+  'PROYECTOS_PRODUCTIVOS',
+  'ENTREGA',
+] as const;
+const borradorRutaSchema = z.object({
+  etapas: z.array(z.object({
+    area: z.enum(ETAPAS_RUTA),
+    orden: z.number().int().min(1).max(8),
+  }).strict()).min(1).max(8),
+  observacion: z.string().trim().max(500).optional(),
+}).strict().superRefine((value, ctx) => {
+  const ordenes = value.etapas.map((etapa) => etapa.orden).sort((a, b) => a - b);
+  if (new Set(ordenes).size !== ordenes.length || ordenes.some((orden, index) => orden !== index + 1)) {
+    ctx.addIssue({ code: 'custom', path: ['etapas'], message: 'Numere las etapas en orden consecutivo desde 1.' });
+  }
+  if (value.etapas.some((etapa, index) => index > 0 && etapa.orden <= value.etapas[index - 1]!.orden)) {
+    ctx.addIssue({ code: 'custom', path: ['etapas'], message: 'Ordene las etapas de menor a mayor.' });
+  }
+});
 
 const cambioEstadoSchema = z.object({
   estado: z.enum(['VERIFICADO', 'RECHAZADO', 'ANULADO']),
@@ -73,6 +120,16 @@ export function crearRouterTarifarioPublico(pool: Pool): Router {
         modoImporte: tarifa.modo_importe,
         observacion: tarifa.observacion,
       })),
+    });
+  });
+
+  router.get('/resultado/:cut', async (req, res) => {
+    const cut = z.string().regex(CUT_PATTERN).parse(req.params.cut);
+    const pagos = await servicio.listarResultadosPorCut(cut);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({
+      cut,
+      pagos: pagos.map(({ codigo, concepto, estado, actualizadoEn }) => ({ codigo, concepto, estado, actualizadoEn })),
     });
   });
 
@@ -118,6 +175,13 @@ export function crearRouterAdminTesoreria(pool: Pool): Router {
     notaRevision: pago.nota_revision,
     registradoEn: pago.registrado_en,
     revisadoEn: pago.revisado_en,
+    pagoReemplazadoId: pago.pago_reemplazado_id,
+    documentoAdjuntoId: pago.documento_adjunto_id,
+    cantidadDesglose: pago.cantidad_desglose,
+    adeudosVerificados: pago.adeudos_verificados,
+    contratoVerificado: pago.contrato_verificado,
+    contratoVerificadoPor: pago.contrato_verificado_por,
+    contratoVerificadoEn: pago.contrato_verificado_en,
   });
 
   router.get('/tarifario', autorizarPermisos(pool, PERMISOS_TESORERIA.LEER), async (_req, res) => {
@@ -132,6 +196,7 @@ export function crearRouterAdminTesoreria(pool: Pool): Router {
       rechazados: resumen.rechazados,
       anulados: resumen.anulados,
       recaudadoHoy: resumen.recaudado_hoy,
+      recaudadoSemana: resumen.recaudado_semana,
       recaudadoMes: resumen.recaudado_mes,
     } });
   });
@@ -148,9 +213,104 @@ export function crearRouterAdminTesoreria(pool: Pool): Router {
     res.json({ ...resultado, items: resultado.items.map((pago) => presentarPago(pago)) });
   });
 
+  router.get('/resultado/:cut', autorizarPermisos(pool, PERMISOS_TESORERIA.RESULTADO), async (req, res) => {
+    const cut = z.string().regex(CUT_PATTERN).parse(req.params.cut);
+    const pagos = await servicio.listarResultadosPorCut(cut);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ cut, pagos });
+  });
+
+  router.get('/pagos/:id/eventos', autorizarPermisos(pool, PERMISOS_TESORERIA.LEER), async (req, res) => {
+    const pagoId = z.string().uuid().parse(req.params.id);
+    const eventos = await servicio.listarEventosPago(pagoId);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ eventos: eventos.map((evento) => ({
+      estadoAnterior: evento.estado_anterior,
+      estadoNuevo: evento.estado_nuevo,
+      motivo: evento.motivo,
+      ocurridoEn: evento.ocurrido_en,
+    })) });
+  });
+
+  router.get('/pagos/:id/comprobante', autorizarPermisos(pool, PERMISOS_TESORERIA.LEER), async (req, res) => {
+    const pagoId = z.string().uuid().parse(req.params.id);
+    const adjunto = await servicio.obtenerComprobantePago(pagoId);
+    if (!adjunto) {
+      res.status(404).json({ detail: 'El pago no tiene un comprobante adjunto al expediente.' });
+      return;
+    }
+    const config = obtenerConfiguracionS3();
+    const downloadUrl = generarUrlPresigned(adjunto.key, { ...config, endpoint: config.publicEndpoint, bucket: adjunto.bucket }, { metodo: 'GET' });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ nombreArchivo: adjunto.nombreArchivo, downloadUrl, expiraEnSegundos: config.presignExpirationSegundos });
+  });
+
+  router.get('/documentos', autorizarPermisos(pool, PERMISOS_TESORERIA.LEER), async (req, res) => {
+    const cut = z.string().regex(CUT_PATTERN).parse(req.query.cut);
+    const documentos = await servicio.listarAdjuntosExpediente(cut);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ documentos });
+  });
+
+  router.get('/reportes/conceptos', autorizarPermisos(pool, PERMISOS_TESORERIA.LEER), async (req, res) => {
+    const filtros = z.object({ desde: fechaIso.optional(), hasta: fechaIso.optional() }).strict().parse(req.query);
+    if (filtros.desde && filtros.hasta && filtros.desde > filtros.hasta) {
+      throw new ValidationError({
+        message: 'El rango de fechas no es válido.',
+        invalidParams: [{ name: 'desde', reason: 'La fecha inicial no puede ser posterior a la fecha final.' }],
+      });
+    }
+    const items = await servicio.obtenerReporteConceptos(filtros.desde, filtros.hasta);
+    res.json({ desde: filtros.desde ?? null, hasta: filtros.hasta ?? null, items });
+  });
+
+  router.get('/rutas-tupa', autorizarPermisos(pool, PERMISOS_TESORERIA.LEER), async (_req, res) => {
+    const rutas = await servicio.listarRutasTupa();
+    res.json({ rutas: rutas.map((ruta) => ({
+      id: ruta.tarifa_id,
+      version: ruta.version_tupa,
+      codigo: ruta.codigo_interno,
+      variante: ruta.variante,
+      seccion: ruta.seccion,
+      concepto: ruta.concepto,
+      unidad: ruta.unidad,
+      montoUnitario: ruta.monto_unitario,
+      modoImporte: ruta.modo_importe,
+      estado: ruta.estado,
+      etapas: ruta.etapas,
+      observacion: ruta.observacion,
+      actualizadoEn: ruta.actualizado_en,
+      aprobadoEn: ruta.aprobado_en,
+    })) });
+  });
+
+  router.put('/rutas-tupa/:tarifaId', autorizarPermisos(pool, PERMISOS_TESORERIA.CONFIGURAR_RUTAS), async (req, res) => {
+    const tarifaId = z.string().uuid().parse(req.params.tarifaId);
+    const entrada = borradorRutaSchema.parse(req.body);
+    await servicio.guardarBorradorRuta(tarifaId, entrada.etapas, entrada.observacion, idCuenta(req));
+    res.status(204).end();
+  });
+
+  router.patch('/rutas-tupa/:tarifaId/aprobacion', autorizarPermisos(pool, PERMISOS_TESORERIA.APROBAR_RUTAS), async (req, res) => {
+    const tarifaId = z.string().uuid().parse(req.params.tarifaId);
+    await servicio.aprobarRutaTupa(tarifaId, idCuenta(req));
+    res.status(204).end();
+  });
+
   router.post('/pagos', autorizarPermisos(pool, PERMISOS_TESORERIA.REGISTRAR), async (req, res) => {
     const entrada = nuevoPagoSchema.parse(req.body);
-    const pago = await servicio.registrarPago(entrada, idCuenta(req));
+    const clave = req.get('Idempotency-Key');
+    const claveIdempotencia = clave ? z.string().uuid().parse(clave) : undefined;
+    const pago = await servicio.registrarPago(entrada, idCuenta(req), claveIdempotencia);
+    res.status(201).json({ pago: presentarPago(pago) });
+  });
+
+  router.post('/pagos/:id/subsanaciones', autorizarPermisos(pool, PERMISOS_TESORERIA.REGISTRAR), async (req, res) => {
+    const pagoId = z.string().uuid().parse(req.params.id);
+    const entrada = subsanarPagoSchema.parse(req.body);
+    const clave = req.get('Idempotency-Key');
+    const claveIdempotencia = clave ? z.string().uuid().parse(clave) : undefined;
+    const pago = await servicio.subsanarPago(pagoId, entrada, idCuenta(req), claveIdempotencia);
     res.status(201).json({ pago: presentarPago(pago) });
   });
 

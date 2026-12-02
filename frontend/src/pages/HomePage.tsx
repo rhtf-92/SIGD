@@ -48,6 +48,16 @@ const secciones = [
     acento: "teal",
   },
   {
+    titulo: "Tesorería",
+    subtitulo: "Pagos institucionales",
+    descripcion: "Consulta los movimientos TUPA, registra comprobantes y revisa la conciliación según tus permisos.",
+    ruta: "/tesoreria",
+    icono: Receipt,
+    destacado: false,
+    acento: "cyan",
+    permisos: [PERMISOS.TESORERIA_LEER],
+  },
+  {
     titulo: "Validador CVD",
     subtitulo: "Verificación pública",
     descripcion: "Verifica la autenticidad e integridad de resoluciones, certificados y documentos firmados.",

@@ -4,12 +4,12 @@ import { useRbacConfig } from "../../../src/hooks/useRbacConfig";
 import { apiClient } from "../../../src/api/client";
 import { useAuthStore } from "../../../src/stores/authStore";
 
-describe("Suite de Pruebas de Gobernanza RBAC y 5 Roles Canónicos Institucionales (BR-08 / ENT-M05-03)", () => {
+describe("Suite de Pruebas de Gobernanza RBAC y Roles Canónicos Institucionales (BR-08 / ENT-M05-03)", () => {
   beforeEach(() => {
     localStorage.clear();
   });
 
-  it("incluye exactamente los 5 roles canónicos institucionales del IESTP Suiza", () => {
+  it("incluye los roles canónicos institucionales del IESTP Suiza", () => {
     const { result } = renderHook(() => useRbacConfig());
     const ids = result.current.roles.map((r) => r.id);
 
@@ -18,7 +18,8 @@ describe("Suite de Pruebas de Gobernanza RBAC y 5 Roles Canónicos Institucional
     expect(ids).toContain("DOCENTE");
     expect(ids).toContain("MESA_PARTES");
     expect(ids).toContain("ESTUDIANTE");
-    expect(result.current.roles).toHaveLength(5);
+    expect(ids).toContain("TESORERO");
+    expect(result.current.roles).toHaveLength(6);
   });
 
   it("SUPER_ADMIN inicia como rol seleccionado por defecto con permisos completos", () => {

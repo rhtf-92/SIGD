@@ -49,6 +49,8 @@ export const CODIGO_PERMISO_BACKEND: Partial<Record<string, string>> = {
   "Tesorería.ver": PERMISOS.TESORERIA_LEER,
   "Tesorería.crear": PERMISOS.TESORERIA_REGISTRAR,
   "Tesorería.gestionar": PERMISOS.TESORERIA_VALIDAR,
+  "Tesorería.configurarRutas": PERMISOS.TESORERIA_RUTAS_CONFIGURAR,
+  "Tesorería.aprobarRutas": PERMISOS.TESORERIA_RUTAS_APROBAR,
 };
 
 const ROLES_BACKEND: Record<string, string[]> = {
@@ -57,6 +59,7 @@ const ROLES_BACKEND: Record<string, string[]> = {
   DOCENTE: ["SECRETARIO", "ESPECIALISTA"],
   MESA_PARTES: ["MESA_PARTES"],
   ESTUDIANTE: ["CIUDADANO"],
+  TESORERO: ["TESORERO"],
 };
 
 const CODIGOS_CANONICOS_DB = new Set(Object.values(ROLES_BACKEND).flat());
@@ -109,6 +112,13 @@ const rolesIniciales: Rol[] = [
     descripcion:
       "Presentación de solicitudes académicas y consulta de Casilla Electrónica.",
     alcance: "Trámites propios",
+    usuarios: null,
+  },
+  {
+    id: "TESORERO",
+    nombre: "Personal de Tesorería",
+    descripcion: "Registro, revisión y conciliación de pagos institucionales.",
+    alcance: "Área de Tesorería",
     usuarios: null,
   },
 ];
@@ -492,6 +502,19 @@ export const permisosIniciales: MatrizPermisos = {
       exportar: false,
     },
   ],
+  TESORERO: [
+    {
+      modulo: "Auditoría",
+      ver: false,
+      gestionar: false,
+      crear: false,
+      editar: false,
+      derivar: false,
+      archivar: false,
+      eliminar: false,
+      exportar: false,
+    },
+  ],
 };
 
 const MODULOS_RBAC_NUEVOS = MODULOS_SISTEMA.filter(
@@ -503,6 +526,8 @@ for (const filas of Object.values(permisosIniciales)) {
       modulo,
       ver: false,
       gestionar: false,
+      configurarRutas: false,
+      aprobarRutas: false,
       crear: false,
       editar: false,
       derivar: false,
@@ -512,6 +537,11 @@ for (const filas of Object.values(permisosIniciales)) {
     });
   }
 }
+permisosIniciales.TESORERO = permisosIniciales.TESORERO.map((fila) =>
+  fila.modulo === "Tesorería"
+    ? { ...fila, ver: true, gestionar: true, crear: true }
+    : fila,
+);
 
 // Invariante WORM: el módulo Auditoría jamás admite mutaciones, ni para admin
 export const ACCIONES_INMUTABLES_AUDITORIA: ClavePermiso[] = [
@@ -581,7 +611,7 @@ export function useRbacConfig() {
         const codigosPorRolActual: Record<string, string[]> = {};
         const construirFilas = (permisosRol: Set<string>) =>
           MODULOS_SISTEMA.map((modulo) => {
-            const fila = { modulo, ver: false, gestionar: false, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false };
+            const fila = { modulo, ver: false, gestionar: false, configurarRutas: false, aprobarRutas: false, crear: false, editar: false, derivar: false, archivar: false, eliminar: false, exportar: false };
             for (const clave of Object.keys(fila) as Array<keyof typeof fila>) {
               if (clave === "modulo") continue;
               const codigo = CODIGO_PERMISO_BACKEND[`${modulo}.${clave}`];

@@ -1,6 +1,7 @@
 import { ShieldCheck, LogIn } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import ConsultaExpedientePublico from '../../components/tramite/ConsultaExpedientePublico';
+import PagoResultadoPublico from '../../components/tesoreria/PagoResultadoPublico';
 import { useAuthStore } from '../../stores/authStore';
 import '../../styles/consulta-publica.css';
 
@@ -23,6 +24,7 @@ export default function ConsultaPublicaPage() {
           mostrarEnlacePortal
           asPageHeading
         />
+        <PagoResultadoPublico cut={cut} />
 
         <section className="sigd-public-cta">
           <div className="sigd-public-cta-copy">

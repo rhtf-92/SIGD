@@ -9,6 +9,7 @@ import {
   LogOut,
   Menu,
   Search,
+  ReceiptText,
   Settings,
   X,
 } from "lucide-react";
@@ -21,6 +22,7 @@ const NAVEGACION = [
   { etiqueta: "Inicio", ruta: "/", icono: Home, exacta: true },
   { etiqueta: "Consulta", ruta: "/consulta", icono: Search, exacta: false },
   { etiqueta: "Trámites", ruta: "/tramite", icono: FileInput, exacta: false },
+  { etiqueta: "Tesorería", ruta: "/tesoreria", icono: ReceiptText, exacta: false, permiso: PERMISOS.TESORERIA_LEER },
   { etiqueta: "Expedientes", ruta: "/expedientes", icono: Archive, exacta: false, permiso: "EXPEDIENTE_LEER" },
   { etiqueta: "Casilla", ruta: "/casilla", icono: Inbox, exacta: false },
   { etiqueta: "Reportes", ruta: "/reportes/dashboard", icono: BarChart3, exacta: false, permiso: "REPORTE_LEER" },

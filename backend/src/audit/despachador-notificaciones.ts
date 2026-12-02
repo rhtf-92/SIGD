@@ -13,6 +13,7 @@ const EVENTOS_CASILLA = new Set([
   'expediente_observado',
   'expediente_resuelto',
   'resolucion_emitida',
+  'tesoreria_pago_estado_actualizado',
 ]);
 
 export interface DestinoSseOptions {
@@ -35,8 +36,9 @@ export class DestinoSse implements DestinoNotificacion {
   }
 
   async despachar(evento: EventoPendiente): Promise<void> {
+    const esTesoreria = evento.tipo_evento.startsWith('tesoreria_');
     const datos = {
-      ...(evento.payload as Record<string, unknown>),
+      ...(esTesoreria ? {} : (evento.payload as Record<string, unknown>)),
       idEvento: evento.id_evento,
       correlationId: evento.correlation_id,
       tipoEvento: evento.tipo_evento,
@@ -85,6 +87,47 @@ export class DestinoCasilla implements DestinoNotificacion {
     if (!(await this.disponible())) return;
 
     const payload = (evento.payload ?? {}) as Record<string, unknown>;
+    if (evento.tipo_evento === 'tesoreria_pago_estado_actualizado') {
+      const cut = typeof payload.cut === 'string' ? payload.cut : null;
+      if (!cut) return;
+      const estado = typeof payload.estado === 'string' ? payload.estado : 'actualizado';
+      const codigo = typeof payload.codigo === 'string' ? payload.codigo : 'procedimiento';
+      const motivo = typeof payload.motivo === 'string' ? payload.motivo : null;
+      const titulo = estado === 'VERIFICADO'
+        ? 'Pago validado por Tesorería'
+        : estado === 'RECHAZADO'
+          ? 'Comprobante observado por Tesorería'
+          : estado === 'PENDIENTE_VALIDACION'
+            ? 'Comprobante pendiente de validación'
+            : 'Estado de pago actualizado';
+      const cuerpo = {
+        cut,
+        codigo,
+        estado,
+        mensaje: estado === 'RECHAZADO'
+          ? `El comprobante del trámite ${cut} (${codigo}) fue observado.${motivo ? ` Motivo: ${motivo}` : ''}`
+          : estado === 'VERIFICADO'
+            ? `Tesorería validó el pago asociado al trámite ${cut} (${codigo}).`
+            : estado === 'PENDIENTE_VALIDACION'
+              ? `El comprobante del trámite ${cut} (${codigo}) está pendiente de validación.`
+              : `El estado del pago asociado al trámite ${cut} (${codigo}) cambió a ${estado}.`,
+      };
+      await this.pool.query(
+        `INSERT INTO ${this.tabla}
+           (usuario_id, correo_destinatario, cut, asunto, tipo_acto, cuerpo, referencia, estado)
+         SELECT c.id_usuario, c.correo, e.codigo_expediente, $2, 'Actualización de Tesorería', $3::jsonb,
+                $4, 'PENDIENTE'
+           FROM sigd_tra.expediente e
+           JOIN sigd_auth.cuenta_usuario c ON c.id_persona = e.solicitante_id AND c.activo
+          WHERE e.codigo_expediente = $1 AND c.correo IS NOT NULL
+          ORDER BY c.creado_en DESC
+          LIMIT 1
+         ON CONFLICT (referencia) WHERE referencia LIKE 'TESORERIA:%' DO NOTHING`,
+        [cut, titulo, JSON.stringify(cuerpo), `TESORERIA:${evento.id_evento}`],
+      );
+      return;
+    }
+
     const correo = typeof payload.correo_destinatario === 'string' ? payload.correo_destinatario : null;
     if (!correo) return;
 

@@ -9,6 +9,8 @@ export const columnasPermisos: Array<{ clave: ClavePermiso; etiqueta: string }> 
   [
     { clave: "ver", etiqueta: "Ver" },
     { clave: "gestionar", etiqueta: "Gestionar" },
+    { clave: "configurarRutas", etiqueta: "Configurar rutas" },
+    { clave: "aprobarRutas", etiqueta: "Aprobar rutas" },
     { clave: "crear", etiqueta: "Crear" },
     { clave: "editar", etiqueta: "Editar" },
     { clave: "derivar", etiqueta: "Derivar" },

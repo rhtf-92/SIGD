@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { apiClient } from '../api/client';
 
-export type RolInstitucional = 'SUPER_ADMIN' | 'DIRECTOR' | 'DOCENTE' | 'MESA_PARTES' | 'ESTUDIANTE';
+export type RolInstitucional = 'SUPER_ADMIN' | 'DIRECTOR' | 'DOCENTE' | 'MESA_PARTES' | 'ESTUDIANTE' | 'TESORERO';
 
 export interface UsuarioPerfil {
   id: string;
