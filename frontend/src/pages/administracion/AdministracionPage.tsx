@@ -72,6 +72,19 @@ const modulos = [
     ),
   },
   {
+    titulo: "Tesorería",
+    descripcion:
+      "Consulta el tarifario TUPA, registra comprobantes y valida pagos con trazabilidad.",
+    ruta: "/tesoreria",
+    permiso: PERMISOS.TESORERIA_LEER,
+    icono: (
+      <>
+        <rect x="3" y="5" width="18" height="14" rx="2" />
+        <path d="M3 10h18M7 15h3m4 0h3" />
+      </>
+    ),
+  },
+  {
     titulo: "Organigrama",
     descripcion: "Consulta la estructura orgánica institucional y sus dependencias.",
     ruta: "/administracion/organigrama",

@@ -6,6 +6,8 @@ import ProtectedRoute from "./ProtectedRoute";
 
 const AccesoDenegadoPage = lazy(() => import("../pages/AccesoDenegadoPage"));
 const HomePage = lazy(() => import("../pages/HomePage"));
+const TarifarioTupaPage = lazy(() => import("../pages/TarifarioTupaPage"));
+const TesoreriaPage = lazy(() => import("../pages/administracion/TesoreriaPage"));
 const DashboardEjecutivoPage = lazy(
   () => import("../pages/DashboardEjecutivoPage"),
 );
@@ -66,6 +68,8 @@ export default function AppRouter() {
     <Suspense fallback={<RouteLoadingFallback />}>
       <Routes>
       <Route path="/" element={<HomePage />} />
+      <Route path="/tarifario-tupa" element={<TarifarioTupaPage />} />
+      <Route path="/tesoreria" element={<ProtectedRoute requiredPermission="tesoreria:leer"><TesoreriaPage /></ProtectedRoute>} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/acceso-denegado" element={<AccesoDenegadoPage />} />
 

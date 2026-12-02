@@ -8,6 +8,7 @@ import {
   FileInput,
   Fingerprint,
   Search,
+  Receipt,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -36,6 +37,15 @@ const secciones = [
     icono: Search,
     destacado: true,
     acento: "emerald",
+  },
+  {
+    titulo: "Tarifario TUPA",
+    subtitulo: "Precios y conceptos",
+    descripcion: "Consulta los importes del tarifario institucional vigente antes de realizar un pago.",
+    ruta: "/tarifario-tupa",
+    icono: Receipt,
+    destacado: true,
+    acento: "teal",
   },
   {
     titulo: "Validador CVD",

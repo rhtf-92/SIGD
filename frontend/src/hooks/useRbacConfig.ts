@@ -24,6 +24,7 @@ export const MODULOS_SISTEMA = [
   "Organigrama",
   "Tablas Maestras",
   "Calendario Laboral",
+  "Tesorería",
 ] as const;
 
 export const CLAVE_STORAGE_PERMISOS = "sigd_permisos";
@@ -45,6 +46,9 @@ export const CODIGO_PERMISO_BACKEND: Partial<Record<string, string>> = {
   "Tablas Maestras.gestionar": PERMISOS.MAESTRAS_GESTIONAR,
   "Calendario Laboral.ver": PERMISOS.CALENDARIO_LEER,
   "Calendario Laboral.gestionar": PERMISOS.CALENDARIO_GESTIONAR,
+  "Tesorería.ver": PERMISOS.TESORERIA_LEER,
+  "Tesorería.crear": PERMISOS.TESORERIA_REGISTRAR,
+  "Tesorería.gestionar": PERMISOS.TESORERIA_VALIDAR,
 };
 
 const ROLES_BACKEND: Record<string, string[]> = {

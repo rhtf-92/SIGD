@@ -10,6 +10,9 @@ export const PERMISOS = {
   MAESTRAS_GESTIONAR: "maestras:gestionar",
   CALENDARIO_LEER: "calendario:leer",
   CALENDARIO_GESTIONAR: "calendario:gestionar",
+  TESORERIA_LEER: "tesoreria:leer",
+  TESORERIA_REGISTRAR: "tesoreria:registrar",
+  TESORERIA_VALIDAR: "tesoreria:validar",
 } as const;
 
 export type PermisoCanonico = (typeof PERMISOS)[keyof typeof PERMISOS];

@@ -41,6 +41,7 @@ import { crearRouterReportes } from './domains/corelink/reportes.router.js';
 // Módulos OrganiCore Maestras, Calendario y Organigrama
 import { crearRouterAdminMaestras } from './domains/organicore/adminMaestras.routes.js';
 import { crearRouterAdminSeguridad } from './domains/organicore/adminSeguridad.routes.js';
+import { crearRouterAdminTesoreria, crearRouterTarifarioPublico } from './domains/tesoreria/tesoreria.routes.js';
 import { OrganigramaService } from './domains/organicore/organigrama.service.js';
 import { crearControladorOrganigrama } from './domains/organicore/organigrama.controller.js';
 
@@ -267,6 +268,8 @@ export function construirApp(
   app.use('/api/v1', crearRouterCasilla(pool));
   app.use('/api/v1', crearRouterStorage(pool));
   app.use('/api/v1', crearRouterTramites(pool));
+  app.use('/api/v1/tesoreria', crearRouterTarifarioPublico(pool));
+  app.use('/api/v1/tesoreria/admin', autenticarJwt, crearRouterAdminTesoreria(pool));
   app.use(
     '/api/v1',
     crearRouterRutaDoc(

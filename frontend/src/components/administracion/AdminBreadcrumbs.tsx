@@ -8,6 +8,7 @@ export const ETIQUETAS_ADMIN: Record<string, string> = {
   auditoria: "Auditoría",
   "tablas-maestras": "Tablas Maestras",
   "calendario-laboral": "Calendario Laboral",
+  tesoreria: "Tesorería",
   seguridad: "Seguridad",
 };
 
