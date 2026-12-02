@@ -57,6 +57,7 @@ export default function BandejaExpedientesPage() {
   const [anteriores, setAnteriores] = useState<(string | undefined)[]>([]);
   const consulta = useBandejaExpedientes(filtros);
   const expedientes = consulta.data?.elementos ?? [];
+  const [busquedaReactiva, setBusquedaReactiva] = useState("");
   const [estadosSla, setEstadosSla] = useState<Map<string, Sla["estado"]>>(() => new Map());
   const [slaPendiente, setSlaPendiente] = useState(false);
   const [slaConError, setSlaConError] = useState(false);
@@ -88,14 +89,20 @@ export default function BandejaExpedientesPage() {
     });
     return () => controller.abort();
   }, [idsExpedientes]);
-  const conteosSla = calcularConteosSla(expedientes, estadosSla);
+  const terminoLocal = busquedaReactiva.trim().toLocaleLowerCase();
+  const expedientesCoincidentes = terminoLocal
+    ? expedientes.filter((expediente) =>
+      expediente.cut.toLocaleLowerCase().includes(terminoLocal)
+      || expediente.asunto.toLocaleLowerCase().includes(terminoLocal))
+    : expedientes;
+  const conteosSla = calcularConteosSla(expedientesCoincidentes, estadosSla);
   const [filtroSlaLocal, setFiltroSlaLocal] = useState<FiltroSlaLocal>("TOTAL");
   useEffect(() => {
     setFiltroSlaLocal("TOTAL");
   }, [filtros]);
   const expedientesVisibles = filtroSlaLocal === "TOTAL"
-    ? expedientes
-    : expedientes.filter((expediente) => estadoSlaAplicable(
+    ? expedientesCoincidentes
+    : expedientesCoincidentes.filter((expediente) => estadoSlaAplicable(
       expediente.estadoActual, estadosSla.get(expediente.idExpediente),
     ) === filtroSlaLocal);
   const exportarCsv = () => {
@@ -394,7 +401,8 @@ export default function BandejaExpedientesPage() {
       >
         <label>
           <span className="text-sm font-medium text-slate-700">Buscar CUT o asunto</span>
-          <input name="terminoBusqueda" maxLength={100} type="search" placeholder="Ej: EXP-2026-000001 o constancia" />
+          <input name="terminoBusqueda" maxLength={100} type="search" value={busquedaReactiva}
+            onChange={(event) => setBusquedaReactiva(event.target.value)} placeholder="Ej: EXP-2026-000001 o constancia" />
         </label>
 
         {esAdminOGlobal ? (

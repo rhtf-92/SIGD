@@ -1,4 +1,5 @@
-import { Eye, FileText, Inbox } from "lucide-react";
+import { Check, Copy, Eye, FileText, Inbox } from "lucide-react";
+import { useState } from "react";
 import type { Resumen, Sla } from "../../pages/expedientes/rutadoc/rutadoc.dto";
 import { esEstadoSlaTerminal } from "../../pages/expedientes/rutadoc/rutadoc.summary";
 import { FechaRutaDoc } from "../../pages/expedientes/rutadoc/RutaDocEstado";
@@ -27,6 +28,18 @@ export default function ExpedienteTable({
   estadosSla: ReadonlyMap<string, Sla["estado"]>;
   slaPendiente: boolean;
 }) {
+  const [copiado, setCopiado] = useState<string | null>(null);
+
+  const copiarCut = async (cut: string) => {
+    try {
+      await navigator.clipboard.writeText(cut);
+      setCopiado(cut);
+      window.setTimeout(() => setCopiado((actual) => actual === cut ? null : actual), 1600);
+    } catch {
+      setCopiado(null);
+    }
+  };
+
   if (!expedientes.length) {
     return (
       <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 p-8 text-center sm:p-12">
@@ -79,6 +92,16 @@ export default function ExpedienteTable({
                   <span className="inline-flex items-center gap-1.5">
                     <FileText aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-blue-800" />
                     {e.cut}
+                    <button
+                      type="button"
+                      onClick={() => void copiarCut(e.cut)}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[10px] font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-blue-800 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-700"
+                      aria-label={`Copiar código ${e.cut}`}
+                      title={`Copiar ${e.cut}`}
+                    >
+                      {copiado === e.cut ? <Check aria-hidden="true" className="h-3 w-3" /> : <Copy aria-hidden="true" className="h-3 w-3" />}
+                      {copiado === e.cut ? "Copiado" : "Copiar"}
+                    </button>
                   </span>
                 </td>
                 <td className="font-medium text-slate-800" title={e.asunto}>{e.asunto}</td>
