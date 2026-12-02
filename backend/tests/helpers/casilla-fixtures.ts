@@ -5,6 +5,7 @@ import { Pool } from 'pg';
 import { GenericContainer, Wait } from 'testcontainers';
 import { insertarEvento } from '../../src/audit/evento-outbox.repository.js';
 import { Argon2Service } from '../../src/domains/identicore/argon2.service.js';
+import { crearContexto, runWithContext } from '../../src/shared/request-context/request-context.js';
 
 /** Acepta únicamente la base generada y marcada por el globalSetup canónico. */
 export async function abrirPostgresCasilla() {
@@ -147,14 +148,17 @@ export async function encolarActoCasilla(
 ) {
   const cliente = await pool.connect();
   try {
-    return await insertarEvento(cliente, {
-      agregado: 'Casilla', tipo_evento: 'casilla_notificacion',
-      payload: {
-        correo_destinatario: correo, asunto: 'Acto de prueba de Casilla', cuerpo: 'Contenido ficticio',
-        cut, tipo_acto: 'OFICIO', numero_documento: 'QA-OF-001',
-        documento_url: acto.documentoUrl, hash_sha256: acto.hash,
-      },
-    });
+    return await runWithContext(
+      crearContexto(),
+      () => insertarEvento(cliente, {
+        agregado: 'Casilla', tipo_evento: 'casilla_notificacion',
+        payload: {
+          correo_destinatario: correo, asunto: 'Acto de prueba de Casilla', cuerpo: 'Contenido ficticio',
+          cut, tipo_acto: 'OFICIO', numero_documento: 'QA-OF-001',
+          documento_url: acto.documentoUrl, hash_sha256: acto.hash,
+        },
+      }),
+    );
   } finally {
     cliente.release();
   }
