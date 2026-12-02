@@ -1,6 +1,6 @@
 ﻿import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { PoolClient } from 'pg';
-import { registrarActuacion, derivarExpediente } from '../../../../src/domains/rutadoc/derivaciones.service.js';
+import { registrarActuacion, derivarExpediente, atenderExpediente } from '../../../../src/domains/rutadoc/derivaciones.service.js';
 import { crearContexto, runWithContext } from '../../../../src/shared/request-context/request-context.js';
 const id = '00000000-0000-4000-8000-000000000001';
 const area = '00000000-0000-4000-8000-000000000002';
@@ -48,6 +48,28 @@ describe('Actuaciones RutaDoc sobre el contrato 06', () => {
     await runWithContext(contexto, () => registrarActuacion(cliente,id,'CIERRE',{},'ExpedienteArchivado'));
     const payload = JSON.parse(String(query.mock.calls[3][1][3]));
     expect(payload.destinatario_usuario_id).toBeUndefined();
+  });
+  it.each([
+    ['ExpedienteObservado', 'EN_REVISION', { motivo: 'Falta un requisito' }],
+    ['ExpedienteAtendido', 'EN_FIRMA', { resultado_resumen: 'Solicitud atendida' }],
+  ] as const)('encola %s con el destinatario y los datos de la actuación', async (tipo, estado, datos) => {
+    const destinatario = '00000000-0000-4000-8000-000000000099';
+    query.mockResolvedValueOnce({}).mockResolvedValueOnce({
+      rows: [{ estado, area_id: area, destinatario_usuario_id: destinatario }],
+    }).mockResolvedValueOnce({ rows: [{ id_movimiento: area }] })
+      .mockResolvedValueOnce({ rows: [{ id_evento: id }] });
+    await runWithContext(contexto, () => 'motivo' in datos
+      ? registrarActuacion(cliente, id, 'OBSERVACION', datos, tipo)
+      : atenderExpediente(cliente, id, datos));
+
+    const [, params] = query.mock.calls[3];
+    expect(params[2]).toBe(tipo);
+    expect(JSON.parse(params[3])).toEqual({
+      destinatario_usuario_id: destinatario,
+      identidad: { expediente_id: id, movimiento_id: area },
+      contexto: { usuario_actor_id: id, area_origen_id: area },
+      datos_especificos: datos,
+    });
   });
   it('rechaza derivaciones ambiguas sin un principal unico', async () => {
     await expect(derivarExpediente(cliente,id,{destinos:[{area_destino_id:area,es_copia:true}],proveido:'Pase'})).rejects.toMatchObject({status:400});

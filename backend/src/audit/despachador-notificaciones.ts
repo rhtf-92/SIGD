@@ -1,166 +1,198 @@
-import type { Pool } from 'pg';
-import type { BusSse } from '../modules/corelink/sseStream.service.js';
+import type { PoolClient } from 'pg';
+import { z } from 'zod';
+import { EVENTO_CASILLA, type BusSse } from '../modules/corelink/sseStream.service.js';
 import type { BridgeNotificacion } from '../core/realtime/bridge-notificacion.js';
-import type { EventoPendiente } from './outbox-worker.js';
+import type { DespachadorEvento, EventoPendiente } from './outbox-worker.js';
 
-export interface DestinoNotificacion {
-  readonly nombre: string;
-  despachar(evento: EventoPendiente): Promise<void>;
-}
-
-const EVENTOS_CASILLA = new Set([
-  'casilla_notificacion',
+const EVENTOS_DIRECTOS = new Set([
+  EVENTO_CASILLA,
   'expediente_observado',
   'expediente_resuelto',
   'resolucion_emitida',
 ]);
 
-export interface DestinoSseOptions {
-  publicarFueraDeTransaccion?: (evento: string, datos: unknown) => Promise<void>;
+const datosRutaDoc = z.object({
+  destinatario_usuario_id: z.guid(),
+  identidad: z.object({ expediente_id: z.guid(), movimiento_id: z.guid() }),
+  datos_especificos: z.object({
+    motivo: z.string().optional(),
+    resultado_resumen: z.string().optional(),
+  }),
+});
+
+const datosDirectos = z.object({
+  correo_destinatario: z.string().trim().min(1).max(160),
+  asunto: z.string().min(1).max(255).nullish(),
+  cut: z.string().min(1).max(20).nullish(),
+  tipo_acto: z.string().min(1).max(100).nullish(),
+  numero_documento: z.string().min(1).max(100).nullish(),
+  cuerpo: z.unknown().optional(),
+  referencia: z.string().min(1).max(100).nullish(),
+  documento_url: z.string().min(1).nullish(),
+  hash_sha256: z.string().regex(/^[a-f0-9]{64}$/i).nullish(),
+  cvd: z.string().min(1).max(64).nullish(),
+});
+
+type Destinatario = { id_usuario: string; correo: string };
+type Deposito = { id: string; usuario_id: string };
+const TIPO_GENERICO = 'Notificación de Acto Administrativo';
+
+interface DatosDeposito {
+  destinatario: Destinatario;
+  asunto: string;
+  cut?: string | null;
+  tipoActo?: string | null;
+  numeroDocumento?: string | null;
+  cuerpo: unknown;
+  referencia: string;
+  documentoUrl?: string | null;
+  hashSha256?: string | null;
+  cvd?: string | null;
 }
 
-/**
- * Destino de tiempo real: publica el evento en el bus SSE local y lo reparte al
- * resto de réplicas mediante `NOTIFY`, de modo que un `EventSource` conectado a
- * cualquier instancia recibe las notificaciones emitidas por cualquier otra.
- */
-export class DestinoSse implements DestinoNotificacion {
-  readonly nombre = 'sse';
-  private readonly bus: BusSse;
-  private readonly publicar?: (evento: string, datos: unknown) => Promise<void>;
+async function prepararRutaDoc(
+  cliente: PoolClient, evento: EventoPendiente, observado: boolean,
+): Promise<DatosDeposito> {
+  const payload = datosRutaDoc.safeParse(evento.payload);
+  if (!payload.success) throw new Error('El evento RutaDoc no contiene un destinatario y una actuación válidos.');
+  const { destinatario_usuario_id, identidad, datos_especificos } = payload.data;
+  const { rows } = await cliente.query<Destinatario & { codigo_expediente: string }>(
+    `SELECT c.id_usuario, c.correo, e.codigo_expediente
+       FROM sigd_tra.expediente e
+       JOIN sigd_auth.cuenta_usuario c ON c.id_persona = e.solicitante_id
+      WHERE e.expediente_id = $1 AND c.id_usuario = $2 AND c.activo = TRUE`,
+    [identidad.expediente_id, destinatario_usuario_id],
+  );
+  const destinatario = rows[0];
+  if (!destinatario) throw new Error('El destinatario de Casilla no es una cuenta activa del solicitante.');
 
-  constructor(bus: BusSse, bridge?: BridgeNotificacion | null) {
-    this.bus = bus;
-    this.publicar = bridge?.publicar.bind(bridge) ?? undefined;
-  }
-
-  async despachar(evento: EventoPendiente): Promise<void> {
-    const datos = {
-      ...(evento.payload as Record<string, unknown>),
-      idEvento: evento.id_evento,
-      correlationId: evento.correlation_id,
-      tipoEvento: evento.tipo_evento,
-    };
-    this.bus.emitirEvento(evento.tipo_evento, datos);
-    await this.publicar?.(evento.tipo_evento, datos);
-  }
+  return {
+    destinatario,
+    asunto: observado ? 'Expediente observado' : 'Expediente atendido',
+    cut: destinatario.codigo_expediente,
+    tipoActo: observado ? 'NOTIFICACION DE OBSERVACION' : null,
+    cuerpo: observado ? datos_especificos.motivo : datos_especificos.resultado_resumen,
+    referencia: identidad.movimiento_id,
+  };
 }
 
-export interface DestinoCasillaOptions {
-  tabla?: string;
+/** Una referencia de descarga solo se deposita si identifica un documento del solicitante. */
+async function verificarDocumento(cliente: PoolClient, referencia: string, usuarioId: string, cut?: string | null) {
+  const recurso = /^s3:\/\/([a-zA-Z0-9._-]+)\/(.+)$/.exec(referencia);
+  if (!recurso || recurso[2].split('/').some((parte) => !parte || parte === '.' || parte === '..')) {
+    throw new Error('La referencia S3 del acto de Casilla no es válida.');
+  }
+
+  const { rows } = await cliente.query<{ hash: string; cvd: string | null }>(
+    `SELECT CASE WHEN f.s3_bucket = $1 AND f.s3_key = $2 THEN f.sha256_firmado ELSE d.sha256 END AS hash,
+            CASE WHEN f.s3_bucket = $1 AND f.s3_key = $2 THEN f.cvd END AS cvd
+       FROM sigd_doc.documento_adjunto d
+       JOIN sigd_tra.expediente e USING (expediente_id)
+       JOIN sigd_auth.cuenta_usuario c ON c.id_persona = e.solicitante_id
+       LEFT JOIN sigd_doc.firma_digital_documento f ON f.documento_id = d.documento_adjunto_id
+      WHERE c.id_usuario = $3 AND c.activo = TRUE
+        AND ($4::text IS NULL OR e.codigo_expediente = $4)
+        AND ((d.s3_bucket = $1 AND d.s3_key = $2) OR (f.s3_bucket = $1 AND f.s3_key = $2))
+      LIMIT 2`,
+    [recurso[1], recurso[2], usuarioId, cut ?? null],
+  );
+  if (rows.length !== 1) throw new Error('La referencia S3 no identifica un documento único del destinatario.');
+  return rows[0];
 }
 
-/**
- * Destino de Casilla Electrónica.
- *
- * Las tablas de la Casilla Electrónica pertenecen al subdominio IdentiCore
- * (`B_JAIR`) y todavía no forman parte del DDL canónico desplegado por las
- * migraciones `01`..`06`. Este destino comprueba su existencia con `to_regclass`
- * y queda inactivo mientras IdentiCore no publique su DDL, en lugar de escribir
- * en una tabla inventada. Cuando la tabla exista, el mismo código entrega la
- * notificación sin cambios.
- */
-export class DestinoCasilla implements DestinoNotificacion {
-  readonly nombre = 'casilla';
-  private readonly pool: Pool;
-  private readonly tabla: string;
-  private verificado: boolean | null = null;
-
-  constructor(pool: Pool, opciones: DestinoCasillaOptions = {}) {
-    this.pool = pool;
-    this.tabla = opciones.tabla ?? 'sigd_auth.notificacion_casilla';
+async function prepararDirecto(cliente: PoolClient, evento: EventoPendiente): Promise<DatosDeposito> {
+  const payload = datosDirectos.safeParse(evento.payload);
+  if (!payload.success) throw new Error('El evento de Casilla no contiene un destinatario o metadatos válidos.');
+  const datos = payload.data;
+  const { rows } = await cliente.query<Destinatario>(
+    `SELECT id_usuario, correo FROM sigd_auth.cuenta_usuario
+      WHERE lower(correo) = lower($1) AND activo = TRUE LIMIT 2`,
+    [datos.correo_destinatario],
+  );
+  if (rows.length !== 1) throw new Error('No se encontró una cuenta activa única para el destinatario de Casilla.');
+  const destinatario = rows[0];
+  const documento = datos.documento_url
+    ? await verificarDocumento(cliente, datos.documento_url, destinatario.id_usuario, datos.cut)
+    : null;
+  if (documento && ((datos.hash_sha256 && datos.hash_sha256.toLowerCase() !== documento.hash.toLowerCase())
+      || (datos.cvd && datos.cvd !== documento.cvd))) {
+    throw new Error('El hash o CVD del evento no coincide con el documento de Casilla.');
   }
 
-  async disponible(): Promise<boolean> {
-    if (this.verificado !== null) return this.verificado;
-    const resultado = await this.pool
-      .query<{ existe: string | null }>('SELECT to_regclass($1)::text AS existe', [this.tabla])
-      .catch(() => null);
-    this.verificado = Boolean(resultado?.rows[0]?.existe);
-    return this.verificado;
-  }
+  return {
+    destinatario,
+    asunto: datos.asunto ?? evento.tipo_evento,
+    cut: datos.cut,
+    tipoActo: datos.tipo_acto,
+    numeroDocumento: datos.numero_documento,
+    cuerpo: datos.cuerpo,
+    referencia: datos.referencia ?? evento.correlation_id ?? evento.id_evento,
+    documentoUrl: datos.documento_url,
+    hashSha256: documento?.hash ?? datos.hash_sha256,
+    cvd: documento?.cvd ?? datos.cvd,
+  };
+}
 
-  async despachar(evento: EventoPendiente): Promise<void> {
-    if (!EVENTOS_CASILLA.has(evento.tipo_evento)) return;
-    if (!(await this.disponible())) return;
+export class DestinoCasilla {
+  async depositar(evento: EventoPendiente, cliente: PoolClient): Promise<Deposito | undefined> {
+    const observado = evento.tipo_evento === 'ExpedienteObservado';
+    const rutaDoc = observado || evento.tipo_evento === 'ExpedienteAtendido';
+    if (!rutaDoc && !EVENTOS_DIRECTOS.has(evento.tipo_evento)) return;
 
-    const payload = (evento.payload ?? {}) as Record<string, unknown>;
-    const correo = typeof payload.correo_destinatario === 'string' ? payload.correo_destinatario : null;
-    if (!correo) return;
+    // Una entrega previa sigue siendo válida aunque su cuenta se desactive después.
+    const existente = await cliente.query(
+      'SELECT 1 FROM sigd_auth.notificacion_casilla WHERE evento_outbox_id = $1',
+      [evento.id_evento],
+    );
+    if (existente.rows.length > 0) return;
 
-    const insertado = await this.pool.query(
-      `INSERT INTO ${this.tabla} (usuario_id, correo_destinatario, asunto, cuerpo, referencia, estado)
-       SELECT c.id_usuario, $1, $2, $3::jsonb, $4, 'PENDIENTE'
-         FROM sigd_auth.cuenta_usuario c
-        WHERE lower(c.correo) = lower($1)
-       RETURNING usuario_id`,
+    const datos = rutaDoc
+      ? await prepararRutaDoc(cliente, evento, observado)
+      : await prepararDirecto(cliente, evento);
+    const { rows } = await cliente.query<Deposito>(
+      `INSERT INTO sigd_auth.notificacion_casilla
+         (evento_outbox_id, usuario_id, correo_destinatario, asunto, cut, tipo_acto,
+          numero_documento, cuerpo, referencia, estado, documento_url, hash_sha256, cvd)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, 'NO_LEIDO', $10, $11, $12)
+       ON CONFLICT (evento_outbox_id) DO NOTHING
+       RETURNING id, usuario_id`,
       [
-        correo,
-        typeof payload.asunto === 'string' ? payload.asunto : evento.tipo_evento,
-        JSON.stringify(payload),
-        evento.correlation_id ?? evento.id_evento,
+        evento.id_evento, datos.destinatario.id_usuario, datos.destinatario.correo,
+        datos.asunto, datos.cut ?? null, datos.tipoActo ?? TIPO_GENERICO,
+        datos.numeroDocumento ?? null, JSON.stringify(datos.cuerpo ?? null), datos.referencia,
+        datos.documentoUrl ?? null, datos.hashSha256 ?? null, datos.cvd ?? null,
       ],
     );
-    if (insertado.rowCount !== 1) {
-      throw new Error('No se encontró una cuenta para el destinatario de Casilla.');
-    }
+    return rows[0];
   }
 }
 
-export interface ResumenDespacho {
-  destinos: string[];
-  omitidos: string[];
-}
+export function crearDespachadorPorDefecto(bus: BusSse, bridge?: BridgeNotificacion | null): DespachadorEvento {
+  const casilla = new DestinoCasilla();
+  const publicar = async (tipo: string, datos: Record<string, unknown>) => {
+    bus.emitirEvento(tipo, datos);
+    await bridge?.publicar(tipo, datos);
+  };
 
-export interface OpcionesDespachador {
-  destinos: DestinoNotificacion[];
-  onFallo?: (destino: string, error: unknown) => void;
-}
-
-/**
- * Despachador compuesto: entrega a todos los destinos y propaga el primer fallo
- * para que el OutboxWorker reintente con backoff exponencial y, agotados los
- * intentos, marque el evento como `FALLIDO` (dead-letter). Ningún destino puede
- * perder un evento en silencio.
- */
-export class DespachadorNotificaciones {
-  private readonly destinos: DestinoNotificacion[];
-
-  constructor(opciones: OpcionesDespachador | DestinoNotificacion[]) {
-    this.destinos = Array.isArray(opciones) ? opciones : opciones.destinos;
-  }
-
-  nombres(): string[] {
-    return this.destinos.map((d) => d.nombre);
-  }
-
-  async despachar(evento: EventoPendiente): Promise<ResumenDespacho> {
-    const errores: unknown[] = [];
-
-    for (const destino of this.destinos) {
-      try {
-        await destino.despachar(evento);
-      } catch (error) {
-        errores.push(error);
-        console.error(`[OUTBOX] Destino ${destino.nombre} falló para ${evento.id_evento}:`, error);
-      }
-    }
-
-    if (errores.length > 0) {
-      throw errores[0];
-    }
-
-    return { destinos: this.nombres(), omitidos: [] };
-  }
-}
-
-export function crearDespachadorPorDefecto(
-  bus: BusSse,
-  pool: Pool,
-  bridge?: BridgeNotificacion | null,
-): DespachadorNotificaciones {
-  return new DespachadorNotificaciones([
-    new DestinoSse(bus, bridge),
-    new DestinoCasilla(pool),
-  ]);
+  return {
+    async despachar(evento, cliente) {
+      const deposito = await casilla.depositar(evento, cliente);
+      const metadata = { idEvento: evento.id_evento, correlationId: evento.correlation_id };
+      return async () => {
+        const avisos = [];
+        if (deposito) {
+          avisos.push(publicar(EVENTO_CASILLA, { ...deposito, ...metadata, tipoEvento: EVENTO_CASILLA }));
+        }
+        if (evento.tipo_evento !== EVENTO_CASILLA) {
+          avisos.push(publicar(evento.tipo_evento, {
+            ...evento.payload, ...metadata, tipoEvento: evento.tipo_evento,
+          }));
+        }
+        const resultados = await Promise.allSettled(avisos);
+        for (const resultado of resultados) {
+          if (resultado.status === 'rejected') throw resultado.reason;
+        }
+      };
+    },
+  };
 }
