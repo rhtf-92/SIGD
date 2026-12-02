@@ -36,6 +36,8 @@ export default function BandejaExpedientesPage() {
   const esOperadorSDA = rol === "ESPECIALISTA" || rol === "SECRETARIO";
 
   const [tipoBandeja, setTipoBandeja] = useState<"AREA" | "PERSONAL">("AREA");
+  const [ordenUrgencia, setOrdenUrgencia] = useState(false);
+  const [ordenUrgencia, setOrdenUrgencia] = useState(false);
 
   const [filtros, setFiltros] = useState<Filtros>(() => ({
     pestana: "PENDIENTES",
@@ -59,12 +61,14 @@ export default function BandejaExpedientesPage() {
   const expedientes = consulta.data?.elementos ?? [];
   const [busquedaReactiva, setBusquedaReactiva] = useState("");
   const [estadosSla, setEstadosSla] = useState<Map<string, Sla["estado"]>>(() => new Map());
+  const [fechasLimiteSla, setFechasLimiteSla] = useState<Map<string, string>>(() => new Map());
   const [slaPendiente, setSlaPendiente] = useState(false);
   const [slaConError, setSlaConError] = useState(false);
   const idsExpedientes = expedientes.map((expediente) => expediente.idExpediente).join("|");
   useEffect(() => {
     if (!idsExpedientes) {
       setEstadosSla(new Map());
+      setFechasLimiteSla(new Map());
       setSlaPendiente(false);
       setSlaConError(false);
       return;
@@ -72,18 +76,25 @@ export default function BandejaExpedientesPage() {
     const controller = new AbortController();
     const ids = idsExpedientes.split("|");
     setEstadosSla(new Map());
+    setFechasLimiteSla(new Map());
     setSlaPendiente(true);
     setSlaConError(false);
     void Promise.allSettled(ids.map((id) => rutaDoc.sla(id, controller.signal))).then((resultados) => {
       if (controller.signal.aborted) return;
       const estados = new Map<string, Sla["estado"]>();
+      const fechasLimite = new Map<string, string>();
       resultados.forEach((resultado, indice) => {
         if (resultado.status === "fulfilled") {
           const estado = resolverEstadoSla(expedientes[indice]?.estadoActual ?? "", resultado.value);
           if (estado) estados.set(ids[indice], estado);
+          const fechaLimite = resultado.value.fechaLimiteRegistrada ?? resultado.value.fechaLimite;
+          if (typeof fechaLimite === "string" && Number.isFinite(Date.parse(fechaLimite))) {
+            fechasLimite.set(ids[indice], fechaLimite);
+          }
         }
       });
       setEstadosSla(estados);
+      setFechasLimiteSla(fechasLimite);
       setSlaConError(resultados.some((resultado) => resultado.status === "rejected"));
       setSlaPendiente(false);
     });
@@ -113,6 +124,14 @@ export default function BandejaExpedientesPage() {
     enlace.download = "expedientes-rutadoc.csv";
     enlace.click();
     URL.revokeObjectURL(url);
+  };
+  const limpiarFiltrosLocales = () => {
+    setBusquedaReactiva("");
+    setFiltroSlaLocal("TOTAL");
+    if (filtros.terminoBusqueda) {
+      setAnteriores([]);
+      setFiltros((prev) => ({ ...prev, terminoBusqueda: undefined, cursor: undefined }));
+    }
   };
 
   const [solicitudesPendientes, setSolicitudesPendientes] = useState<SolicitudVinculacionPendiente[]>([]);
@@ -476,10 +495,28 @@ export default function BandejaExpedientesPage() {
             <section aria-label="Indicadores SLA de la página" className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-sm font-semibold text-slate-800">Estado SLA · expedientes cargados</h2>
-                <button type="button" onClick={exportarCsv} disabled={!expedientesVisibles.length}
-                  className="rounded-lg border border-blue-800 bg-blue-800 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-900 disabled:cursor-not-allowed disabled:opacity-50">
-                  Exportar CSV
-                </button>
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => setOrdenUrgencia((actual) => !actual)}
+                    className="whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+                    aria-label={ordenUrgencia ? "Orden: Urgencia SLA" : "Orden: CUT ascendente"}>
+                    {ordenUrgencia ? "Orden: Urgencia SLA" : "Orden: CUT ↑"}
+                  </button>
+                  <button type="button" onClick={() => setOrdenUrgencia((actual) => !actual)}
+                    className="whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+                    aria-label={ordenUrgencia ? "Orden: Urgencia SLA" : "Orden: CUT ascendente"}>
+                    {ordenUrgencia ? "Orden: Urgencia SLA" : "Orden: CUT ↑"}
+                  </button>
+                  {(Boolean(busquedaReactiva.trim()) || Boolean(filtros.terminoBusqueda?.trim()) || filtroSlaLocal !== "TOTAL") && (
+                    <button type="button" onClick={limpiarFiltrosLocales}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
+                      Limpiar filtros
+                    </button>
+                  )}
+                  <button type="button" onClick={exportarCsv} disabled={!expedientesVisibles.length}
+                    className="rounded-lg border border-blue-800 bg-blue-800 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-900 disabled:cursor-not-allowed disabled:opacity-50">
+                    Exportar CSV <span aria-hidden="true">({expedientesVisibles.length})</span>
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {([ ["TOTAL", "Total"], ["VERDE", "En plazo"], ["AMARILLO", "Por vencer"], ["ROJO", "Vencidos"] ] as const).map(([estado, etiqueta]) => (
@@ -514,6 +551,8 @@ export default function BandejaExpedientesPage() {
             <ExpedienteTable
               expedientes={expedientesVisibles}
               estadosSla={estadosSla}
+              fechasLimiteSla={fechasLimiteSla}
+              ordenUrgencia={ordenUrgencia}
               slaPendiente={slaPendiente}
               onVerExpediente={(e) => navigate(`/expedientes/${encodeURIComponent(e.idExpediente)}`)}
             />

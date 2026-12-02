@@ -17,15 +17,59 @@ const clasesSla: Record<Sla["estado"], string> = {
   ROJO: "border-rose-200 bg-rose-50 text-rose-800",
 };
 
+function fechaValida(valor: string | undefined): Date | null {
+  if (!valor) return null;
+  const milisegundos = Date.parse(valor);
+  if (!Number.isFinite(milisegundos)) return null;
+  const fecha = new Date(milisegundos);
+  const civil = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor);
+  if (civil && fecha.toISOString().slice(0, 10) !== valor) return null;
+  return fecha;
+}
+
+function tiempoRelativoSla(valor: string | undefined, ahora: number): string | null {
+  const fechaLimite = fechaValida(valor);
+  if (!fechaLimite) return null;
+
+  const diferencia = fechaLimite.getTime() - ahora;
+  const absoluto = Math.abs(diferencia);
+  const menosDeUnDia = absoluto < 24 * 60 * 60 * 1000;
+  const cantidad = menosDeUnDia
+    ? Math.max(1, Math.ceil(absoluto / (60 * 60 * 1000)))
+    : Math.ceil(absoluto / (24 * 60 * 60 * 1000));
+  if (diferencia >= 0) return menosDeUnDia ? `Quedan ${cantidad} h` : `Quedan ${cantidad} d`;
+  return menosDeUnDia ? `Venció hace ${cantidad} h` : `Venció hace ${cantidad} d`;
+}
+
+function tiempoDesdeRadicacion(valor: string): string | null {
+  const fecha = fechaValida(valor);
+  if (!fecha) return null;
+
+  const hoy = new Date();
+  const soloFecha = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor);
+  const fechaCivil = soloFecha
+    ? Date.UTC(Number(soloFecha[1]), Number(soloFecha[2]) - 1, Number(soloFecha[3]))
+    : Date.UTC(fecha.getFullYear(), fecha.getMonth(), fecha.getDate());
+  const hoyCivil = Date.UTC(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  const dias = Math.floor((hoyCivil - fechaCivil) / (24 * 60 * 60 * 1000));
+  if (dias < 0) return null;
+  if (dias === 0) return "Hoy";
+  return dias === 1 ? "Hace 1 día" : `Hace ${dias} días`;
+}
+
 export default function ExpedienteTable({
   expedientes,
   onVerExpediente,
   estadosSla,
+  fechasLimiteSla,
+  ordenUrgencia,
   slaPendiente,
 }: {
   expedientes: Resumen[];
   onVerExpediente: (expediente: Resumen) => void;
   estadosSla: ReadonlyMap<string, Sla["estado"]>;
+  fechasLimiteSla: ReadonlyMap<string, string>;
+  ordenUrgencia: boolean;
   slaPendiente: boolean;
 }) {
   const [copiado, setCopiado] = useState<string | null>(null);
@@ -51,9 +95,21 @@ export default function ExpedienteTable({
     );
   }
 
-  const expedientesOrdenados = [...expedientes].sort((a, b) =>
-    a.cut.localeCompare(b.cut, undefined, { numeric: true, sensitivity: "base" }),
-  );
+  const compararCut = (a: Resumen, b: Resumen) =>
+    a.cut.localeCompare(b.cut, undefined, { numeric: true, sensitivity: "base" });
+  const prioridadSla: Record<Sla["estado"], number> = { ROJO: 0, AMARILLO: 1, VERDE: 2 };
+  const expedientesOrdenados = [...expedientes].sort((a, b) => {
+    if (ordenUrgencia) {
+      const terminalA = esEstadoSlaTerminal(a.estadoActual);
+      const terminalB = esEstadoSlaTerminal(b.estadoActual);
+      const estadoA = estadosSla.get(a.idExpediente);
+      const estadoB = estadosSla.get(b.idExpediente);
+      const prioridadA = !terminalA && estadoA ? prioridadSla[estadoA] : 3;
+      const prioridadB = !terminalB && estadoB ? prioridadSla[estadoB] : 3;
+      if (prioridadA !== prioridadB) return prioridadA - prioridadB;
+    }
+    return compararCut(a, b);
+  });
 
   return (
     <div
@@ -74,6 +130,8 @@ export default function ExpedienteTable({
           {expedientesOrdenados.map((e) => {
             const area = obtenerInfoArea(e.areaActualId, e.areaActualNombre);
             const estadoSla = estadosSla.get(e.idExpediente);
+            const relativoSla = tiempoRelativoSla(fechasLimiteSla.get(e.idExpediente), Date.now());
+            const relativoRadicacion = tiempoDesdeRadicacion(e.fechaRadicacion);
             const terminal = esEstadoSlaTerminal(e.estadoActual);
             const estadoSlaEtiqueta = terminal
               ? "No aplica"
@@ -114,12 +172,15 @@ export default function ExpedienteTable({
                   </span>
                 </td>
                 <td>
+                  <div className="flex flex-col items-start gap-1">
                   <span
                     aria-label={`Estado SLA: ${estadoSlaEtiqueta}`}
                     className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${estadoSla ? clasesSla[estadoSla] : "border-slate-200 bg-slate-50 text-slate-600"}`}
                   >
                     {estadoSlaEtiqueta}
                   </span>
+                  {!terminal && relativoSla && <span className="text-[11px] text-slate-500">{relativoSla}</span>}
+                  </div>
                 </td>
                 <td>
                   <span
@@ -129,7 +190,10 @@ export default function ExpedienteTable({
                     {area.nombre}
                   </span>
                 </td>
-                <td className="text-xs text-slate-600"><FechaRutaDoc valor={e.fechaRadicacion} /></td>
+                <td className="text-xs text-slate-600">
+                  <FechaRutaDoc valor={e.fechaRadicacion} />
+                  {relativoRadicacion && <span className="mt-0.5 block text-[11px] text-slate-400">{relativoRadicacion}</span>}
+                </td>
                 <td className="text-center">
                   <button
                     type="button"
