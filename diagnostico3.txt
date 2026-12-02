@@ -1,0 +1,119 @@
+﻿=== HASHES ===
+docker : node:internal/modules/package_json_reader:331
+En línea: 1 Carácter: 1
++ docker exec -w /app sigd_backend node gen-hash.mjs *>&1 | Out-File $o ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (node:internal/m...json_reader:331:String) [], Remot 
+   eException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  throw new ERR_MODULE_NOT_FOUND(packageName, fileURLToPath(base), null);
+        ^
+
+Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'argon2' imported from /app/gen-hash.mjs
+    at Object.getPackageJSONURL (node:internal/modules/package_json_reader:331:9)
+    at packageResolve (node:internal/modules/esm/resolve:784:25)
+    at moduleResolve (node:internal/modules/esm/resolve:873:18)
+    at defaultResolve (node:internal/modules/esm/resolve:1006:11)
+    at #cachedDefaultResolve (node:internal/modules/esm/loader:705:20)
+    at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:725:38)
+    at ModuleLoader.resolveSync (node:internal/modules/esm/loader:763:56)
+    at #resolve (node:internal/modules/esm/loader:687:17)
+    at ModuleLoader.getOrCreateModuleJob (node:internal/modules/esm/loader:607:35)
+    at node:internal/modules/esm/loader:636:32 {
+  code: 'ERR_MODULE_NOT_FOUND'
+}
+
+Node.js v24.22.2
+=== \d sigd_org.rol_sistema ===
+                          Table "sigd_org.rol_sistema"
+   Column    |          Type          | Collation | Nullable |      Default      
+-------------+------------------------+-----------+----------+-------------------
+ rol_id      | uuid                   |           | not null | gen_random_uuid()
+ codigo      | character varying(30)  |           | not null | 
+ nombre      | character varying(120) |           | not null | 
+ descripcion | text                   |           |          | 
+ vigente     | boolean                |           | not null | true
+Indexes:
+    "pk_rol_sistema" PRIMARY KEY, btree (rol_id)
+    "rol_sistema_codigo_key" UNIQUE CONSTRAINT, btree (codigo)
+Check constraints:
+    "chk_rol_codigo" CHECK (codigo::text = ANY (ARRAY['ADMINISTRADOR'::character varying, 'DIRECTOR'::character varying, 'SECRETARIO'::character varying, 'ESPECIALISTA'::character varying, 'MESA_PARTES'::character varying, 'CIUDADANO'::character varying]::text[]))
+Referenced by:
+    TABLE "sigd_org.rol_permiso" CONSTRAINT "rol_permiso_rol_id_fkey" FOREIGN KEY (rol_id) REFERENCES sigd_org.rol_sistema(rol_id) ON DELETE CASCADE
+    TABLE "sigd_org.usuario_rol" CONSTRAINT "usuario_rol_rol_id_fkey" FOREIGN KEY (rol_id) REFERENCES sigd_org.rol_sistema(rol_id) ON DELETE RESTRICT
+
+=== SELECT * FROM sigd_org.rol_sistema; ===
+                rol_id                |    codigo     |          nombre           |                             descripcion                              | vigente 
+--------------------------------------+---------------+---------------------------+----------------------------------------------------------------------+---------
+ 4f5ad43d-7029-47b8-ab95-60ed5574e55e | ADMINISTRADOR | Administrador del Sistema | Administraci├│n t├®cnica total de la plataforma SIGD                   | t
+ 5887be0d-6544-4ef6-be38-1bfdc2fa8e98 | DIRECTOR      | Director                  | Emisi├│n de resoluciones directorales y firma digital                 | t
+ 958c8f51-9d86-4e83-9dee-84eda8678f24 | SECRETARIO    | Secretario Acad├®mico      | Proyecci├│n y preparaci├│n de resoluciones y expedientes de titulaci├│n | t
+ 746a6f49-5b1a-4657-b7fc-ec14defc26a9 | ESPECIALISTA  | Especialista              | An├ílisis t├®cnico y emisi├│n de dict├ímenes                             | t
+ dbcae081-4e8a-45f2-8724-29da34407836 | MESA_PARTES   | Mesa de Partes            | Recepci├│n, radicaci├│n y registro de documentos                       | t
+ 61e0029c-49ba-40be-bc07-976f0fe74f79 | CIUDADANO     | Ciudadano                 | Acceso restringido a la Casilla Electr├│nica del administrado         | t
+(6 rows)
+
+=== \d sigd_org.usuario_rol ===
+                             Table "sigd_org.usuario_rol"
+     Column     |           Type           | Collation | Nullable |      Default      
+----------------+--------------------------+-----------+----------+-------------------
+ id_usuario_rol | uuid                     |           | not null | gen_random_uuid()
+ id_usuario     | uuid                     |           | not null | 
+ rol_id         | uuid                     |           | not null | 
+ area_id        | uuid                     |           |          | 
+ vigente_desde  | timestamp with time zone |           | not null | now()
+ vigente_hasta  | timestamp with time zone |           |          | 
+Indexes:
+    "pk_usuario_rol" PRIMARY KEY, btree (id_usuario_rol)
+    "ex_usuario_rol_vigencia" EXCLUDE USING gist (id_usuario WITH =, rol_id WITH =, COALESCE(area_id, '00000000-0000-0000-0000-000000000000'::uuid) WITH =, tstzrange(vigente_desde, COALESCE(vigente_hasta, 'infinity'::timestamp with time zone), '[)'::text) WITH &&)
+    "idx_usuario_rol_usuario" btree (id_usuario)
+Check constraints:
+    "chk_usuario_rol_vigencia" CHECK (vigente_hasta IS NULL OR vigente_hasta > vigente_desde)
+Foreign-key constraints:
+    "usuario_rol_area_id_fkey" FOREIGN KEY (area_id) REFERENCES sigd_org.area(area_id) ON DELETE RESTRICT
+    "usuario_rol_id_usuario_fkey" FOREIGN KEY (id_usuario) REFERENCES sigd_auth.cuenta_usuario(id_usuario) ON DELETE CASCADE
+    "usuario_rol_rol_id_fkey" FOREIGN KEY (rol_id) REFERENCES sigd_org.rol_sistema(rol_id) ON DELETE RESTRICT
+
+=== \d sigd_org.asignacion_personal ===
+                        Table "sigd_org.asignacion_personal"
+    Column     |           Type           | Collation | Nullable |      Default      
+---------------+--------------------------+-----------+----------+-------------------
+ id_asignacion | uuid                     |           | not null | gen_random_uuid()
+ id_usuario    | uuid                     |           | not null | 
+ cargo_id      | uuid                     |           | not null | 
+ area_id       | uuid                     |           | not null | 
+ vigente_desde | timestamp with time zone |           | not null | now()
+ vigente_hasta | timestamp with time zone |           |          | 
+Indexes:
+    "pk_asignacion_personal" PRIMARY KEY, btree (id_asignacion)
+    "ex_asignacion_personal_vigencia" EXCLUDE USING gist (id_usuario WITH =, cargo_id WITH =, tstzrange(vigente_desde, COALESCE(vigente_hasta, 'infinity'::timestamp with time zone), '[)'::text) WITH &&)
+Foreign-key constraints:
+    "asignacion_personal_area_id_fkey" FOREIGN KEY (area_id) REFERENCES sigd_org.area(area_id) ON DELETE RESTRICT
+    "asignacion_personal_cargo_id_fkey" FOREIGN KEY (cargo_id) REFERENCES sigd_org.cargo(cargo_id) ON DELETE RESTRICT
+    "asignacion_personal_id_usuario_fkey" FOREIGN KEY (id_usuario) REFERENCES sigd_auth.cuenta_usuario(id_usuario) ON DELETE CASCADE
+
+=== SELECT * FROM sigd_auth.tipos_documento; ===
+ id_tipo_documento | codigo |           descripcion            | requiere_ruc | largo | vigente 
+-------------------+--------+----------------------------------+--------------+-------+---------
+                 1 | DNI    | Documento Nacional de Identidad  | f            |     8 | t
+                 2 | CE     | Carn├® de Extranjer├¡a             | f            |    12 | t
+                 3 | RUC    | Registro ├Ünico de Contribuyentes | t            |    11 | t
+(3 rows)
+
+=== SELECT id_cargo_o_codigo FROM (SELECT 1 AS id_cargo_o_codigo) x WHERE false; ===
+ id_cargo_o_codigo 
+-------------------
+(0 rows)
+
+=== SELECT * FROM sigd_org.area LIMIT 5; ===
+               area_id                |   codigo    |     nombre     | area_padre_id |     path      | nivel | vigente |           creado_en           
+--------------------------------------+-------------+----------------+---------------+---------------+-------+---------+-------------------------------
+ fb5fd7aa-0694-4ee3-b3b6-b9adf51a7ccf | MESA_PARTES | Mesa de Partes |               | a.MESA_PARTES |     1 | t       | 2026-12-01 23:45:14.647807+00
+(1 row)
+
+=== SELECT * FROM sigd_org.cargo LIMIT 5; ===
+ cargo_id | codigo | nombre | descripcion | vigente 
+----------+--------+--------+-------------+---------
+(0 rows)
+

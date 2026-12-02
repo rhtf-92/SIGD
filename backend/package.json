@@ -48,7 +48,6 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
-    "@rollup/rollup-win32-x64-msvc": "^4.69.2",
     "@testcontainers/postgresql": "^10.21.1",
     "@types/bcrypt": "^6.0.0",
     "@types/express": "^5.0.1",
