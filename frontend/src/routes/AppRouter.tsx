@@ -12,6 +12,7 @@ import WorkflowAcademicoPage from "../pages/flujos/WorkflowAcademicoPage";
 import ValidadorPublicoCvdPage from "../pages/validador/ValidadorPublicoCvdPage";
 import LoginPage from "../pages/LoginPage";
 import CasillaElectronicaPage from "../pages/casilla/CasillaElectronicaPage";
+import HomePage from "../pages/HomePage";
 import RegistroCiudadanoPage from "../pages/registro/RegistroCiudadanoPage";
 import OfertaAcademicaRegistroPage from "../pages/registro/OfertaAcademicaRegistroPage";
 import BandejaExpedientesPage from "../pages/expedientes/BandejaExpedientesPage";
@@ -28,7 +29,10 @@ const ROLES_ADMINISTRACION = ["SUPER_ADMIN"] as const;
 const ROLES_DIRECCION = ["DIRECTOR"] as const;
 const ROLES_DOCENCIA = ["DOCENTE"] as const;
 const ROLES_MESA_PARTES = ["MESA_PARTES"] as const;
+const ROLES_MESA_PARTES_Y_DIRECCION = [...ROLES_MESA_PARTES, ...ROLES_DIRECCION];
 const ROLES_ESTUDIANTE = ["ESTUDIANTE", "CIUDADANO"] as const;
+const ROLES_TABLERO = [...ROLES_ADMINISTRACION, ...ROLES_DIRECCION];
+const ROLES_CASILLA = [...ROLES_ESTUDIANTE, ...ROLES_DIRECCION];
 
 function InicioPorRol() {
   const usuarioRol = useAuthStore((state) => state.usuario?.rol);
@@ -49,6 +53,14 @@ export default function AppRouter() {
       <Route path="/" element={<InicioPorRol />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/acceso-denegado" element={<AccesoDenegadoPage />} />
+      <Route
+        path="/tablero"
+        element={
+          <ProtectedRoute requiredRoles={ROLES_TABLERO}>
+            <HomePage />
+          </ProtectedRoute>
+        }
+      />
 
       <Route path="/consulta" element={<ConsultaPublicaPage />} />
       <Route path="/consulta/:cut" element={<ConsultaPublicaPage />} />
@@ -56,7 +68,7 @@ export default function AppRouter() {
       <Route
         path="/casilla"
         element={
-          <ProtectedRoute requiredRoles={[...ROLES_ESTUDIANTE]}>
+          <ProtectedRoute requiredRoles={ROLES_CASILLA}>
             <CasillaElectronicaPage />
           </ProtectedRoute>
         }
@@ -64,7 +76,7 @@ export default function AppRouter() {
       <Route
         path="/casilla-electronica"
         element={
-          <ProtectedRoute requiredRoles={[...ROLES_ESTUDIANTE]}>
+          <ProtectedRoute requiredRoles={ROLES_CASILLA}>
             <CasillaElectronicaPage />
           </ProtectedRoute>
         }
@@ -83,7 +95,7 @@ export default function AppRouter() {
       <Route
         path="/tramite/mesa-partes-virtual"
         element={
-          <ProtectedRoute requiredRoles={[...ROLES_MESA_PARTES]}>
+          <ProtectedRoute requiredRoles={ROLES_MESA_PARTES_Y_DIRECCION}>
             <MesaPartesVirtualPage />
           </ProtectedRoute>
         }
@@ -95,7 +107,7 @@ export default function AppRouter() {
       <Route
         path="/mesa-partes"
         element={
-          <ProtectedRoute requiredRoles={[...ROLES_MESA_PARTES]}>
+          <ProtectedRoute requiredRoles={ROLES_MESA_PARTES_Y_DIRECCION}>
             <MesaPartesVirtualPage />
           </ProtectedRoute>
         }
@@ -103,7 +115,7 @@ export default function AppRouter() {
       <Route
         path="/tramite/ventanilla-presencial"
         element={
-          <ProtectedRoute requiredRoles={[...ROLES_MESA_PARTES]}>
+          <ProtectedRoute requiredRoles={ROLES_MESA_PARTES_Y_DIRECCION}>
             <VentanillaPresencialPage />
           </ProtectedRoute>
         }
@@ -111,7 +123,7 @@ export default function AppRouter() {
       <Route
         path="/ventanilla"
         element={
-          <ProtectedRoute requiredRoles={[...ROLES_MESA_PARTES]}>
+          <ProtectedRoute requiredRoles={ROLES_MESA_PARTES_Y_DIRECCION}>
             <VentanillaPresencialPage />
           </ProtectedRoute>
         }

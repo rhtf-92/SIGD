@@ -77,14 +77,14 @@ export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDo
   router.get('/expedientes/indicadores', async (req, res) => {
     const actor = await proveedorActor.obtenerActor(req);
     if (!actor) throw new UnauthorizedError();
-    const esAdministrador = actor.roles.includes('SUPER_ADMIN');
-    if (!esAdministrador && !actor.unidadOrganicaId) {
+    const puedeVerTodasLasAreas = actor.roles.some((rol) => ['SUPER_ADMIN', 'DIRECTOR'].includes(rol));
+    if (!puedeVerTodasLasAreas && !actor.unidadOrganicaId) {
       throw new ForbiddenError({ detail: 'El perfil del usuario no tiene un área asignada.' });
     }
     if (!actor.roles.some((rol) => ['DOCENTE', 'DIRECTOR', 'MESA_PARTES', 'SUPER_ADMIN'].includes(rol))) {
       throw new ForbiddenError();
     }
-    res.json(await servicioSla.obtenerIndicadores(esAdministrador ? null : actor.unidadOrganicaId));
+    res.json(await servicioSla.obtenerIndicadores(puedeVerTodasLasAreas ? null : actor.unidadOrganicaId));
   });
   router.get('/areas', async (req, res) => {
     const actor = await proveedorActor.obtenerActor(req);

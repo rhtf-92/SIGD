@@ -1,15 +1,13 @@
 /**
  * SIGD · IESTP "Suiza" (Pucallpa) — Núcleo 00 CoreLink
- * Motor Analítico MGD-PCM/SEGDI · Repositorio de vistas materializadas.
+ * Motor Analítico MGD-PCM/SEGDI · Repositorio analítico.
  *
  * Tarea: T-BE-CL-12 (lectura analítica de alta velocidad) y T-BE-CL-10.
  *
- * Todas las consultas leen EXCLUSIVAMENTE de las vistas materializadas
- * `sigd_tra.mv_kpis_mgd_mensual` y `sigd_tra.mv_tiempos_retencion_area`, nunca de
- * `sigd_tra.expediente` ni de `sigd_rut.movimiento_tramite`. Esa es la razón de ser
- * del diseño: la analítica del tablero no debe competir por I/O con la mesa de
- * partes, y una consulta de métricas sobre cientos de miles de movimientos
- * bloqueaba las tablas transaccionales durante segundos.
+ * Los indicadores y tendencias se leen de la vista viva
+ * `sigd_tra.vw_mgd_expediente_base`, para reflejar inmediatamente los expedientes
+ * y estados que aparecen en Bandeja. La retención sigue leyendo su vista
+ * materializada, cuyo refresco es una operación administrativa independiente.
  *
  * Todas las consultas son parametrizadas ($1, $2, ...). No hay concatenación de
  * valores de entrada en el SQL, y el refresco usa literales fijos en vez de
@@ -25,8 +23,8 @@ const LOCK_REFRESCO_MGD = 827_140_051;
 
 /**
  * Vistas refrescadas por el endpoint administrativo. El orden importa: primero los
- * KPIs y después la retención, para que un refresco interrumpido a medias no deje
- * la retención más nueva que los contadores que la originan.
+ * KPIs y después la retención, para que los consumidores de ambas vistas no lean
+ * datos de retención más nuevos que los contadores que la originan.
  */
 const VISTAS_REFRESCO = Object.freeze([
   'sigd_tra.mv_kpis_mgd_mensual',
@@ -49,7 +47,7 @@ function aNumero(valor: unknown): number {
   return 0;
 }
 
-/** El `periodo` de la vista es `DATE` y llega como `YYYY-MM-DD`. */
+/** Normaliza un período de base (`DATE`) o su formato `YYYY-MM` de la consulta. */
 function aTextoPeriodo(valor: unknown): string | null {
   if (typeof valor === 'string') return valor.slice(0, 10);
   if (valor instanceof Date) return valor.toISOString().slice(0, 10);
@@ -60,6 +58,7 @@ interface FilaContadores {
   periodo: string | null;
   actualizado_en: Date | string | null;
   n_radicados: unknown;
+  n_pendientes: unknown;
   n_atendidos: unknown;
   n_archivados: unknown;
   n_resueltos: unknown;
@@ -128,30 +127,24 @@ const LIMITE_INFERIOR_POR_TRAMO: Readonly<Record<string, number>> = Object.freez
 });
 
 /**
- * Proyección de contadores crudos.
- *
- * Se piden explícitamente las columnas de auditoría en lugar de `SELECT *`: la
- * forma de la fila es parte del contrato de TypeScript y un `*` cambiaría los
- * tipos en silencio si alguien añadiera una columna a la vista.
+ * Agregados directos sobre la vista viva compartida por el resumen y las tendencias.
  */
-const PROYECCION_CONTADORES = `
-  SELECT to_char(periodo, 'YYYY-MM')                                   AS periodo,
-         actualizado_en,
-         n_radicados, n_atendidos, n_archivados, n_resueltos,
-         n_en_tramite, n_observados, n_resueltos_dentro_plazo,
-         horas_habiles_suma
-    FROM sigd_tra.mv_kpis_mgd_mensual`;
+const CONTADORES_AGREGADOS = `
+         COUNT(*) AS n_radicados,
+         COUNT(*) FILTER (WHERE pestana = 'PENDIENTES') AS n_pendientes,
+         COUNT(*) FILTER (WHERE estado_actual = 'RESUELTO') AS n_atendidos,
+         COUNT(*) FILTER (WHERE estado_actual = 'ARCHIVADO') AS n_archivados,
+         COUNT(*) FILTER (WHERE es_resuelto) AS n_resueltos,
+         COUNT(*) FILTER (WHERE es_en_tramite) AS n_en_tramite,
+         COUNT(*) FILTER (WHERE es_observado) AS n_observados,
+         COUNT(*) FILTER (WHERE es_resuelto AND dias_habiles_permanencia <= 30)
+           AS n_resueltos_dentro_plazo,
+         COALESCE(SUM(horas_habiles_atencion) FILTER (WHERE es_resuelto), 0) AS horas_habiles_suma`;
 
 export class RepositorioMgdAnalytics {
   constructor(private readonly pool: Pool) {}
 
-  /**
-   * Contadores crudos por (período, área), o consolidados si `periodo` es `null`.
-   *
-   * Devuelve las filas SIN agregar cuando hay filtro de período, y una sola fila
-   * consolidada cuando no lo hay. El servicio decide cuándo sumar varias filas, de
-   * modo que la agregación vive en un único lugar y es testeable sin base de datos.
-   */
+  /** Contadores consolidados de la vista viva que satisfacen los filtros indicados. */
   async obtenerContadores(
     periodo: string | null,
     periodoDesde: string | null = null,
@@ -159,16 +152,9 @@ export class RepositorioMgdAnalytics {
     unidadOrganicaId: string | null = null,
   ): Promise<ContadoresPeriodo[]> {
     const sql = `SELECT to_char(MIN(periodo), 'YYYY-MM') AS periodo,
-                        MAX(actualizado_en) AS actualizado_en,
-                        SUM(n_radicados) AS n_radicados,
-                        SUM(n_atendidos) AS n_atendidos,
-                        SUM(n_archivados) AS n_archivados,
-                        SUM(n_resueltos) AS n_resueltos,
-                        SUM(n_en_tramite) AS n_en_tramite,
-                        SUM(n_observados) AS n_observados,
-                        SUM(n_resueltos_dentro_plazo) AS n_resueltos_dentro_plazo,
-                        SUM(horas_habiles_suma) AS horas_habiles_suma
-                   FROM sigd_tra.mv_kpis_mgd_mensual
+                        CURRENT_TIMESTAMP AS actualizado_en,
+                        ${CONTADORES_AGREGADOS}
+                   FROM sigd_tra.vw_mgd_expediente_base
                   WHERE ($1::date IS NULL OR periodo = $1::date)
                     AND ($2::date IS NULL OR periodo >= $2::date)
                     AND ($3::date IS NULL OR periodo <= $3::date)
@@ -189,6 +175,7 @@ export class RepositorioMgdAnalytics {
         : typeof fila.actualizado_en === 'string' ? fila.actualizado_en : null,
       contadores: {
         nRadicados: aNumero(fila.n_radicados),
+        nPendientes: aNumero(fila.n_pendientes),
         nAtendidos: aNumero(fila.n_atendidos),
         nArchivados: aNumero(fila.n_archivados),
         nResueltos: aNumero(fila.n_resueltos),
@@ -206,10 +193,14 @@ export class RepositorioMgdAnalytics {
     unidadOrganicaId: string | null = null,
   ): Promise<ContadoresMes[]> {
     const { rows } = await this.pool.query<FilaContadores>(
-      `${PROYECCION_CONTADORES}
+      `SELECT to_char(periodo, 'YYYY-MM') AS periodo,
+              CURRENT_TIMESTAMP AS actualizado_en,
+              ${CONTADORES_AGREGADOS}
+         FROM sigd_tra.vw_mgd_expediente_base
         WHERE periodo >= $1::date
           AND periodo < $2::date
           AND ($3::text IS NULL OR unidad_organica_id = $3::text)
+        GROUP BY periodo
         ORDER BY periodo`,
       [`${anio}-01-01`, `${anio + 1}-01-01`, unidadOrganicaId],
     );
@@ -223,6 +214,7 @@ export class RepositorioMgdAnalytics {
         periodo,
         contadores: {
           nRadicados: aNumero(fila.n_radicados),
+          nPendientes: aNumero(fila.n_pendientes),
           nAtendidos: aNumero(fila.n_atendidos),
           nArchivados: aNumero(fila.n_archivados),
           nResueltos: aNumero(fila.n_resueltos),

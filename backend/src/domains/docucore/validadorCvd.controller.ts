@@ -13,12 +13,13 @@ interface DocumentoFirmado {
   cvd: string;
   sha256_firmado: string;
   firmante: string;
-  fecha_sello_tsa: Date;
+  fecha_sello_tsa: Date | string;
   estado: string;
-  s3_bucket: string;
-  s3_key: string;
+  s3_bucket: string | null;
+  s3_key: string | null;
   numero_documento: string | null;
   asunto: string | null;
+  es_demo: boolean;
 }
 
 const defaultStorage: GeneradorUrlDescarga = {
@@ -56,7 +57,8 @@ export function crearVerificadorCvd(
            s3_bucket,
            s3_key,
            NULL::text AS numero_documento,
-           NULL::text AS asunto
+           NULL::text AS asunto,
+           FALSE AS es_demo
          FROM sigd_doc.firma_digital_documento
          WHERE cvd = $1
        ), notificado AS (
@@ -69,14 +71,35 @@ export function crearVerificadorCvd(
            'sigd-docs'::text AS s3_bucket,
            ('notificaciones/' || cvd || '.pdf')::text AS s3_key,
            numero_documento::text,
-           asunto::text
+           asunto::text,
+           FALSE AS es_demo
          FROM sigd_auth.notificacion_casilla
          WHERE cvd = $1
+       ), demo AS (
+         SELECT
+           cvd,
+           sha256_firmado,
+           firmante,
+           fecha_sello_tsa,
+           estado,
+           NULL::text AS s3_bucket,
+           NULL::text AS s3_key,
+           numero_documento::text,
+           asunto::text,
+           TRUE AS es_demo
+         FROM sigd_doc.firma_digital_demo
+         WHERE cvd = $1
+       ), resultado AS (
+         SELECT * FROM firmado
+         UNION ALL
+         SELECT * FROM notificado
+         WHERE NOT EXISTS (SELECT 1 FROM firmado)
+         UNION ALL
+         SELECT * FROM demo
+         WHERE NOT EXISTS (SELECT 1 FROM firmado)
+           AND NOT EXISTS (SELECT 1 FROM notificado)
        )
-       SELECT * FROM firmado
-       UNION ALL
-       SELECT * FROM notificado
-       WHERE NOT EXISTS (SELECT 1 FROM firmado)
+       SELECT * FROM resultado
        LIMIT 1`,
       [cvd],
     );
@@ -91,17 +114,21 @@ export function crearVerificadorCvd(
     const cvdStr = documento?.cvd ?? cvd;
     const numeroDocSuffix = cvdStr.match(/-(\d{6})-/)?.[1] ?? '000001';
 
-    const s3Bucket = documento?.s3_bucket || 'sigd-docs';
-    const s3Key = documento?.s3_key || `resoluciones/${cvdStr}.pdf`;
-    let descarga_copia_certificada: string;
-    try {
-      descarga_copia_certificada = await storage.generarUrlDescarga(s3Bucket, s3Key);
-    } catch {
-      descarga_copia_certificada =
-        await defaultStorage.generarUrlDescarga(s3Bucket, s3Key);
+    const esDemo = documento?.es_demo === true;
+    let descarga_copia_certificada = '';
+    if (!esDemo) {
+      const s3Bucket = documento?.s3_bucket || 'sigd-docs';
+      const s3Key = documento?.s3_key || `resoluciones/${cvdStr}.pdf`;
+      try {
+        descarga_copia_certificada = await storage.generarUrlDescarga(s3Bucket, s3Key);
+      } catch {
+        descarga_copia_certificada =
+          await defaultStorage.generarUrlDescarga(s3Bucket, s3Key);
+      }
     }
 
-    const esValido = documento?.estado === 'FIRMADO_DIGITALMENTE';
+    const esValido =
+      !esDemo && documento?.estado === 'FIRMADO_DIGITALMENTE';
     const fechaEmision = documento?.fecha_sello_tsa
       ? (typeof documento.fecha_sello_tsa === 'string' ? documento.fecha_sello_tsa : documento.fecha_sello_tsa.toISOString())
       : new Date().toISOString();
@@ -118,7 +145,9 @@ export function crearVerificadorCvd(
           nombre: documento?.firmante || 'Dirección General IESTP Suiza',
           cargo: 'Director General',
           fechaFirma: fechaEmision,
-          entidadCertificadora: 'RENIEC / PKI Estado Peruano',
+          entidadCertificadora: esDemo
+            ? 'Modo demostración (sin certificado digital)'
+            : 'RENIEC / PKI Estado Peruano',
         },
       ],
       hashIntegridadSha256: (documento?.sha256_firmado || '').trim(),
@@ -128,6 +157,7 @@ export function crearVerificadorCvd(
     res.status(200).json({
       valido: esValido,
       esValido,
+      esDemo,
       cvd: documento.cvd,
       sha256_firmado: documento.sha256_firmado,
       firmante: documento.firmante,
@@ -135,10 +165,12 @@ export function crearVerificadorCvd(
       selloTiempoTsa: fechaEmision,
       estado: documento.estado,
       descarga_copia_certificada,
-      documento: esValido ? docMetadata : null,
-      mensajeSeguridad: esValido
-        ? 'Documento íntegro y verificado conforme al marco legal D.S. N° 070-2013-PCM.'
-        : 'El documento no cuenta con certificación digital vigente.',
+      documento: esValido || esDemo ? docMetadata : null,
+      mensajeSeguridad: esDemo
+        ? 'Documento verificado en entorno de demostración institucional — IESTP Suiza. Registro demo sin validez legal.'
+        : esValido
+          ? 'Documento íntegro y verificado conforme al marco legal D.S. N° 070-2013-PCM.'
+          : 'El documento no cuenta con certificación digital vigente.',
     });
   };
 }

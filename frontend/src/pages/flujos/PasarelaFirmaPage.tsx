@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 
+import { env } from "../../config/env";
 import FirmaBatchDrawer from "../../components/firma/FirmaBatchDrawer";
 import RefirmaConnectorModal from "../../components/firma/RefirmaConnectorModal";
 import type {
@@ -79,7 +80,7 @@ const ETIQUETA_ESTADO: Record<DocumentoOficial["estadoFirma"], string> = {
 
 export default function PasarelaFirmaPage() {
   const [documentos, setDocumentos] = useState<DocumentoOficial[]>(
-    DOCUMENTOS_INICIALES,
+    env.enableCvdDemo ? DOCUMENTOS_INICIALES : [],
   );
   const [modalAbierto, setModalAbierto] = useState(false);
   const [documentoActivo, setDocumentoActivo] = useState<DocumentoOficial | null>(
@@ -132,6 +133,7 @@ export default function PasarelaFirmaPage() {
               estadoFirma: "FIRMADO",
               cvd: resultado.cvd,
               urlPdfFirmado: resultado.urlFirmado,
+              esDemo: resultado.esDemo === true,
             }
           : documento,
       ),
@@ -161,10 +163,17 @@ export default function PasarelaFirmaPage() {
             Pasarela Frontend de Despacho de Firma Digital (Refirma RENIEC)
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Invocación del agente local mediante el protocolo{" "}
-            <code>refirma://sign?token=&hash=&callback=</code> · Firma PAdES-BES
-            con sellado de tiempo TSA (RFC 3161).
+            {env.enableCvdDemo
+              ? "Simulación de desarrollo con registro persistido en el backend. No es una firma digital real."
+              : <>Invocación del agente local mediante el protocolo{" "}
+                  <code>refirma://sign?token=&hash=&callback=</code> · Firma PAdES-BES
+                  con sellado de tiempo TSA (RFC 3161).</>}
           </p>
+          {env.enableCvdDemo && (
+            <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900">
+              MODO DEMO · Los CVD se guardan para pruebas, pero no representan firmas reales ni tienen validez legal.
+            </p>
+          )}
         </div>
       </header>
 
@@ -176,6 +185,12 @@ export default function PasarelaFirmaPage() {
               Bandeja criptográfica de la Dirección General y Secretaría Académica.
             </p>
           </div>
+
+          {env.enableCvdDemo && (
+            <p className="w-full rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900">
+              MODO DEMO · La firma se simula y se registra para pruebas; no tiene validez legal.
+            </p>
+          )}
 
           <button
             type="button"
@@ -206,6 +221,13 @@ export default function PasarelaFirmaPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
+                {documentos.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="px-5 py-8 text-center text-sm text-slate-500">
+                      No hay documentos disponibles para firmar.
+                    </td>
+                  </tr>
+                )}
                 {documentos.map((documento) => (
                   <tr key={documento.idDocumento}>
                     <td className="px-5 py-4">
@@ -219,16 +241,22 @@ export default function PasarelaFirmaPage() {
                     <td className="max-w-xs px-4 py-4 text-sm text-slate-600">
                       {documento.asunto}
                       {documento.cvd && (
-                        <p className="mt-1 text-xs font-semibold text-emerald-700">
-                          CVD: {documento.cvd}
+                        <p className="mt-1 text-xs font-semibold text-amber-800">
+                          CVD demo: {documento.cvd}
                         </p>
                       )}
                     </td>
                     <td className="px-4 py-4">
                       <span
-                        className={`inline-flex rounded-full border px-2.5 py-1 text-[0.65rem] font-bold ${INSIGNIA_ESTADO[documento.estadoFirma]}`}
+                        className={`inline-flex rounded-full border px-2.5 py-1 text-[0.65rem] font-bold ${
+                          documento.esDemo
+                            ? "border-amber-300 bg-amber-50 text-amber-900"
+                            : INSIGNIA_ESTADO[documento.estadoFirma]
+                        }`}
                       >
-                        {ETIQUETA_ESTADO[documento.estadoFirma]}
+                        {documento.esDemo
+                          ? "Demo guardado (sin validez legal)"
+                          : ETIQUETA_ESTADO[documento.estadoFirma]}
                       </span>
                     </td>
                     <td className="px-4 py-4 text-right">
@@ -236,14 +264,15 @@ export default function PasarelaFirmaPage() {
                         <button
                           type="button"
                           onClick={() => abrirFirmaUnica(documento)}
-                          className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none"
+                          disabled={!env.enableCvdDemo}
+                          className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          Firmar
+                          {env.enableCvdDemo ? "Simular firma" : "Firma no disponible"}
                         </button>
                       )}
                       {documento.estadoFirma === "FIRMADO" && (
-                        <span className="text-xs font-bold text-emerald-700">
-                          ✓ Suscrito
+                        <span className="text-xs font-bold text-amber-800">
+                          ✓ Demo guardado
                         </span>
                       )}
                     </td>
@@ -255,11 +284,9 @@ export default function PasarelaFirmaPage() {
         </div>
 
         <div className="mt-6 rounded-xl border border-slate-200 bg-white p-4 text-xs leading-5 text-slate-500">
-          La pasarela nunca solicita, intercepta ni almacena la clave privada o
-          el PIN del firmante: la operación criptográfica ocurre en el
-          dispositivo seguro (DNIe / Token). El backend valida la vigencia del
-          certificado contra CRL / OCSP y el hash SHA-256 del archivo firmado
-          coincide con la vista previa antes de emitir la resolución.
+          {env.enableCvdDemo
+            ? "La simulación no accede al DNIe, no aplica PAdES y no emite una constancia legal. Los CVD demo se distinguen en el verificador."
+            : "La interfaz de simulación está deshabilitada. La firma real debe completar el callback autenticado de Refirma y registrarse desde el backend."}
         </div>
       </section>
 

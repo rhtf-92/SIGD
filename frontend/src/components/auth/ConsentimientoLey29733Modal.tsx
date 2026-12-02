@@ -27,8 +27,6 @@ function ConsentimientoLey29733ModalContent({
   onClose,
   onSubmit,
 }: ConsentimientoLey29733ModalProps) {
-  if (!isOpen) return null;
-
   return (
     <ConsentimientoModalContent
       isSubmitting={isSubmitting}

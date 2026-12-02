@@ -20,6 +20,7 @@ const dashboardSummary = {
   teo: { valor: 3, meta: 5, cumple: true },
   contadores: {
     nRadicados: 100,
+    nPendientes: 2,
     nAtendidos: 90,
     nArchivados: 5,
     nResueltos: 95,
@@ -132,6 +133,19 @@ describe("DashboardEjecutivoPage filtros reactivos", () => {
     expect(within(executiveSummary).getByText(/2026/)).toBeInTheDocument();
     expect(screen.getAllByText("Secretaría Académica")).toHaveLength(2);
     expect(screen.getByText("4")).toBeInTheDocument();
+
+    const expedientSummary = screen.getByRole("region", { name: "Resumen de expedientes" });
+    expect(within(expedientSummary).getByText("100 exp.")).toBeInTheDocument();
+    expect(within(expedientSummary).getByText("2 exp.")).toBeInTheDocument();
+    expect(within(expedientSummary).getByText("95 exp.")).toBeInTheDocument();
+    expect(within(expedientSummary).getByText("3 exp.")).toBeInTheDocument();
+
+    const statusDistribution = screen.getByRole("region", { name: "Distribución por estado" });
+    expect(within(statusDistribution).getByText("Pendientes")).toBeInTheDocument();
+    expect(within(statusDistribution).getByLabelText("Distribución porcentual por estado")).toHaveTextContent("100%");
+    expect(within(statusDistribution).getByText("95%")).toBeInTheDocument();
+    expect(within(statusDistribution).getByText("1%")).toBeInTheDocument();
+    expect(within(statusDistribution).getAllByText("2%")).toHaveLength(2);
   });
 
   it("envía el mes seleccionado a los endpoints mensuales y conserva la serie anual", async () => {
@@ -275,6 +289,7 @@ describe("DashboardEjecutivoPage filtros reactivos", () => {
           ...dashboardSummary,
           contadores: {
             nRadicados: 0,
+            nPendientes: 0,
             nAtendidos: 0,
             nArchivados: 0,
             nResueltos: 0,
@@ -289,6 +304,7 @@ describe("DashboardEjecutivoPage filtros reactivos", () => {
     });
     renderDashboard();
 
+    expect(await screen.findAllByText("0 exp.")).toHaveLength(5);
     expect(await screen.findByText("No hay datos de tendencia para el periodo seleccionado.")).toBeInTheDocument();
     expect(screen.getByText("No hay datos de estados para este periodo.")).toBeInTheDocument();
     expect(screen.getByText("No se identificaron cuellos de botella para el periodo seleccionado.")).toBeInTheDocument();

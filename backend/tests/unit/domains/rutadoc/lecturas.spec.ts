@@ -50,6 +50,15 @@ describe('ServicioTrazabilidadRutaDoc', () => {
     await expect(new ServicioTrazabilidadRutaDoc(repositorio).obtener('5', { ...actor, puedeVerExpediente: () => false }))
       .rejects.toMatchObject({ status: 403 });
   });
+  it('permite al director sin área leer una trazabilidad vacía', async () => {
+    const repositorio: RepositorioTrazabilidadRutaDoc = { existeExpediente: async () => true, listar: async () => [] };
+    const director: ActorRutaDoc = {
+      id: 'director-demo', roles: ['DIRECTOR'], unidadOrganicaId: null,
+      puedeVerExpediente: () => false,
+    };
+    await expect(new ServicioTrazabilidadRutaDoc(repositorio).obtener('5', director))
+      .resolves.toEqual({ expedienteId: '5', actuaciones: [] });
+  });
 });
 
 describe('ServicioFoliacionRutaDoc', () => {
@@ -85,6 +94,17 @@ describe('ServicioFoliacionRutaDoc', () => {
   it('no divulga folios cuando falta permiso', async () => {
     await expect(new ServicioFoliacionRutaDoc(folios).obtener('9', { ...actor, puedeVerExpediente: () => false }))
       .rejects.toMatchObject({ status: 403 });
+  });
+  it('permite al director sin área recibir folios vacíos', async () => {
+    const repositorio: RepositorioFoliacionRutaDoc = {
+      existeExpediente: async () => true,
+      listar: async () => [],
+    };
+    const director: ActorRutaDoc = {
+      id: 'director-demo', roles: ['DIRECTOR'], unidadOrganicaId: null,
+      puedeVerExpediente: () => false,
+    };
+    await expect(new ServicioFoliacionRutaDoc(repositorio).obtener('9', director)).resolves.toEqual([]);
   });
 });
 

@@ -80,9 +80,6 @@ function AcuseModalContent({
   const [acuse, setAcuse] = useState<AcuseEmitidoServidor | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  if (!isOpen || !notificacion) return null;
-  const currentNotification = notificacion;
-
   async function handleConfirm() {
     if (!confirmed || isSubmitting) return;
 

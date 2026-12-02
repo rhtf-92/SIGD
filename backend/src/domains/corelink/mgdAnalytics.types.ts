@@ -34,15 +34,15 @@ export type RiesgoCuelloBotella = 'bajo' | 'medio' | 'alto';
  *
  * Se transportan SIN normalizar porque el consolidado institucional no puede
  * obtenerse promediando porcentajes de grupo: hay que volver a dividir las sumas
- * (media ponderada). Guardar los contadores crudos en la vista materializada es
- * lo que permite que la fila consolidada nunca discrepe de la media aritmética de
- * sus áreas.
+ * (media ponderada). Los contadores crudos permiten que el consolidado nunca
+ * discrepe de la suma de las unidades orgánicas.
  *
  * Los valores `numeric` que devuelve `pg` llegan como cadena, de modo que el
  * repositorio ya los normaliza a `number`; aquí el contrato es numérico y finito.
  */
 export interface ContadoresMgd {
   nRadicados: number;
+  nPendientes: number;
   nAtendidos: number;
   nArchivados: number;
   nResueltos: number;
@@ -55,6 +55,7 @@ export interface ContadoresMgd {
 
 export const CONTADORES_VACIOS: Readonly<ContadoresMgd> = Object.freeze({
   nRadicados: 0,
+  nPendientes: 0,
   nAtendidos: 0,
   nArchivados: 0,
   nResueltos: 0,

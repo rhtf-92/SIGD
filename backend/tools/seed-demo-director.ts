@@ -18,7 +18,9 @@ if (!databaseUrl) {
 }
 
 const host = new URL(databaseUrl).hostname;
-if (!['localhost', '127.0.0.1', '::1'].includes(host)) {
+const hostLoopback = ['localhost', '127.0.0.1', '::1'].includes(host);
+const hostComposeDevelopment = host === 'postgres' && process.env.NODE_ENV === 'development';
+if (!hostLoopback && !hostComposeDevelopment) {
   throw new Error(`El seeder demo sólo opera sobre BD local; host resuelto: ${host}.`);
 }
 
@@ -67,7 +69,7 @@ try {
   );
 
   await client.query('COMMIT');
-  console.log(`Seeder demo listo: ${USUARIO} / ${PASSWORD} (DIRECTOR)`);
+  console.log(`Seeder demo listo para ${USUARIO} (DIRECTOR).`);
 } catch (error) {
   await client.query('ROLLBACK').catch(() => undefined);
   throw error;

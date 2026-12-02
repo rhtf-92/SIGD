@@ -11,11 +11,11 @@ export class ServicioRutaDoc {
 
   async listar(filtros: FiltrosRutaDoc, actor: ActorRutaDoc): Promise<ResultadoBandeja> {
     if (!actor.roles.some((rol) => ROLES_BANDEJA.has(rol))) throw new ForbiddenError();
-    const esAdministrador = actor.roles.includes('SUPER_ADMIN');
-    if (!esAdministrador && !actor.unidadOrganicaId) {
+    const puedeVerTodasLasAreas = actor.roles.some((rol) => ['SUPER_ADMIN', 'DIRECTOR'].includes(rol));
+    if (!puedeVerTodasLasAreas && !actor.unidadOrganicaId) {
       throw new ForbiddenError({ detail: 'El perfil del usuario no tiene un área asignada.' });
     }
-    const filtrosDeArea = esAdministrador
+    const filtrosDeArea = puedeVerTodasLasAreas
       ? filtros
       : { ...filtros, areaId: actor.unidadOrganicaId! };
     const estadosDePestana = filtrosDeArea.pestana === 'TODOS'
@@ -57,11 +57,11 @@ export class ServicioRutaDoc {
   async obtener(idExpediente: string, actor: ActorRutaDoc) {
     const expediente = await this.repositorio.obtener(idExpediente);
     if (!expediente) throw new NotFoundError({ detail: 'El expediente no existe.' });
-    const esAdministrador = actor.roles.includes('SUPER_ADMIN');
-    if (!esAdministrador && (!actor.unidadOrganicaId || expediente.areaActualId !== actor.unidadOrganicaId)) {
+    const puedeVerTodasLasAreas = actor.roles.some((rol) => ['SUPER_ADMIN', 'DIRECTOR'].includes(rol));
+    if (!puedeVerTodasLasAreas && (!actor.unidadOrganicaId || expediente.areaActualId !== actor.unidadOrganicaId)) {
       throw new ForbiddenError();
     }
-    if (!actor.puedeVerExpediente || !await actor.puedeVerExpediente(idExpediente)) {
+    if (!puedeVerTodasLasAreas && (!actor.puedeVerExpediente || !await actor.puedeVerExpediente(idExpediente))) {
       throw new ForbiddenError();
     }
     return expediente;

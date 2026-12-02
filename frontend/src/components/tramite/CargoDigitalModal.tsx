@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { CheckCircle2 } from "lucide-react";
 import QrCodeView from "../common/QrCodeView";
 import { env } from "../../config/env";
 import type { CargoOficialTramite } from "../../types/cargoOficial";
@@ -144,6 +145,23 @@ export default function CargoDigitalModal({
           >
             ✕
           </button>
+        </div>
+
+        <div
+          role="status"
+          aria-live="polite"
+          className="mx-5 mt-4 flex items-start gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-emerald-950 print:hidden"
+        >
+          <CheckCircle2 aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
+          <div className="min-w-0">
+            <p className="text-sm font-bold">Trámite registrado correctamente</p>
+            <p className="mt-1 text-xs">
+              CUT generado: <span className="font-mono font-bold">{codigoCut}</span>
+            </p>
+            <a href={consultaUrl} className="mt-2 inline-flex text-xs font-semibold text-emerald-800 underline underline-offset-2 hover:text-emerald-950">
+              Consultar CUT
+            </a>
+          </div>
         </div>
 
         {/* TICKET TÉRMICO IMPRIMIBLE (80mm / 58mm / A4) */}

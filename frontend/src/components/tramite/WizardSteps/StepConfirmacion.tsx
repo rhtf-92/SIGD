@@ -535,6 +535,7 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
           ← Anterior
         </button>
       </footer>
+
     </div>
   );
 };

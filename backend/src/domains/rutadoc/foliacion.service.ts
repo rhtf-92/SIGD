@@ -12,7 +12,11 @@ export class ServicioFoliacionRutaDoc {
 
   async obtener(idExpediente: string, actor: ActorRutaDoc): Promise<readonly FolioExpediente[]> {
     if (!await this.repositorio.existeExpediente(idExpediente)) throw new NotFoundError({ detail: 'El expediente no existe.' });
-    if (!actor.puedeVerExpediente || !await actor.puedeVerExpediente(idExpediente)) throw new ForbiddenError();
+    const puedeVerTodasLasAreas = actor.roles.includes('DIRECTOR');
+    if (!puedeVerTodasLasAreas &&
+        (!actor.puedeVerExpediente || !await actor.puedeVerExpediente(idExpediente))) {
+      throw new ForbiddenError();
+    }
     const folios = await this.repositorio.listar(idExpediente);
     return Promise.all(folios.map(async (folio) => {
       const metadata = await this.metadata.obtenerMetadataDocumento(folio.idDocumento);

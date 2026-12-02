@@ -9,7 +9,7 @@ import { Link } from "react-router-dom";
 
 import CvdIntegrityReport from "../../components/cvd/CvdIntegrityReport";
 import {
-  CVD_ALTERADO,
+  CVD_EJEMPLOS,
   CVD_VALIDO,
   useCvdPublicVerification,
 } from "../../hooks/useCvdPublicVerification";
@@ -193,7 +193,7 @@ export default function ValidadorPublicoCvdPage() {
               onKeyDown={(e) => {
                 if (e.key === "Enter") verificarCodigo();
               }}
-              placeholder="CVD-2026-RD-000412-892F"
+              placeholder={CVD_VALIDO}
               spellCheck={false}
               autoComplete="off"
               maxLength={26}
@@ -218,7 +218,7 @@ export default function ValidadorPublicoCvdPage() {
             <span className="text-xs font-bold uppercase tracking-wide text-slate-400">
               Ejemplos:
             </span>
-            {[CVD_VALIDO, CVD_ALTERADO].map((ejemplo) => (
+            {CVD_EJEMPLOS.map((ejemplo) => (
               <button
                 key={ejemplo}
                 type="button"

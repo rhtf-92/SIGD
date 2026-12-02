@@ -42,59 +42,80 @@ export default function ConsultaPublicaPage() {
   const { cut } = useParams<{ cut: string }>();
   const navigate = useNavigate();
   const claveConsulta = cut?.trim().toUpperCase() ?? '';
-  const [cutInput, setCutInput] = useState(cut ?? '');
-  const [claveSincronizada, setClaveSincronizada] = useState(cut ?? null);
+  const [cutInputState, setCutInputState] = useState(() => ({
+    routeCut: cut ?? '',
+    value: cut ?? '',
+  }));
+  const cutInput =
+    cutInputState.routeCut === (cut ?? '') ? cutInputState.value : cut ?? '';
   const [consulta, setConsulta] = useState<{
     clave: string;
     datos: DtoConsultaPublica | null;
     error: string | null;
+    cargando: boolean;
   } | null>(null);
 
-  if (cut !== claveSincronizada) {
-    setClaveSincronizada(cut ?? null);
-    setCutInput(cut ?? '');
-  }
-
-  const cargando = claveConsulta.length > 0 && consulta?.clave !== claveConsulta;
+  const cargando =
+    claveConsulta.length > 0 &&
+    (consulta?.clave !== claveConsulta || consulta.cargando);
   const error = consulta?.clave === claveConsulta ? consulta.error : null;
   const resultado = consulta?.clave === claveConsulta ? consulta.datos : null;
 
-  const consultar = useCallback(async (codigoCut: string) => {
+  const consultar = useCallback(async (codigoCut: string, signal: AbortSignal) => {
     const trimmed = codigoCut.trim().toUpperCase();
     if (!trimmed) {
-      setError('Por favor, ingrese un código CUT válido.');
+      setConsulta({
+        clave: '',
+        datos: null,
+        error: 'Por favor, ingrese un código CUT válido.',
+        cargando: false,
+      });
       return;
     }
 
-    setCargando(true);
-    setError(null);
+    setConsulta({ clave: trimmed, datos: null, error: null, cargando: true });
 
     try {
       const res = await apiClient.get<DtoConsultaPublica>(
-        `/api/v1/tramites/consulta-publica/${encodeURIComponent(trimmed)}`
+        `/api/v1/tramites/consulta-publica/${encodeURIComponent(trimmed)}`,
+        { signal },
       );
-      setResultado(res.data);
+      if (!signal.aborted) {
+        setConsulta({ clave: trimmed, datos: res.data, error: null, cargando: false });
+      }
     } catch {
-      setResultado(null);
-      setError(
-        'No se encontró ningún expediente con el código CUT ingresado o ocurrió un error en la consulta.'
-      );
-    } finally {
-      setCargando(false);
+      if (!signal.aborted) {
+        setConsulta({
+          clave: trimmed,
+          datos: null,
+          error: 'No se encontró ningún expediente con el código CUT ingresado o ocurrió un error en la consulta.',
+          cargando: false,
+        });
+      }
     }
   }, []);
 
   useEffect(() => {
     if (!cut) return;
+
+    const controller = new AbortController();
     queueMicrotask(() => {
-      void consultar(cut);
+      if (!controller.signal.aborted) void consultar(cut, controller.signal);
     });
+    return () => controller.abort();
   }, [cut, consultar]);
 
   const handleBuscar = (e: React.FormEvent) => {
     e.preventDefault();
     if (cutInput.trim()) {
       navigate(`/consulta/${encodeURIComponent(cutInput.trim().toUpperCase())}`);
+    } else {
+      setConsulta({
+        clave: '',
+        datos: null,
+        error: 'Por favor, ingrese un código CUT válido.',
+        cargando: false,
+      });
     }
   };
 
@@ -131,7 +152,9 @@ export default function ConsultaPublicaPage() {
                 type="text"
                 placeholder="Ejemplo: EXP-2026-000104"
                 value={cutInput}
-                onChange={(e) => setCutInput(e.target.value)}
+                onChange={(e) =>
+                  setCutInputState({ routeCut: cut ?? '', value: e.target.value })
+                }
                 className="w-full px-4 py-3 rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-slate-800 placeholder-slate-400 font-mono text-base uppercase"
               />
             </div>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiClient } from "../api/client";
+import { env } from "../config/env";
+import { registrarFirmaDemo } from "../services/firmaDemo.service";
 
 import type {
   DocumentoOficial,
@@ -20,12 +21,6 @@ const PASO_MS = 2400;
 export const TIMEOUT_AGENTE_MS = 5 * 60 * 1000; // 5 minutos (barra de espera del modal)
 const IFRAME_LIMPIEZA_MS = 2000;
 
-function generarTokenSesion(): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 export function construirUriRefirma(parametros: RefirmaParamDTO): string {
   const consulta = new URLSearchParams({
     token: parametros.tokenSesion,
@@ -36,12 +31,6 @@ export function construirUriRefirma(parametros: RefirmaParamDTO): string {
   return `refirma://sign?${consulta.toString()}`;
 }
 
-export function generarCvdDocumento(documento: DocumentoOficial): string {
-  const serie = String(documento.idDocumento).padStart(6, "0");
-  const checksum = documento.hashSha256.slice(0, 4).toUpperCase();
-  return `CVD-${documento.anio}-${documento.tipoActo}-${serie}-${checksum}`;
-}
-
 /**
  * T-FE-DOC-10: invoca el esquema `refirma://` con un iframe oculto de corta
  * duración para no recargar la SPA ni perder la sesión del director.
@@ -49,21 +38,17 @@ export function generarCvdDocumento(documento: DocumentoOficial): string {
  * alertas de seguridad intrusivas y desmontaban el estado React.
  */
 export function dispararProtocoloViaIframe(uri: string): void {
-  try {
-    const iframe = document.createElement("iframe");
-    iframe.setAttribute("aria-hidden", "true");
-    iframe.setAttribute("tabindex", "-1");
-    iframe.style.display = "none";
-    iframe.style.width = "0";
-    iframe.style.height = "0";
-    iframe.src = uri;
-    document.body.appendChild(iframe);
-    window.setTimeout(() => {
-      iframe.remove();
-    }, IFRAME_LIMPIEZA_MS);
-  } catch {
-    // El navegador carece de un manejador registrado para refirma://.
-  }
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("aria-hidden", "true");
+  iframe.setAttribute("tabindex", "-1");
+  iframe.style.display = "none";
+  iframe.style.width = "0";
+  iframe.style.height = "0";
+  iframe.src = uri;
+  document.body.appendChild(iframe);
+  window.setTimeout(() => {
+    iframe.remove();
+  }, IFRAME_LIMPIEZA_MS);
 }
 
 export interface UseRefirmaGatewayResultado {
@@ -127,34 +112,45 @@ export function useRefirmaGateway(
   const avanzarPaso = useCallback((indicePaso: number): void => {
     if (!secuenciaActivaRef.current) return;
 
-      if (indicePaso >= PASOS_SECUENCIA.length) {
-        secuenciaActivaRef.current = false;
-        limpiarTemporizadores();
-        setSegundosRestantes(null);
-        const doc = documentoRef.current;
-        if (!doc) return;
-        const respuesta: RefirmaRespuestaDTO = {
-          cvd: generarCvdDocumento(doc),
-          urlFirmado: doc.urlPdfOriginal,
-          timestamp: new Date().toISOString(),
-        };
-        setResultado(respuesta);
-        setPasoActual(null);
-        setEstado("COMPLETADO");
-        onCompletadoRef.current?.(respuesta);
-        return;
-      }
+    if (indicePaso >= PASOS_SECUENCIA.length) {
+      const doc = documentoRef.current;
+      if (!doc) return;
+      setPasoActual(null);
+      void registrarFirmaDemo(doc)
+        .then((respuesta) => {
+          if (!secuenciaActivaRef.current) return;
+          secuenciaActivaRef.current = false;
+          limpiarTemporizadores();
+          setSegundosRestantes(null);
+          setResultado(respuesta);
+          setEstado("COMPLETADO");
+          onCompletadoRef.current?.(respuesta);
+        })
+        .catch((error: unknown) => {
+          if (!secuenciaActivaRef.current) return;
+          secuenciaActivaRef.current = false;
+          limpiarTemporizadores();
+          setSegundosRestantes(null);
+          setMensajeError(
+            error instanceof Error
+              ? error.message
+              : "No se pudo guardar el CVD de demostración en el servidor.",
+          );
+          setEstado("ERROR");
+        });
+      return;
+    }
 
-      const paso = PASOS_SECUENCIA[indicePaso];
-      setPasoActual(paso);
-      if (paso === "ESPERANDO_PIN") setEstado("ESPERANDO_PIN");
-      if (paso === "SOLICITANDO_TSA") setEstado("SOLICITANDO_TSA");
-      if (paso === "SELLANDO_CVD") setEstado("SELLANDO_CVD");
+    const paso = PASOS_SECUENCIA[indicePaso];
+    setPasoActual(paso);
+    if (paso === "ESPERANDO_PIN") setEstado("ESPERANDO_PIN");
+    if (paso === "SOLICITANDO_TSA") setEstado("SOLICITANDO_TSA");
+    if (paso === "SELLANDO_CVD") setEstado("SELLANDO_CVD");
 
-      pasoRef.current = window.setTimeout(() => {
-        pasoRef.current = null;
-        avanzarPasoRef.current(indicePaso + 1);
-      }, PASO_MS);
+    pasoRef.current = window.setTimeout(() => {
+      pasoRef.current = null;
+      avanzarPasoRef.current(indicePaso + 1);
+    }, PASO_MS);
   }, [limpiarTemporizadores]);
 
   useEffect(() => {
@@ -164,6 +160,21 @@ export function useRefirmaGateway(
   const iniciarFirma = useCallback(
     (doc: DocumentoOficial, firmanteDni: string) => {
       limpiarTemporizadores();
+      if (!env.enableCvdDemo) {
+        secuenciaActivaRef.current = false;
+        documentoRef.current = doc;
+        dniRef.current = firmanteDni;
+        setDocumento(doc);
+        setResultado(null);
+        setPasoActual(null);
+        setSegundosRestantes(null);
+        setMensajeError(
+          "La simulación de firma está deshabilitada. Solo puede completarse en desarrollo con VITE_ENABLE_CVD_DEMO=true; la simulación no sustituye el callback real de Refirma.",
+        );
+        setEstado("ERROR");
+        return;
+      }
+
       secuenciaActivaRef.current = true;
       documentoRef.current = doc;
       dniRef.current = firmanteDni;
@@ -187,7 +198,7 @@ export function useRefirmaGateway(
           setPasoActual(null);
           setSegundosRestantes(null);
           setMensajeError(
-            "No se detectó el agente local Refirma / RENIEC. Verifique que el componente de firma esté instalado y que el DNIe o token esté conectado.",
+            "La simulación no se completó antes del límite de espera. No se generó ni guardó ningún CVD.",
           );
           setEstado("TIMEOUT");
         }
@@ -198,45 +209,6 @@ export function useRefirmaGateway(
           prev !== null && prev > 0 ? prev - 1 : prev,
         );
       }, 1000);
-
-      // Invocación a pasarela real
-      void (async () => {
-        let uriProtocolarFinal: string;
-        try {
-          const res = await apiClient.post<{
-            sesionId: string;
-            token: string;
-            uriProtocolar: string;
-            urlDocumento: string;
-            hashDocumento: string;
-          }>("/api/v1/firma/invocar-refirma", {
-            documentoId: String(doc.idDocumento),
-            firmante: {
-              id: firmanteDni,
-              nombre: "Director General",
-              documento: firmanteDni,
-            },
-            hostPublico: typeof window !== "undefined" ? window.location.host : "localhost:3000",
-          });
-          uriProtocolarFinal = res.data.uriProtocolar;
-        } catch {
-          const parametros: RefirmaParamDTO = {
-            idDocumento: doc.idDocumento,
-            firmanteDni,
-            tokenSesion: generarTokenSesion(),
-            hashSha256: doc.hashSha256,
-            urlCallback: `${window.location.origin}/api/v1/firma/callback-refirma`,
-            proveedor: "REFIRMA_RENIEC",
-          };
-          uriProtocolarFinal = construirUriRefirma(parametros);
-        }
-
-        try {
-          dispararProtocoloViaIframe(uriProtocolarFinal);
-        } catch {
-          // El navegador carece de un manejador registrado para refirma://.
-        }
-      })();
     },
     [avanzarPaso, limpiarTemporizadores],
   );

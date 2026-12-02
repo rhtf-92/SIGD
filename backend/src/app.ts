@@ -6,6 +6,7 @@ import { crearRouterReferencia } from './referencia/expediente.router.js';
 import { crearRouterResoluciones } from './domains/docucore/resoluciones.controller.js';
 import { crearUsuariosAdminRouter } from './domains/organicore/usuariosAdmin.routes.js';
 import { crearFirmaRouter } from './domains/docucore/firma.controller.js';
+import { crearRouterFirmaDemo } from './domains/docucore/firmaDemo.controller.js';
 import {
   InMemoryFirmaSessionStore,
   RedisFirmaSessionStore,
@@ -244,6 +245,7 @@ export function construirApp(
   app.use('/api/v1', crearRouterReportes(pool, actorProviderReportesEfectivo, opts.mgdCache));
   app.use('/api/v1/resoluciones', crearRouterResoluciones(pool));
   app.use('/api/v1/firma', crearFirmaRouter(servicio));
+  app.use('/api/v1/firma', crearRouterFirmaDemo(pool));
 
   /*
    * OrganiCore - Administración de usuarios

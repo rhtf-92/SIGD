@@ -46,6 +46,44 @@ describe('Módulo TramiCore - Ventanilla Presencial y Ticket', () => {
     expect(mockDbClient.query.mock.calls[6][0]).toContain('INSERT INTO sigd_tra.cargo_digital');
   });
 
+  it('Acepta y conserva los 48 códigos del selector TUPA aunque falten en el catálogo', async () => {
+    const servicio = new VentanillaPresencialService({} as Pool);
+    const datos = {
+      dniSolicitante: '12345678',
+      datosRemitente: 'Juan Perez',
+      asunto: 'Solicitud de Certificado Estudiantil',
+      foliosTotales: 5,
+    };
+
+    for (let numero = 1; numero <= 48; numero += 1) {
+      const codigo = `TUPA-${String(numero).padStart(2, '0')}`;
+      const mockDbClient = {
+        query: vi.fn()
+          .mockResolvedValueOnce({ rows: [{ cut: 'EXP-2026-123456' }] })
+          .mockResolvedValueOnce({ rows: [{ id_persona: 'p-persona-1' }] })
+          .mockResolvedValueOnce({ rows: [{ tipo_documental_id: 'tipo-doc-1' }] })
+          .mockResolvedValueOnce({ rows: [] })
+          .mockResolvedValueOnce({ rows: [{ expediente_id: 'e-expediente-1' }] })
+          .mockResolvedValueOnce({})
+          .mockResolvedValueOnce({})
+          .mockResolvedValueOnce({}),
+      };
+
+      const resultado = await servicio.registrarExpedienteVentanilla(
+        { ...datos, codigoTramiteTupa: codigo },
+        mockDbClient as unknown as PoolClient,
+      );
+
+      expect(resultado.cut).toBe('EXP-2026-123456');
+      expect(resultado.tipoTramite).toBeNull();
+      expect(mockDbClient.query.mock.calls[6][1]).toEqual([
+        'e-expediente-1',
+        codigo,
+        datos.asunto,
+      ]);
+    }
+  });
+
   it('Debe generar el ticket térmico cumpliendo el Criterio de Aceptación (Hash SHA-256)', () => {
     const datosTicket = {
       cut: 'EXP-2026-999999',

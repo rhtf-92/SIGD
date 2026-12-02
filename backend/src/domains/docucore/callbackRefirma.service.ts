@@ -78,6 +78,7 @@ export async function registrarCallbackRefirma(
     `INSERT INTO sigd_doc.firma_digital_documento
       (
         documento_id,
+        cvd,
         sha256_firmado,
         firmante,
         fecha_sello_tsa,
@@ -85,7 +86,13 @@ export async function registrarCallbackRefirma(
         s3_key,
         estado
       )
-     VALUES ($1, $2, $3, $4, $5, $6, 'FIRMADO_DIGITALMENTE')
+     VALUES (
+       $1,
+       'CVD-' || to_char($4::timestamptz, 'YYYY') || '-RD-' ||
+         lpad(nextval('sigd_doc.firma_digital_cvd_seq')::text, 6, '0') || '-' ||
+         upper(substr($2, 1, 4)),
+       $2, $3, $4, $5, $6, 'FIRMADO_DIGITALMENTE'
+     )
      ON CONFLICT (documento_id) DO UPDATE SET
        sha256_firmado = EXCLUDED.sha256_firmado,
        firmante = EXCLUDED.firmante,

@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   LayoutDashboard,
   Send,
+  Building,
   Mail,
   ShieldCheck,
   UserCheck,
@@ -30,10 +31,10 @@ export const MODULOS_SIDEBAR: ModuloNavegacion[] = [
   {
     id: "inicio",
     nombre: "Tablero Principal",
-    ruta: "/",
+    ruta: "/tablero",
     icono: LayoutDashboard,
     exact: true,
-    roles: ["SUPER_ADMIN"],
+    roles: ["SUPER_ADMIN", "DIRECTOR"],
   },
   {
     id: "mesa-partes",
@@ -41,14 +42,21 @@ export const MODULOS_SIDEBAR: ModuloNavegacion[] = [
     ruta: "/tramite/mesa-partes-virtual",
     icono: Send,
     badge: "TUPA",
-    roles: ["MESA_PARTES"],
+    roles: ["MESA_PARTES", "DIRECTOR"],
+  },
+  {
+    id: "ventanilla-presencial",
+    nombre: "Ventanilla Presencial",
+    ruta: "/tramite/ventanilla-presencial",
+    icono: Building,
+    roles: ["MESA_PARTES", "DIRECTOR"],
   },
   {
     id: "casilla",
     nombre: "Casilla Electrónica",
     ruta: "/casilla",
     icono: Mail,
-    roles: ["ESTUDIANTE", "CIUDADANO"],
+    roles: ["ESTUDIANTE", "CIUDADANO", "DIRECTOR"],
   },
   {
     id: "validador-cvd",
@@ -69,7 +77,7 @@ export const MODULOS_SIDEBAR: ModuloNavegacion[] = [
     nombre: "Bandeja de Expedientes",
     ruta: "/expedientes",
     icono: FolderKanban,
-    roles: ["DOCENTE"],
+    roles: ["DOCENTE", "DIRECTOR"],
   },
   {
     id: "firma-digital",

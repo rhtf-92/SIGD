@@ -140,4 +140,36 @@ describe("SidebarInstitucional — Menú Lateral Persistente SIGD", () => {
     expect(screen.getByRole("link", { name: moduloVisible })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: moduloOculto })).not.toBeInTheDocument();
   });
+
+  test("muestra los ocho módulos operativos al rol DIRECTOR", () => {
+    useAuthStore.setState({
+      accessToken: "mock-token",
+      usuario: {
+        id: "director-demo",
+        nombreCompleto: "Director Demo",
+        correo: "director.demo@iestpsuiza.edu.pe",
+        rol: "DIRECTOR",
+      },
+      isAuthenticated: true,
+    });
+
+    renderSidebar();
+
+    const modulos = [
+      ["Tablero Principal", "/tablero"],
+      ["Mesa de Partes Virtual", "/tramite/mesa-partes-virtual"],
+      ["Ventanilla Presencial", "/tramite/ventanilla-presencial"],
+      ["Casilla Electrónica", "/casilla"],
+      ["Validador CVD", "/validador-cvd"],
+      ["Bandeja de Expedientes", "/expedientes"],
+      ["Flujo y Firma Digital", "/flujo-validez-legal"],
+      ["Reportes & Métricas", "/reportes/dashboard"],
+    ];
+
+    for (const [nombre, ruta] of modulos) {
+      expect(
+        screen.getByRole("link", { name: new RegExp(nombre, "i") }),
+      ).toHaveAttribute("href", ruta);
+    }
+  });
 });

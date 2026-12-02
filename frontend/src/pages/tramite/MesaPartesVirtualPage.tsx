@@ -1,13 +1,22 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { CheckCircle2, Download, FolderOpen, SearchCheck } from "lucide-react";
+import { AlertCircle, CheckCircle2, Download, FolderOpen, SearchCheck } from "lucide-react";
 import CargoDigitalModal from "../../components/tramite/CargoDigitalModal";
 import { PROCEDIMIENTOS_TUPA_2026 } from "../../data/tupaPasco2026";
 import { useHorarioCorte } from "../../hooks/useHorarioCorte";
 import type { CargoOficialTramite } from "../../types/cargoOficial";
 import { apiClient } from "@/api/client";
-import { useAuthStore } from "@/stores/authStore";
+import { formatearErrorApi } from "../../utils/formatearErrorApi";
+
+const TAMANO_MAXIMO_PDF_BYTES = 20 * 1024 * 1024;
+const FORMATO_HORA_OFICIAL = new Intl.DateTimeFormat("es-PE", {
+  timeZone: "America/Lima",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
 
 interface TramiteTupa {
   id: string;
@@ -22,8 +31,6 @@ interface TramiteTupa {
 
 interface PerfilUsuario {
   idPersona?: string;
-  correo?: string;
-  nombreCompleto?: string;
   documento?: string;
 }
 
@@ -64,10 +71,22 @@ async function calcularSha256(file: File): Promise<string> {
 
 export default function MesaPartesVirtualPage() {
   const queryClient = useQueryClient();
-  const { isAfterCutoff, requiresProjection, legalDate } = useHorarioCorte();
+  const {
+    isAfterCutoff,
+    requiresProjection,
+    legalDate,
+    serverTime,
+    technicalTimestamp,
+    isClockSynchronized,
+    isClockSyncUnavailable,
+  } = useHorarioCorte();
   const esCorteSuperado = isAfterCutoff || requiresProjection;
   const proximoDiaHabil = legalDate;
-  const correoSesion = useAuthStore((state) => state.usuario?.correo ?? "");
+  const horaOficialRegistro = isClockSynchronized
+    ? FORMATO_HORA_OFICIAL.format(serverTime)
+    : isClockSyncUnavailable
+      ? "No disponible"
+      : "Sincronizando…";
 
   const [solicitante, setSolicitante] = useState("");
   const [asunto, setAsunto] = useState("");
@@ -79,7 +98,7 @@ export default function MesaPartesVirtualPage() {
   const [timestampLegal, setTimestampLegal] = useState("---");
   const [idPersona, setIdPersona] = useState("");
   const [documento, setDocumento] = useState("");
-  const [correo, setCorreo] = useState(correoSesion);
+  const [correo, setCorreo] = useState("");
   const [tramites, setTramites] = useState<TramiteTupa[]>([]);
   const [idTipoTramite, setIdTipoTramite] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -109,21 +128,23 @@ export default function MesaPartesVirtualPage() {
         ]);
         setIdPersona(perfil.data.idPersona ?? "");
         setDocumento(perfil.data.documento ?? "");
-        setCorreo(perfil.data.correo ?? correoSesion);
-        setSolicitante(perfil.data.nombreCompleto ?? "");
         setTramites(catalogo.data);
         if (catalogo.data.length > 0) setIdTipoTramite(catalogo.data[0].id);
       } catch {
         setError("Inicie sesión para radicar un trámite con su identidad institucional.");
       }
     })();
-  }, [correoSesion]);
+  }, []);
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.type !== "application/pdf") {
       setError("El documento debe ser un archivo PDF.");
+      return;
+    }
+    if (file.size > TAMANO_MAXIMO_PDF_BYTES) {
+      setError("El documento no puede superar los 20 MiB.");
       return;
     }
     try {
@@ -136,15 +157,66 @@ export default function MesaPartesVirtualPage() {
     }
   }
 
-  async function handleSubmit(e: FormEvent) {
+  function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (registrando) return;
+    setError(null);
+
+    if (solicitante.trim().length < 2) {
+      setError("Ingrese el nombre del solicitante (al menos 2 caracteres).");
+      return;
+    }
+    if (!correo.trim()) {
+      setError("Ingrese un correo para recibir las notificaciones.");
+      return;
+    }
+    const campoCorreo = e.currentTarget.querySelector<HTMLInputElement>("#correo-notificaciones");
+    if (!campoCorreo?.validity.valid) {
+      setError("Ingrese un correo electrónico válido para las notificaciones.");
+      return;
+    }
+    if (!idTipoTramite || !tramiteSeleccionado) {
+      setError("Seleccione un procedimiento TUPA.");
+      return;
+    }
+    if (!asunto.trim()) {
+      setError("Ingrese el asunto o petitorio del trámite.");
+      return;
+    }
+    if (asunto.trim().length < 10) {
+      setError("El asunto debe tener al menos 10 caracteres, sin contar espacios al inicio o al final.");
+      return;
+    }
+    if (!archivo || archivo.type !== "application/pdf") {
+      setError("Adjunte el documento principal en formato PDF para registrar el trámite.");
+      return;
+    }
+    if (archivo.size > TAMANO_MAXIMO_PDF_BYTES) {
+      setError("El documento no puede superar los 20 MiB.");
+      return;
+    }
+    if (!/^[0-9a-f]{64}$/i.test(sha256Hash)) {
+      setError("No fue posible verificar el hash SHA-256 del documento PDF.");
+      return;
+    }
+    if (!idPersona) {
+      setError("No se pudo verificar la sesión institucional. Inicie sesión nuevamente.");
+      return;
+    }
+
+    if (!window.confirm("¿Estás seguro de que quieres registrar este trámite?")) return;
+    void handleConfirmarRegistro();
+  }
+
+  async function handleConfirmarRegistro() {
+    if (registrando) return;
     setError(null);
     setCargoGenerado(null);
     setModalAbierto(false);
     setFechaLimite("---");
-
-    if (!archivo || !idPersona || !idTipoTramite || !correo) {
-      setError("Debe iniciar sesión, escoger un trámite y adjuntar un PDF válido.");
+    const archivoRegistro = archivo;
+    if (!archivoRegistro) {
+      setError("Adjunte el documento principal en formato PDF para registrar el trámite.");
       return;
     }
 
@@ -156,8 +228,8 @@ export default function MesaPartesVirtualPage() {
         uploadUrl: string;
         s3Key: string;
       }>("/api/v1/storage/presigned-url", {
-        nombreArchivo: archivo.name,
-        tamanoBytes: archivo.size,
+        nombreArchivo: archivoRegistro.name,
+        tamanoBytes: archivoRegistro.size,
         mimeType: "application/pdf",
         sha256Hash: sha256Hash,
       });
@@ -165,7 +237,7 @@ export default function MesaPartesVirtualPage() {
       setEstadoCarga("Transmitiendo documento...");
       await apiClient.put(
         "/api/v1/storage/upload-binario",
-        archivo,
+        archivoRegistro,
         {
           params: { s3Key: presign.s3Key },
           headers: {
@@ -178,7 +250,7 @@ export default function MesaPartesVirtualPage() {
 
       setEstadoCarga("Radicando en el sistema...");
       const { data } = await apiClient.post<RespuestaRadicacion>("/api/v1/tramites/radicacion-virtual", {
-        asunto,
+        asunto: asunto.trim(),
         idTipoTramiteTupa: idTipoTramite,
         idPersona,
         nombreSolicitante: solicitante,
@@ -186,9 +258,9 @@ export default function MesaPartesVirtualPage() {
         totalFolios: 1,
         documentos: [
           {
-            nombreArchivo: archivo.name,
+            nombreArchivo: archivoRegistro.name,
             contentType: "application/pdf",
-            tamanoBytes: archivo.size,
+            tamanoBytes: archivoRegistro.size,
             hashSha256: sha256Hash,
             storagePath: presign.s3Key,
           },
@@ -241,7 +313,7 @@ export default function MesaPartesVirtualPage() {
     } catch (err) {
       setEstadoCarga("Error en la transferencia");
       setResultado("Fallido");
-      setError(err instanceof Error ? err.message : "No fue posible radicar el trámite.");
+      setError(formatearErrorApi(err, "No fue posible radicar el trámite."));
     } finally {
       setRegistrando(false);
     }
@@ -285,8 +357,12 @@ export default function MesaPartesVirtualPage() {
       {/* Contenedor principal de ancho fluido */}
       <div className="max-w-7xl mx-auto space-y-6">
         {error && (
-          <div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-4 text-xs font-medium text-red-800">
-            {error}
+          <div role="alert" aria-live="assertive" className="flex items-start gap-3 whitespace-pre-line rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900 shadow-sm">
+            <AlertCircle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-red-700" />
+            <div>
+              <p className="font-bold">No se pudo validar o registrar el trámite</p>
+              <p className="mt-1 font-medium">{error}</p>
+            </div>
           </div>
         )}
 
@@ -296,7 +372,7 @@ export default function MesaPartesVirtualPage() {
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="grid gap-6 md:grid-cols-2">
+        <form noValidate onSubmit={handleSubmit} className="grid gap-6 md:grid-cols-2">
           {/* SECCIÓN 1: DATOS DEL TRÁMITE */}
           <div className="space-y-4 rounded-2xl border border-sky-300/60 bg-white/90 p-6 shadow-lg backdrop-blur-md md:col-span-2">
             <h2 className="text-xs font-bold uppercase tracking-wider text-blue-900 border-b border-sky-100 pb-2">
@@ -304,10 +380,13 @@ export default function MesaPartesVirtualPage() {
             </h2>
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Solicitante *</label>
+                <label htmlFor="solicitante" className="block text-xs font-semibold text-slate-700 mb-1">Solicitante *</label>
                 <input
+                  id="solicitante"
                   type="text"
                   required
+                  minLength={2}
+                  maxLength={120}
                   value={solicitante}
                   onChange={(e) => setSolicitante(e.target.value)}
                   placeholder="Nombres y Apellidos del administrado"
@@ -315,13 +394,16 @@ export default function MesaPartesVirtualPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Correo para notificaciones *</label>
+                <label htmlFor="correo-notificaciones" className="block text-xs font-semibold text-slate-700 mb-1">Correo para notificaciones *</label>
                 <input
+                  id="correo-notificaciones"
                   type="email"
                   required
-                  readOnly
+                  maxLength={150}
                   value={correo}
-                  className="w-full rounded-lg border border-slate-300 bg-slate-100 px-3 py-2 text-sm text-slate-700"
+                  onChange={(e) => setCorreo(e.target.value)}
+                  placeholder="correo@ejemplo.com"
+                  className="w-full rounded-lg border border-slate-300 bg-slate-50/50 px-3 py-2 text-sm text-slate-800 focus:border-blue-600 focus:ring-1 focus:ring-blue-600 focus:outline-none transition"
                 />
               </div>
               <div>
@@ -344,6 +426,8 @@ export default function MesaPartesVirtualPage() {
                 <input
                   type="text"
                   required
+                  minLength={10}
+                  maxLength={500}
                   value={asunto}
                   onChange={(e) => setAsunto(e.target.value)}
                   placeholder="Descripción detallada del trámite"
@@ -418,8 +502,8 @@ export default function MesaPartesVirtualPage() {
               <span className="text-xs font-semibold text-slate-700">
                 {archivo ? `Archivo seleccionado: ${archivo.name}` : "Haga clic para adjuntar archivo PDF"}
               </span>
-              <span className="mt-1 text-[11px] text-slate-500">Documento principal firmado digitalmente (Máx. 25 MB)</span>
-              <input type="file" accept=".pdf" onChange={handleFileChange} className="hidden" />
+              <span className="mt-1 text-[11px] text-slate-500">Documento principal firmado digitalmente (Máx. 20 MiB)</span>
+              <input type="file" accept=".pdf" required onChange={handleFileChange} className="hidden" />
             </label>
 
             <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-600 font-medium">
@@ -438,6 +522,23 @@ export default function MesaPartesVirtualPage() {
             <p className="text-xs text-slate-600">
               El servidor aplica el horario oficial de America/Lima y proyecta la fecha legal cuando supera la corte de las 16:30.
             </p>
+
+            <aside
+              role="note"
+              aria-label="Hora oficial de registro y regla de corte"
+              className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2.5 text-xs text-slate-700"
+            >
+              <p>
+                <span className="font-semibold">Hora oficial de registro:</span>{" "}
+                {isClockSynchronized ? (
+                  <time dateTime={technicalTimestamp}>{horaOficialRegistro}</time>
+                ) : horaOficialRegistro}
+                {" "}h (America/Lima)
+              </p>
+              <p className="mt-1">
+                Las solicitudes enviadas después de las 16:30 se consideran recibidas a las 08:00 del siguiente día hábil.
+              </p>
+            </aside>
 
             {esCorteSuperado && (
               <div className="rounded-lg border border-amber-300 bg-amber-50/90 p-3 text-xs text-amber-900 shadow-sm">
@@ -533,7 +634,7 @@ export default function MesaPartesVirtualPage() {
               <div className="flex items-start gap-3">
                 <CheckCircle2 aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-bold text-emerald-950">Radicación confirmada</p>
+                  <p className="text-sm font-bold text-emerald-950">Trámite registrado correctamente</p>
                   <p className="mt-1 font-mono text-sm font-bold text-slate-800">{cargoGenerado.codigoExpediente}</p>
                   {cargoGenerado.codigoCargo && <p className="mt-0.5 text-xs font-medium text-slate-600">Cargo digital: {cargoGenerado.codigoCargo}</p>}
                   {estadoCasilla === "PENDIENTE_VINCULACION" && (
@@ -569,6 +670,7 @@ export default function MesaPartesVirtualPage() {
           cargo={cargoGenerado}
         />
       )}
+
     </main>
   );
 }

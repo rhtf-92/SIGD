@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { FolderOpen, Gem, Search } from "lucide-react";
+import { ArrowDown, FolderOpen, Search } from "lucide-react";
 
 import BandejaTabFilter from "../../components/expedientes/BandejaTabFilter";
 import ExpedienteTable from "../../components/expedientes/ExpedienteTable";
@@ -30,7 +31,7 @@ interface NodoCcdApi {
   nombre: string;
   tipo: "SERIE" | "SUBSERIE";
   seccion?: string;
-  hijos: NodoCcdApi[];
+  hijos: readonly NodoCcdApi[];
 }
 
 export default function BandejaExpedientesPage() {
@@ -51,6 +52,13 @@ export default function BandejaExpedientesPage() {
     fetchNextPage,
   } =
     useBandejaExpedientes({ estado: estadoActivo, busqueda, codigoSerie: filtroCcd?.serie.codigo });
+  const ccdQuery = useQuery({
+    queryKey: ["expedientes", "clasificador-ccd"],
+    queryFn: async () => (await apiClient.get<{ elementos: NodoCcdApi[] }>(
+      "/api/v1/expedientes/clasificador-ccd",
+    )).data.elementos,
+    staleTime: 5 * 60_000,
+  });
 
   const expedientesVisibles = datosBandeja?.expedientes ?? [];
 

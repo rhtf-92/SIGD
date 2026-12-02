@@ -1,7 +1,7 @@
 /**
  * Validador de Código de Verificación Digital (CVD) — F_ADRIANO / ENT-M04-05.
  * Formato canónico: CVD-YYYY-RD-XXXXXX-XXXX
- * Ejemplo válido: CVD-2026-RD-000412-892F
+ * Ejemplo de demostración: CVD-2026-RD-000412-892F
  * Marco: D.S. N° 070-2013-PCM (representación impresa de documento electrónico).
  */
 

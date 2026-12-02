@@ -4,6 +4,8 @@ import { TicketTermicoUtil } from './ticketTermico.util.js';
 import { calcularHorarioCorte } from './horarioCorte.util.js';
 import { AppError, ValidationError } from '../../shared/domain/errors/index.js';
 
+const CODIGO_TUPA_2026_VISIBLE = /^TUPA-(?:0[1-9]|[1-3][0-9]|4[0-8])$/;
+
 export interface DatosRecepcionFisica {
   dniSolicitante: string;
   datosRemitente: string;
@@ -197,7 +199,11 @@ export class VentanillaPresencialService {
         `INSERT INTO sigd_tra.tramite
            (expediente_id, codigo_tramite, asunto, estado, creado_en, actualizado_en)
           VALUES ($1, $2, $3, 'REGISTRADO', NOW(), NOW())`,
-        [expedienteId, tipoTramite?.codigo ?? cut, datos.asunto],
+        [
+          expedienteId,
+          tipoTramite?.codigo ?? datos.codigoTramiteTupa?.trim().toUpperCase() ?? cut,
+          datos.asunto,
+        ],
       );
 
       if (tipoTramite) {
@@ -295,6 +301,7 @@ export class VentanillaPresencialService {
     codigoTramiteTupa?: string,
   ): Promise<FilaTipoTramite | null> {
     if (!codigoTramiteTupa) return null;
+    const codigo = codigoTramiteTupa.trim().toUpperCase();
 
     const resultado = await cliente.query<FilaTipoTramite>(
       `SELECT tipo_tramite_id::text AS tipo_tramite_id,
@@ -305,10 +312,11 @@ export class VentanillaPresencialService {
          FROM sigd_doc.tipo_tramite_tupa
         WHERE codigo = $1 AND vigente = TRUE
         LIMIT 1`,
-      [codigoTramiteTupa.trim().toUpperCase()],
+      [codigo],
     );
     const tipo = resultado.rows[0];
     if (!tipo) {
+      if (CODIGO_TUPA_2026_VISIBLE.test(codigo)) return null;
       throw new ValidationError({
         invalidParams: [
           { name: 'codigoTramiteTupa', reason: 'TIPO_TRAMITE_DESCONOCIDO: el codigo TUPA no existe o esta inactivo.' },

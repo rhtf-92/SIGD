@@ -14,8 +14,8 @@
  *     script `07_vistas_materializadas_mgd.sql`.
  *
  *  2. Orquestación de lectura (clase `ServicioMgdAnalytics`), que consulta las
- *     vistas materializadas, aplica las MISMAS fórmulas puras sobre los
- *     contadores crudos y cachea el resultado.
+ *     vistas analíticas, aplica las MISMAS fórmulas puras sobre los contadores
+ *     crudos y cachea sólo el ranking de retención.
  *
  * Por qué las fórmulas se aplican en TypeScript y no se leen del SQL: la vista
  * materializada almacena los porcentajes por área, pero el consolidado
@@ -90,6 +90,7 @@ export function sumarContadores(
 ): ContadoresMgd {
   return grupos.reduce<ContadoresMgd>((total, grupo) => ({
     nRadicados: total.nRadicados + grupo.nRadicados,
+    nPendientes: total.nPendientes + grupo.nPendientes,
     nAtendidos: total.nAtendidos + grupo.nAtendidos,
     nArchivados: total.nArchivados + grupo.nArchivados,
     nResueltos: total.nResueltos + grupo.nResueltos,
@@ -400,12 +401,8 @@ export function riesgoPorPermanencia(diasHabilesPromedio: number): RiesgoCuelloB
  * y por el cambio de clave. Un refresco de la vista materializada queda visible a
  * lo sumo en un TTL, que es la ventana aceptable para un tablero ejecutivo.
  */
-const CACHE_RESUMEN = (periodo: string | null, unidadOrganicaId: string | null) =>
-  `cache:mgd:resumen:${periodo ?? 'todo'}:${unidadOrganicaId ?? 'todas'}`;
 const CACHE_CUELLOS = (periodo: string | null, diasLimite: number, unidadOrganicaId: string | null) =>
   `cache:mgd:cuellos:${periodo ?? 'todo'}:${diasLimite}:${unidadOrganicaId ?? 'todas'}`;
-const CACHE_TENDENCIAS = (anio: number, unidadOrganicaId: string | null) =>
-  `cache:mgd:tendencias:${anio}:${unidadOrganicaId ?? 'todas'}`;
 
 /** TTL corto: el dato es de un refresco programado, no de un catálogo estático. */
 const TTL_SEGUNDOS = 300;
@@ -464,52 +461,45 @@ export class ServicioMgdAnalytics {
     periodoHasta: string | null = null,
     unidadOrganicaId: string | null = null,
   ): Promise<ResumenKpisMgd> {
-    const periodoConsulta = periodo ?? (periodoDesde && periodoHasta ? `${periodoDesde}:${periodoHasta}` : null);
-    return this.deCache(CACHE_RESUMEN(periodoConsulta, unidadOrganicaId), async () => {
-      const filas = await this.repositorio.obtenerContadores(
-        periodo, periodoDesde, periodoHasta, unidadOrganicaId,
-      );
-      const contadores = sumarContadores(...filas.map((fila) => fila.contadores));
-      const base = calcularIndicadoresMgd(contadores);
-      const actualizaciones = filas
-        .map((fila) => fila.actualizadoEn)
-        .filter((valor): valor is string => typeof valor === 'string');
-      return {
-        ...base,
-        periodo: periodo ?? (periodoDesde && periodoHasta ? `${periodoDesde} — ${periodoHasta}` : null),
-        // La marca de refresco más reciente es la que gobierna la vista.
-        actualizadoEn: actualizaciones.length > 0
-          ? actualizaciones.reduce((max, valor) => (valor > max ? valor : max))
-          : null,
-        unidadOrganicaId,
-      };
-    });
+    const filas = await this.repositorio.obtenerContadores(
+      periodo, periodoDesde, periodoHasta, unidadOrganicaId,
+    );
+    const contadores = sumarContadores(...filas.map((fila) => fila.contadores));
+    const base = calcularIndicadoresMgd(contadores);
+    const actualizaciones = filas
+      .map((fila) => fila.actualizadoEn)
+      .filter((valor): valor is string => typeof valor === 'string');
+    return {
+      ...base,
+      periodo: periodo ?? (periodoDesde && periodoHasta ? `${periodoDesde} — ${periodoHasta}` : null),
+      actualizadoEn: actualizaciones.length > 0
+        ? actualizaciones.reduce((max, valor) => (valor > max ? valor : max))
+        : null,
+      unidadOrganicaId,
+    };
   }
 
   /**
    * Series mensual de radicados vs. atendidos (#52).
    *
-   * Se devuelven los doce meses del año, incluidos los que no tienen
-   *idimensionalidad: una serie con huecos hace que el frontend dibuje meses
-   * intermedios como cero, cuando en realidad son "sin datos".
+   * Se devuelven los doce meses del año. Los meses sin expedientes se completan
+   * con cero para que la serie mantenga una posición estable para cada mes.
    */
   async tendencias(anio: number, unidadOrganicaId: string | null = null): Promise<PuntoTendencia[]> {
-    return this.deCache(CACHE_TENDENCIAS(anio, unidadOrganicaId), async () => {
-      const porPeriodo = new Map<string, ContadoresMgd>();
-      for (const fila of await this.repositorio.obtenerTendencias(anio, unidadOrganicaId)) {
-        const acumulados = porPeriodo.get(fila.periodo) ?? CONTADORES_VACIOS;
-        porPeriodo.set(fila.periodo, sumarContadores(acumulados, fila.contadores));
-      }
-      return Array.from({ length: 12 }, (_, indice) => {
-        const clave = `${anio}-${String(indice + 1).padStart(2, '0')}`;
-        const contadores = porPeriodo.get(clave) ?? CONTADORES_VACIOS;
-        return {
-          mes: indice + 1,
-          radicados: contadores.nRadicados,
-          atendidos: contadores.nAtendidos + contadores.nArchivados,
-          observados: contadores.nObservados,
-        };
-      });
+    const porPeriodo = new Map<string, ContadoresMgd>();
+    for (const fila of await this.repositorio.obtenerTendencias(anio, unidadOrganicaId)) {
+      const acumulados = porPeriodo.get(fila.periodo) ?? CONTADORES_VACIOS;
+      porPeriodo.set(fila.periodo, sumarContadores(acumulados, fila.contadores));
+    }
+    return Array.from({ length: 12 }, (_, indice) => {
+      const clave = `${anio}-${String(indice + 1).padStart(2, '0')}`;
+      const contadores = porPeriodo.get(clave) ?? CONTADORES_VACIOS;
+      return {
+        mes: indice + 1,
+        radicados: contadores.nRadicados,
+        atendidos: contadores.nAtendidos + contadores.nArchivados,
+        observados: contadores.nObservados,
+      };
     });
   }
 

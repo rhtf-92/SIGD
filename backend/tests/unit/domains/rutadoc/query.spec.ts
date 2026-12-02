@@ -17,7 +17,6 @@ const fila: ExpedienteResumen = {
   idExpediente: 'c3401043-807f-41f3-9de8-a042e4b312d4', cut: 'EXP-2026-000017', asunto: 'Solicitud',
   fechaRadicacion: '2026-09-24T14:30:00.000Z', estadoActual: 'REGISTRADO', areaActualId: AREA_ID,
   solicitanteNombre: 'Solicitante de prueba', totalFolios: 0,
-  codigoSerie: null, nombreSerie: null,
 };
 
 function repositorioSimulado(): RepositorioRutaDoc {
@@ -111,6 +110,23 @@ describe('Consulta RutaDoc', () => {
     expect(repo.listar).toHaveBeenCalledWith(
       { ...filtros, areaId: AREA_ID }, ESTADOS_POR_PESTANA.PENDIENTES, null,
     );
+  });
+
+  it('permite al director sin área consultar bandeja institucional y expediente', async () => {
+    const repo = repositorioSimulado();
+    const director: ActorRutaDoc = {
+      id: 'director-demo',
+      roles: ['DIRECTOR'],
+      unidadOrganicaId: null,
+      puedeVerExpediente: () => true,
+    };
+    const servicio = new ServicioRutaDoc(repo);
+
+    await servicio.listar(filtros, director);
+    await servicio.obtener(fila.idExpediente, director);
+
+    expect(repo.listar).toHaveBeenCalledWith(filtros, ESTADOS_POR_PESTANA.PENDIENTES, null);
+    expect(repo.obtener).toHaveBeenCalledWith(fila.idExpediente);
   });
 
   it('recorta limite + 1 y emite cursor desde el último elemento visible', async () => {

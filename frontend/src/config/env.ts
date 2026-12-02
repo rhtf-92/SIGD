@@ -29,6 +29,8 @@ export const env = {
   apiPrefix: API_PREFIX,
   isDevelopment: import.meta.env.DEV,
   enableMocks: import.meta.env.VITE_ENABLE_MOCKS === "true",
+  enableCvdDemo:
+    import.meta.env.DEV && import.meta.env.VITE_ENABLE_CVD_DEMO === "true",
 } as const;
 
 /** Destino legible para mensajes de diagnóstico (nunca se muestra tal cual al usuario). */

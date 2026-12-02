@@ -563,6 +563,7 @@ El servidor expone sus rutas bajo `/health`, `/ready` y el prefijo `/api/v1` (co
 * **`POST /api/v1/firma/iniciar`**: Despacho de sesión efímera para firma digital; genera token criptográfico de 256 bits y construye la URI oficial `refirma://sign?arguments=[BASE64URL]` para invocación a Refirma Suite de RENIEC.
 * **`GET /api/v1/firma/sesion/:token`**: Consulta de estado y recuperación de parámetros de la sesión de firma.
 * **`POST /api/v1/firma/callback`**: Endpoint de recepción de confirmación de firma desde la pasarela con autodestrucción atómica de sesión (`GETDEL`).
+* **`POST /api/v1/firma/mock-completion`**: Registra una firma simulada solo en desarrollo cuando `ENABLE_CVD_DEMO=true`; el CVD queda marcado como demo y nunca se considera válido legalmente.
 * **`GET /api/v1/firmas/cola-firmantes`** (o `/pendientes`): Bandeja de actos administrativos y resoluciones pendientes de suscripción por la autoridad.
 * **`POST /api/v1/resoluciones`**: Emisión estructurada de resoluciones rectoras con secciones VISTO, CONSIDERANDO y SE RESUELVE.
 

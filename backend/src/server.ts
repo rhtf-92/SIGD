@@ -87,8 +87,11 @@ if (process.env.NODE_ENV !== 'production') {
         stdio: ['ignore', 'pipe', 'pipe'],
         env: {
           ...process.env,
-          VITE_API_BASE_URL: `http://localhost:${port}${API_PREFIX}`,
+          SIGD_BACKEND_PROXY_TARGET: `http://localhost:${port}`,
           VITE_ENABLE_MOCKS: process.env.VITE_ENABLE_MOCKS ?? 'false',
+          VITE_ENABLE_CVD_DEMO:
+            process.env.VITE_ENABLE_CVD_DEMO ??
+            (process.env.ENABLE_CVD_DEMO === 'true' ? 'true' : 'false'),
         },
       });
 

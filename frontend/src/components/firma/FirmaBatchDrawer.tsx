@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
-import { generarCvdDocumento } from "../../hooks/useRefirmaGateway";
+import { env } from "../../config/env";
+import { registrarFirmaDemo } from "../../services/firmaDemo.service";
 import type {
   DocumentoOficial,
   EstadoFirmaLote,
@@ -10,6 +11,7 @@ interface ItemLote {
   documento: DocumentoOficial;
   estado: EstadoFirmaLote;
   cvd: string | null;
+  error: string | null;
 }
 
 interface FirmaBatchDrawerProps {
@@ -50,6 +52,7 @@ export default function FirmaBatchDrawer({
           documento,
           estado: "PENDIENTE" as const,
           cvd: null,
+          error: null,
         })),
       );
       setSeleccionados(documentos.map((documento) => documento.idDocumento));
@@ -87,7 +90,7 @@ export default function FirmaBatchDrawer({
   };
 
   const iniciarProcesoLote = () => {
-    if (procesando) return;
+    if (procesando || !env.enableCvdDemo) return;
     const seleccion = [...seleccionados];
     if (seleccion.length === 0) return;
 
@@ -109,19 +112,52 @@ export default function FirmaBatchDrawer({
       );
 
       cronometroRef.current = window.setTimeout(() => {
-        setItems((actuales) =>
-          actuales.map((item) =>
-            item.documento.idDocumento === idDocumento
-              ? {
-                  ...item,
-                  estado: "FIRMADO",
-                  cvd: generarCvdDocumento(item.documento),
-                }
-              : item,
-          ),
+        const itemActual = items.find(
+          (item) => item.documento.idDocumento === idDocumento,
         );
-        indice += 1;
-        cronometroRef.current = window.setTimeout(paso, 1100);
+        if (!itemActual) {
+          setItems((actuales) =>
+            actuales.map((item) =>
+              item.documento.idDocumento === idDocumento
+                ? { ...item, estado: "ERROR", error: "No se encontró el documento." }
+                : item,
+            ),
+          );
+          indice += 1;
+          cronometroRef.current = window.setTimeout(paso, 1100);
+          return;
+        }
+
+        void registrarFirmaDemo(itemActual.documento)
+          .then((resultado) => {
+            setItems((actuales) =>
+              actuales.map((item) =>
+                item.documento.idDocumento === idDocumento
+                  ? { ...item, estado: "FIRMADO", cvd: resultado.cvd, error: null }
+                  : item,
+              ),
+            );
+          })
+          .catch((error: unknown) => {
+            setItems((actuales) =>
+              actuales.map((item) =>
+                item.documento.idDocumento === idDocumento
+                  ? {
+                      ...item,
+                      estado: "ERROR",
+                      error:
+                        error instanceof Error
+                          ? error.message
+                          : "No se pudo guardar el registro demo.",
+                    }
+                  : item,
+              ),
+            );
+          })
+          .finally(() => {
+            indice += 1;
+            cronometroRef.current = window.setTimeout(paso, 1100);
+          });
       }, 1100);
     };
 
@@ -143,7 +179,9 @@ export default function FirmaBatchDrawer({
                 Firma de documentos en lote
               </h2>
               <p className="mt-1 text-xs text-slate-500">
-                Emisión masiva de actas · Secretaría Académica
+                {env.enableCvdDemo
+                  ? "Simulación de desarrollo · Secretaría Académica"
+                  : "Firma real no disponible desde la simulación"}
               </p>
             </div>
             <button
@@ -157,19 +195,18 @@ export default function FirmaBatchDrawer({
           </div>
 
           <div className="mt-3 flex flex-wrap gap-2">
-            <span className="rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">
-              PAdES-BES
-            </span>
-            <span className="rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">
-              TSA RFC 3161
-            </span>
-            <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-bold text-slate-600">
-              Refirma RENIEC
+            <span className="rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900">
+              {env.enableCvdDemo ? "MODO DEMO · SIN VALIDEZ LEGAL" : "SIMULACIÓN DESHABILITADA"}
             </span>
           </div>
         </header>
 
         <div className="flex-1 overflow-y-auto p-5">
+          {env.enableCvdDemo && (
+            <p className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+              MODO DEMO · Los registros no representan firmas reales ni tienen validez legal.
+            </p>
+          )}
           {items.length === 0 ? (
             <p className="text-sm text-slate-500">
               No hay documentos disponibles para firmar.
@@ -201,15 +238,26 @@ export default function FirmaBatchDrawer({
                     </label>
 
                     <span
-                      className={`shrink-0 rounded-full border px-2.5 py-1 text-[0.65rem] font-bold ${ESTILOS_ESTADO_LOTE[item.estado]}`}
+                      className={`shrink-0 rounded-full border px-2.5 py-1 text-[0.65rem] font-bold ${
+                        env.enableCvdDemo && item.estado === "FIRMADO"
+                          ? "border-amber-300 bg-amber-50 text-amber-900"
+                          : ESTILOS_ESTADO_LOTE[item.estado]
+                      }`}
                     >
-                      {ETIQUETA_ESTADO_LOTE[item.estado]}
+                      {env.enableCvdDemo && item.estado === "FIRMADO"
+                        ? "Demo guardado"
+                        : ETIQUETA_ESTADO_LOTE[item.estado]}
                     </span>
                   </div>
 
                   {item.cvd && (
                     <p className="mt-2 break-all text-xs font-semibold text-emerald-700">
                       CVD: {item.cvd}
+                    </p>
+                  )}
+                  {item.error && (
+                    <p className="mt-2 text-xs text-red-700" role="alert">
+                      {item.error}
                     </p>
                   )}
                 </li>
@@ -222,11 +270,11 @@ export default function FirmaBatchDrawer({
           <div className="mb-3 flex items-center justify-between text-sm text-slate-600">
             <span aria-live="polite">
               {procesando
-                ? `Firmando ${firmados} de ${totalSeleccionados}...`
-                : `${firmados} de ${totalSeleccionados} documentos firmados`}
+                ? `Guardando ${firmados} de ${totalSeleccionados} registros demo...`
+                : `${firmados} de ${totalSeleccionados} registros demo guardados`}
             </span>
             <span className="text-xs font-bold text-slate-500">
-              Temporizador: {totalSeleccionados > 0 ? `~${totalSeleccionados * 1.1}s` : "—"}
+              {env.enableCvdDemo ? "Simulación de desarrollo" : "Simulación deshabilitada"}
             </span>
           </div>
 
@@ -241,7 +289,7 @@ export default function FirmaBatchDrawer({
             <button
               type="button"
               onClick={iniciarProcesoLote}
-              disabled={procesando || totalSeleccionados === 0}
+              disabled={procesando || totalSeleccionados === 0 || !env.enableCvdDemo}
               className="rounded-lg bg-blue-700 px-5 py-2 text-sm font-semibold text-white transition hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40"
             >
               Firmar seleccionados ({totalSeleccionados})

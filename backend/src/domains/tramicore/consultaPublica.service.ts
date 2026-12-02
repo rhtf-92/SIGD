@@ -158,7 +158,14 @@ export class ConsultaPublicaService {
     const resultado = await cliente.query<FilaConsulta>(
       `SELECT COALESCE(t.codigo_expediente, d.codigo_expediente) AS cut,
               COALESCE(t.estado, d.estado, 'REGISTRADO') AS estado_tramite,
-              COALESCE(tt.denominacion, ttv.denominacion) AS tipo_tramite,
+              COALESCE(
+                tt.denominacion,
+                ttv.denominacion,
+                CASE
+                  WHEN tr.codigo_tramite ~ '^TUPA-(0[1-9]|[1-3][0-9]|4[0-8])$'
+                  THEN tr.codigo_tramite
+                END
+              ) AS tipo_tramite,
               COALESCE(tt.unidad_organica, ttv.unidad_organica) AS area_responsable,
               COALESCE(tt.plazo_dias, ttv.plazo_dias) AS plazo_dias,
               COALESCE(t.fecha_limite, d.fecha_limite) AS fecha_limite,

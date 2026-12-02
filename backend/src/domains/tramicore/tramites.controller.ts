@@ -84,14 +84,39 @@ async function registrarNotificacionCasilla(
 
 const ventanillaPresencialSchema = z
   .object({
-    dniSolicitante: z.string().regex(/^[0-9]{8}$/, 'DNI debe contener exactamente 8 dígitos'),
-    datosRemitente: z.string().min(3),
-    asunto: z.string().min(5).max(500),
-    foliosTotales: z.coerce.number().int().positive(),
+    dniSolicitante: z
+      .string()
+      .trim()
+      .regex(/^[0-9]{8}$/, 'Ingrese un DNI de exactamente 8 dígitos.'),
+    datosRemitente: z
+      .string()
+      .trim()
+      .min(3, 'El nombre del remitente debe tener al menos 3 caracteres.')
+      .max(120, 'El nombre del remitente no puede superar los 120 caracteres.'),
+    asunto: z
+      .string()
+      .trim()
+      .min(5, 'El asunto debe tener al menos 5 caracteres.')
+      .max(500, 'El asunto no puede superar los 500 caracteres.'),
+    foliosTotales: z.coerce
+      .number()
+      .int('La cantidad de folios debe ser un número entero.')
+      .min(1, 'La cantidad de folios debe ser al menos 1.')
+      .max(5000, 'La cantidad de folios no puede superar 5000.'),
     areaDestinoId: z.string().uuid().optional(),
     tipoDocumentalId: z.string().uuid().optional(),
-    codigoTramiteTupa: z.string().trim().min(1).max(30).optional(),
-    correoNotificacion: z.string().trim().email().max(150),
+    codigoTramiteTupa: z
+      .string()
+      .trim()
+      .min(1, 'El código TUPA no puede estar vacío.')
+      .max(30, 'El código TUPA no puede superar los 30 caracteres.')
+      .optional(),
+    correoNotificacion: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .email('Ingrese un correo electrónico válido.')
+      .max(150, 'El correo electrónico no puede superar los 150 caracteres.'),
   })
   .strict();
 
