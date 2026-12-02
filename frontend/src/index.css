@@ -2564,7 +2564,7 @@
   z-index: 2;
   right: 0;
   bottom: auto;
-  width: min(320px, calc(100vw - 100px));
+  width: min(280px, calc(100vw - 100px));
   padding: 14px 15px 11px;
   border: 1px solid rgba(15, 23, 42, 0.1);
   border-radius: 18px;

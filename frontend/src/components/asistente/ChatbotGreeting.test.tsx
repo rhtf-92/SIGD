@@ -66,11 +66,9 @@ describe("ChatbotGreeting", () => {
       </StrictMode>,
     );
 
-    expect(screen.getByText("¡Bienvenido al sistema SIGD! Si tiene alguna duda, puedo ayudarle a resolver cualquier consulta o duda documental que tenga.")).toBeInTheDocument();
+    expect(screen.getByText("¡Bienvenido al sistema SIGD! ¿Tiene alguna duda? Estoy aquí para ayudarle a resolver sus consultas documentales.")).toBeInTheDocument();
     expect(spoken).toHaveLength(0);
-    act(() => vi.advanceTimersByTime(1_999));
-    expect(spoken).toHaveLength(0);
-    act(() => vi.advanceTimersByTime(1));
+    act(() => vi.advanceTimersByTime(0));
     expect(spoken).toHaveLength(1);
     const utterance = spoken[0] as unknown as MockUtterance;
     expect(utterance.lang).toMatch(/^es-/i);

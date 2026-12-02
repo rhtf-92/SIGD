@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { VolumeX, X } from "lucide-react";
 
 const SESSION_KEY = "sigd.chatbot.welcome.v1";
-const RETRASO_BIENVENIDA_MS = 2_000;
+const RETRASO_BIENVENIDA_MS = 0;
 const MENSAJE_BIENVENIDA =
-  "¡Bienvenido al sistema SIGD! Si tiene alguna duda, puedo ayudarle a resolver cualquier consulta o duda documental que tenga.";
+  "¡Bienvenido al sistema SIGD! ¿Tiene alguna duda? Estoy aquí para ayudarle a resolver sus consultas documentales.";
 
 type EstadoBienvenida = "pendiente" | "reproducida" | "silenciada" | "cerrada" | "sin-voz";
 type EstadoGuardado = EstadoBienvenida | null;
