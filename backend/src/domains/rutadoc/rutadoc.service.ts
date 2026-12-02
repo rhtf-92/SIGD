@@ -9,7 +9,10 @@ export class ServicioRutaDoc {
   constructor(private readonly repositorio: RepositorioRutaDoc) {}
 
   async listar(filtros: FiltrosRutaDoc, actor: ActorRutaDoc): Promise<ResultadoBandeja> {
-    if (!actor.roles.some((rol) => ROLES_BANDEJA.has(rol))) throw new ForbiddenError();
+    const autorizado = actor.permisos !== undefined
+      ? actor.permisos.includes('EXPEDIENTE_LEER')
+      : actor.roles.some((rol) => ROLES_BANDEJA.has(rol));
+    if (!autorizado) throw new ForbiddenError();
     const posicion = filtros.cursor ? decodificarCursor(filtros.cursor, filtros) : null;
     const resultado = await this.repositorio.listar(filtros, ESTADOS_POR_PESTANA[filtros.pestana], posicion);
     const tieneMas = resultado.elementos.length > filtros.limite;

@@ -176,6 +176,10 @@ export function crearRouterWorkflowAcademico(pool: Pool): Router {
 
   router.get('/', async (_req, res, next) => {
     try {
+      const cuenta = res.locals.cuenta as { permisos: string[] };
+      if (!cuenta.permisos.includes('EXPEDIENTE_LEER')) {
+        throw new ForbiddenError({ message: 'El rol actual no tiene permiso para consultar expedientes académicos.' });
+      }
       const { rows } = await pool.query<{ workflow: WorkflowAcademico }>(
         'SELECT workflow FROM sigd_doc.workflow_academico ORDER BY id_tramite',
       );
@@ -185,6 +189,10 @@ export function crearRouterWorkflowAcademico(pool: Pool): Router {
 
   router.get('/:id', async (req, res, next) => {
     try {
+      const cuenta = res.locals.cuenta as { permisos: string[] };
+      if (!cuenta.permisos.includes('EXPEDIENTE_LEER')) {
+        throw new ForbiddenError({ message: 'El rol actual no tiene permiso para consultar expedientes académicos.' });
+      }
       const id = Number(req.params.id);
       if (!Number.isSafeInteger(id) || id <= 0) {
         throw new ValidationError({ invalidParams: [{ name: 'id', reason: 'Debe ser un entero positivo.' }] });
@@ -201,8 +209,7 @@ export function crearRouterWorkflowAcademico(pool: Pool): Router {
     const cliente = await pool.connect();
     try {
       const cuenta = res.locals.cuenta as { roles: string[]; permisos: string[] };
-      if (!cuenta.roles.some((rol) => ['SUPER_ADMIN', 'DIRECTOR', 'DOCENTE'].includes(rol)) &&
-          !cuenta.permisos.includes('EXPEDIENTE_RESOLVER')) {
+      if (!cuenta.permisos.includes('EXPEDIENTE_RESOLVER')) {
         throw new ForbiddenError({ message: 'El rol actual no puede operar workflows académicos.' });
       }
       const id = Number(req.params.id);

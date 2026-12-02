@@ -368,6 +368,19 @@ export class RepositorioMgdAnalytics {
       return { vistas: [], duracionMs: Date.now() - inicio, refrescoYaEnCurso: true };
     }
     try {
+      const funcionSegura = await cliente.query<{ existe: string | null }>(
+        "SELECT to_regprocedure('sigd_tra.fn_refrescar_vistas_mgd_v2()')::text AS existe",
+      );
+      if (funcionSegura.rows[0]?.existe) {
+        const { rows } = await cliente.query<{ vista: string }>(
+          'SELECT vista FROM sigd_tra.fn_refrescar_vistas_mgd_v2()',
+        );
+        return {
+          vistas: rows.map((fila) => fila.vista),
+          duracionMs: Date.now() - inicio,
+          refrescoYaEnCurso: false,
+        };
+      }
       for (const vista of VISTAS_REFRESCO) {
         // Identificador en un literal: no puede provenir de la entrada del usuario.
         await cliente.query(`REFRESH MATERIALIZED VIEW CONCURRENTLY ${vista}`);

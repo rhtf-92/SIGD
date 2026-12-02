@@ -46,7 +46,7 @@ import {
 import { generarSpreadsheetMl } from '../../modules/reportes/excel.service.js';
 import { generarPdfInforme } from '../../modules/reportes/pdf-minimo.service.js';
 
-/** Roles autorizados por §4.7 para la analítica ejecutiva. */
+/** Compatibilidad con proveedores antiguos que todavía no publican permisos. */
 const ROLES_ANALITICA = new Set(['DIRECTOR', 'SUPER_ADMIN']);
 
 export interface ControladorReportes {
@@ -68,7 +68,10 @@ export function crearControladorReportes(
   const autorizado = async (req: Request): Promise<ActorRutaDoc> => {
     const actor = await actorProvider.obtenerActor(req);
     if (!actor) throw new UnauthorizedError();
-    if (!actor.roles.some((rol) => ROLES_ANALITICA.has(rol))) throw new ForbiddenError();
+    const autorizadoPorPermiso = actor.permisos !== undefined
+      ? actor.permisos.includes('REPORTE_LEER')
+      : actor.roles.some((rol) => ROLES_ANALITICA.has(rol));
+    if (!autorizadoPorPermiso) throw new ForbiddenError();
     return actor;
   };
 

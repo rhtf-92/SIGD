@@ -4,7 +4,15 @@ import { DerivarExpedienteSchema } from './dto/derivarExpediente.dto.js';
 import { AtenderExpedienteSchema } from './dto/atenderExpediente.dto.js';
 import { ArchivarExpedienteSchema } from './dto/archivarExpediente.dto.js';
 import { derivarExpediente, atenderExpediente, archivarExpediente, registrarActuacion } from './derivaciones.service.js';
-import { NotFoundError, ValidationError } from '../../shared/domain/errors/index.js';
+import { ForbiddenError, NotFoundError, ValidationError } from '../../shared/domain/errors/index.js';
+import type { ActorRutaDoc } from './rutadoc.types.js';
+
+function exigirPermiso(res: Response, permiso: string): void {
+  const actor = res.locals.actorRutaDoc as ActorRutaDoc | undefined;
+  if (actor?.permisos !== undefined && !actor.permisos.includes(permiso)) {
+    throw new ForbiddenError();
+  }
+}
 
 export function crearRouterDerivaciones(pool: Pool): Router {
   const router = Router();
@@ -13,6 +21,7 @@ export function crearRouterDerivaciones(pool: Pool): Router {
   // Prefijo esperado en app.ts: /api/v1/expedientes
   const handlerDerivar = async (req: Request, res: Response, next: NextFunction) => {
     try {
+      exigirPermiso(res, 'EXPEDIENTE_DERIVAR');
       const expedienteId = String(req.params.id);
       // 1. Validación del contrato de entrada mediante Zod
       const datos = DerivarExpedienteSchema.parse(req.body);
@@ -53,6 +62,7 @@ export function crearRouterDerivaciones(pool: Pool): Router {
   // Endpoint #25 (T-BE-RD-07) - Atención Resolutiva
   router.post('/:id/atender', async (req: Request, res: Response, next: NextFunction) => {
     try {
+      exigirPermiso(res, 'EXPEDIENTE_RESOLVER');
       const expedienteId = String(req.params.id);
       const datos = AtenderExpedienteSchema.parse(req.body);
       const cliente = await pool.connect();
@@ -79,6 +89,7 @@ export function crearRouterDerivaciones(pool: Pool): Router {
   // Endpoint (T-BE-RD-08) - Archivado Formal
   router.post('/:id/archivar', async (req: Request, res: Response, next: NextFunction) => {
     try {
+      exigirPermiso(res, 'EXPEDIENTE_RESOLVER');
       const expedienteId = String(req.params.id);
       const datos = ArchivarExpedienteSchema.parse(req.body);
       const cliente = await pool.connect();
@@ -105,6 +116,7 @@ export function crearRouterDerivaciones(pool: Pool): Router {
   // Endpoints #29-acum (T-BE-RD-11) — Acumulación de Expedientes (Art. 160 LPAG)
   const handlerAcumular = async (req: Request, res: Response, next: NextFunction) => {
     try {
+      exigirPermiso(res, 'EXPEDIENTE_RESOLVER');
       const expedientePrincipalId = String(req.params.id);
       const accesorioId = req.body.expedienteAccesorioId || (Array.isArray(req.body.conexos) && req.body.conexos[0]?.id) || req.body.accesorioId;
       const actoResolutivo = req.body.actoResolutivo || req.body.motivo || 'Acumulación de expedientes conexos conforme al Art. 160 LPAG';
@@ -154,6 +166,7 @@ export function crearRouterDerivaciones(pool: Pool): Router {
   // Endpoints #25-obs — Observación de Expediente
   const handlerObservar = async (req: Request, res: Response, next: NextFunction) => {
     try {
+      exigirPermiso(res, 'EXPEDIENTE_RESOLVER');
       const expedienteId = String(req.params.id);
       const motivo = req.body.motivo || req.body.observacion || 'Expediente observado por requisitos pendientes';
 
@@ -189,6 +202,7 @@ export function crearRouterDerivaciones(pool: Pool): Router {
   // Endpoints #26-sub — Subsanación de Expediente
   const handlerSubsanar = async (req: Request, res: Response, next: NextFunction) => {
     try {
+      exigirPermiso(res, 'EXPEDIENTE_RESOLVER');
       const expedienteId = String(req.params.id);
       const motivo = req.body.motivo || req.body.detalle || 'Subsanación de observaciones presentada por el administrado';
 

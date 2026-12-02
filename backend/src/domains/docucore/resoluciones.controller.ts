@@ -2,7 +2,8 @@ import { Request, Response, Router } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { getRequestContext } from '../../shared/request-context/request-context.js';
-import { UnauthorizedError } from '../../shared/domain/errors/index.js';
+import { cuentaActual } from '../../core/auth/cuenta-actual.js';
+import { ForbiddenError } from '../../shared/domain/errors/index.js';
 import {
   crearServicioResoluciones,
   TIPOS_RESOLUCION,
@@ -48,8 +49,11 @@ export function crearRouterResoluciones(pool: Pool): Router {
 
   async function proyectar(req: Request, res: Response): Promise<void> {
     const datos = esquemaProyectar.parse(req.body);
-    const usuarioId = req.cuentaActual?.idUsuario;
-    if (!usuarioId) throw new UnauthorizedError({ detail: 'Autenticación requerida.' });
+    const cuenta = await cuentaActual(pool, req);
+    if (!cuenta.permisos.includes('EXPEDIENTE_RESOLVER')) {
+      throw new ForbiddenError({ message: 'No tiene permisos para proyectar resoluciones.' });
+    }
+    const usuarioId = cuenta.id_usuario;
     // SEC-02: sólo roles institucionales vigentes pueden proyectar en expedientes accesibles.
     await verificarAccesoExpediente(pool, usuarioId, datos.expedienteId);
     const contexto = getRequestContext();
@@ -72,8 +76,11 @@ export function crearRouterResoluciones(pool: Pool): Router {
   async function obtenerProyecto(req: Request, res: Response): Promise<void> {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const proyecto = await servicio.obtenerProyectoPorId(id);
-    const usuarioId = req.cuentaActual?.idUsuario;
-    if (!usuarioId) throw new UnauthorizedError({ detail: 'Autenticación requerida.' });
+    const cuenta = await cuentaActual(pool, req);
+    if (!cuenta.permisos.includes('EXPEDIENTE_LEER') && !cuenta.permisos.includes('FIRMA_FIRMAR')) {
+      throw new ForbiddenError({ message: 'No tiene permisos para consultar resoluciones.' });
+    }
+    const usuarioId = cuenta.id_usuario;
     // SEC-02: la consulta valida el acceso sobre el expediente, no sólo el ID de resolución.
     await verificarAccesoExpediente(pool, usuarioId, proyecto.expedienteId);
     const contexto = getRequestContext();

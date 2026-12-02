@@ -11,14 +11,14 @@ import {
   verificarTokenRefresco,
   verificarTokenSeleccionPerfil,
 } from '../../core/auth/jwt.service.js';
-import { obtenerPerfilesActivos, type PerfilRolActivo } from '../../core/auth/roles-activos.js';
+import { obtenerPerfilesActivos, rolCanonico, type PerfilRolActivo } from '../../core/auth/roles-activos.js';
 import { AppError, ForbiddenError, UnauthorizedError } from '../../shared/domain/errors/index.js';
 import { Argon2Service } from './argon2.service.js';
 import { getRequestContext } from '../../shared/request-context/request-context.js';
 
 const loginSchema = z.object({
   identificador: z.string().trim().min(3).max(100),
-  password: z.string().min(6).max(128),
+  password: z.string().min(1).max(128),
 });
 const refreshSchema = z.object({ refreshToken: z.string().min(20) });
 const seleccionPerfilSchema = z.object({
@@ -34,6 +34,11 @@ const cambioPerfilSchema = z.object({
 // y mantiene la columna VARCHAR(255) compatible con JWT de longitud variable.
 function huellaRefreshToken(token: string): string {
   return `sha256:${createHash('sha256').update(token, 'utf8').digest('hex')}`;
+}
+
+function truncarUserAgent(req: Request): string | null {
+  const userAgent = req.get('user-agent');
+  return userAgent ? userAgent.slice(0, 512) : null;
 }
 
 interface CuentaAuth {
@@ -68,14 +73,25 @@ async function registrarIntentoAcceso(
     let estadoCuenta: Record<string, unknown> | null = null;
     if (cuenta && evento === 'FALLIDO') {
       const { rows } = await client.query<Record<string, unknown>>(`UPDATE sigd_auth.cuenta_usuario
-        SET intentos_fallidos = CASE WHEN bloqueado_hasta > now() THEN intentos_fallidos ELSE intentos_fallidos + 1 END,
-            bloqueado_hasta = CASE WHEN bloqueado_hasta > now() THEN bloqueado_hasta
-              WHEN intentos_fallidos + 1 >= $2 THEN now() + ($3 * interval '1 minute') ELSE NULL END
+        SET intentos_fallidos = CASE
+              WHEN bloqueado_hasta > now() THEN intentos_fallidos
+              WHEN bloqueado_hasta IS NOT NULL AND bloqueado_hasta <= now() THEN 1
+              ELSE intentos_fallidos + 1
+            END,
+            bloqueado_hasta = CASE
+              WHEN bloqueado_hasta > now() THEN bloqueado_hasta
+              WHEN (CASE WHEN bloqueado_hasta IS NOT NULL AND bloqueado_hasta <= now() THEN 1 ELSE intentos_fallidos + 1 END) >= $2
+                THEN now() + ($3 * interval '1 minute')
+              ELSE NULL
+            END
         WHERE id_usuario=$1 RETURNING intentos_fallidos, bloqueado_hasta`,
       [cuenta.id_usuario, politica.max_intentos_fallidos, politica.minutos_bloqueo]);
       estadoCuenta = rows[0] ?? null;
     } else if (cuenta && evento === 'CORRECTO') {
-      await client.query(`UPDATE sigd_auth.cuenta_usuario SET intentos_fallidos=0, ultimo_acceso=now()
+      await client.query(`UPDATE sigd_auth.cuenta_usuario
+        SET intentos_fallidos = 0,
+            bloqueado_hasta = CASE WHEN bloqueado_hasta IS NOT NULL AND bloqueado_hasta <= now() THEN NULL ELSE bloqueado_hasta END,
+            ultimo_acceso = now()
         WHERE id_usuario=$1`, [cuenta.id_usuario]);
     }
     const contexto = getRequestContext();
@@ -83,7 +99,7 @@ async function registrarIntentoAcceso(
       (correlation_id, usuario_id, ip_origen, user_agent, esquema, tabla, operacion, datos_despues)
       VALUES ($1,$2,$3,$4,'sigd_auth','intento_acceso','INSERT',$5::jsonb)`, [
       contexto?.correlation_id ?? randomUUID(), cuenta?.id_usuario ?? null, req.ip ?? null,
-      req.get('user-agent') ?? null,
+      truncarUserAgent(req),
       JSON.stringify({ evento, identificador: cuenta?.usuario ?? identificador, intentos_fallidos: estadoCuenta?.intentos_fallidos ?? 0,
         bloqueado_hasta: estadoCuenta?.bloqueado_hasta ?? null }),
     ]);
@@ -179,7 +195,7 @@ async function emitirSesion(
     `INSERT INTO sigd_auth.sesion_usuario (id_usuario, refresh_token, ip_origen, user_agent, expira_en)
      VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT (refresh_token) DO NOTHING`,
-    [cuenta.id_usuario, huellaSesion, req.ip ?? null, req.get('user-agent') ?? null, expiraEn],
+    [cuenta.id_usuario, huellaSesion, req.ip ?? null, truncarUserAgent(req), expiraEn],
   );
   return {
     requiresRoleSelection: false,
@@ -275,11 +291,12 @@ export function crearRouterAuth(pool: Pool): Router {
     if (!cuenta) throw new UnauthorizedError({ detail: 'La cuenta ya no está habilitada.' });
     asegurarCuentaHabilitada(cuenta);
     const perfiles = await obtenerPerfilesActivos(pool, cuenta.id_usuario);
-    if (!claims.rolesAutorizados.includes(datos.rol) || !perfiles.some((perfil) => perfil.rol === datos.rol)) {
+    const rolSolicitado = rolCanonico(datos.rol.trim().toUpperCase());
+    if (!claims.rolesAutorizados.includes(rolSolicitado) || !perfiles.some((perfil) => perfil.rol === rolSolicitado)) {
       throw new ForbiddenError({ detail: 'El perfil solicitado no está asignado o ya no se encuentra vigente.' });
     }
     const politica = await obtenerPoliticaSeguridad(pool);
-    res.status(200).json(await emitirSesion(pool, req, cuenta, perfiles, datos.rol, politica.minutos_sesion));
+    res.status(200).json(await emitirSesion(pool, req, cuenta, perfiles, rolSolicitado, politica.minutos_sesion));
   });
 
   router.post('/auth/switch-role', async (req: Request, res: Response) => {
@@ -291,7 +308,8 @@ export function crearRouterAuth(pool: Pool): Router {
     if (!cuenta) throw new UnauthorizedError({ detail: 'La cuenta ya no está habilitada.' });
     asegurarCuentaHabilitada(cuenta);
     const perfiles = await obtenerPerfilesActivos(pool, cuenta.id_usuario);
-    if (!perfiles.some((perfil) => perfil.rol === datos.rol)) {
+    const rolSolicitado = rolCanonico(datos.rol.trim().toUpperCase());
+    if (!perfiles.some((perfil) => perfil.rol === rolSolicitado)) {
       throw new ForbiddenError({ detail: 'El perfil solicitado no está asignado o ya no se encuentra vigente.' });
     }
     if (datos.refreshToken) {
@@ -302,7 +320,7 @@ export function crearRouterAuth(pool: Pool): Router {
       );
     }
     const politica = await obtenerPoliticaSeguridad(pool);
-    res.status(200).json(await emitirSesion(pool, req, cuenta, perfiles, datos.rol, politica.minutos_sesion));
+    res.status(200).json(await emitirSesion(pool, req, cuenta, perfiles, rolSolicitado, politica.minutos_sesion));
   });
 
   router.post('/auth/logout', async (req: Request, res: Response) => {
@@ -324,7 +342,7 @@ export function crearRouterAuth(pool: Pool): Router {
           contexto?.correlation_id ?? randomUUID(),
           idUsuario,
           req.ip ?? null,
-          req.get('user-agent') ?? null,
+          truncarUserAgent(req),
           JSON.stringify({ evento: 'CORRECTO', accion: 'CIERRE_SESION' }),
         ],
       ).catch(() => undefined);

@@ -53,6 +53,7 @@ export interface AuthState {
   login: (credentials: LoginCredentials) => Promise<LoginResult>;
   seleccionarPerfil: (rol: RolInstitucional) => Promise<void>;
   cambiarPerfil: (rol: RolInstitucional) => Promise<void>;
+  sincronizarPerfil: () => Promise<void>;
   logout: () => void;
   setToken: (accessToken: string, refreshToken?: string | null) => void;
 }
@@ -167,6 +168,17 @@ function createStore() {
         refreshToken: state.refreshToken,
       });
       aplicarSesion(data);
+    },
+    sincronizarPerfil: async () => {
+      if (!state.isAuthenticated || !state.accessToken) return;
+      try {
+        const { data } = await apiClient.get<UsuarioPerfil>('/api/v1/auth/me');
+        if (data && data.id) {
+          set({ usuario: data, isAuthenticated: true });
+        }
+      } catch {
+        // Si la sesión fue revocada o expiró, el interceptor 401 gestiona la salida.
+      }
     },
     logout: () => {
       const tokenARevocar = state.refreshToken;

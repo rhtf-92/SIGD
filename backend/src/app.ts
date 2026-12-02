@@ -71,7 +71,7 @@ import { extraerTokenBearer, verificarTokenAcceso } from './core/auth/jwt.servic
 import { verificarSesionActiva } from './core/auth/sesion-activa.js';
 import { crearRouterSalud } from './controllers/health.controller.js';
 import { crearRouterWorkflowAcademico } from './domains/docucore/workflowAcademico.router.js';
-import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from './shared/domain/errors/index.js';
+import { AppError, ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from './shared/domain/errors/index.js';
 import { registrarMutacion } from './audit/bitacora-auditoria.repository.js';
 import { autenticarJwt, autorizarPermisos, PERMISOS_RBAC } from './core/auth/auth.guard.js';
 import { verificarAccesoExpediente } from './domains/docucore/docucore.security.js';
@@ -239,6 +239,7 @@ export function construirApp(
       return {
         id: cuenta.id_usuario,
         roles: cuenta.roles,
+        permisos: cuenta.permisos,
         unidadOrganicaId: cuenta.area_id,
         puedeVerExpediente: async (expedienteId: string) => {
           try {
@@ -577,6 +578,13 @@ export function construirApp(
         descripcion: z.string().trim().max(500).optional().nullable(),
       }).strict().parse(req.body);
       const codigo = String(req.params.codigo).trim().toUpperCase();
+      if (codigo === 'SUPER_ADMIN' || codigo === 'ADMINISTRADOR') {
+        throw new AppError({
+          status: 422,
+          code: 'ROL_PROTEGIDO',
+          message: 'Los datos del rol principal de administración están protegidos y no pueden modificarse.',
+        });
+      }
       const codigoDb = codigo === 'SUPER_ADMIN' ? 'ADMINISTRADOR' : codigo === 'ESTUDIANTE' ? 'CIUDADANO' : codigo;
       await cliente.query('BEGIN');
       const previo = await cliente.query<{ rol_id: string; codigo: string; nombre: string; descripcion: string | null }>(
@@ -663,6 +671,14 @@ export function construirApp(
       if (!actor.roles.includes('SUPER_ADMIN')) {
         throw new ForbiddenError({ message: 'Solo SUPER_ADMIN puede modificar permisos de roles.' });
       }
+      const codigoNormalizado = String(req.params.codigo).trim().toUpperCase();
+      if (codigoNormalizado === 'SUPER_ADMIN' || codigoNormalizado === 'ADMINISTRADOR') {
+        throw new AppError({
+          status: 422,
+          code: 'ROL_PROTEGIDO',
+          message: 'Los permisos del rol principal de administración están protegidos y no pueden modificarse.',
+        });
+      }
       if (!Array.isArray(req.body?.permisos) ||
           req.body.permisos.some((permiso: unknown) => typeof permiso !== 'string')) {
         throw new ValidationError({
@@ -674,8 +690,9 @@ export function construirApp(
         DOCENTE: ['SECRETARIO', 'ESPECIALISTA'],
         ESTUDIANTE: ['CIUDADANO'],
       };
-      const codigosRol = alias[String(req.params.codigo)] ?? [String(req.params.codigo)];
+      const codigosRol = alias[codigoNormalizado] ?? [codigoNormalizado];
       const permisos = [...new Set(req.body.permisos as string[])];
+      const reemplazarTodos = req.body?.sincronizarTodos === true || permisos.some((permiso) => permiso.includes(':'));
       await cliente.query('BEGIN');
       const roles = await cliente.query<{ rol_id: string; codigo: string }>(
         'SELECT rol_id, codigo FROM sigd_org.rol_sistema WHERE codigo = ANY($1::text[]) AND vigente=TRUE FOR UPDATE',
@@ -702,11 +719,22 @@ export function construirApp(
           ORDER BY p.codigo`,
         [idsRol],
       );
-      await cliente.query('DELETE FROM sigd_org.rol_permiso WHERE rol_id = ANY($1::uuid[])', [idsRol]);
+      if (reemplazarTodos) {
+        await cliente.query('DELETE FROM sigd_org.rol_permiso WHERE rol_id = ANY($1::uuid[])', [idsRol]);
+      } else {
+        await cliente.query(
+          `DELETE FROM sigd_org.rol_permiso rp
+            USING sigd_org.permiso_sistema ps
+            WHERE rp.permiso_id = ps.permiso_id
+              AND rp.rol_id = ANY($1::uuid[])
+              AND ps.codigo NOT LIKE '%:%'`,
+          [idsRol],
+        );
+      }
       for (const rolId of idsRol) {
         for (const permiso of encontrados.rows) {
           await cliente.query(
-            'INSERT INTO sigd_org.rol_permiso(rol_id, permiso_id) VALUES($1,$2)',
+            'INSERT INTO sigd_org.rol_permiso(rol_id, permiso_id) VALUES($1,$2) ON CONFLICT DO NOTHING',
             [rolId, permiso.permiso_id],
           );
         }
@@ -719,7 +747,8 @@ export function construirApp(
         datos_despues: { evento: 'CORRECTO', accion: 'PERMISOS_ROL_ACTUALIZADOS', codigo: String(req.params.codigo), roles: roles.rows.map((r) => r.codigo), permisos },
       });
       await cliente.query('COMMIT');
-      res.json({ codigo: String(req.params.codigo), rolesActualizados: roles.rows.map((rol) => rol.codigo), permisos });
+      const confirmados = encontrados.rows.map((permiso) => permiso.codigo).sort();
+      res.json({ codigo: codigoNormalizado, rolesActualizados: roles.rows.map((rol) => rol.codigo), permisos: confirmados });
     } catch (error) {
       await cliente.query('ROLLBACK').catch(() => undefined);
       next(error);

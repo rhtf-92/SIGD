@@ -11,8 +11,17 @@ export async function cuentaActual(pool: Pool, req: Request) {
  const token = extraerTokenBearer(req.get('authorization'));
  if (!token) throw new UnauthorizedError();
  const claims = await verificarSesionActiva(pool, token);
- const {rows} = await pool.query(`SELECT c.id_usuario, c.id_persona, p.area_id
+ const {rows} = await pool.query(`SELECT c.id_usuario, c.id_persona, COALESCE(p.area_id, ap.area_id) AS area_id
   FROM sigd_auth.cuenta_usuario c LEFT JOIN sigd_auth.perfil_usuario p USING(id_usuario)
+  LEFT JOIN LATERAL (
+    SELECT area_id
+      FROM sigd_org.asignacion_personal
+     WHERE id_usuario = c.id_usuario
+       AND vigente_desde <= now()
+       AND (vigente_hasta IS NULL OR vigente_hasta > now())
+     ORDER BY vigente_desde DESC
+     LIMIT 1
+  ) ap ON TRUE
   WHERE c.id_usuario=$1 AND c.activo`,[claims.sub]);
  if(!rows[0]) throw new UnauthorizedError();
  const rolActivo = claims.rolActivo || claims.roles[0];
