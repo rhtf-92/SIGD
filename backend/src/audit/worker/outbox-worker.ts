@@ -37,7 +37,7 @@ await bridge?.iniciar().catch((error: unknown) => {
   console.error('[OUTBOX] El puente de notificación no arrancó; los eventos no llegarán a otras réplicas:', error);
 });
 
-const worker = new OutboxWorker(pool, crearDespachadorPorDefecto(busSse, pool, bridge), {
+const worker = new OutboxWorker(pool, crearDespachadorPorDefecto(busSse, bridge), {
   lote: Number(process.env.OUTBOX_LOTE ?? 100),
   maxIntentos: Number(process.env.OUTBOX_MAX_INTENTOS ?? 5),
   backoffBaseMs: Number(process.env.OUTBOX_BACKOFF_BASE_MS ?? 1000),

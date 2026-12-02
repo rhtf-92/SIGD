@@ -13,21 +13,43 @@
 
 import crypto from 'node:crypto';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { Router, type Request, type Response } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { extraerTokenBearer } from '../../core/auth/jwt.service.js';
 import { verificarSesionActiva } from '../../core/auth/sesion-activa.js';
-import { NotFoundError, UnauthorizedError } from '../../shared/domain/errors/index.js';
+import { NotFoundError, UnauthorizedError, ValidationError } from '../../shared/domain/errors/index.js';
 
 const prefijosTipo = {
-  RESOLUCION: ['RESOLUCION%', 'RESOLUCIÓN%'],
-  OFICIO: ['OFICIO%'],
-  NOTIFICACION_OBSERVACION: ['NOTIFICACION DE OBSERVACION%', 'NOTIFICACIÓN DE OBSERVACIÓN%', 'NOTIFICACION_OBSERVACION%', 'NOTIFICACIÓN_OBSERVACIÓN%'],
-  CITACION: ['CITACION%', 'CITACIÓN%'],
-  CONSTANCIA: ['CONSTANCIA%'],
-  INFORME: ['INFORME%'],
+  RESOLUCION: ['RESOLUCION'],
+  OFICIO: ['OFICIO'],
+  NOTIFICACION_OBSERVACION: ['NOTIFICACION DE OBSERVACION', 'NOTIFICACION OBSERVACION'],
+  CITACION: ['CITACION'],
+  CONSTANCIA: ['CONSTANCIA'],
+  INFORME: ['INFORME'],
 } as const;
+
+type TipoCasilla = keyof typeof prefijosTipo | 'OTRO';
+const tiposCasilla = [...Object.keys(prefijosTipo) as Array<keyof typeof prefijosTipo>, 'OTRO'] as const;
+
+// La misma expresión clasifica cada fila y filtra la bandeja, incluidas las filas de tipo OTRO.
+const tipoNormalizadoSql = `btrim(regexp_replace(
+  upper(translate(tipo_acto, 'ÁÉÍÓÚÜáéíóúü', 'AEIOUUaeiouu')), '[[:space:]_]+', ' ', 'g'
+))`;
+const tipoCasillaSql = `CASE ${Object.entries(prefijosTipo).map(([tipo, prefijos]) =>
+  `WHEN ${tipoNormalizadoSql} LIKE ANY (ARRAY[${prefijos.map((prefijo) => `'${prefijo}%'`).join(', ')}]) THEN '${tipo}'`,
+).join('\n')} ELSE 'OTRO' END`;
+const proyeccionTipoSql = `${tipoCasillaSql} AS tipo_casilla`;
+
+const parametrosNotificacion = z.object({
+  id: z.guid({ error: 'El identificador de la notificación debe ser un UUID.' }),
+});
+const confirmacionAcuse = z.object({
+  confirmacionAdministrado: z.literal(true, { error: 'Confirme la recepción para registrar el primer acuse.' }),
+});
+
+// Las filas históricas sin acuse que no están leídas se presentan como no leídas.
+const condicionNoLeida = "estado IN ('NO_LEIDO', 'PENDIENTE', 'NOTIFICADO') AND id_acuse IS NULL";
 
 const fechaConsulta = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((valor) => {
   const fecha = new Date(`${valor}T00:00:00Z`);
@@ -41,7 +63,7 @@ const consultaPaginadaSchema = z
     porPagina: z.coerce.number().int().min(1).max(100).optional(),
     limit: z.coerce.number().int().min(1).max(100).optional(),
     estado: z.enum(['LEIDO', 'NO_LEIDO', 'NOTIFICADO', 'TODOS']).default('TODOS'),
-    tipo: z.enum(['RESOLUCION', 'OFICIO', 'NOTIFICACION_OBSERVACION', 'CITACION', 'CONSTANCIA', 'INFORME', 'OTRO']).optional(),
+    tipo: z.enum(tiposCasilla).optional(),
     fechaInicio: fechaConsulta.optional(),
     fechaFin: fechaConsulta.optional(),
     busqueda: z.string().optional(),
@@ -63,6 +85,7 @@ interface FilaNotificacionCasilla {
   cut: string | null;
   asunto: string;
   tipo_acto: string;
+  tipo_casilla: TipoCasilla;
   numero_documento: string | null;
   cuerpo: unknown;
   referencia: string | null;
@@ -90,6 +113,9 @@ function mapearNotificacion(fila: FilaNotificacionCasilla) {
     : null;
   const hashSha256 = fila.hash_sha256 ?? '';
   const cvd = fila.cvd ?? '';
+  const cuerpoHistorico = typeof fila.cuerpo === 'object' && fila.cuerpo && 'cuerpo' in fila.cuerpo
+    ? fila.cuerpo.cuerpo
+    : null;
 
   return {
     id: fila.id,
@@ -98,10 +124,7 @@ function mapearNotificacion(fila: FilaNotificacionCasilla) {
     usuarioId: fila.usuario_id,
     cut,
     asunto: fila.asunto,
-    tipo: Object.keys(prefijosTipo).find((tipo) =>
-      fila.tipo_acto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replaceAll('_', ' ').toUpperCase()
-        .startsWith(tipo === 'NOTIFICACION_OBSERVACION' ? 'NOTIFICACION DE OBSERVACION' : tipo)
-    ) ?? 'OTRO',
+    tipo: fila.tipo_casilla,
     tipoActo: fila.tipo_acto,
     prioridad: 'NORMAL' as const,
     unidadEmisora: 'No registrada',
@@ -132,7 +155,8 @@ function mapearNotificacion(fila: FilaNotificacionCasilla) {
       numeroDocumento,
       anio,
       asunto: fila.asunto,
-      resumenLegal: typeof fila.cuerpo === 'string' ? fila.cuerpo : fila.asunto,
+      resumenLegal: typeof fila.cuerpo === 'string' ? fila.cuerpo
+        : typeof cuerpoHistorico === 'string' ? cuerpoHistorico : fila.asunto,
       nombreArchivoPdf: fila.documento_url?.split('/').at(-1) ?? 'No registrado',
       tamanoArchivo: 'No registrado',
       hashIntegridadSha256: hashSha256,
@@ -186,6 +210,15 @@ function responderAcuse(res: Response, fila: FilaNotificacionCasilla, nuevo: boo
 export function crearRouterCasilla(pool: Pool): Router {
   const router = Router();
 
+  router.use('/casilla', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, private');
+    next();
+  });
+  router.use('/casilla/notificaciones/:id', (req, res, next) => {
+    res.locals.notificacionCasillaId = parametrosNotificacion.parse(req.params).id.toLowerCase();
+    next();
+  });
+
   router.use('/casilla', async (req: Request, res: Response, next) => {
     try {
       const token = extraerTokenBearer(req.get('authorization'));
@@ -215,6 +248,7 @@ export function crearRouterCasilla(pool: Pool): Router {
 
     if (query.estado !== 'TODOS') {
       if (query.estado === 'NOTIFICADO') condiciones.push('id_acuse IS NOT NULL');
+      else if (query.estado === 'NO_LEIDO') condiciones.push(condicionNoLeida);
       else {
         valores.push(query.estado);
         condiciones.push(`estado = $${valores.length} AND id_acuse IS NULL`);
@@ -222,9 +256,8 @@ export function crearRouterCasilla(pool: Pool): Router {
     }
 
     if (query.tipo) {
-      const patrones = Object.values(prefijosTipo).flat();
-      valores.push(query.tipo === 'OTRO' ? patrones : prefijosTipo[query.tipo as keyof typeof prefijosTipo]);
-      condiciones.push(`${query.tipo === 'OTRO' ? 'NOT ' : ''}(tipo_acto ILIKE ANY($${valores.length}::text[]))`);
+      valores.push(query.tipo);
+      condiciones.push(`${tipoCasillaSql} = $${valores.length}`);
     }
     if (query.fechaInicio) {
       valores.push(query.fechaInicio);
@@ -237,7 +270,8 @@ export function crearRouterCasilla(pool: Pool): Router {
 
     if (query.busqueda) {
       valores.push(`%${query.busqueda}%`);
-      condiciones.push(`(asunto ILIKE $${valores.length} OR cut ILIKE $${valores.length})`);
+      const parametro = `$${valores.length}`;
+      condiciones.push(`(asunto ILIKE ${parametro} OR cut ILIKE ${parametro} OR numero_documento ILIKE ${parametro})`);
     }
 
     const whereClausula = condiciones.join(' AND ');
@@ -255,7 +289,7 @@ export function crearRouterCasilla(pool: Pool): Router {
       `SELECT id, usuario_id, correo_destinatario, cut, asunto, tipo_acto,
               numero_documento, cuerpo, referencia, estado, fecha_deposito,
               fecha_lectura, hash_sha256, cvd, id_acuse, acuse_hash_sha256,
-              acuse_sellado_tiempo, documento_url, creado_en
+              acuse_sellado_tiempo, documento_url, creado_en, ${proyeccionTipoSql}
          FROM sigd_auth.notificacion_casilla
         WHERE ${whereClausula}
         ORDER BY fecha_deposito DESC
@@ -292,12 +326,12 @@ export function crearRouterCasilla(pool: Pool): Router {
   router.get('/casilla/bandeja', handlerBandeja);
 
   // #8 — GET /casilla/notificaciones/:id
-  router.get('/casilla/notificaciones/:id', async (req: Request, res: Response) => {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  router.get('/casilla/notificaciones/:id', async (_req: Request, res: Response) => {
+    const id: string = res.locals.notificacionCasillaId;
     const usuarioId = obtenerUsuarioId(res);
 
     const resultado = await pool.query<FilaNotificacionCasilla>(
-      `SELECT * FROM sigd_auth.notificacion_casilla WHERE id = $1 AND usuario_id = $2`,
+      `SELECT *, ${proyeccionTipoSql} FROM sigd_auth.notificacion_casilla WHERE id = $1 AND usuario_id = $2`,
       [id, usuarioId],
     );
 
@@ -311,8 +345,8 @@ export function crearRouterCasilla(pool: Pool): Router {
   });
 
   // #9 — PATCH /casilla/notificaciones/:id/lectura
-  router.patch('/casilla/notificaciones/:id/lectura', async (req: Request, res: Response) => {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  router.patch('/casilla/notificaciones/:id/lectura', async (_req: Request, res: Response) => {
+    const id: string = res.locals.notificacionCasillaId;
     const usuarioId = obtenerUsuarioId(res);
 
     const resultado = await pool.query<FilaNotificacionCasilla>(
@@ -320,7 +354,7 @@ export function crearRouterCasilla(pool: Pool): Router {
           SET estado = CASE WHEN id_acuse IS NULL THEN 'LEIDO' ELSE estado END,
               fecha_lectura = COALESCE(fecha_lectura, now())
         WHERE id = $1 AND usuario_id = $2
-        RETURNING *`,
+        RETURNING *, ${proyeccionTipoSql}`,
       [id, usuarioId],
     );
 
@@ -345,11 +379,11 @@ export function crearRouterCasilla(pool: Pool): Router {
 
   // #10 — POST /casilla/notificaciones/:id/acuse
   router.post('/casilla/notificaciones/:id/acuse', async (req: Request, res: Response) => {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id: string = res.locals.notificacionCasillaId;
     const usuarioId = obtenerUsuarioId(res);
 
     const notifRes = await pool.query<FilaNotificacionCasilla>(
-      `SELECT * FROM sigd_auth.notificacion_casilla WHERE id = $1 AND usuario_id = $2`,
+      `SELECT *, ${proyeccionTipoSql} FROM sigd_auth.notificacion_casilla WHERE id = $1 AND usuario_id = $2`,
       [id, usuarioId],
     );
 
@@ -360,11 +394,10 @@ export function crearRouterCasilla(pool: Pool): Router {
     }
 
     const notif = notifRes.rows[0];
-    const anio = new Date().getFullYear();
-
     if (notif.id_acuse) return responderAcuse(res, notif, false);
 
-    // Primera emisión: generación y sellado de tiempo inicial
+    confirmacionAcuse.parse(req.body ?? {});
+    const anio = new Date().getFullYear();
     const ahoraIso = new Date().toISOString();
     const hashAcuse = crypto
       .createHash('sha256')
@@ -377,12 +410,12 @@ export function crearRouterCasilla(pool: Pool): Router {
               acuse_hash_sha256 = $2,
               acuse_sellado_tiempo = $3::timestamptz
         WHERE id = $4 AND usuario_id = $5 AND id_acuse IS NULL
-        RETURNING *`,
+        RETURNING *, ${proyeccionTipoSql}`,
       [idAcuse, hashAcuse, ahoraIso, id, usuarioId],
     );
     if (actualizado.rows[0]) return responderAcuse(res, actualizado.rows[0], true);
     const existente = await pool.query<FilaNotificacionCasilla>(
-      `SELECT * FROM sigd_auth.notificacion_casilla WHERE id = $1 AND usuario_id = $2`,
+      `SELECT *, ${proyeccionTipoSql} FROM sigd_auth.notificacion_casilla WHERE id = $1 AND usuario_id = $2`,
       [id, usuarioId],
     );
     if (!existente.rows[0]?.id_acuse) throw new NotFoundError();
@@ -394,7 +427,7 @@ export function crearRouterCasilla(pool: Pool): Router {
     const usuarioId = obtenerUsuarioId(res);
 
     const resultado = await pool.query<{ no_leidas: string; leidas: string; notificadas: string; total: string }>(
-      `SELECT COUNT(*) FILTER (WHERE estado = 'NO_LEIDO' AND id_acuse IS NULL)::text AS no_leidas,
+      `SELECT COUNT(*) FILTER (WHERE ${condicionNoLeida})::text AS no_leidas,
               COUNT(*) FILTER (WHERE estado = 'LEIDO' AND id_acuse IS NULL)::text AS leidas,
               COUNT(*) FILTER (WHERE id_acuse IS NOT NULL)::text AS notificadas,
               COUNT(*)::text AS total
@@ -418,8 +451,8 @@ export function crearRouterCasilla(pool: Pool): Router {
   });
 
   // #12 — GET /casilla/notificaciones/:id/documento/descargar
-  router.get('/casilla/notificaciones/:id/documento/descargar', async (req: Request, res: Response) => {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  router.get('/casilla/notificaciones/:id/documento/descargar', async (_req: Request, res: Response) => {
+    const id: string = res.locals.notificacionCasillaId;
     const usuarioId = obtenerUsuarioId(res);
     const resultado = await pool.query<{ documento_url: string | null }>(
       `SELECT documento_url FROM sigd_auth.notificacion_casilla WHERE id = $1 AND usuario_id = $2`,
@@ -439,8 +472,8 @@ export function crearRouterCasilla(pool: Pool): Router {
   });
 
   // #13 — GET /casilla/notificaciones/:id/acuse/descargar
-  router.get('/casilla/notificaciones/:id/acuse/descargar', async (req: Request, res: Response) => {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  router.get('/casilla/notificaciones/:id/acuse/descargar', async (_req: Request, res: Response) => {
+    const id: string = res.locals.notificacionCasillaId;
     const usuarioId = obtenerUsuarioId(res);
     const resultado = await pool.query<Pick<FilaNotificacionCasilla, 'id_acuse' | 'acuse_hash_sha256' | 'acuse_sellado_tiempo'>>(
       `SELECT id_acuse, acuse_hash_sha256, acuse_sellado_tiempo
@@ -470,6 +503,15 @@ export function crearRouterCasilla(pool: Pool): Router {
       'Content-Disposition': `attachment; filename="acuse-${encodeURIComponent(id)}.pdf"`,
       'Cache-Control': 'no-store, private',
     }).send(bytes);
+  });
+
+  router.use('/casilla/notificaciones', (error: unknown, _req: Request, _res: Response, next: NextFunction) => {
+    if (error instanceof URIError) {
+      return next(new ValidationError({
+        invalidParams: [{ name: 'id', reason: 'La codificación del identificador no es válida.' }],
+      }));
+    }
+    next(error);
   });
 
   return router;

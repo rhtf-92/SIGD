@@ -1,10 +1,12 @@
-import type { ReactElement } from "react";
+import { StrictMode, type ReactElement } from "react";
+import { CASILLA_QUERY_KEYS, protegerCacheCasilla } from "../../../src/config/casillaCache";
+import { useAuthStore, type UsuarioPerfil } from "../../../src/stores/authStore";
 import "@testing-library/jest-dom/vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import CasillaElectronicaPage from "../../../src/pages/casilla/CasillaElectronicaPage";
 import { casillaService } from "../../../src/services/casillaService";
 import type {
@@ -16,10 +18,20 @@ import type {
   NotificacionesResponse,
 } from "../../../src/types/casilla";
 
-vi.mock("../../../src/stores/authStore", () => ({
-  useAuthStore: (selector: (state: { usuario: { nombreCompleto: string; correo: string } }) => unknown) =>
-    selector({ usuario: { nombreCompleto: "Titular autenticado", correo: "titular@example.test" } }),
-}));
+const titular: UsuarioPerfil = {
+  id: "titular", nombreCompleto: "Titular autenticado", correo: "titular@example.test", rol: "ESTUDIANTE",
+};
+const limpiarSuscripciones: Array<() => void> = [];
+
+afterEach(() => {
+  limpiarSuscripciones.splice(0).forEach((limpiar) => limpiar());
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function iniciarSesion(usuario: UsuarioPerfil, accessToken: string) {
+  useAuthStore.setState({ usuario, accessToken, refreshToken: "refresh-test", isAuthenticated: true });
+}
 
 // Mock completo y determinista del servicio de casilla sin llamadas a red ni localStorage
 vi.mock("../../../src/services/casillaService", () => ({
@@ -195,6 +207,7 @@ const mockNotificacionNotificada: Notificacion = {
       },
     ],
   },
+  documentoUrl: "s3://privado/acto.pdf",
   acuse: mockAcuseNotificado,
 };
 
@@ -232,11 +245,12 @@ function renderConQueryClient(ui: ReactElement) {
     },
   });
 
-  return render(
+  limpiarSuscripciones.push(protegerCacheCasilla(queryClient));
+  return { queryClient, ...render(
     <MemoryRouter>
       <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>
     </MemoryRouter>,
-  );
+  ) };
 }
 
 // ============================================================================
@@ -245,8 +259,15 @@ function renderConQueryClient(ui: ReactElement) {
 
 describe("Suite de Pruebas de Casilla Electrónica Ciudadana y Acuse Legal", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    iniciarSesion(titular, "token-titular");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 403 })));
     vi.mocked(casillaService.getEstadisticas).mockResolvedValue(mockEstadisticasBase);
+    vi.mocked(casillaService.marcarComoLeido).mockImplementation(async (id) => {
+      const aviso = listaNotificacionesCompleta.find((item) => item.id === id);
+      if (!aviso) throw new Error("Notificación no encontrada");
+      return { ...aviso, estado: "LEIDO", fechaLecturaIso: "2026-09-16T20:00:00Z" };
+    });
     vi.mocked(casillaService.getNotificaciones).mockImplementation(
       async (filtros?: FiltrosCasilla) => {
         let resultado = [...listaNotificacionesCompleta];
@@ -273,6 +294,145 @@ describe("Suite de Pruebas de Casilla Electrónica Ciudadana y Acuse Legal", () 
         return crearRespuestaPaginada(resultado, page, 1, limit);
       },
     );
+  });
+
+  it("abre SSE con el Bearer vigente, invalida solo Casilla y reemplaza la conexión al renovar", async () => {
+    const conexiones: Array<{ url: URL; opciones: RequestInit; enviar: (texto: string) => void }> = [];
+    const fetchSse = vi.fn(async (url: URL, opciones: RequestInit) => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          conexiones.push({
+            url, opciones,
+            enviar: (texto) => controller.enqueue(new TextEncoder().encode(texto)),
+          });
+          opciones.signal?.addEventListener("abort", () => controller.close(), { once: true });
+        },
+      });
+      return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
+    });
+    vi.stubGlobal("fetch", fetchSse);
+    const { queryClient, unmount } = renderConQueryClient(<StrictMode><CasillaElectronicaPage /></StrictMode>);
+    await screen.findByRole("button", { name: new RegExp(mockNotificacionLeida.numeroNotificacion) });
+    expect(fetchSse).toHaveBeenCalledTimes(1);
+    expect(conexiones[0].url.pathname).toBe("/api/v1/realtime/stream");
+    expect(conexiones[0].url.search).toBe("?canales=casilla");
+    expect(conexiones[0].opciones.headers).toMatchObject({ Authorization: "Bearer token-titular" });
+
+    const otraConsulta = CASILLA_QUERY_KEYS.sesion("otra-cuenta", 100);
+    queryClient.setQueryData(otraConsulta, ["otra consulta"]);
+    const invalidar = vi.spyOn(queryClient, "invalidateQueries");
+    await act(async () => {
+      conexiones[0].enviar(":heartbeat\r\n\r\nevent: casilla_notifi");
+      conexiones[0].enviar("cacion\r\ndata: {}\r\n\r\n");
+    });
+    expect(invalidar).toHaveBeenCalledExactlyOnceWith({
+      queryKey: CASILLA_QUERY_KEYS.sesion(titular.id, useAuthStore.getState().versionSesion),
+    });
+    expect(queryClient.getQueryState(otraConsulta)?.isInvalidated).toBe(false);
+
+    await act(() => useAuthStore.getState().setToken("token-renovado"));
+    expect(conexiones[0].opciones.signal?.aborted).toBe(true);
+    expect(fetchSse).toHaveBeenCalledTimes(2);
+    expect(conexiones[1].opciones.headers).toMatchObject({ Authorization: "Bearer token-renovado" });
+    unmount();
+    expect(conexiones[1].opciones.signal?.aborted).toBe(true);
+  });
+
+  it("reconecta tras un fallo de red y detiene los intentos de un token rechazado", async () => {
+    vi.useFakeTimers();
+    const fetchSse = vi.fn()
+      .mockRejectedValueOnce(new TypeError("Conexión interrumpida"))
+      .mockResolvedValue(new Response(null, { status: 401 }));
+    vi.stubGlobal("fetch", fetchSse);
+    await act(async () => { renderConQueryClient(<CasillaElectronicaPage />); });
+    expect(fetchSse).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(999));
+    expect(fetchSse).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(fetchSse).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(fetchSse).toHaveBeenCalledTimes(2);
+  });
+
+  it("purga la selección y la caché de la cuenta anterior al cambiar de usuario y al salir", async () => {
+    const user = userEvent.setup();
+    const versionAnterior = useAuthStore.getState().versionSesion;
+    const claveAnterior = CASILLA_QUERY_KEYS.sesion(titular.id, versionAnterior);
+    const { queryClient } = renderConQueryClient(<CasillaElectronicaPage />);
+    await user.click(await screen.findByRole("button", { name: new RegExp(mockNotificacionLeida.numeroNotificacion) }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(queryClient.getQueriesData({ queryKey: claveAnterior })).not.toHaveLength(0);
+
+    const otraCuenta = { ...titular, id: "otra-cuenta", nombreCompleto: "Segunda cuenta" };
+    const avisoB = { ...mockNotificacionLeida, asunto: "Aviso privado de la segunda cuenta" };
+    vi.mocked(casillaService.getNotificaciones).mockResolvedValue(crearRespuestaPaginada([avisoB]));
+    await act(() => iniciarSesion(otraCuenta, "token-segunda"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText(mockNotificacionLeida.asunto)).not.toBeInTheDocument();
+    expect(queryClient.getQueriesData({ queryKey: claveAnterior })).toHaveLength(0);
+    expect(await screen.findByText(avisoB.asunto)).toBeInTheDocument();
+
+    await act(() => useAuthStore.setState({ usuario: null, accessToken: null, isAuthenticated: false }));
+    expect(screen.queryByText(avisoB.asunto)).not.toBeInTheDocument();
+    expect(queryClient.getQueriesData({ queryKey: CASILLA_QUERY_KEYS.all })).toHaveLength(0);
+  });
+
+  it("muestra los errores de estadísticas, lectura, acuse y descarga y permite reintentar cada operación", async () => {
+    const user = userEvent.setup();
+    const leida = { ...mockNotificacionNoLeida, estado: "LEIDO" as const, fechaLecturaIso: "2026-09-16T20:15:30Z" };
+    vi.mocked(casillaService.getEstadisticas).mockRejectedValueOnce(new Error("Contadores no disponibles"));
+    vi.mocked(casillaService.marcarComoLeido).mockRejectedValueOnce(new Error("Falló el registro en servidor"))
+      .mockResolvedValueOnce(leida);
+    vi.mocked(casillaService.generarAcuseLegal).mockRejectedValueOnce(new Error("Acuse temporalmente no disponible"))
+      .mockResolvedValueOnce(respuestaAcusePara(leida));
+    vi.mocked(casillaService.descargarAcuse).mockRejectedValueOnce(new Error("PDF no disponible"))
+      .mockResolvedValueOnce(undefined);
+
+    renderConQueryClient(<CasillaElectronicaPage />);
+    expect(await screen.findByText(/Contadores no disponibles/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Reintentar estadísticas" }));
+    await waitFor(() => expect(screen.queryByText(/Contadores no disponibles/)).not.toBeInTheDocument());
+
+    await user.click(await screen.findByRole("button", { name: new RegExp(leida.numeroNotificacion) }));
+    const dialogo = within(screen.getByRole("dialog"));
+    expect(await dialogo.findByText(/Falló el registro en servidor/)).toBeInTheDocument();
+    expect(dialogo.getByText("Lectura sin registrar")).toBeInTheDocument();
+    await user.click(dialogo.getByRole("button", { name: "Reintentar lectura" }));
+    await waitFor(() => expect(dialogo.queryByText("Lectura sin registrar")).not.toBeInTheDocument());
+
+    await user.click(dialogo.getByRole("button", { name: "Confirmar y registrar acuse" }));
+    expect(await dialogo.findByText(/Acuse temporalmente no disponible/)).toBeInTheDocument();
+    await user.click(dialogo.getByRole("button", { name: "Reintentar registro del acuse" }));
+    await user.click(await dialogo.findByRole("button", { name: /Descargar Cédula de Acuse/ }));
+    expect(await dialogo.findByText("PDF no disponible")).toBeInTheDocument();
+    expect(dialogo.queryByText("Notificado válidamente")).not.toBeInTheDocument();
+    await user.click(dialogo.getByRole("button", { name: "Reintentar descarga del acuse" }));
+    await waitFor(() => expect(dialogo.queryByText("PDF no disponible")).not.toBeInTheDocument());
+  });
+
+  function respuestaAcusePara(notificacion: Notificacion): GenerarAcuseResponse {
+    const acuse = { ...mockAcuseNotificado, idNotificacion: notificacion.id };
+    return {
+      success: true, message: "Acuse registrado", data: acuse,
+      notificacionActualizada: { ...notificacion, estado: "NOTIFICADO", acuse },
+    };
+  }
+
+  it("mantiene abierto el detalle B cuando llega un acuse solicitado para A", async () => {
+    const user = userEvent.setup();
+    const a = mockNotificacionLeida;
+    const b = mockNotificacionNotificada;
+    let resolver!: (data: GenerarAcuseResponse) => void;
+    vi.mocked(casillaService.generarAcuseLegal).mockImplementationOnce(() => new Promise((resolve) => { resolver = resolve; }));
+    const { queryClient } = renderConQueryClient(<CasillaElectronicaPage />);
+    const invalidar = vi.spyOn(queryClient, "invalidateQueries");
+    await user.click(await screen.findByRole("button", { name: new RegExp(a.numeroNotificacion) }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Confirmar y registrar acuse" }));
+    await user.keyboard("{Escape}");
+    await user.click(await screen.findByRole("button", { name: new RegExp(b.numeroNotificacion) }));
+    await act(async () => resolver(respuestaAcusePara(a)));
+    await waitFor(() => expect(invalidar).toHaveBeenCalled());
+    expect(screen.getByRole("dialog")).toHaveAccessibleName(b.actoAdministrativo.numeroDocumento);
   });
 
   it("a) Renderiza el listado paginado de notificaciones del administrado", async () => {
@@ -317,7 +477,7 @@ describe("Suite de Pruebas de Casilla Electrónica Ciudadana y Acuse Legal", () 
       name: new RegExp(mockNotificacionNotificada.numeroNotificacion, "i"),
     });
     expect(
-      within(tarjetaNotificada).getByText("Notificado (Con Acuse)"),
+      within(tarjetaNotificada).getByText("Acuse registrado"),
     ).toBeInTheDocument();
   });
 
@@ -336,6 +496,7 @@ describe("Suite de Pruebas de Casilla Electrónica Ciudadana y Acuse Legal", () 
     await waitFor(() => {
       expect(casillaService.getNotificaciones).toHaveBeenLastCalledWith(
         expect.objectContaining({ tipo: "RESOLUCION" }),
+        expect.any(AbortSignal),
       );
     });
 
@@ -365,6 +526,7 @@ describe("Suite de Pruebas de Casilla Electrónica Ciudadana y Acuse Legal", () 
     await waitFor(() => {
       expect(casillaService.getNotificaciones).toHaveBeenLastCalledWith(
         expect.objectContaining({ fechaInicio: "2026-09-09" }),
+        expect.any(AbortSignal),
       );
     });
 
@@ -425,6 +587,7 @@ describe("Suite de Pruebas de Casilla Electrónica Ciudadana y Acuse Legal", () 
     await waitFor(() => {
       expect(casillaService.getNotificaciones).toHaveBeenLastCalledWith(
         expect.objectContaining({ page: 2 }),
+        expect.any(AbortSignal),
       );
     });
 
@@ -620,6 +783,7 @@ describe("Suite de Pruebas de Casilla Electrónica Ciudadana y Acuse Legal", () 
     await waitFor(() => {
       expect(casillaService.getNotificaciones).toHaveBeenLastCalledWith(
         expect.objectContaining({ busqueda: "Titulación" }),
+        expect.any(AbortSignal),
       );
     });
 
@@ -630,6 +794,7 @@ describe("Suite de Pruebas de Casilla Electrónica Ciudadana y Acuse Legal", () 
     await waitFor(() => {
       expect(casillaService.getNotificaciones).toHaveBeenLastCalledWith(
         expect.objectContaining({ limit: 10 }),
+        expect.any(AbortSignal),
       );
     });
 
@@ -646,6 +811,7 @@ describe("Suite de Pruebas de Casilla Electrónica Ciudadana y Acuse Legal", () 
           tipo: "TODOS",
           estado: "TODOS",
         }),
+        expect.any(AbortSignal),
       );
     });
   });
@@ -665,6 +831,7 @@ describe("Suite de Pruebas de Casilla Electrónica Ciudadana y Acuse Legal", () 
     await waitFor(() => {
       expect(casillaService.getNotificaciones).toHaveBeenLastCalledWith(
         expect.objectContaining({ estado: "NO_LEIDO" }),
+        expect.any(AbortSignal),
       );
     });
 
@@ -677,6 +844,7 @@ describe("Suite de Pruebas de Casilla Electrónica Ciudadana y Acuse Legal", () 
     await waitFor(() => {
       expect(casillaService.getNotificaciones).toHaveBeenLastCalledWith(
         expect.objectContaining({ estado: "LEIDO" }),
+        expect.any(AbortSignal),
       );
     });
 
@@ -689,6 +857,7 @@ describe("Suite de Pruebas de Casilla Electrónica Ciudadana y Acuse Legal", () 
     await waitFor(() => {
       expect(casillaService.getNotificaciones).toHaveBeenLastCalledWith(
         expect.objectContaining({ estado: "NOTIFICADO" }),
+        expect.any(AbortSignal),
       );
     });
   });
@@ -717,6 +886,7 @@ describe("Suite de Pruebas de Casilla Electrónica Ciudadana y Acuse Legal", () 
     await user.click(botonDescargarPdf);
     expect(casillaService.descargarDocumento).toHaveBeenCalledWith(
       mockNotificacionNotificada.id,
+      expect.any(AbortSignal),
     );
 
     // Descargar Acuse oficial
@@ -726,6 +896,7 @@ describe("Suite de Pruebas de Casilla Electrónica Ciudadana y Acuse Legal", () 
     await user.click(botonDescargarAcuse);
     expect(casillaService.descargarAcuse).toHaveBeenCalledWith(
       mockNotificacionNotificada.id,
+      expect.any(AbortSignal),
     );
 
     // Cerrar modal con botón Cerrar

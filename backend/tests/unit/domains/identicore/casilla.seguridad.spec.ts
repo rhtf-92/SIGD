@@ -4,6 +4,7 @@ import type { Pool } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import { crearRouterCasilla } from '../../../../src/domains/identicore/casilla.router.js';
 import { firmarTokenAcceso } from '../../../../src/core/auth/jwt.service.js';
+import { errorMiddleware } from '../../../../src/middleware/error-middleware.js';
 
 const USUARIO_A = '11111111-1111-4111-8111-111111111111';
 const USUARIO_B = '22222222-2222-4222-8222-222222222222';
@@ -16,8 +17,9 @@ const FILA = {
   cut: 'EXP-2026-000001',
   asunto: 'Notificación privada',
   tipo_acto: 'RESOLUCION',
+  tipo_casilla: 'RESOLUCION',
   numero_documento: 'RD-1',
-  cuerpo: 'Contenido privado',
+  cuerpo: 'Contenido privado' as unknown,
   referencia: null,
   estado: 'NO_LEIDO',
   fecha_deposito: new Date('2026-01-01T00:00:00Z'),
@@ -70,10 +72,7 @@ function crearApp(overrides: Partial<typeof FILA> = {}) {
   const app = express();
   app.use(express.json());
   app.use('/api/v1', crearRouterCasilla({ query } as unknown as Pool));
-  app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    const status = typeof error === 'object' && error !== null && 'status' in error ? Number(error.status) : 500;
-    res.status(status).json({ error: 'request failed' });
-  });
+  app.use(errorMiddleware);
   return { app, query };
 }
 
@@ -106,10 +105,45 @@ describe('seguridad de Casilla Electrónica', () => {
     expect(response.status).toBe(200);
     const consulta = query.mock.calls.find(([sql]) => String(sql).includes('FROM sigd_auth.notificacion_casilla') && String(sql).includes('COUNT(*)'));
     expect(String(consulta?.[0])).toContain('id_acuse IS NOT NULL');
-    expect(String(consulta?.[0])).toContain('tipo_acto ILIKE ANY');
+    expect(String(consulta?.[0])).toContain("THEN 'RESOLUCION'");
+    expect(String(consulta?.[0])).toContain("ELSE 'OTRO' END = $2");
     expect(String(consulta?.[0])).toContain('fecha_deposito >=');
     expect(String(consulta?.[0])).toContain('fecha_deposito <');
-    expect(consulta?.[1]).toEqual([USUARIO_B, ['RESOLUCION%', 'RESOLUCIÓN%'], '2026-01-01', '2026-01-31']);
+    expect(consulta?.[1]).toEqual([USUARIO_B, 'RESOLUCION', '2026-01-01', '2026-01-31']);
+  });
+
+  it.each([
+    ['get', '/no-es-uuid'],
+    ['patch', '/no-es-uuid/lectura'],
+    ['post', '/no-es-uuid/acuse'],
+    ['get', '/no-es-uuid/documento/descargar'],
+    ['get', '/no-es-uuid/acuse/descargar'],
+    ['get', '/id%ZZ'],
+  ] as const)('rechaza un identificador inválido en %s %s sin consultar PostgreSQL', async (method, sufijo) => {
+    const { app, query } = crearApp();
+    const response = await request(app)[method](`/api/v1/casilla/notificaciones${sufijo}`)
+      .set('Authorization', `Bearer ${token(USUARIO_B)}`);
+    expect(response.status).toBe(400);
+    expect(response.body).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      invalidParams: [{ name: 'id', reason: expect.any(String) }],
+    });
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('usa la misma clasificación en la proyección y el filtro y parametriza el número documental', async () => {
+    const { app, query } = crearApp({ tipo_acto: 'Notificación Observación', tipo_casilla: 'NOTIFICACION_OBSERVACION' });
+    const response = await request(app).get('/api/v1/casilla/notificaciones')
+      .query({ tipo: 'NOTIFICACION_OBSERVACION', busqueda: 'RD-1' }).set('Authorization', `Bearer ${token(USUARIO_B)}`);
+    expect(response.status).toBe(200);
+    expect(response.body.data[0]).toMatchObject({ tipo: 'NOTIFICACION_OBSERVACION', numeroDocumento: 'RD-1' });
+    const [[conteo, params], [listado]] = query.mock.calls.filter(([sql]) => sql.includes('notificacion_casilla'));
+    expect(conteo).toContain('numero_documento ILIKE $3');
+    expect(listado).toContain('numero_documento ILIKE $3');
+    expect(params).toEqual([USUARIO_B, 'NOTIFICACION_OBSERVACION', '%RD-1%']);
+    const clasificacion = conteo.match(/CASE [\s\S]+?ELSE 'OTRO' END/)?.[0];
+    expect(clasificacion).toContain("ARRAY['NOTIFICACION DE OBSERVACION%', 'NOTIFICACION OBSERVACION%']");
+    expect(listado).toContain(`${clasificacion} AS tipo_casilla`);
   });
 
   it.each([
@@ -144,6 +178,7 @@ describe('seguridad de Casilla Electrónica', () => {
       .set('Authorization', `Bearer ${token(USUARIO_B)}`);
 
     expect(detalle.status).toBe(200);
+    expect(detalle.headers['cache-control']).toBe('no-store, private');
     expect(detalle.body.actoAdministrativo.hashIntegridadSha256).toBe('');
     expect(detalle.body.actoAdministrativo.cvd).toBe('');
     expect(detalle.body.actoAdministrativo.firmantes).toEqual([]);
@@ -199,10 +234,47 @@ describe('seguridad de Casilla Electrónica', () => {
     expect(response.body.tipo).toBe('RESOLUCION');
   });
 
-  it('devuelve el mismo acuse persistido al repetir la solicitud', async () => {
-    const { app } = crearApp();
+  it('lista un PENDIENTE histórico y lo incluye en el conteo de no leídas con la misma condición', async () => {
+    const { app, query } = crearApp({
+      estado: 'PENDIENTE', tipo_acto: 'NOTIFICACION_OBSERVACION',
+      tipo_casilla: 'NOTIFICACION_OBSERVACION',
+      cuerpo: { cuerpo: 'Texto histórico de la observación' },
+    });
+    const auth = `Bearer ${token(USUARIO_B)}`;
+    const listado = await request(app).get('/api/v1/casilla/notificaciones')
+      .query({ estado: 'NO_LEIDO' }).set('Authorization', auth);
+    const stats = await request(app).get('/api/v1/casilla/estadisticas').set('Authorization', auth);
+
+    expect(listado.body.data[0]).toMatchObject({
+      estado: 'NO_LEIDO', tipo: 'NOTIFICACION_OBSERVACION',
+      actoAdministrativo: { resumenLegal: 'Texto histórico de la observación' },
+    });
+    expect(stats.status).toBe(200);
+    const consultas = query.mock.calls.filter(([sql]) => sql.includes('notificacion_casilla'));
+    expect(consultas).toHaveLength(3);
+    for (const [sql] of consultas) {
+      expect(sql).toContain("estado IN ('NO_LEIDO', 'PENDIENTE', 'NOTIFICADO') AND id_acuse IS NULL");
+    }
+  });
+
+  it.each([{ body: {} }, { body: { confirmacionAdministrado: false } }, { body: { confirmacionAdministrado: 'true' } }])(
+    'rechaza la primera emisión sin confirmación booleana afirmativa ($body)', async ({ body }) => {
+      const { app, query } = crearApp();
+      const response = await request(app).post(`/api/v1/casilla/notificaciones/${ID_PROPIO}/acuse`)
+        .set('Authorization', `Bearer ${token(USUARIO_B)}`).send(body);
+      expect(response.status).toBe(400);
+      expect(response.body.invalidParams).toEqual([
+        { name: 'confirmacionAdministrado', reason: expect.any(String) },
+      ]);
+      expect(query.mock.calls.some(([sql]) => sql.includes('SET id_acuse'))).toBe(false);
+    },
+  );
+
+  it('devuelve el mismo acuse al repetir la solicitud sin cuerpo y sin volver a escribir', async () => {
+    const { app, query } = crearApp();
     const endpoint = `/api/v1/casilla/notificaciones/${ID_PROPIO}/acuse`;
-    const primero = await request(app).post(endpoint).set('Authorization', `Bearer ${token(USUARIO_B)}`);
+    const primero = await request(app).post(endpoint).set('Authorization', `Bearer ${token(USUARIO_B)}`)
+      .send({ confirmacionAdministrado: true, notificacionId: ID_PROPIO, metadataCliente: { navegador: 'test' } });
     const segundo = await request(app).post(endpoint).set('Authorization', `Bearer ${token(USUARIO_B)}`);
     expect(primero.status).toBe(201);
     expect(segundo.status).toBe(200);
@@ -210,5 +282,11 @@ describe('seguridad de Casilla Electrónica', () => {
     expect(segundo.body.data.hashSha256Acuse).toBe(primero.body.data.hashSha256Acuse);
     expect(segundo.body.data.timestampGeneracionIso).toBe(primero.body.data.timestampGeneracionIso);
     expect(segundo.body.data.cvdAcuse).toBe('');
+    expect(segundo.body.data.selladoTiempo).toBe(segundo.body.data.timestampGeneracionIso);
+    expect(segundo.body.data.hashSha256).toBe(segundo.body.data.hashSha256Acuse);
+    expect(segundo.body.notificacionActualizada).toMatchObject({
+      id: ID_PROPIO, estado: 'NOTIFICADO', acuse: { idNotificacion: ID_PROPIO, fechaEfectoLegal: 'No registrada' },
+    });
+    expect(query.mock.calls.filter(([sql]) => sql.includes('SET id_acuse'))).toHaveLength(1);
   });
 });

@@ -80,6 +80,7 @@ export interface Notificacion {
   fechaDepositoIso: string; // Timestamp ISO-8601 de depósito en buzón
   fechaLecturaIso?: string | null; // Primer acceso
   fechaNotificadoIso?: string | null; // Fecha registrada del acuse
+  documentoUrl?: string | null; // Referencia registrada. La descarga siempre se solicita por ID.
   requiereAcuse: boolean;
   actoAdministrativo: ActoAdministrativo;
   acuse?: AcuseNotificacion | null;
@@ -111,7 +112,7 @@ export interface NotificacionesResponse {
 
 export interface GenerarAcuseRequest {
   notificacionId: string;
-  confirmacionAdministrado: boolean;
+  confirmacionAdministrado: true;
   metadataCliente?: {
     navegador?: string;
     zonaHoraria?: string;
@@ -121,7 +122,11 @@ export interface GenerarAcuseRequest {
 export interface GenerarAcuseResponse {
   success: boolean;
   message: string;
-  data: AcuseNotificacion;
+  data: AcuseNotificacion & {
+    selladoTiempo?: string;
+    hashSha256?: string;
+    mensajeLegal?: string;
+  };
   notificacionActualizada: Notificacion;
 }
 

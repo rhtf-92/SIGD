@@ -116,6 +116,7 @@ function numerosPositivos(valor: string | undefined, porDefecto: number): number
   const numero = Number(valor);
   return Number.isFinite(numero) && numero > 0 ? numero : porDefecto;
 }
+//solo indexa backend/knowledge/asistente/.
 
 function directoriosRag(): string[] {
   return [path.resolve(process.cwd(), 'knowledge', 'asistente')];
@@ -182,6 +183,8 @@ function cortarTexto(texto: string, maximo: number): string[] {
   if (resto.length > 0) partes.push(resto);
   return partes;
 }
+
+//fragmenta los documentos
 
 function fragmentarDocumento(documento: DocumentoRag): DocumentoRag[] {
   const secciones = documento.contenido.split(/\n(?=##\s+)/g);
@@ -438,6 +441,7 @@ export class AsistenteLLM implements AsistenteMotor {
     if (reintento.truncada) {
       throw new Error('El motor LLM volvió a truncar la respuesta después del reintento.');
     }
+    //responder arma el contexto y devuelve fuentes.
     return reintento.contenido;
   }
 

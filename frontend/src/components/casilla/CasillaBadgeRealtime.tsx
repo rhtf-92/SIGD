@@ -1,21 +1,18 @@
-/* Indicador visual de campanilla de notificaciones en tiempo real (ENT-M01-05).
-   Muestra el conteo real de "no leídos" (reutilizando useCasilla, ya conectado
-   al backend) y aplica una animación de pulso cada vez que useCasillaNotifications
-   detecta un evento SSE nuevo. */
+interface Props {
+  noLeidas?: number;
+  isLoadingStats: boolean;
+  sseConectado: boolean;
+  notificacionesRecibidas: number;
+}
 
-import { useCasilla } from "../../hooks/useCasilla";
-import { useCasillaNotifications } from "../../hooks/useCasillaNotifications";
-
-export function CasillaBadgeRealtime() {
-  const { stats, isLoadingStats } = useCasilla();
-  const { sseConectado, notificacionesRecibidas } = useCasillaNotifications();
+export function CasillaBadgeRealtime({ noLeidas, isLoadingStats, sseConectado, notificacionesRecibidas }: Props) {
   const animar = notificacionesRecibidas > 0;
-
-  const noLeidas = stats.noLeidos;
 
   const mensajeAccesible = isLoadingStats
     ? "Cargando notificaciones de la casilla electrónica"
-    : noLeidas > 0
+    : noLeidas === undefined
+      ? "No se pudo consultar el conteo de notificaciones"
+      : noLeidas > 0
       ? `${noLeidas} notificaciones sin leer en su casilla electrónica`
       : "No tiene notificaciones pendientes en su casilla electrónica";
 
@@ -29,7 +26,7 @@ export function CasillaBadgeRealtime() {
       >
         🔔
       </span>
-      {noLeidas > 0 && (
+      {noLeidas !== undefined && noLeidas > 0 && (
         <span
           className={`absolute -top-1 -right-1 flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-[#006EC7] px-1 text-xs font-bold text-white ${
             animar ? "animate-ping" : ""
@@ -41,7 +38,7 @@ export function CasillaBadgeRealtime() {
       )}
       <span className="sr-only">
         {mensajeAccesible}
-        {!sseConectado && " (actualizando periódicamente)"}
+        {!sseConectado && " (actualización en tiempo real no disponible)"}
       </span>
     </div>
   );

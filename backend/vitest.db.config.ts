@@ -8,6 +8,7 @@ export default defineConfig({
       'tests/integration/domains/organicore/admin-reports-auth.integration.test.ts',
       'tests/integration/domains/identicore/refresh-concurrency.test.ts',
       'tests/integration/domains/identicore/casilla-concurrency.test.ts',
+      'tests/integration/domains/identicore/casilla-migracion.test.ts',
     ],
     globalSetup: ['./tests/setup/global-setup.ts'],
     fileParallelism: false,

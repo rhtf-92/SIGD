@@ -718,11 +718,13 @@ describe('migraciones correctivas (22, 23, 24): PostgreSQL 18 efímero, aislado,
     await cluster.conBaseTemporalAislada(async ({ cliente, crearPool }) => {
       const pool = crearPool();
 
-      // 1) Aplicar los 27 archivos SQL canónicos, incluida la recepción presencial incremental.
+      // 1) Aplicar los 28 archivos SQL canónicos, incluida Casilla después de recepción presencial.
       const aplicadas = await ejecutarMigraciones(pool);
-      expect(aplicadas).toHaveLength(27);
+      expect(aplicadas).toHaveLength(28);
       expect(aplicadas).toContain('19_sigd_admin_rbac_permissions.sql');
       expect(aplicadas).toContain('23_sigd_superadmin_hardening.sql');
+      expect(aplicadas).toContain('26_sigd_recepcion_presencial.sql');
+      expect(aplicadas.at(-1)).toBe('27_sigd_auth_casilla_outbox.sql');
 
       // Como aún no existe otra cuenta ADMINISTRADOR funcional, la migración 23 preserva el acceso administrativo.
       const seedInicial = await cliente.query<{ activo: boolean; bloqueado_hasta: Date | null }>(`
@@ -1033,9 +1035,11 @@ describe('migraciones correctivas (22, 23, 24): PostgreSQL 18 efímero, aislado,
     await cluster.conBaseTemporalAislada(async ({ cliente, crearPool }) => {
       const pool = crearPool();
 
-      // Ejecutar los 27 archivos canónicos, incluida 26_sigd_recepcion_presencial, sin exclusiones.
+      // Ejecutar los 28 archivos canónicos, incluida 27_sigd_auth_casilla_outbox, sin exclusiones.
       const aplicadas = await ejecutarMigraciones(pool);
-      expect(aplicadas).toHaveLength(27);
+      expect(aplicadas).toHaveLength(28);
+      expect(aplicadas).toContain('26_sigd_recepcion_presencial.sql');
+      expect(aplicadas.at(-1)).toBe('27_sigd_auth_casilla_outbox.sql');
 
       // Reproducir además el escenario MGD del PR #200 (18_5 IF NOT EXISTS + re-aplicación idempotente del contrato MGD) junto con 22, 23 y 24.
       await cliente.query(`

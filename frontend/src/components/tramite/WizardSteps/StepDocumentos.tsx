@@ -52,15 +52,15 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
   isSubmitting = false,
 }) => {
   const formId = useId();
-  const { upload } = usePresignedUpload();
-  const [CATALOGO_TUPA_INSTITUCIONAL,setCatalogo]=useState<{id:string;nombre:string;unidad:string}[]>([]);
+  const { upload, status: uploadStatus, progress: uploadProgress, error: uploadError } = usePresignedUpload();
+  const [CATALOGO_TUPA_INSTITUCIONAL,setCatalogo]=useState<{id:string;codigo:string;nombre:string;unidad:string}[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [fileError, setFileError] = useState<string | null>(null);
   useEffect(() => {
     const control = new AbortController();
     apiClient
-      .get<Array<{ id: string; denominacion: string; unidad_organica: string }>>(
+      .get<Array<{ id: string; codigo?: string; denominacion: string; unidad_organica: string }>>(
         '/api/v1/tramites/tupa',
         { signal: control.signal },
       )
@@ -68,6 +68,7 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
         setCatalogo(
           respuesta.data.map((tramite) => ({
             id: tramite.id,
+            codigo: tramite.codigo ?? tramite.id,
             nombre: tramite.denominacion,
             unidad: tramite.unidad_organica,
           })),
@@ -159,7 +160,13 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
 
     try {
       const cargado = await upload(file);
-      if(!cargado) throw new Error('Carga no confirmada');
+      if (!cargado) {
+        setFileError(
+          uploadError?.message ||
+            'No se pudo completar la carga y confirmación del archivo PDF en el servidor.',
+        );
+        return;
+      }
       const nuevoArchivo: ArchivoTramite = {
         nombre:file.name,peso:file.size,hashSha256:cargado.sha256,storageUrl:cargado.s3Key,
       };
@@ -169,8 +176,12 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
           archivos: [...data.archivos, nuevoArchivo],
         },
       });
-    } catch {
-      setFileError('No se pudo calcular la huella criptográfica SHA-256 del archivo seleccionado.');
+    } catch (err: unknown) {
+      setFileError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo procesar o subir el archivo PDF seleccionado.',
+      );
     } finally {
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
@@ -252,7 +263,7 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
             <option value="">-- Seleccione un procedimiento oficial --</option>
             {CATALOGO_TUPA_INSTITUCIONAL.map((t) => (
               <option key={t.id} value={t.id}>
-                {t.id} — {t.nombre} ({t.unidad})
+                {t.codigo} — {t.nombre} ({t.unidad})
               </option>
             ))}
           </select>
@@ -418,10 +429,34 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
             />
           </label>
 
+          {/* Progreso de carga y verificación criptográfica */}
+          {(uploadStatus === 'validating' ||
+            uploadStatus === 'hashing' ||
+            uploadStatus === 'requesting-url' ||
+            uploadStatus === 'uploading') && (
+            <div className="space-y-1.5" role="status" aria-live="polite">
+              <div className="flex justify-between text-xs font-medium text-[#006EC7]">
+                <span>
+                  {uploadStatus === 'validating' && 'Validando estructura PDF…'}
+                  {uploadStatus === 'hashing' && 'Calculando huella SHA-256…'}
+                  {uploadStatus === 'requesting-url' && 'Preparando canal seguro…'}
+                  {uploadStatus === 'uploading' && 'Subiendo y verificando documento…'}
+                </span>
+                <span>{uploadProgress}%</span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className="h-full bg-[#006EC7] transition-all duration-150"
+                  style={{ width: `${uploadProgress}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           {/* Error de archivo */}
-          {fileError && (
+          {(fileError || (uploadStatus === 'error' && uploadError)) && (
             <p role="alert" className="text-xs font-semibold text-red-600">
-              ⚠️ {fileError}
+              ⚠️ {fileError || uploadError?.message}
             </p>
           )}
 
