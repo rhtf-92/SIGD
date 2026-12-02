@@ -22,8 +22,7 @@ interface ConsentimientoLey29733ModalProps {
   onSubmit: (payload: { consentimiento_ley_29733: true }) => void | Promise<void>;
 }
 
-export function ConsentimientoLey29733Modal({
-  isOpen,
+function ConsentimientoLey29733ModalContent({
   isSubmitting = false,
   onClose,
   onSubmit,
@@ -32,21 +31,13 @@ export function ConsentimientoLey29733Modal({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isOpen) {
-      setConsentimiento(false);
-      setError(null);
-      return;
-    }
-
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !isSubmitting) onClose();
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, isSubmitting, onClose]);
-
-  if (!isOpen) return null;
+  }, [isSubmitting, onClose]);
 
   async function handleSubmit() {
     setError(null);
@@ -160,4 +151,11 @@ export function ConsentimientoLey29733Modal({
       </section>
     </div>
   );
+}
+
+export function ConsentimientoLey29733Modal(
+  props: ConsentimientoLey29733ModalProps,
+) {
+  if (!props.isOpen) return null;
+  return <ConsentimientoLey29733ModalContent {...props} />;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { FolderOpen, Gem, Search } from "lucide-react";
 
 import BandejaTabFilter from "../../components/expedientes/BandejaTabFilter";
@@ -79,8 +79,9 @@ function calcularConteosPorEstado(
 
 export default function BandejaExpedientesPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [estadoActivo, setEstadoActivo] = useState<EstadoFlujoExpediente>("PENDIENTE");
-  const [busqueda, setBusqueda] = useState("");
+  const [busqueda, setBusqueda] = useState(() => searchParams.get("buscar") ?? "");
   const [filtroCcd, setFiltroCcd] = useState<RutaCcdSeleccionada | null>(null);
   const [mostrarFiltroCcd, setMostrarFiltroCcd] = useState(false);
   const [ahora, setAhora] = useState(() => Date.now());

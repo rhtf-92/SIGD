@@ -1,5 +1,5 @@
 import { useNavigate, useLocation } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Users,
   ShieldCheck,
@@ -53,16 +53,15 @@ const ADMIN_ROUTES = [
 export default function AdminSidebarNav() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [colapsado, setColapsado] = useState(false);
-
-  useEffect(() => {
+  const [colapsado, setColapsado] = useState(() => {
     if (typeof window !== "undefined") {
       const guardado = window.localStorage.getItem("adminSidebarColapsado");
       if (guardado) {
-        setColapsado(guardado === "true");
+        return guardado === "true";
       }
     }
-  }, []);
+    return false;
+  });
 
   const toggleColapsado = () => {
     setColapsado((prev) => {

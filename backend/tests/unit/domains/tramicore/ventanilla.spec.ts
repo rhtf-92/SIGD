@@ -30,17 +30,20 @@ describe('Módulo TramiCore - Ventanilla Presencial y Ticket', () => {
     // CUT canónico EXP-YYYY-XXXXXX y referencia del expediente insertado
     expect(resultado.cut).toBe('EXP-2026-123456');
     expect(resultado.expedienteId).toBe('e-expediente-1');
+    expect(resultado.cargo.codigo).toMatch(/^CARGO-[A-F0-9]{12}$/);
     expect(resultado.cargo.cut).toBe('EXP-2026-123456');
     expect(resultado.ticketImpresion).toContain('EXP-2026-123456');
+    expect(resultado.ticketImpresion).toContain(resultado.cargo.codigo);
 
     // El INSERT de expediente usa el contrato canónico (codigo_expediente), no el legado (cut/id_expediente)
     const sqlExpediente = mockDbClient.query.mock.calls[3][0] as string;
     expect(sqlExpediente).toContain('codigo_expediente');
     expect(sqlExpediente).not.toContain('id_expediente');
     expect(sqlExpediente).not.toContain('00000000-0000-0000-0000-000000000001');
-    expect(mockDbClient.query).toHaveBeenCalledTimes(6);
+    expect(mockDbClient.query).toHaveBeenCalledTimes(7);
     const sqlTramite = mockDbClient.query.mock.calls[5][0] as string;
     expect(sqlTramite).toContain('INSERT INTO sigd_tra.tramite');
+    expect(mockDbClient.query.mock.calls[6][0]).toContain('INSERT INTO sigd_tra.cargo_digital');
   });
 
   it('Debe generar el ticket térmico cumpliendo el Criterio de Aceptación (Hash SHA-256)', () => {

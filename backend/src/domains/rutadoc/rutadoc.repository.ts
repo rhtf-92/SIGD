@@ -9,6 +9,9 @@ interface FilaBandeja {
   fecha_radicacion: Date;
   estado_actual: EstadoRutaDoc;
   area_actual_id: string | null;
+  fecha_limite?: Date | null;
+  solicitante_nombre?: string | null;
+  total_folios?: number | null;
 }
 
 interface FilaBandejaConContadores {
@@ -55,7 +58,17 @@ export const SQL_LISTAR_RUTADOC = `
   SELECT e.expediente_id::text AS id_expediente, e.codigo_expediente AS cut, t.asunto,
          e.fecha_radicacion AS fecha_radicacion,
          COALESCE(ultimo.estado_nuevo, 'REGISTRADO') AS estado_actual,
-         ultimo.area_actual_id
+         ultimo.area_actual_id,
+         e.fecha_limite,
+         COALESCE(
+           (SELECT pn.nombre_completo FROM sigd_auth.persona_natural pn
+             WHERE pn.id_persona = e.solicitante_id),
+           (SELECT pj.razon_social FROM sigd_auth.persona_juridica pj
+             WHERE pj.id_persona = e.solicitante_id)
+         ) AS solicitante_nombre,
+         (SELECT COALESCE(sum(f.folio_fin - f.folio_inicio + 1), 0)::integer
+            FROM sigd_tra.expediente_documento_folio f
+           WHERE f.expediente_id = e.expediente_id) AS total_folios
   ${BASE} ${FILTROS}
     AND COALESCE(ultimo.estado_nuevo, 'REGISTRADO') = ANY($5::text[])
     AND ($6::timestamptz IS NULL OR
@@ -127,6 +140,9 @@ function mapearResumen(fila: FilaBandeja): ExpedienteResumen {
     fechaRadicacion: new Date(fila.fecha_radicacion).toISOString(),
     estadoActual: fila.estado_actual,
     areaActualId: fila.area_actual_id,
+    fechaLimite: fila.fecha_limite ? new Date(fila.fecha_limite).toISOString() : null,
+    solicitanteNombre: fila.solicitante_nombre ?? null,
+    totalFolios: fila.total_folios ?? 0,
   };
 }
 
@@ -172,6 +188,16 @@ export class RepositorioPostgresRutaDoc implements RepositorioRutaDoc {
              e.fecha_radicacion AS fecha_radicacion,
              COALESCE(ultimo.estado_nuevo, 'REGISTRADO') AS estado_actual,
              ultimo.area_actual_id,
+             e.fecha_limite,
+             COALESCE(
+               (SELECT pn.nombre_completo FROM sigd_auth.persona_natural pn
+                 WHERE pn.id_persona = e.solicitante_id),
+               (SELECT pj.razon_social FROM sigd_auth.persona_juridica pj
+                 WHERE pj.id_persona = e.solicitante_id)
+             ) AS solicitante_nombre,
+             (SELECT COALESCE(sum(f.folio_fin - f.folio_inicio + 1), 0)::integer
+                FROM sigd_tra.expediente_documento_folio f
+               WHERE f.expediente_id = e.expediente_id) AS total_folios,
              e.solicitante_id::text AS solicitante_id,
              ultimo.id_movimiento::text, ultimo.evento, ultimo.fecha_hora,
              ultimo.usuario_operador_id::text

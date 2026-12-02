@@ -1,7 +1,9 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 import VentanillaPresencialPage from "../../../src/pages/tramite/VentanillaPresencialPage";
@@ -53,17 +55,24 @@ const cargoMuestra: CargoOficialTramite = {
   urlSeguimiento: "https://sigd.iestpsuiza.edu.pe/tramite?cut=EXP-2026-000155",
 };
 
+function renderConProveedor(ui: ReactElement) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>{ui}</MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
 describe("Suite de Pruebas de Ventanilla Presencial y Ticket Cargo CUT (ENT-M02-05)", () => {
   beforeEach(() => {
     vi.spyOn(apiClient, "post").mockResolvedValue(mockRespuestaVentanilla as any);
   });
 
   it("renderiza el formulario de ventanilla presencial con campos obligatorios y conmutador de persona", () => {
-    render(
-      <MemoryRouter>
-        <VentanillaPresencialPage />
-      </MemoryRouter>,
-    );
+    renderConProveedor(<VentanillaPresencialPage />);
 
     expect(
       screen.getByRole("heading", { name: /Ventanilla Presencial de Atención al Ciudadano/i }),
@@ -80,11 +89,7 @@ describe("Suite de Pruebas de Ventanilla Presencial y Ticket Cargo CUT (ENT-M02-
   it("muestra requisitos, tarifas y datos del procedimiento TUPA seleccionado", async () => {
     const user = userEvent.setup();
 
-    render(
-      <MemoryRouter>
-        <VentanillaPresencialPage />
-      </MemoryRouter>,
-    );
+    renderConProveedor(<VentanillaPresencialPage />);
 
     await user.selectOptions(screen.getByLabelText(/Procedimiento TUPA 2026/i), "01");
 
@@ -113,11 +118,7 @@ describe("Suite de Pruebas de Ventanilla Presencial y Ticket Cargo CUT (ENT-M02-
   it("completa el flujo de registro en ventanilla y despliega el modal de cargo con CUT generado", async () => {
     const user = userEvent.setup();
 
-    render(
-      <MemoryRouter>
-        <VentanillaPresencialPage />
-      </MemoryRouter>,
-    );
+    renderConProveedor(<VentanillaPresencialPage />);
 
     await user.type(screen.getByLabelText(/Número de Documento \*/i), "74561238");
     await user.type(screen.getByLabelText(/Apellidos y Nombres \*/i), "Sergio Serruche");
@@ -130,8 +131,9 @@ describe("Suite de Pruebas de Ventanilla Presencial y Ticket Cargo CUT (ENT-M02-
     await user.click(botonRegistrar);
 
     // Debe abrir el modal de cargo con el CUT generado
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
-    expect(screen.getByText(/Sergio Serruche/i)).toBeInTheDocument();
-    expect(screen.getByText(/EXP-2026-/i)).toBeInTheDocument();
+    const dialogo = await screen.findByRole("dialog");
+    expect(dialogo).toBeInTheDocument();
+    expect(within(dialogo).getByText(/Sergio Serruche/i)).toBeInTheDocument();
+    expect(within(dialogo).getByText(/EXP-2026-/i)).toBeInTheDocument();
   });
 });

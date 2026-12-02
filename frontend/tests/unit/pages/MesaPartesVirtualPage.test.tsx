@@ -84,6 +84,21 @@ describe("MesaPartesVirtualPage — radicación real", () => {
             cut: "EXP-2026-000001",
             fechaEnvioReal: "2026-11-24T18:00:00.000Z",
             fechaRadicacionLegal: "2026-11-24T13:00:00.000Z",
+            fechaLimite: "2026-12-05T13:00:00.000Z",
+            diferidoPorCorte: true,
+            totalFolios: 1,
+            tipoTramite: {
+              codigo: "TUPA-01",
+              denominacion: "Constancia de estudios",
+              unidadOrganica: "Secretaría Académica",
+              plazoDias: 7,
+            },
+            cargoDigital: {
+              codigo: "CARGO-TEST0001",
+              hashSha256: "a".repeat(64),
+              qrContenido: "SIGD://cargo/CARGO-TEST0001",
+            },
+            mensajeLegal: "Recibido dentro del horario de atención.",
           },
         } as never;
       }
@@ -158,7 +173,7 @@ describe("MesaPartesVirtualPage — radicación real", () => {
           ],
         }),
       );
-      expect(screen.getByText(/EXP-2026-000001/)).toBeInTheDocument();
+      expect(screen.getAllByText(/EXP-2026-000001/).length).toBeGreaterThan(0);
     });
   });
 

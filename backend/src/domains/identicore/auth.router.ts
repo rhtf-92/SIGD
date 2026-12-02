@@ -205,9 +205,11 @@ export function crearRouterAuth(pool: Pool): Router {
     const query = `
       SELECT c.id_usuario, c.id_persona, c.usuario, c.correo,
              COALESCE(pn.nombre_completo, pj.razon_social, c.usuario) AS nombre_completo,
+             COALESCE(pdoc.id_documento, '') AS documento,
              COALESCE(r.codigo, 'ESTUDIANTE') AS rol_codigo,
              p.area_id, p.cargo_id, p.telefono
         FROM sigd_auth.cuenta_usuario c
+        LEFT JOIN sigd_auth.persona pdoc ON pdoc.id_persona = c.id_persona
         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = c.id_persona
         LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = c.id_persona
         LEFT JOIN sigd_org.usuario_rol ur ON ur.id_usuario = c.id_usuario AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
@@ -230,6 +232,7 @@ export function crearRouterAuth(pool: Pool): Router {
       usuario: usuario.usuario,
       username: usuario.usuario,
       nombreCompleto: usuario.nombre_completo,
+      documento: usuario.documento,
       correo: usuario.correo,
       rol: usuario.rol_codigo,
       areaId: usuario.area_id,

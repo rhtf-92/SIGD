@@ -1,7 +1,11 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { CheckCircle2, Download, FolderOpen, SearchCheck } from "lucide-react";
+import CargoDigitalModal from "../../components/tramite/CargoDigitalModal";
+import { PROCEDIMIENTOS_TUPA_2026 } from "../../data/tupaPasco2026";
 import { useHorarioCorte } from "../../hooks/useHorarioCorte";
+import type { CargoOficialTramite } from "../../types/cargoOficial";
 import { apiClient } from "@/api/client";
 import { useAuthStore } from "@/stores/authStore";
 
@@ -9,6 +13,45 @@ interface TramiteTupa {
   id: string;
   codigo: string;
   denominacion: string;
+  descripcion?: string | null;
+  unidadOrganica?: string | null;
+  plazoDias?: number | null;
+  silencioAdministrativo?: string | null;
+  baseLegal?: string | null;
+}
+
+interface PerfilUsuario {
+  idPersona?: string;
+  correo?: string;
+  nombreCompleto?: string;
+  documento?: string;
+}
+
+interface RespuestaRadicacion {
+  expedienteId: string;
+  cut: string;
+  anioFiscal: number;
+  fechaEnvioReal: string;
+  fechaRadicacionLegal: string;
+  fechaLimite: string;
+  diferidoPorCorte: boolean;
+  totalFolios: number;
+  tipoTramite: {
+    codigo: string;
+    denominacion: string;
+    unidadOrganica: string;
+    plazoDias: number;
+  };
+  areaResponsable: string;
+  plazoDias: number;
+  cargoDigital: {
+    codigo: string;
+    hashSha256: string;
+    qrContenido: string;
+    emitidoEn: string;
+  };
+  casilla?: { estado: "VINCULADA" | "PENDIENTE_VINCULACION" };
+  mensajeLegal: string;
 }
 
 async function calcularSha256(file: File): Promise<string> {
@@ -35,22 +78,39 @@ export default function MesaPartesVirtualPage() {
   const [timestampTecnico, setTimestampTecnico] = useState("---");
   const [timestampLegal, setTimestampLegal] = useState("---");
   const [idPersona, setIdPersona] = useState("");
+  const [documento, setDocumento] = useState("");
   const [correo, setCorreo] = useState(correoSesion);
   const [tramites, setTramites] = useState<TramiteTupa[]>([]);
   const [idTipoTramite, setIdTipoTramite] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [fechaLimite, setFechaLimite] = useState("---");
+  const [cargoGenerado, setCargoGenerado] = useState<CargoOficialTramite | null>(null);
+  const [modalAbierto, setModalAbierto] = useState(false);
+  const [registrando, setRegistrando] = useState(false);
+  const [estadoCasilla, setEstadoCasilla] = useState<"VINCULADA" | "PENDIENTE_VINCULACION" | null>(null);
 
   const esExitoso = resultado.includes("exitosamente") || estadoCarga.includes("Completado");
+  const tramiteSeleccionado = tramites.find((tramite) => tramite.id === idTipoTramite);
+  const requisitosTupa = useMemo(() => {
+    if (!tramiteSeleccionado) return [];
+    const codigoLocal = tramiteSeleccionado.codigo.replace(/^TUPA-?/i, "");
+    return (
+      PROCEDIMIENTOS_TUPA_2026.find((procedimiento) => procedimiento.codigo === codigoLocal)
+        ?.requisitos ?? []
+    );
+  }, [tramiteSeleccionado]);
 
   useEffect(() => {
     void (async () => {
       try {
         const [perfil, catalogo] = await Promise.all([
-          apiClient.get<{ idPersona?: string; correo?: string }>("/api/v1/auth/me"),
+          apiClient.get<PerfilUsuario>("/api/v1/auth/me"),
           apiClient.get<TramiteTupa[]>("/api/v1/tramites/tipos"),
         ]);
         setIdPersona(perfil.data.idPersona ?? "");
+        setDocumento(perfil.data.documento ?? "");
         setCorreo(perfil.data.correo ?? correoSesion);
+        setSolicitante(perfil.data.nombreCompleto ?? "");
         setTramites(catalogo.data);
         if (catalogo.data.length > 0) setIdTipoTramite(catalogo.data[0].id);
       } catch {
@@ -79,6 +139,9 @@ export default function MesaPartesVirtualPage() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    setCargoGenerado(null);
+    setModalAbierto(false);
+    setFechaLimite("---");
 
     if (!archivo || !idPersona || !idTipoTramite || !correo) {
       setError("Debe iniciar sesión, escoger un trámite y adjuntar un PDF válido.");
@@ -86,6 +149,7 @@ export default function MesaPartesVirtualPage() {
     }
 
     try {
+      setRegistrando(true);
       setEstadoCarga("Solicitando URL prefirmada...");
       setResultado("Procesando radicación...");
       const { data: presign } = await apiClient.post<{
@@ -113,11 +177,7 @@ export default function MesaPartesVirtualPage() {
       );
 
       setEstadoCarga("Radicando en el sistema...");
-      const { data } = await apiClient.post<{
-        cut: string;
-        fechaEnvioReal: string;
-        fechaRadicacionLegal: string;
-      }>("/api/v1/tramites/radicacion-virtual", {
+      const { data } = await apiClient.post<RespuestaRadicacion>("/api/v1/tramites/radicacion-virtual", {
         asunto,
         idTipoTramiteTupa: idTipoTramite,
         idPersona,
@@ -139,11 +199,51 @@ export default function MesaPartesVirtualPage() {
       setResultado(`Radicado exitosamente con CUT ${data.cut}`);
       setTimestampTecnico(data.fechaEnvioReal);
       setTimestampLegal(data.fechaRadicacionLegal);
+      setFechaLimite(data.fechaLimite);
+
+      const fechaRecepcion = data.fechaEnvioReal;
+      const nuevoCargo: CargoOficialTramite = {
+        codigoExpediente: data.cut,
+        codigoCargo: data.cargoDigital.codigo,
+        fechaRecepcionIso: fechaRecepcion,
+        fechaIngresoFormalIso: data.fechaRadicacionLegal,
+        fechaLimiteIso: data.fechaLimite,
+        horaRecepcion: new Date(fechaRecepcion).toLocaleString("es-PE", {
+          dateStyle: "short",
+          timeStyle: "medium",
+        }),
+        operadorVentanillaNombre: "Mesa de Partes Virtual (24x7)",
+        sedeInstitucional: "Sede Central - Jr. Tarapacá N° 645, Pucallpa",
+        solicitante: {
+          tipoPersona: "NATURAL",
+          tipoDocumento: "DNI",
+          numeroDocumento: documento,
+          nombreOrazonSocial: solicitante,
+          correoElectronico: correo,
+          telefono: "",
+        },
+        asunto,
+        documentoPrincipalTipo: "SOLICITUD DIGITAL",
+        cantidadFolios: data.totalFolios,
+        hashSha256Recepcion: data.cargoDigital.hashSha256,
+        horaCorteAplicada: "16:30",
+        radicadoDiaSiguiente: data.diferidoPorCorte,
+        urlSeguimiento: `${window.location.origin}/consulta/${encodeURIComponent(data.cut)}`,
+        tipoTramite: data.tipoTramite.denominacion,
+        areaResponsable: data.areaResponsable,
+      };
+
+      setCargoGenerado(nuevoCargo);
+      setEstadoCasilla(data.casilla?.estado ?? "VINCULADA");
+      setModalAbierto(true);
       void queryClient.invalidateQueries({ queryKey: ["expedientes"] });
+      void queryClient.invalidateQueries({ queryKey: ["casilla"] });
     } catch (err) {
       setEstadoCarga("Error en la transferencia");
       setResultado("Fallido");
       setError(err instanceof Error ? err.message : "No fue posible radicar el trámite.");
+    } finally {
+      setRegistrando(false);
     }
   }
 
@@ -251,6 +351,61 @@ export default function MesaPartesVirtualPage() {
                 />
               </div>
             </div>
+
+            {tramiteSeleccionado && (
+              <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4 text-xs">
+                <div className="mb-3 flex flex-wrap items-center gap-2">
+                  <span className="rounded-full bg-blue-700 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                    {tramiteSeleccionado.codigo}
+                  </span>
+                  <span className="font-bold text-slate-900">
+                    {tramiteSeleccionado.denominacion}
+                  </span>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-lg border border-sky-200 bg-white/80 p-2.5">
+                    <span className="block text-[10px] font-bold uppercase text-slate-400">
+                      Área responsable
+                    </span>
+                    <span className="font-medium text-slate-800">
+                      {tramiteSeleccionado.unidadOrganica ?? "Mesa de Partes"}
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-sky-200 bg-white/80 p-2.5">
+                    <span className="block text-[10px] font-bold uppercase text-slate-400">
+                      Plazo TUPA
+                    </span>
+                    <span className="font-medium text-slate-800">
+                      {tramiteSeleccionado.plazoDias ?? 30} días hábiles
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-sky-200 bg-white/80 p-2.5">
+                    <span className="block text-[10px] font-bold uppercase text-slate-400">
+                      Silencio administrativo
+                    </span>
+                    <span className="font-medium text-slate-800">
+                      {tramiteSeleccionado.silencioAdministrativo ?? "No aplica"}
+                    </span>
+                  </div>
+                </div>
+                {requisitosTupa.length > 0 && (
+                  <div className="mt-3">
+                    <p className="font-bold text-slate-700">Requisitos referenciales</p>
+                    <ul className="mt-1 grid gap-1 sm:grid-cols-2">
+                      {requisitosTupa.map((requisito) => (
+                        <li
+                          key={requisito}
+                          className="flex items-start gap-1.5 rounded bg-white/70 px-2 py-1 text-[11px] text-slate-600"
+                        >
+                          <span className="mt-0.5 text-emerald-600">✓</span>
+                          {requisito}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* SECCIÓN 2: CARGA DOCUMENTARIA */}
@@ -309,9 +464,10 @@ export default function MesaPartesVirtualPage() {
           <div className="md:col-span-2 flex justify-end pt-2">
             <button
               type="submit"
-              className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-6 py-2.5 text-xs font-bold text-white shadow-md hover:bg-blue-800 transition"
+              disabled={registrando}
+              className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-6 py-2.5 text-xs font-bold text-white shadow-md transition hover:bg-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
             >
-              ✓ Iniciar Carga Segura y Registrar Trámite
+              {registrando ? "Registrando trámite..." : "✓ Iniciar Carga Segura y Registrar Trámite"}
             </button>
           </div>
         </form>
@@ -346,6 +502,13 @@ export default function MesaPartesVirtualPage() {
               <span className="font-mono text-[11px]">{timestampLegal}</span>
             </div>
 
+            <div className={`p-3 rounded-lg border transition-colors ${esExitoso ? "bg-emerald-50 border-emerald-300 text-emerald-900 font-medium shadow-sm" : "bg-slate-50/80 border-slate-200 text-slate-800"}`}>
+              <span className={`block font-bold uppercase text-[10px] ${esExitoso ? "text-emerald-700" : "text-slate-400"}`}>Fecha límite de atención</span>
+              <span className="font-mono text-[11px]">
+                {fechaLimite === "---" ? "---" : new Date(fechaLimite).toLocaleDateString("es-PE")}
+              </span>
+            </div>
+
             {/* Solicitante Registrado */}
             <div className={`p-3 rounded-lg border transition-colors ${esExitoso ? "bg-emerald-50 border-emerald-300 text-emerald-900 font-medium shadow-sm" : "bg-slate-50/80 border-slate-200 text-slate-800"}`}>
               <span className={`block font-bold uppercase text-[10px] ${esExitoso ? "text-emerald-700" : "text-slate-400"}`}>Solicitante Registrado</span>
@@ -364,11 +527,48 @@ export default function MesaPartesVirtualPage() {
               <span className="font-mono text-[11px] break-all">{sha256Hash}</span>
             </div>
           </div>
+
+          {esExitoso && cargoGenerado && (
+            <section role="status" className="space-y-4 rounded-2xl border border-emerald-200 bg-gradient-to-br from-white to-emerald-50 p-5 shadow-lg shadow-emerald-950/5">
+              <div className="flex items-start gap-3">
+                <CheckCircle2 aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold text-emerald-950">Radicación confirmada</p>
+                  <p className="mt-1 font-mono text-sm font-bold text-slate-800">{cargoGenerado.codigoExpediente}</p>
+                  {cargoGenerado.codigoCargo && <p className="mt-0.5 text-xs font-medium text-slate-600">Cargo digital: {cargoGenerado.codigoCargo}</p>}
+                  {estadoCasilla === "PENDIENTE_VINCULACION" && (
+                    <p className="mt-2 text-xs text-amber-800">El cargo quedó en Casilla pendiente de vinculación. Inicie sesión con la cuenta del mismo administrado para verlo.</p>
+                  )}
+                  {estadoCasilla === "VINCULADA" && <p className="mt-2 text-xs text-emerald-800">Notificación depositada en Casilla Electrónica.</p>}
+                </div>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <button type="button" onClick={() => setModalAbierto(true)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-3 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-800 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:ring-offset-2">
+                  <Download aria-hidden="true" className="h-4 w-4" /> Descargar/Imprimir Cargo
+                </button>
+                <Link to={`/expedientes?buscar=${encodeURIComponent(cargoGenerado.codigoExpediente)}`} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-center text-xs font-semibold text-slate-800 shadow-sm transition hover:border-blue-400 hover:bg-blue-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2">
+                  <FolderOpen aria-hidden="true" className="h-4 w-4 text-blue-700" /> Ver en Bandeja de Expedientes
+                </Link>
+                <Link to={`/consulta/${encodeURIComponent(cargoGenerado.codigoExpediente)}`} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-center text-xs font-semibold text-slate-800 shadow-sm transition hover:border-indigo-400 hover:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2">
+                  <SearchCheck aria-hidden="true" className="h-4 w-4 text-indigo-700" /> Rastrear en Consulta Pública (CUT)
+                </Link>
+              </div>
+            </section>
+          )}
+
           <p className="text-[11px] text-slate-600 pt-2 border-t border-sky-100">
             Validación automatizada del sistema. Suite de pruebas configurada en <code className="bg-sky-100 px-1 py-0.5 rounded text-blue-900 font-mono">tests/unit</code> y <code className="bg-sky-100 px-1 py-0.5 rounded text-blue-900 font-mono">tests/integration/m2</code>.
           </p>
         </div>
       </div>
+
+      {cargoGenerado && (
+        <CargoDigitalModal
+          isOpen={modalAbierto}
+          onClose={() => setModalAbierto(false)}
+          cargo={cargoGenerado}
+        />
+      )}
     </main>
   );
 }

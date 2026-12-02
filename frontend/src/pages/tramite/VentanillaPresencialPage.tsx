@@ -1,11 +1,46 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { CheckCircle2, Download, FolderOpen, SearchCheck } from "lucide-react";
 import CargoDigitalModal from "../../components/tramite/CargoDigitalModal";
 import { PROCEDIMIENTOS_TUPA_2026 } from "../../data/tupaPasco2026";
 import { useHorarioCorte } from "../../hooks/useHorarioCorte";
 import type { CargoOficialTramite } from "../../types/cargoOficial";
 import { apiClient } from "@/api/client";
+
+interface PerfilVentanilla {
+  idPersona?: string;
+  nombreCompleto?: string;
+  documento?: string;
+  correo?: string;
+}
+
+interface RespuestaVentanilla {
+  expedienteId: string;
+  solicitanteId: string;
+  cut: string;
+  fechaRadicacion: string;
+  fechaLimite: string;
+  tipoTramite: {
+    codigo: string;
+    denominacion: string;
+    unidadOrganica: string;
+    plazoDias: number;
+  } | null;
+  cargo: {
+    codigo: string;
+    cut: string;
+    remitente: string;
+    dni: string;
+    asunto: string;
+    folios: number;
+    fechaRecepcion: string;
+    fechaLimite: string;
+    hashSha256: string;
+    qrSeguimientoUrl: string;
+  };
+  casilla?: { estado: "VINCULADA" | "PENDIENTE_VINCULACION" };
+}
 
 export default function VentanillaPresencialPage() {
   const queryClient = useQueryClient();
@@ -26,6 +61,26 @@ export default function VentanillaPresencialPage() {
   const [cargoGenerado, setCargoGenerado] = useState<CargoOficialTramite | null>(null);
   const [modalAbierto, setModalAbierto] = useState(false);
   const [error, setError] = useState("");
+  const [registrando, setRegistrando] = useState(false);
+  const [estadoCasilla, setEstadoCasilla] = useState<"VINCULADA" | "PENDIENTE_VINCULACION" | null>(null);
+
+  useEffect(() => {
+    let cancelado = false;
+    void (async () => {
+      try {
+        const { data } = await apiClient.get<PerfilVentanilla>("/api/v1/auth/me");
+        if (cancelado) return;
+        if (data.documento) setNumeroDoc(data.documento);
+        if (data.nombreCompleto) setNombre(data.nombreCompleto);
+        if (data.correo) setCorreo(data.correo);
+      } catch {
+        // La ventanilla opera aun sin sesion: el operador digita los datos manualmente.
+      }
+    })();
+    return () => {
+      cancelado = true;
+    };
+  }, []);
 
   const procedimientoSeleccionado = PROCEDIMIENTOS_TUPA_2026.find(
     (procedimiento) => procedimiento.codigo === procedimientoTupa,
@@ -34,31 +89,28 @@ export default function VentanillaPresencialPage() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError("");
+    setCargoGenerado(null);
 
     const asuntoFinal = procedimientoSeleccionado
       ? `TUPA ${procedimientoSeleccionado.codigo}: ${procedimientoSeleccionado.nombre}\n${asunto}`
       : asunto;
 
     try {
-      const res = await apiClient.post(
+      setRegistrando(true);
+      const res = await apiClient.post<RespuestaVentanilla>(
         "/api/v1/tramites/ventanilla-presencial",
         {
           dniSolicitante: numeroDoc,
           datosRemitente: nombre,
           asunto: asuntoFinal,
           foliosTotales: Number(cantidadFolios),
+          codigoTramiteTupa: /^\d+$/.test(procedimientoTupa)
+            ? `TUPA-${procedimientoTupa.padStart(2, "0")}`
+            : undefined,
+          correoNotificacion: correo || undefined,
         },
       );
-      const datos = res.data as {
-        cut: string;
-        fechaRadicacion: string;
-        cargo: {
-          cut: string;
-          fechaRecepcion: string;
-          hashSha256: string;
-          qrSeguimientoUrl: string;
-        };
-      };
+      const datos = res.data;
       const cargoServer = datos.cargo;
       if (!cargoServer?.cut) {
         throw new Error("El servidor no devolvió un CUT válido.");
@@ -67,8 +119,12 @@ export default function VentanillaPresencialPage() {
       const fechaRecepcion = cargoServer.fechaRecepcion || datos.fechaRadicacion;
       const nuevoCargo: CargoOficialTramite = {
         codigoExpediente: cargoServer.cut,
+        codigoCargo: cargoServer.codigo,
         fechaRecepcionIso: fechaRecepcion,
         fechaIngresoFormalIso: esCorteSuperado ? proximoDiaHabil : fechaRecepcion,
+        fechaLimiteIso: cargoServer.fechaLimite || datos.fechaLimite,
+        tipoTramite: datos.tipoTramite?.denominacion,
+        areaResponsable: datos.tipoTramite?.unidadOrganica,
         horaRecepcion: new Date(fechaRecepcion).toLocaleTimeString("es-PE", {
           hour: "2-digit",
           minute: "2-digit",
@@ -94,14 +150,18 @@ export default function VentanillaPresencialPage() {
       };
 
       setCargoGenerado(nuevoCargo);
+      setEstadoCasilla(datos.casilla?.estado ?? "PENDIENTE_VINCULACION");
       setModalAbierto(true);
       void queryClient.invalidateQueries({ queryKey: ["expedientes"] });
+      void queryClient.invalidateQueries({ queryKey: ["casilla"] });
     } catch (error) {
       setError(
         error instanceof Error
           ? error.message
           : "No se pudo completar la radicación en ventanilla.",
       );
+    } finally {
+      setRegistrando(false);
     }
   }
 
@@ -377,13 +437,44 @@ export default function VentanillaPresencialPage() {
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-2 rounded-lg bg-red-700 px-5 py-2.5 text-xs font-bold text-white shadow-md hover:bg-red-800 transition"
+              disabled={registrando}
+              className="inline-flex items-center gap-2 rounded-lg bg-blue-800 px-5 py-2.5 text-xs font-bold text-white shadow-md transition hover:bg-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
             >
-              ✓ Registrar y Emitir Cargo CUT
+              {registrando ? "Registrando trámite..." : "✓ Registrar y Emitir Cargo CUT"}
             </button>
           </div>
         </form>
       </div>
+
+      {cargoGenerado && (
+        <div className="mx-auto max-w-5xl px-4 pb-8 sm:px-6">
+          <section role="status" className="space-y-4 rounded-2xl border border-emerald-200 bg-gradient-to-br from-white to-emerald-50 p-5 shadow-lg shadow-emerald-950/5">
+            <div className="flex items-start gap-3">
+              <CheckCircle2 aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-bold text-emerald-950">Recepción presencial confirmada</p>
+                <p className="mt-1 font-mono text-sm font-bold text-slate-800">{cargoGenerado.codigoExpediente}</p>
+                {cargoGenerado.codigoCargo && <p className="mt-0.5 text-xs font-medium text-slate-600">Cargo digital: {cargoGenerado.codigoCargo}</p>}
+                {estadoCasilla === "PENDIENTE_VINCULACION" && (
+                  <p className="mt-2 text-xs text-amber-800">El cargo quedó en Casilla pendiente de vinculación. Inicie sesión con la cuenta del mismo administrado para verlo.</p>
+                )}
+                {estadoCasilla === "VINCULADA" && <p className="mt-2 text-xs text-emerald-800">Notificación depositada en Casilla Electrónica.</p>}
+              </div>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <button type="button" onClick={() => setModalAbierto(true)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-3 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-800 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:ring-offset-2">
+                <Download aria-hidden="true" className="h-4 w-4" /> Descargar/Imprimir Cargo
+              </button>
+              <Link to={`/expedientes?buscar=${encodeURIComponent(cargoGenerado.codigoExpediente)}`} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-center text-xs font-semibold text-slate-800 shadow-sm transition hover:border-blue-400 hover:bg-blue-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2">
+                <FolderOpen aria-hidden="true" className="h-4 w-4 text-blue-700" /> Ver en Bandeja de Expedientes
+              </Link>
+              <Link to={`/consulta/${encodeURIComponent(cargoGenerado.codigoExpediente)}`} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-center text-xs font-semibold text-slate-800 shadow-sm transition hover:border-indigo-400 hover:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2">
+                <SearchCheck aria-hidden="true" className="h-4 w-4 text-indigo-700" /> Rastrear en Consulta Pública (CUT)
+              </Link>
+            </div>
+          </section>
+        </div>
+      )}
 
       {cargoGenerado && (
         <CargoDigitalModal

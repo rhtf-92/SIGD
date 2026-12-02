@@ -36,6 +36,12 @@ export interface ExpedienteResumen {
   estadoActual: EstadoRutaDoc;
   /** Procede de datos.areaId del último movimiento, si el escritor lo aporta. */
   areaActualId: string | null;
+  /** Plazo legal calculado por TramiCore al radicar, si está disponible. */
+  fechaLimite?: string | null;
+  /** Nombre del ciudadano o razón social registrado en IdentiCore. */
+  solicitanteNombre?: string | null;
+  /** Total de folios declarados en la foliación del expediente. */
+  totalFolios?: number;
 }
 
 export interface UltimoMovimiento {

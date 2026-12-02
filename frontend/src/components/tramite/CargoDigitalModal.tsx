@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import QrCodeView from "../common/QrCodeView";
+import { env } from "../../config/env";
 import type { CargoOficialTramite } from "../../types/cargoOficial";
 import type { CargoDigitalResponse } from "../../types/tramiteWizardState";
 
@@ -83,6 +84,12 @@ export default function CargoDigitalModal({
     : cargo.hashSha256Recepcion;
   const radicadoDiaSiguiente = !isDigitalResponse && cargo.radicadoDiaSiguiente;
   const horaCorteAplicada = !isDigitalResponse ? cargo.horaCorteAplicada : "16:30";
+  const codigoCargo = !isDigitalResponse ? cargo.codigoCargo : undefined;
+  const fechaLimite = !isDigitalResponse ? cargo.fechaLimiteIso : undefined;
+  const tipoTramite = !isDigitalResponse ? cargo.tipoTramite : undefined;
+  const areaResponsable = !isDigitalResponse ? cargo.areaResponsable : undefined;
+  const consultaUrl = `/consulta/${encodeURIComponent(codigoCut)}`;
+  const bandejaUrl = `/expedientes?buscar=${encodeURIComponent(codigoCut)}`;
 
   function handleImprimirTicket() {
     window.print();
@@ -102,7 +109,8 @@ export default function CargoDigitalModal({
   }
 
   function handleDescargarPdf() {
-    window.print();
+    const url = `${env.apiBaseUrl}${env.apiPrefix}/tramites/cargo/${encodeURIComponent(codigoCut)}/pdf`;
+    window.open(url, "_blank", "noopener,noreferrer");
   }
 
   function handleAccederCasilla() {
@@ -154,6 +162,11 @@ export default function CargoDigitalModal({
             <p className="text-lg font-black text-blue-700 print:text-black tracking-wider font-mono">
               {codigoCut}
             </p>
+            {codigoCargo && (
+              <p className="mt-1 text-[10px] font-semibold text-slate-600 print:text-black">
+                Cargo: {codigoCargo}
+              </p>
+            )}
           </div>
 
           {/* Código QR Centrado */}
@@ -180,9 +193,19 @@ export default function CargoDigitalModal({
                 {numDoc}
               </p>
             ) : null}
+            {tipoTramite ? (
+              <p>
+                <span className="font-bold">Procedimiento:</span> {tipoTramite}
+              </p>
+            ) : null}
             <p>
               <span className="font-bold">Asunto:</span> {asunto}
             </p>
+            {areaResponsable ? (
+              <p>
+                <span className="font-bold">Área responsable:</span> {areaResponsable}
+              </p>
+            ) : null}
             <p>
               <span className="font-bold">Doc. Principal:</span> {docPrincipalTipo}
             </p>
@@ -193,6 +216,12 @@ export default function CargoDigitalModal({
               <span className="font-bold">Fecha / Hora:</span>{" "}
               {horaRecepcion}
             </p>
+            {fechaLimite ? (
+              <p>
+                <span className="font-bold">Fecha límite:</span>{" "}
+                {new Date(fechaLimite).toLocaleDateString("es-PE")}
+              </p>
+            ) : null}
             <p>
               <span className="font-bold">Operador:</span>{" "}
               {operador}
@@ -236,6 +265,18 @@ export default function CargoDigitalModal({
           >
             Descargar Cargo Digital (PDF)
           </button>
+          <a
+            href={bandejaUrl}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+          >
+            Ver en Bandeja
+          </a>
+          <a
+            href={consultaUrl}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+          >
+            Rastrear CUT
+          </a>
           <button
             type="button"
             onClick={handleAccederCasilla}

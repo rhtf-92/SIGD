@@ -1,5 +1,6 @@
 export interface DatosTicket {
   cut: string;
+  codigoCargo?: string;
   timestamp: Date;
   folios: number;
   hashSha256: string;
@@ -15,6 +16,7 @@ export class TicketTermicoUtil {
       "           MESA DE PARTES FISICA          ",
       separador,
       `CUT: ${datos.cut}`,
+      ...(datos.codigoCargo ? [`CARGO: ${datos.codigoCargo}`] : []),
       `FECHA/HORA: ${datos.timestamp.toLocaleString('es-PE')}`,
       `NRO. FOLIOS: ${datos.folios}`,
       separador,

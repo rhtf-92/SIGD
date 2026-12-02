@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { apiClient } from '../../api/client';
+import { env } from '../../config/env';
 
 export interface DtoDocumentoPublico {
   nombreArchivo: string;
@@ -19,6 +20,9 @@ export interface DtoConsultaPublica {
   anioFiscal: number;
   estadoTramite: string;
   tipoTramite: string | null;
+  areaResponsable: string | null;
+  plazoDias: number | null;
+  fechaLimite: string | null;
   asunto: string;
   fechaEnvioReal: string;
   fechaRadicacionLegal: string;
@@ -42,14 +46,7 @@ export default function ConsultaPublicaPage() {
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (cut) {
-      setCutInput(cut);
-      consultar(cut);
-    }
-  }, [cut]);
-
-  const consultar = async (codigoCut: string) => {
+  const consultar = useCallback(async (codigoCut: string) => {
     const trimmed = codigoCut.trim().toUpperCase();
     if (!trimmed) {
       setError('Por favor, ingrese un código CUT válido.');
@@ -64,7 +61,7 @@ export default function ConsultaPublicaPage() {
         `/api/v1/tramites/consulta-publica/${encodeURIComponent(trimmed)}`
       );
       setResultado(res.data);
-    } catch (err: unknown) {
+    } catch {
       setResultado(null);
       setError(
         'No se encontró ningún expediente con el código CUT ingresado o ocurrió un error en la consulta.'
@@ -72,7 +69,14 @@ export default function ConsultaPublicaPage() {
     } finally {
       setCargando(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!cut) return;
+    queueMicrotask(() => {
+      void consultar(cut);
+    });
+  }, [cut, consultar]);
 
   const handleBuscar = (e: React.FormEvent) => {
     e.preventDefault();
@@ -144,9 +148,19 @@ export default function ConsultaPublicaPage() {
                 </span>
                 <h2 className="text-2xl font-mono font-bold">{resultado.cut}</h2>
               </div>
-              <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                {resultado.estadoTramite}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                  {resultado.estadoTramite}
+                </span>
+                <a
+                  href={`${env.apiBaseUrl}${env.apiPrefix}/tramites/cargo/${encodeURIComponent(resultado.cut)}/pdf`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center rounded-lg border border-emerald-400/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/20"
+                >
+                  Descargar Cargo PDF
+                </a>
+              </div>
             </div>
 
             <div className="p-6 sm:p-8 space-y-6">
@@ -163,6 +177,25 @@ export default function ConsultaPublicaPage() {
                   </h3>
                   <p className="mt-1 text-slate-800 font-medium">
                     {resultado.tipoTramite ?? 'Trámite General'}
+                  </p>
+                </div>
+                <div>
+                  <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                    Área Responsable
+                  </h3>
+                  <p className="mt-1 text-slate-800 font-medium">
+                    {resultado.areaResponsable ?? 'Mesa de Partes'}
+                  </p>
+                </div>
+                <div>
+                  <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                    Plazo / Fecha Límite
+                  </h3>
+                  <p className="mt-1 text-slate-700">
+                    {resultado.plazoDias ? `${resultado.plazoDias} días hábiles` : 'Según TUPA'}
+                    {resultado.fechaLimite
+                      ? ` · ${new Date(resultado.fechaLimite).toLocaleDateString('es-PE')}`
+                      : ''}
                   </p>
                 </div>
                 <div>

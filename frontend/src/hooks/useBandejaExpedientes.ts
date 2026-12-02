@@ -27,6 +27,9 @@ interface ResumenExpedienteApi {
   fechaRadicacion: string;
   estadoActual: string;
   areaActualId: string | null;
+  fechaLimite?: string | null;
+  solicitanteNombre?: string | null;
+  totalFolios?: number;
 }
 
 interface RespuestaBandejaApi {
@@ -63,7 +66,7 @@ function aExpedienteSGD(resumen: ResumenExpedienteApi): ExpedienteSGD {
       tipoPersona: "NATURAL",
       tipoDocumento: "DNI",
       numeroDocumento: "",
-      nombreOrazonSocial: "No disponible",
+      nombreOrazonSocial: resumen.solicitanteNombre?.trim() || "No disponible",
       correoNotificacion: "",
       telefonoContacto: "",
     },
@@ -85,9 +88,9 @@ function aExpedienteSGD(resumen: ResumenExpedienteApi): ExpedienteSGD {
     prioridad: "NORMAL",
     fechaIngreso: resumen.fechaRadicacion,
     fechaUltimoMovimiento: resumen.fechaRadicacion,
-    fechaLimiteAtencion: calcularFechaLimite(resumen.fechaRadicacion),
+    fechaLimiteAtencion: resumen.fechaLimite ?? calcularFechaLimite(resumen.fechaRadicacion),
     versionesDocumentos: [],
-    cantidadFolios: 0,
+    cantidadFolios: resumen.totalFolios ?? 0,
   };
 }
 

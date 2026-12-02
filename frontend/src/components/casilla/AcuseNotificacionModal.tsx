@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { apiClient } from "../../api/client";
 import { CASILLA_ENDPOINTS } from "../../services/casillaService";
@@ -52,7 +52,7 @@ function leerAcuseServidor(value: unknown): AcuseEmitidoServidor | null {
   return { idAcuse, hashSha256, selladoTiempo };
 }
 
-export default function AcuseNotificacionModal({
+function AcuseNotificacionModalContent({
   isOpen,
   notificacion,
   onClose,
@@ -62,13 +62,6 @@ export default function AcuseNotificacionModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [acuse, setAcuse] = useState<AcuseEmitidoServidor | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setConfirmed(false);
-    setIsSubmitting(false);
-    setAcuse(null);
-    setError(null);
-  }, [isOpen, notificacion?.id]);
 
   if (!isOpen || !notificacion) return null;
   const currentNotification = notificacion;
@@ -225,5 +218,18 @@ export default function AcuseNotificacionModal({
         </footer>
       </section>
     </div>
+  );
+}
+
+export default function AcuseNotificacionModal(
+  props: AcuseNotificacionModalProps,
+) {
+  if (!props.isOpen || !props.notificacion) return null;
+  return (
+    <AcuseNotificacionModalContent
+      key={props.notificacion.id}
+      {...props}
+      notificacion={props.notificacion}
+    />
   );
 }

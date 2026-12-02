@@ -1,25 +1,11 @@
-/* Indicador visual de campanilla de notificaciones en tiempo real (ENT-M01-05).
-   Muestra el conteo real de "no leídos" (reutilizando useCasilla, ya conectado
-   al backend) y aplica una animación de pulso cada vez que useCasillaNotifications
-   detecta un evento SSE nuevo. */
-
-import { useEffect, useState } from "react";
 import { useCasilla } from "../../hooks/useCasilla";
 import { useCasillaNotifications } from "../../hooks/useCasillaNotifications";
 
 export function CasillaBadgeRealtime() {
   const { stats, isLoadingStats } = useCasilla();
   const { sseConectado, notificacionesRecibidas } = useCasillaNotifications();
-  const [pulsando, setPulsando] = useState(false);
-
-  useEffect(() => {
-    if (notificacionesRecibidas === 0) return;
-    setPulsando(true);
-    const temporizador = window.setTimeout(() => setPulsando(false), 1000);
-    return () => window.clearTimeout(temporizador);
-  }, [notificacionesRecibidas]);
-
   const noLeidas = stats.noLeidos;
+  const pulsoActivo = notificacionesRecibidas > 0;
 
   const mensajeAccesible = isLoadingStats
     ? "Cargando notificaciones de la casilla electrónica"
@@ -29,13 +15,18 @@ export function CasillaBadgeRealtime() {
 
   return (
     <div className="relative inline-flex items-center" role="status" aria-live="polite">
-      <span aria-hidden="true" className={`text-2xl ${pulsando ? "animate-pulse" : ""}`}>
+      <span
+        key={`campana-${notificacionesRecibidas}`}
+        aria-hidden="true"
+        className={`text-2xl ${pulsoActivo ? "casilla-notificacion-pulso" : ""}`}
+      >
         🔔
       </span>
       {noLeidas > 0 && (
         <span
+          key={`contador-${notificacionesRecibidas}`}
           className={`absolute -top-1 -right-1 flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-[#006EC7] px-1 text-xs font-bold text-white ${
-            pulsando ? "animate-ping" : ""
+            pulsoActivo ? "casilla-notificacion-pulso" : ""
           }`}
         >
           {noLeidas > 99 ? "99+" : noLeidas}

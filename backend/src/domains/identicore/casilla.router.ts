@@ -61,6 +61,9 @@ function mapearNotificacion(fila: FilaNotificacionCasilla) {
   const cvd = fila.cvd;
   const numeroDocumento = fila.numero_documento;
   const cut = fila.cut;
+  const tipo = fila.tipo_acto.toLowerCase().includes('cargo')
+    ? 'CONSTANCIA'
+    : 'RESOLUCION';
 
   if (!fila.usuario_id) {
     throw new AppError({
@@ -78,7 +81,7 @@ function mapearNotificacion(fila: FilaNotificacionCasilla) {
     usuarioId: fila.usuario_id,
     cut,
     asunto: fila.asunto,
-    tipo: 'RESOLUCION' as const,
+    tipo,
     tipoActo: fila.tipo_acto,
     prioridad: 'NORMAL' as const,
     numeroDocumento,
@@ -129,9 +132,25 @@ function mapearNotificacion(fila: FilaNotificacionCasilla) {
 export function crearRouterCasilla(pool: Pool): Router {
   const router = Router();
 
+  const vincularNotificacionesPendientes = async (usuarioId: string): Promise<void> => {
+    await pool.query(
+      `UPDATE sigd_auth.notificacion_casilla n
+          SET usuario_id = c.id_usuario
+         FROM sigd_auth.cuenta_usuario c
+         JOIN sigd_tra.expediente e ON e.solicitante_id = c.id_persona
+        WHERE c.id_usuario = $1
+          AND c.activo = TRUE
+          AND n.usuario_id IS NULL
+          AND n.cut = e.codigo_expediente
+          AND lower(n.correo_destinatario) = lower(c.correo)`,
+      [usuarioId],
+    );
+  };
+
   const handlerBandeja = async (req: Request, res: Response) => {
     const identidad = resolverIdentidad(req);
     const usuarioId = identidad.idUsuario;
+    await vincularNotificacionesPendientes(usuarioId);
     const query = consultaPaginadaSchema.parse(req.query);
 
     const condiciones: string[] = ['usuario_id = $1'];
@@ -305,33 +324,59 @@ export function crearRouterCasilla(pool: Pool): Router {
       .digest('hex');
     const idAcuse = `ACU-${anio}-${id.slice(0, 8).toUpperCase()}`;
 
-    await pool.query(
+    const actualizacionAcuse = await pool.query<{
+      id_acuse: string;
+      acuse_hash_sha256: string;
+      acuse_sellado_tiempo: Date | string;
+    }>(
       `UPDATE sigd_auth.notificacion_casilla
           SET id_acuse = $1,
               acuse_hash_sha256 = $2,
               acuse_sellado_tiempo = COALESCE(acuse_sellado_tiempo, now())
-        WHERE id = $3 AND usuario_id = $4 AND id_acuse IS NULL`,
+      WHERE id = $3 AND usuario_id = $4 AND id_acuse IS NULL
+      RETURNING id_acuse, acuse_hash_sha256, acuse_sellado_tiempo`,
       [idAcuse, hashAcuse, id, identidad.idUsuario],
     );
 
+    const acusePersistido = actualizacionAcuse.rows[0] ??
+      (await pool.query<{
+        id_acuse: string;
+        acuse_hash_sha256: string;
+        acuse_sellado_tiempo: Date | string;
+      }>(
+        `SELECT id_acuse, acuse_hash_sha256, acuse_sellado_tiempo
+           FROM sigd_auth.notificacion_casilla
+          WHERE id = $1 AND usuario_id = $2`,
+        [id, identidad.idUsuario],
+      )).rows[0];
+
+    if (!acusePersistido?.id_acuse || !acusePersistido.acuse_sellado_tiempo) {
+      throw new NotFoundError({
+        detail: `No existe la notificación de casilla para emitir acuse: ${id}`,
+      });
+    }
+
+    const fechaAcuseIso = typeof acusePersistido.acuse_sellado_tiempo === 'string'
+      ? acusePersistido.acuse_sellado_tiempo
+      : acusePersistido.acuse_sellado_tiempo.toISOString();
     const notificacionActualizada = mapearNotificacion({
       ...notif,
-      id_acuse: idAcuse,
-      acuse_hash_sha256: hashAcuse,
-      acuse_sellado_tiempo: ahoraIso,
+      id_acuse: acusePersistido.id_acuse,
+      acuse_hash_sha256: acusePersistido.acuse_hash_sha256,
+      acuse_sellado_tiempo: fechaAcuseIso,
     });
 
-    res.status(201).json({
+    res.status(actualizacionAcuse.rows[0] ? 201 : 200).json({
       success: true,
       message: 'Acuse digital legal emitido y sellado exitosamente.',
       data: {
-        idAcuse,
+        idAcuse: acusePersistido.id_acuse,
         idNotificacion: id,
         numeroExpediente: notif.cut,
-        timestampGeneracionIso: ahoraIso,
-        selladoTiempo: ahoraIso,
-        hashSha256Acuse: hashAcuse,
-        hashSha256: hashAcuse,
+        timestampGeneracionIso: fechaAcuseIso,
+        selladoTiempo: fechaAcuseIso,
+        hashSha256Acuse: acusePersistido.acuse_hash_sha256,
+        hashSha256: acusePersistido.acuse_hash_sha256,
       },
       notificacionActualizada,
     });
@@ -340,6 +385,7 @@ export function crearRouterCasilla(pool: Pool): Router {
   router.get('/casilla/estadisticas', async (req: Request, res: Response) => {
     const identidad = resolverIdentidad(req);
     const usuarioId = identidad.idUsuario;
+    await vincularNotificacionesPendientes(usuarioId);
 
     const resultado = await pool.query<{ no_leidas: string; total: string }>(
       `SELECT COUNT(*) FILTER (WHERE estado = 'NO_LEIDO')::text AS no_leidas,
