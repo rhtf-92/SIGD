@@ -172,4 +172,35 @@ describe('TesoreriaService', () => {
     expect(insert?.[1]?.[22]).toBe(true);
     expect(insert?.[1]?.[18]).toBe(PAGO_ID);
   });
+
+  it('exige referencia de conciliación oficial antes de verificar un pago', async () => {
+    clientQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes('FOR UPDATE')) return { rows: [{ ...pagoBase, registrado_por: '00000000-0000-4000-8000-000000000999' }] };
+      return { rows: [] };
+    });
+
+    await expect(service.cambiarEstadoPago(PAGO_ID, { estado: 'VERIFICADO' }, ACTOR_ID)).rejects.toMatchObject({
+      invalidParams: expect.arrayContaining([expect.objectContaining({ name: 'registroOficialReferencia' })]),
+    });
+    expect(clientQuery.mock.calls.some(([sql]) => String(sql).includes('UPDATE sigd_tesoreria.pago'))).toBe(false);
+    expect(clientQuery).toHaveBeenCalledWith('ROLLBACK');
+  });
+
+  it('guarda la referencia oficial de conciliación en el evento inmutable del pago', async () => {
+    const revisorId = '00000000-0000-4000-8000-000000000999';
+    clientQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes('FOR UPDATE')) return { rows: [{ ...pagoBase, registrado_por: revisorId }] };
+      if (sql.includes('UPDATE sigd_tesoreria.pago')) return { rows: [{ ...pagoBase, registrado_por: revisorId, estado: 'VERIFICADO' }] };
+      return { rows: [] };
+    });
+
+    await service.cambiarEstadoPago(PAGO_ID, {
+      estado: 'VERIFICADO',
+      registroOficialReferencia: 'Banco de la Nación · asiento 2026-001',
+    }, ACTOR_ID);
+
+    const evento = clientQuery.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO sigd_tesoreria.pago_evento'));
+    expect(evento?.[1]?.[4]).toBe('Banco de la Nación · asiento 2026-001');
+    expect(clientQuery).toHaveBeenCalledWith('COMMIT');
+  });
 });

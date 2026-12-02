@@ -9,7 +9,6 @@ import {
   Database,
   Calendar,
   Lock,
-  ReceiptText,
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
@@ -49,20 +48,6 @@ const ADMIN_ROUTES = [
     icono: Calendar,
     descripcion: "Feriados, días hábiles y horario de corte",
     permiso: PERMISOS.CALENDARIO_LEER,
-  },
-  {
-    titulo: "Tesorería",
-    ruta: "/tesoreria",
-    icono: Database,
-    descripcion: "Tarifario TUPA, pagos y conciliación",
-    permiso: PERMISOS.TESORERIA_LEER,
-  },
-  {
-    titulo: "Resultado de pagos",
-    ruta: "/tesoreria/resultado",
-    icono: ReceiptText,
-    descripcion: "Consulta de validación por CUT",
-    permiso: PERMISOS.TESORERIA_RESULTADO,
   },
   {
     titulo: "Seguridad",

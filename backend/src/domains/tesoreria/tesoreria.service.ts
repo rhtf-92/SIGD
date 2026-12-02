@@ -3,6 +3,9 @@ import type { Pool } from 'pg';
 import { registrarMutacion } from '../../audit/bitacora-auditoria.repository.js';
 import { insertarEvento } from '../../audit/evento-outbox.repository.js';
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/domain/errors/index.js';
+import { registrarActuacion } from '../rutadoc/derivaciones.service.js';
+import { RepositorioPostgresTrazabilidadRutaDoc } from '../rutadoc/trazabilidad.repository.js';
+import { ServicioTrazabilidadRutaDoc } from '../rutadoc/trazabilidad.service.js';
 
 export type EstadoPagoTesoreria =
   | 'PENDIENTE_VALIDACION'
@@ -40,6 +43,33 @@ export interface NuevoPagoTesoreria {
 export interface CambioEstadoPagoTesoreria {
   estado: Extract<EstadoPagoTesoreria, 'VERIFICADO' | 'RECHAZADO' | 'ANULADO'>;
   motivo?: string;
+  registroOficialReferencia?: string;
+}
+
+export interface FiltrosBandejaTesoreria {
+  busqueda?: string;
+  limite: number;
+  pagina: number;
+}
+
+export interface ExpedienteBandejaTesoreria {
+  id_expediente: string;
+  cut: string;
+  asunto: string;
+  nombre_solicitante: string | null;
+  documento_solicitante: string | null;
+  codigo_tramite: string | null;
+  tipo_tramite: string | null;
+  fecha_radicacion: string;
+  estado_actual: string;
+  cantidad_documentos: number;
+  cantidad_pagos: number;
+  pagos_pendientes: number;
+}
+
+export interface ResultadoCambioEstadoPago {
+  pago: PagoDb;
+  continuacion: { estado: 'DERIVADO' | 'PENDIENTE'; detalle: string } | null;
 }
 
 interface TarifaDb {
@@ -99,6 +129,7 @@ interface EventoPagoDb {
   estado_anterior: EstadoPagoTesoreria | null;
   estado_nuevo: EstadoPagoTesoreria;
   motivo: string | null;
+  registro_oficial_referencia: string | null;
   actor_id: string;
   ocurrido_en: string;
 }
@@ -145,6 +176,16 @@ const SELECT_PAGO = `
          contrato_verificado, contrato_verificado_por, contrato_verificado_en
     FROM sigd_tesoreria.pago`;
 
+const CODIGOS_AREA_RUTA: Partial<Record<PasoRutaTupa['area'], string[]>> = {
+  DIRECCION: ['DIR', 'DIRECCION'],
+  MESA_PARTES: ['MESA_PARTES'],
+  TESORERIA: ['TESORERIA'],
+  SECRETARIA_ACADEMICA: ['SEC_ACAD', 'SECRETARIA_ACADEMICA'],
+  UNIDAD_ADMINISTRATIVA: ['UNIDAD_ADMINISTRATIVA'],
+  AREA_ACADEMICA: ['AREA_ACADEMICA'],
+  PROYECTOS_PRODUCTIVOS: ['PROYECTOS_PRODUCTIVOS'],
+};
+
 function montoNoValido(): never {
   throw new ValidationError({
     message: 'El importe no es válido.',
@@ -185,7 +226,11 @@ function hashSolicitud(entrada: NuevoPagoTesoreria, pagoReemplazadoId?: string):
 }
 
 export class TesoreriaService {
-  constructor(private readonly pool: Pool) {}
+  private readonly servicioTrazabilidad: ServicioTrazabilidadRutaDoc;
+
+  constructor(private readonly pool: Pool) {
+    this.servicioTrazabilidad = new ServicioTrazabilidadRutaDoc(new RepositorioPostgresTrazabilidadRutaDoc(pool));
+  }
 
   private async notificarEstadoPago(
     cliente: import('pg').PoolClient,
@@ -216,6 +261,162 @@ export class TesoreriaService {
       [soloVigentes],
     );
     return rows;
+  }
+
+  async listarBandeja(filtros: FiltrosBandejaTesoreria): Promise<{
+    items: Array<ExpedienteBandejaTesoreria & { documentos: Array<{ id: string; nombreArchivo: string; mimeType: string; tamanoBytes: number }> }>;
+    total: number;
+    pagina: number;
+    limite: number;
+  }> {
+    const { rows: totalRows } = await this.pool.query<{ total: string }>(
+      `SELECT count(*)::text AS total
+         FROM sigd_tra.expediente e
+         JOIN sigd_rut.estado_actual_expediente r ON r.expediente_id = e.expediente_id
+         JOIN sigd_org.area a ON a.codigo = 'TESORERIA' AND r.area_actual_id = a.area_id::text
+         JOIN sigd_tra.tramite t ON t.expediente_id = e.expediente_id
+        WHERE r.estado_nuevo NOT IN ('ARCHIVADO')
+          AND ($1::text IS NULL OR position(lower($1) in lower(concat_ws(' ',
+            e.codigo_expediente, e.nombre_solicitante, e.dni_solicitante, t.asunto))) > 0)`,
+      [filtros.busqueda?.trim() || null],
+    );
+    const limite = filtros.limite;
+    const pagina = filtros.pagina;
+    const { rows } = await this.pool.query<ExpedienteBandejaTesoreria & {
+      documentos: Array<{ id: string; nombreArchivo: string; mimeType: string; tamanoBytes: number }>;
+    }>(
+      `SELECT e.expediente_id::text AS id_expediente,
+              e.codigo_expediente AS cut,
+              t.asunto,
+              e.nombre_solicitante,
+              e.dni_solicitante AS documento_solicitante,
+              tt.codigo AS codigo_tramite,
+              tt.denominacion AS tipo_tramite,
+              e.fecha_radicacion::text AS fecha_radicacion,
+              r.estado_nuevo AS estado_actual,
+              COALESCE(adj.cantidad, 0)::int AS cantidad_documentos,
+              COALESCE(adj.documentos, '[]'::jsonb) AS documentos,
+              COALESCE(pagos.cantidad, 0)::int AS cantidad_pagos,
+              COALESCE(pagos.pendientes, 0)::int AS pagos_pendientes
+         FROM sigd_tra.expediente e
+         JOIN sigd_rut.estado_actual_expediente r ON r.expediente_id = e.expediente_id
+         JOIN sigd_org.area a ON a.codigo = 'TESORERIA' AND r.area_actual_id = a.area_id::text
+         JOIN sigd_tra.tramite t ON t.expediente_id = e.expediente_id
+         LEFT JOIN sigd_doc.tipo_tramite_tupa tt ON tt.tipo_tramite_id = e.tipo_tramite_id
+         LEFT JOIN LATERAL (
+           SELECT count(*)::int AS cantidad,
+                  jsonb_agg(jsonb_build_object(
+                    'id', d.documento_adjunto_id::text,
+                    'nombreArchivo', d.nombre_archivo,
+                    'mimeType', d.mime_type,
+                    'tamanoBytes', d.tamano_bytes
+                  ) ORDER BY d.creado_en, d.documento_adjunto_id) AS documentos
+             FROM sigd_doc.documento_adjunto d
+            WHERE d.expediente_id = e.expediente_id
+         ) adj ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT count(*)::int AS cantidad,
+                  count(*) FILTER (WHERE p.estado <> 'VERIFICADO' AND NOT EXISTS (
+                    SELECT 1 FROM sigd_tesoreria.pago s
+                     WHERE s.pago_reemplazado_id = p.pago_id AND s.estado = 'VERIFICADO'
+                  ))::int AS pendientes
+             FROM sigd_tesoreria.pago p
+            WHERE p.referencia_expediente = e.codigo_expediente
+         ) pagos ON TRUE
+        WHERE r.estado_nuevo NOT IN ('ARCHIVADO')
+          AND ($1::text IS NULL OR position(lower($1) in lower(concat_ws(' ',
+            e.codigo_expediente, e.nombre_solicitante, e.dni_solicitante, t.asunto))) > 0)
+        ORDER BY e.fecha_radicacion DESC, e.codigo_expediente DESC
+        LIMIT $2 OFFSET $3`,
+      [filtros.busqueda?.trim() || null, limite, (pagina - 1) * limite],
+    );
+    return { items: rows, total: Number(totalRows[0]?.total ?? 0), pagina, limite };
+  }
+
+  async recibirExpediente(expedienteId: string, actorId: string): Promise<void> {
+    const cliente = await this.pool.connect();
+    try {
+      await cliente.query('BEGIN');
+      const { rows } = await cliente.query<{ estado: string; area_id: string | null; codigo_expediente: string }>(
+        `SELECT r.estado_nuevo AS estado, r.area_actual_id AS area_id, e.codigo_expediente
+           FROM sigd_tra.expediente e
+           JOIN sigd_rut.estado_actual_expediente r ON r.expediente_id = e.expediente_id
+          WHERE e.expediente_id = $1::uuid`,
+        [expedienteId],
+      );
+      const expediente = rows[0];
+      if (!expediente) throw new NotFoundError({ message: 'El expediente derivado no existe.' });
+      const areas = await cliente.query<{ area_id: string }>(
+        `SELECT area_id::text FROM sigd_org.area WHERE codigo = 'TESORERIA'`,
+      );
+      const areaTesoreriaId = areas.rows[0]?.area_id;
+      if (!areaTesoreriaId || expediente.area_id !== areaTesoreriaId) {
+        throw new ConflictError({ code: 'EXPEDIENTE_NO_ASIGNADO_TESORERIA', message: 'El expediente no está asignado actualmente a Tesorería.' });
+      }
+      if (expediente.estado !== 'DERIVADO') {
+        throw new ConflictError({ code: 'EXPEDIENTE_NO_PENDIENTE_RECEPCION', message: 'El expediente ya fue recibido o cambió de estado.' });
+      }
+      await registrarActuacion(
+        cliente,
+        expedienteId,
+        'RECEPCION',
+        { areaId: areaTesoreriaId, cut: expediente.codigo_expediente, motivo: 'Recepción en bandeja de Tesorería.' },
+        'ExpedienteRecibidoTesoreria',
+        true,
+      );
+      await registrarMutacion(cliente, {
+        esquema: 'sigd_rut',
+        tabla: 'movimiento_tramite',
+        operacion: 'INSERT',
+        datos_despues: { expediente_id: expedienteId, cut: expediente.codigo_expediente, evento: 'RECEPCION', area_id: areaTesoreriaId, actor_id: actorId },
+      });
+      await cliente.query('COMMIT');
+    } catch (error) {
+      await cliente.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      cliente.release();
+    }
+  }
+
+  async obtenerTrazabilidadExpediente(expedienteId: string, actorId: string, roles: readonly string[]) {
+    return this.servicioTrazabilidad.obtener(expedienteId, {
+      id: actorId,
+      roles,
+      puedeVerExpediente: async (id) => {
+        if (roles.some((rol) => ['SUPER_ADMIN', 'ADMINISTRADOR', 'DIRECTOR'].includes(rol))) return true;
+        const { rows } = await this.pool.query<{ puede_ver: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1
+               FROM sigd_tra.expediente e
+               JOIN sigd_rut.estado_actual_expediente r ON r.expediente_id = e.expediente_id
+               JOIN sigd_org.area a ON a.codigo = 'TESORERIA'
+              WHERE e.expediente_id = $1::uuid AND r.area_actual_id = a.area_id::text
+           ) OR EXISTS (
+             SELECT 1
+               FROM sigd_rut.movimiento_tramite m
+               JOIN sigd_org.area a ON a.codigo = 'TESORERIA'
+              WHERE m.expediente_id = $1::uuid
+                AND (m.datos->>'areaId' = a.area_id::text
+                  OR m.datos->'destinos' @> jsonb_build_array(jsonb_build_object('area_destino_id', a.area_id::text)))
+           ) AS puede_ver`,
+          [id],
+        );
+        return rows[0]?.puede_ver === true;
+      },
+    });
+  }
+
+  async obtenerAdjuntoExpediente(cut: string, documentoId: string): Promise<{ key: string; bucket: string; nombreArchivo: string } | null> {
+    const { rows } = await this.pool.query<{ s3_key: string; s3_bucket: string; nombre_archivo: string }>(
+      `SELECT d.s3_key, d.s3_bucket, d.nombre_archivo
+         FROM sigd_doc.documento_adjunto d
+         JOIN sigd_tra.expediente e ON e.expediente_id = d.expediente_id
+        WHERE e.codigo_expediente = $1 AND d.documento_adjunto_id = $2::uuid`,
+      [cut, documentoId],
+    );
+    const documento = rows[0];
+    return documento ? { key: documento.s3_key, bucket: documento.s3_bucket, nombreArchivo: documento.nombre_archivo } : null;
   }
 
   async obtenerResumen(): Promise<Record<string, string | number>> {
@@ -285,13 +486,159 @@ export class TesoreriaService {
 
   async listarEventosPago(pagoId: string): Promise<EventoPagoDb[]> {
     const { rows } = await this.pool.query<EventoPagoDb>(
-      `SELECT estado_anterior, estado_nuevo, motivo, actor_id, ocurrido_en
+      `SELECT estado_anterior, estado_nuevo, motivo, registro_oficial_referencia, actor_id, ocurrido_en
          FROM sigd_tesoreria.pago_evento
         WHERE pago_id = $1
         ORDER BY ocurrido_en, evento_id`,
       [pagoId],
     );
     return rows;
+  }
+
+  private async areaIdRuta(cliente: import('pg').PoolClient, area: PasoRutaTupa['area']): Promise<string | null> {
+    const codigos = CODIGOS_AREA_RUTA[area];
+    if (!codigos?.length) return null;
+    for (const codigo of codigos) {
+      const { rows } = await cliente.query<{ area_id: string }>(
+        `SELECT area_id::text FROM sigd_org.area WHERE codigo = $1 LIMIT 1`,
+        [codigo],
+      );
+      if (rows[0]?.area_id) return rows[0].area_id;
+    }
+    return null;
+  }
+
+  private async continuarExpedienteTrasPago(
+    cliente: import('pg').PoolClient,
+    pago: PagoDb,
+  ): Promise<ResultadoCambioEstadoPago['continuacion']> {
+    if (!pago.referencia_expediente) return null;
+    const { rows: expedienteRows } = await cliente.query<{
+      expediente_id: string;
+      estado: string;
+      area_id: string | null;
+      area_tesoreria_id: string | null;
+    }>(
+      `SELECT e.expediente_id::text, r.estado_nuevo AS estado,
+              r.area_actual_id AS area_id, a.area_id::text AS area_tesoreria_id
+         FROM sigd_tra.expediente e
+         LEFT JOIN sigd_rut.estado_actual_expediente r ON r.expediente_id = e.expediente_id
+         LEFT JOIN sigd_org.area a ON a.codigo = 'TESORERIA'
+        WHERE e.codigo_expediente = $1`,
+      [pago.referencia_expediente],
+    );
+    const expediente = expedienteRows[0];
+    if (!expediente || !expediente.area_tesoreria_id || expediente.area_id !== expediente.area_tesoreria_id) return null;
+    if (expediente.estado === 'DERIVADO') {
+      return { estado: 'PENDIENTE', detalle: 'El pago está verificado; falta registrar la recepción del expediente en Tesorería.' };
+    }
+
+    const { rows: pendientes } = await cliente.query<{ codigo_concepto: string }>(
+      `SELECT p.codigo_concepto
+         FROM sigd_tesoreria.pago p
+        WHERE p.referencia_expediente = $1
+          AND p.estado <> 'VERIFICADO'
+          AND NOT EXISTS (
+            SELECT 1 FROM sigd_tesoreria.pago s
+             WHERE s.pago_reemplazado_id = p.pago_id AND s.estado = 'VERIFICADO'
+          )
+        ORDER BY p.registrado_en DESC, p.pago_id DESC
+        LIMIT 1`,
+      [pago.referencia_expediente],
+    );
+    if (pendientes[0]) {
+      return { estado: 'PENDIENTE', detalle: `El expediente conserva pagos por validar (${pendientes[0].codigo_concepto}).` };
+    }
+
+    if (expediente.estado === 'OBSERVADO') {
+      await registrarActuacion(cliente, expediente.expediente_id, 'CORRECCION', {
+        areaId: expediente.area_id,
+        motivo: `Subsanación de pago ${pago.codigo_concepto} verificada por Tesorería.`,
+      }, 'ExpedienteSubsanado', true);
+      expediente.estado = 'SUBSANADO';
+    }
+    if (expediente.estado === 'SUBSANADO') {
+      await registrarActuacion(cliente, expediente.expediente_id, 'INICIAR_REVISION', {
+        areaId: expediente.area_id,
+        motivo: 'Revisión reanudada después de verificar el pago subsanado.',
+      }, 'ExpedienteRevisionReanudada', true);
+      expediente.estado = 'EN_REVISION';
+    } else if (expediente.estado === 'EN_CALIFICACION') {
+      await registrarActuacion(cliente, expediente.expediente_id, 'INICIAR_REVISION', {
+        areaId: expediente.area_id,
+        motivo: 'Revisión iniciada después de verificar el pago.',
+      }, 'ExpedienteRevisionIniciada', true);
+      expediente.estado = 'EN_REVISION';
+    }
+    if (expediente.estado !== 'EN_REVISION') {
+      return { estado: 'PENDIENTE', detalle: `El pago está verificado, pero el expediente debe recibirse y calificarse antes de continuar (estado ${expediente.estado ?? 'desconocido'}).` };
+    }
+
+    const { rows: tarifas } = await cliente.query<{ tarifa_id: string }>(
+      `SELECT DISTINCT tarifa_id FROM sigd_tesoreria.pago WHERE referencia_expediente = $1`,
+      [pago.referencia_expediente],
+    );
+    const idsTarifa = tarifas.map((fila) => fila.tarifa_id);
+    if (idsTarifa.length === 0) return null;
+    const { rows: rutas } = await cliente.query<{ tarifa_id: string; estado: string; etapas: PasoRutaTupa[] }>(
+      `SELECT tarifa_id::text, estado, etapas
+         FROM sigd_tesoreria.ruta_atencion_tupa
+        WHERE tarifa_id = ANY($1::uuid[])
+        ORDER BY tarifa_id`,
+      [idsTarifa],
+    );
+    if (rutas.length !== idsTarifa.length || rutas.some((ruta) => ruta.estado !== 'APROBADA')) {
+      return { estado: 'PENDIENTE', detalle: 'Pago verificado. La derivación espera la aprobación institucional de la ruta TUPA.' };
+    }
+    const rutasUnicas = new Set(rutas.map((ruta) => JSON.stringify(ruta.etapas)));
+    if (rutasUnicas.size !== 1) {
+      return { estado: 'PENDIENTE', detalle: 'Pago verificado. Las tarifas vinculadas tienen rutas distintas; se requiere revisión institucional.' };
+    }
+    const etapas = rutas[0]?.etapas ?? [];
+    const indiceTesoreria = etapas.findIndex((etapa) => etapa.area === 'TESORERIA');
+    const siguiente = indiceTesoreria >= 0 ? etapas[indiceTesoreria + 1] : undefined;
+    if (!siguiente || siguiente.area === 'ENTREGA' || siguiente.area === 'TESORERIA') {
+      return { estado: 'PENDIENTE', detalle: 'Pago verificado. La ruta TUPA no define una siguiente área operativa para Tesorería.' };
+    }
+    const areaDestinoId = await this.areaIdRuta(cliente, siguiente.area);
+    if (!areaDestinoId) {
+      return { estado: 'PENDIENTE', detalle: `Pago verificado. El área ${siguiente.area.replaceAll('_', ' ')} no está registrada en el organigrama.` };
+    }
+    await registrarActuacion(cliente, expediente.expediente_id, 'DERIVACION', {
+      areaId: areaDestinoId,
+      destinos: [{ area_destino_id: areaDestinoId, es_copia: false }],
+      motivo: `Pago ${pago.codigo_concepto} verificado; derivación conforme a la ruta TUPA aprobada.`,
+    }, 'ExpedienteDerivado', true);
+    return { estado: 'DERIVADO', detalle: `Expediente derivado a ${siguiente.area.replaceAll('_', ' ')} según la ruta TUPA aprobada.` };
+  }
+
+  private async observarExpedientePorPago(
+    cliente: import('pg').PoolClient,
+    pago: PagoDb,
+  ): Promise<void> {
+    if (!pago.referencia_expediente) return;
+    const { rows } = await cliente.query<{ expediente_id: string; estado: string; area_id: string | null; area_tesoreria_id: string | null }>(
+      `SELECT e.expediente_id::text, r.estado_nuevo AS estado,
+              r.area_actual_id AS area_id, a.area_id::text AS area_tesoreria_id
+         FROM sigd_tra.expediente e
+         LEFT JOIN sigd_rut.estado_actual_expediente r ON r.expediente_id = e.expediente_id
+         LEFT JOIN sigd_org.area a ON a.codigo = 'TESORERIA'
+        WHERE e.codigo_expediente = $1`,
+      [pago.referencia_expediente],
+    );
+    const expediente = rows[0];
+    if (!expediente || !expediente.area_tesoreria_id || expediente.area_id !== expediente.area_tesoreria_id) return;
+    if (expediente.estado === 'DERIVADO') {
+      throw new ConflictError({ code: 'EXPEDIENTE_DEBE_RECIBIRSE', message: 'Registre primero la recepción del expediente en Tesorería antes de observar el pago.' });
+    }
+    if (expediente.estado === 'EN_CALIFICACION' || expediente.estado === 'EN_REVISION') {
+      await registrarActuacion(cliente, expediente.expediente_id, 'OBSERVACION', {
+        areaId: expediente.area_id,
+        motivo: pago.nota_revision,
+        tipo: 'OBSERVACION_PAGO',
+        codigoTupa: pago.codigo_concepto,
+      }, 'ExpedienteObservado', true);
+    }
   }
 
   async listarResultadosPorCut(cut: string): Promise<Array<{
@@ -869,7 +1216,7 @@ export class TesoreriaService {
     pagoId: string,
     cambio: CambioEstadoPagoTesoreria,
     actorId: string,
-  ): Promise<PagoDb> {
+  ): Promise<ResultadoCambioEstadoPago> {
     const cliente = await this.pool.connect();
     try {
       await cliente.query('BEGIN');
@@ -901,6 +1248,12 @@ export class TesoreriaService {
           invalidParams: [{ name: 'motivo', reason: 'Es obligatorio para rechazar o anular un pago.' }],
         });
       }
+      if (cambio.estado === 'VERIFICADO' && !cambio.registroOficialReferencia?.trim()) {
+        throw new ValidationError({
+          message: 'Indique la referencia del registro oficial usado para conciliar el pago.',
+          invalidParams: [{ name: 'registroOficialReferencia', reason: 'Es obligatorio guardar la referencia de la consulta o asiento de recaudación.' }],
+        });
+      }
 
       const { rows } = await cliente.query<PagoDb>(
         `UPDATE sigd_tesoreria.pago
@@ -915,9 +1268,10 @@ export class TesoreriaService {
 
       await cliente.query(
         `INSERT INTO sigd_tesoreria.pago_evento
-          (pago_id, estado_anterior, estado_nuevo, motivo, actor_id)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [pagoId, previo.estado, pago.estado, cambio.motivo?.trim() || null, actorId],
+          (pago_id, estado_anterior, estado_nuevo, motivo, registro_oficial_referencia, actor_id)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [pagoId, previo.estado, pago.estado, cambio.motivo?.trim() || null,
+          cambio.estado === 'VERIFICADO' ? cambio.registroOficialReferencia?.trim() : null, actorId],
       );
       await registrarMutacion(cliente, {
         esquema: 'sigd_tesoreria',
@@ -929,11 +1283,16 @@ export class TesoreriaService {
           estado: pago.estado,
           importe_total: pago.importe_total,
           motivo: cambio.motivo?.trim() || null,
+          registro_oficial_referencia: cambio.estado === 'VERIFICADO' ? cambio.registroOficialReferencia?.trim() : null,
         },
       });
+      if (cambio.estado === 'RECHAZADO') await this.observarExpedientePorPago(cliente, pago);
+      const continuacion = cambio.estado === 'VERIFICADO'
+        ? await this.continuarExpedienteTrasPago(cliente, pago)
+        : null;
       await this.notificarEstadoPago(cliente, pago);
       await cliente.query('COMMIT');
-      return pago;
+      return { pago, continuacion };
     } catch (error) {
       await cliente.query('ROLLBACK').catch(() => undefined);
       throw error;

@@ -8,7 +8,7 @@ interface PagoRevisionDialogProps {
   accion: AccionRevision;
   guardando: boolean;
   onCancelar: () => void;
-  onConfirmar: (motivo?: string) => Promise<void>;
+  onConfirmar: (datos: { motivo?: string; registroOficialReferencia?: string }) => Promise<void>;
 }
 
 const TITULO: Record<AccionRevision, string> = {
@@ -27,11 +27,12 @@ export default function PagoRevisionDialog({
 }: PagoRevisionDialogProps) {
   const [motivo, setMotivo] = useState("");
   const [conciliado, setConciliado] = useState(false);
+  const [registroOficialReferencia, setRegistroOficialReferencia] = useState("");
   const requiereMotivo = accion !== "VERIFICADO";
 
   function enviar(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void onConfirmar(motivo.trim() || undefined);
+    void onConfirmar({ motivo: motivo.trim() || undefined });
   }
 
   return (
@@ -43,10 +44,17 @@ export default function PagoRevisionDialog({
         </p>
 
         {accion === "VERIFICADO" ? (
-          <label className="mt-5 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
-            <input type="checkbox" checked={conciliado} onChange={(event) => setConciliado(event.target.checked)} className="mt-1 h-4 w-4 accent-blue-800" />
-            <span>Confirmo que verifiqué la operación en el canal oficial (Banco de la Nación, caja u otro medio autorizado) y que el importe coincide.</span>
-          </label>
+          <div className="mt-5 space-y-4">
+            <label className="block">
+              <span className="mb-1.5 block text-sm font-semibold text-slate-700">Referencia del registro oficial de recaudación</span>
+              <input required minLength={3} maxLength={160} value={registroOficialReferencia} onChange={(event) => setRegistroOficialReferencia(event.target.value)} placeholder="N.º de consulta, asiento o constancia oficial" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-100" />
+              <span className="mt-1 block text-xs text-slate-500">La referencia quedará en el historial de auditoría del pago.</span>
+            </label>
+            <label className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
+              <input type="checkbox" checked={conciliado} onChange={(event) => setConciliado(event.target.checked)} className="mt-1 h-4 w-4 accent-blue-800" />
+              <span>Confirmo que contrasté el número de operación en el registro oficial de recaudación y que pagador, concepto e importe coinciden.</span>
+            </label>
+          </div>
         ) : (
           <form id="revision-pago-form" onSubmit={enviar}>
             <label className="mt-5 block">
@@ -61,8 +69,8 @@ export default function PagoRevisionDialog({
           <button
             type={accion === "VERIFICADO" ? "button" : "submit"}
             form={accion === "VERIFICADO" ? undefined : "revision-pago-form"}
-            onClick={accion === "VERIFICADO" ? () => void onConfirmar() : undefined}
-            disabled={guardando || (accion === "VERIFICADO" && !conciliado)}
+            onClick={accion === "VERIFICADO" ? () => void onConfirmar({ registroOficialReferencia: registroOficialReferencia.trim() }) : undefined}
+            disabled={guardando || (accion === "VERIFICADO" && (!conciliado || registroOficialReferencia.trim().length < 3))}
             className={`rounded-lg px-4 py-2.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:bg-slate-400 ${accion === "VERIFICADO" ? "bg-emerald-700 hover:bg-emerald-800" : accion === "RECHAZADO" ? "bg-amber-700 hover:bg-amber-800" : "bg-red-700 hover:bg-red-800"}`}
           >
             {guardando ? "Guardando…" : accion === "VERIFICADO" ? "Confirmar verificación" : accion === "RECHAZADO" ? "Rechazar comprobante" : "Confirmar anulación"}

@@ -114,7 +114,7 @@ export default function RutaTupaEditor({ ruta, puedeConfigurar, puedeAprobar, gu
         </>
       )}
 
-      <p className="mt-4 text-xs leading-5 text-slate-500">Guardar una ruta la deja pendiente de aprobación. Esta configuración aún no ejecuta derivaciones ni cambia el estado documental del expediente.</p>
+      <p className="mt-4 text-xs leading-5 text-slate-500">La ruta debe incluir Tesorería y un área institucional siguiente. Guardar deja el borrador pendiente; tras la aprobación del Director, la verificación del pago puede derivar el mismo CUT al siguiente destino.</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {puedeConfigurar && (
           <button type="button" disabled={guardando || etapas.length === 0} onClick={() => void onGuardar(ruta.id, etapas.map((etapa, orden) => ({ ...etapa, orden: orden + 1 })), observacion)} className="rounded-lg bg-blue-800 px-4 py-2 text-sm font-bold text-white hover:bg-blue-900 disabled:opacity-50">

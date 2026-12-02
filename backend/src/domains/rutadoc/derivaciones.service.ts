@@ -37,7 +37,17 @@ export async function registrarActuacion(cliente: PoolClient, expedienteId: stri
     throw new ForbiddenError({ detail: 'El usuario no pertenece al área del expediente.' });
   }
   const eventosQueAvanzan = new Set(['INICIAR_CALIFICACION', 'INICIAR_REVISION', 'DERIVACION', 'ENVIAR_A_FIRMA', 'FIRMA', 'CIERRE']);
-  if (eventosQueAvanzan.has(evento)) {
+  const destinoCrudo = evento === 'DERIVACION' && typeof datos.areaId === 'string' ? datos.areaId : null;
+  const destinoUuid = destinoCrudo && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(destinoCrudo)
+    ? destinoCrudo
+    : null;
+  const destinoEsTesoreria = destinoUuid
+    ? (await cliente.query<{ codigo: string }>(
+        'SELECT codigo FROM sigd_org.area WHERE area_id = $1::uuid',
+        [destinoUuid],
+      )).rows[0]?.codigo === 'TESORERIA'
+    : false;
+  if (eventosQueAvanzan.has(evento) && !destinoEsTesoreria) {
     const pagosPendientes = await cliente.query<{ codigo_concepto: string; estado: string }>(`
       SELECT p.codigo_concepto, p.estado
         FROM sigd_tesoreria.pago p
@@ -47,6 +57,7 @@ export async function registrarActuacion(cliente: PoolClient, expedienteId: stri
            SELECT 1
              FROM sigd_tesoreria.pago subsanacion
             WHERE subsanacion.pago_reemplazado_id = p.pago_id
+              AND subsanacion.estado = 'VERIFICADO'
          )
        ORDER BY p.registrado_en DESC, p.pago_id DESC
        LIMIT 1`, [codigo_expediente]);

@@ -1,19 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { apiClient } from "../../api/client";
 import { PERMISOS, tienePermiso } from "../../auth/permissions";
-import AdminPageHeader from "../../components/administracion/AdminPageHeader";
-import AdminSidebarNav from "../../components/admin/AdminSidebarNav";
 import PagoRevisionDialog, { type AccionRevision } from "../../components/tesoreria/PagoRevisionDialog";
 import PagoTupaForm, { type NuevoPagoFormulario, type TarifaTesoreria } from "../../components/tesoreria/PagoTupaForm";
 import RutaTupaEditor, { type RutaAtencionTesoreria } from "../../components/tesoreria/RutaTupaEditor";
 import PagoSubsanarDialog, { type CorreccionPago } from "../../components/tesoreria/PagoSubsanarDialog";
 import PagoHistorialDialog from "../../components/tesoreria/PagoHistorialDialog";
+import HistorialExpedienteTesoreriaDialog from "../../components/tesoreria/HistorialExpedienteTesoreriaDialog";
 import ReportExportModal from "../../components/reportes/ReportExportModal";
 import { useAuthStore } from "../../stores/authStore";
 import { ApiHttpError } from "../../types/api";
 
 type EstadoPago = "PENDIENTE_VALIDACION" | "VERIFICADO" | "RECHAZADO" | "ANULADO";
-type Pestana = "pagos" | "tarifario" | "rutas" | "reportes";
+type Pestana = "bandeja" | "pagos" | "tarifario" | "rutas" | "reportes";
 
 interface PagoTesoreria {
   id: string;
@@ -70,6 +70,34 @@ interface PagosResponse {
   limite: number;
 }
 
+interface ExpedienteTesoreria {
+  id_expediente: string;
+  cut: string;
+  asunto: string;
+  nombre_solicitante: string | null;
+  documento_solicitante: string | null;
+  codigo_tramite: string | null;
+  tipo_tramite: string | null;
+  fecha_radicacion: string;
+  estado_actual: string;
+  cantidad_documentos: number;
+  cantidad_pagos: number;
+  pagos_pendientes: number;
+  documentos: Array<{ id: string; nombreArchivo: string; mimeType: string; tamanoBytes: number }>;
+}
+
+interface ExpedientesTesoreriaResponse {
+  items: ExpedienteTesoreria[];
+  total: number;
+  pagina: number;
+  limite: number;
+}
+
+interface CambioRevisionPago {
+  motivo?: string;
+  registroOficialReferencia?: string;
+}
+
 const ESTADOS: Array<{ id: "TODOS" | EstadoPago; etiqueta: string }> = [
   { id: "TODOS", etiqueta: "Todos los estados" },
   { id: "PENDIENTE_VALIDACION", etiqueta: "Pendiente" },
@@ -117,11 +145,15 @@ export default function TesoreriaPage() {
   const puedeConfigurarRutas = tienePermiso(permisos, PERMISOS.TESORERIA_RUTAS_CONFIGURAR);
   const puedeAprobarRutas = tienePermiso(permisos, PERMISOS.TESORERIA_RUTAS_APROBAR);
 
-  const [pestana, setPestana] = useState<Pestana>("pagos");
+  const [pestana, setPestana] = useState<Pestana>("bandeja");
   const [resumen, setResumen] = useState<ResumenTesoreria | null>(null);
   const [tarifas, setTarifas] = useState<TarifaTesoreria[]>([]);
   const [cargandoTarifas, setCargandoTarifas] = useState(true);
   const [pagos, setPagos] = useState<PagoTesoreria[]>([]);
+  const [expedientes, setExpedientes] = useState<ExpedienteTesoreria[]>([]);
+  const [totalExpedientes, setTotalExpedientes] = useState(0);
+  const [paginaBandeja, setPaginaBandeja] = useState(1);
+  const [cargandoBandeja, setCargandoBandeja] = useState(true);
   const [totalPagos, setTotalPagos] = useState(0);
   const [pagina, setPagina] = useState(1);
   const [estado, setEstado] = useState<"TODOS" | EstadoPago>("TODOS");
@@ -143,6 +175,8 @@ export default function TesoreriaPage() {
   const [accionRevision, setAccionRevision] = useState<AccionRevision | null>(null);
   const [pagoSubsanar, setPagoSubsanar] = useState<PagoTesoreria | null>(null);
   const [pagoHistorialId, setPagoHistorialId] = useState<string | null>(null);
+  const [expedienteHistorial, setExpedienteHistorial] = useState<{ id: string; cut: string } | null>(null);
+  const [pagoInicial, setPagoInicial] = useState<{ cut: string; nombre: string; documento: string } | undefined>();
   const claveIdempotenciaRef = useRef<string | null>(null);
 
   const totalPaginas = Math.max(1, Math.ceil(totalPagos / 25));
@@ -173,6 +207,21 @@ export default function TesoreriaPage() {
     }
   }, [busqueda, codigo, desde, hasta, estado, pagina]);
 
+  const cargarBandeja = useCallback(async () => {
+    setCargandoBandeja(true);
+    try {
+      const { data } = await apiClient.get<ExpedientesTesoreriaResponse>("/api/v1/tesoreria/admin/bandeja", {
+        params: { limite: 50, pagina: paginaBandeja, ...(busqueda.trim() ? { busqueda: busqueda.trim() } : {}) },
+      });
+      setExpedientes(data.items);
+      setTotalExpedientes(data.total);
+    } catch (causa) {
+      setError(mensajeError(causa, "No se pudo cargar la bandeja de expedientes de Tesorería."));
+    } finally {
+      setCargandoBandeja(false);
+    }
+  }, [busqueda, paginaBandeja]);
+
   const cargarCatalogos = useCallback(async () => {
     const fallas: string[] = [];
     setCargandoTarifas(true);
@@ -202,6 +251,10 @@ export default function TesoreriaPage() {
     const task = window.setTimeout(() => { void cargarPagos(); }, 0);
     return () => window.clearTimeout(task);
   }, [cargarPagos]);
+  useEffect(() => {
+    const task = window.setTimeout(() => { void cargarBandeja(); }, 0);
+    return () => window.clearTimeout(task);
+  }, [cargarBandeja]);
 
   async function registrarPago(entrada: NuevoPagoFormulario): Promise<boolean> {
     setGuardando(true);
@@ -214,7 +267,8 @@ export default function TesoreriaPage() {
       claveIdempotenciaRef.current = null;
       setMensaje("Comprobante registrado y agregado a la cola de validación.");
       setMostrarFormulario(false);
-      await Promise.all([cargarCatalogos(), cargarPagos()]);
+      setPagoInicial(undefined);
+      await Promise.all([cargarCatalogos(), cargarPagos(), cargarBandeja()]);
       return true;
     } catch (causa) {
       if (causa instanceof ApiHttpError && causa.status < 500) claveIdempotenciaRef.current = null;
@@ -239,7 +293,7 @@ export default function TesoreriaPage() {
       claveIdempotenciaRef.current = null;
       setPagoSubsanar(null);
       setMensaje("Se registró la subsanación como un nuevo movimiento, enlazado al pago observado.");
-      await Promise.all([cargarCatalogos(), cargarPagos()]);
+      await Promise.all([cargarCatalogos(), cargarPagos(), cargarBandeja()]);
     } catch (causa) {
       if (causa instanceof ApiHttpError && causa.status < 500) claveIdempotenciaRef.current = null;
       setError(mensajeError(causa, "No se pudo registrar la subsanación."));
@@ -306,23 +360,51 @@ export default function TesoreriaPage() {
     setAccionRevision(accion);
   }
 
-  async function guardarRevision(motivo?: string) {
+  async function guardarRevision(datosRevision: CambioRevisionPago) {
     if (!pagoEnRevision || !accionRevision) return;
     setGuardando(true);
     setError("");
     try {
-      await apiClient.patch(`/api/v1/tesoreria/admin/pagos/${pagoEnRevision.id}/estado`, {
+      const { data } = await apiClient.patch<{ continuacion: { estado: "DERIVADO" | "PENDIENTE"; detalle: string } | null }>(`/api/v1/tesoreria/admin/pagos/${pagoEnRevision.id}/estado`, {
         estado: accionRevision,
-        ...(motivo ? { motivo } : {}),
+        ...datosRevision,
       });
-      setMensaje(accionRevision === "VERIFICADO" ? "El pago quedó verificado." : accionRevision === "RECHAZADO" ? "El comprobante fue rechazado." : "El pago fue anulado con trazabilidad.");
+      const mensajeBase = accionRevision === "VERIFICADO" ? "El pago quedó verificado y la conciliación oficial fue registrada." : accionRevision === "RECHAZADO" ? "El pago fue observado con motivo. El CUT original se conserva para la subsanación." : "El pago fue anulado con trazabilidad.";
+      setMensaje(data.continuacion ? `${mensajeBase} ${data.continuacion.detalle}` : mensajeBase);
       setPagoEnRevision(null);
       setAccionRevision(null);
-      await Promise.all([cargarCatalogos(), cargarPagos()]);
+      await Promise.all([cargarCatalogos(), cargarPagos(), cargarBandeja()]);
     } catch (causa) {
       setError(mensajeError(causa, "No se pudo actualizar el estado del pago."));
     } finally {
       setGuardando(false);
+    }
+  }
+
+  async function recibirExpediente(expediente: ExpedienteTesoreria) {
+    setGuardando(true);
+    setError("");
+    setMensaje("");
+    try {
+      await apiClient.post(`/api/v1/tesoreria/admin/expedientes/${expediente.id_expediente}/recepcion`);
+      setMensaje(`El expediente ${expediente.cut} fue recibido en Tesorería. El CUT no cambió.`);
+      await cargarBandeja();
+    } catch (causa) {
+      setError(mensajeError(causa, "No se pudo recibir el expediente."));
+    } finally {
+      setGuardando(false);
+    }
+  }
+
+  async function abrirDocumento(expediente: ExpedienteTesoreria, documentoId: string) {
+    setError("");
+    try {
+      const { data } = await apiClient.get<{ downloadUrl: string }>(`/api/v1/tesoreria/admin/documentos/${documentoId}/descarga`, {
+        params: { cut: expediente.cut },
+      });
+      window.open(data.downloadUrl, "_blank", "noopener,noreferrer");
+    } catch (causa) {
+      setError(mensajeError(causa, "No se pudo abrir el documento del expediente."));
     }
   }
 
@@ -335,6 +417,7 @@ export default function TesoreriaPage() {
   function actualizarBusqueda(valor: string) {
     setBusqueda(valor);
     setPagina(1);
+    setPaginaBandeja(1);
     setCargando(true);
   }
 
@@ -351,18 +434,26 @@ export default function TesoreriaPage() {
     setCargando(true);
   }
 
+  function cambiarPaginaBandeja(valor: number) {
+    setPaginaBandeja(valor);
+    setCargandoBandeja(true);
+  }
+
+  const totalPaginasBandeja = Math.max(1, Math.ceil(totalExpedientes / 50));
+
   return (
-    <div className="flex min-h-screen bg-slate-100 text-slate-900">
-      <AdminSidebarNav />
-      <main className="min-h-screen flex-1">
-      <AdminPageHeader
-        title="Tesorería"
-        description="Tarifario TUPA 2026, registro de comprobantes y conciliación de pagos institucionales."
-      />
+    <main className="min-h-screen bg-slate-50 text-slate-900">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto max-w-7xl px-5 py-5 sm:px-8">
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">Área operativa · Finanzas institucionales</p>
+          <h1 className="mt-1 text-2xl font-black text-[#123746]">Tesorería</h1>
+          <p className="mt-1 text-sm text-slate-600">Validación de pagos, conciliación oficial y continuidad de expedientes con rutas TUPA aprobadas.</p>
+        </div>
+      </header>
 
       <section className="mx-auto max-w-7xl px-5 py-7 sm:px-8">
-        <div className="mb-6 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm leading-6 text-blue-950">
-          <strong>Control financiero:</strong> los importes provienen del tarifario TUPA 2026 registrado en el SIGD. Todo comprobante nace pendiente; verifica la operación en el canal oficial antes de aprobarla. Los pagos verificados se anulan con motivo y conservan su historial.
+        <div className="mb-6 rounded-xl border border-[#c7d9dc] bg-white p-4 text-sm leading-6 text-[#123746]">
+          <strong>Control financiero:</strong> los importes provienen del único catálogo TUPA 2026 registrado en SIGD. Todo comprobante nace pendiente; registra la referencia oficial de conciliación al verificarlo. Las tarifas pendientes de confirmación institucional no admiten liquidación.
         </div>
 
         {mensaje && <p role="status" className="mb-5 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{mensaje}</p>}
@@ -392,21 +483,96 @@ export default function TesoreriaPage() {
           </article>
         </div>
 
-        <div className="mb-5 flex flex-wrap items-center gap-2 border-b border-slate-200">
-          <button type="button" aria-pressed={pestana === "pagos"} onClick={() => setPestana("pagos")} className={`border-b-2 px-4 py-3 text-sm font-bold ${pestana === "pagos" ? "border-blue-800 text-blue-900" : "border-transparent text-slate-600 hover:text-slate-900"}`}>Pagos y conciliación</button>
-          <button type="button" aria-pressed={pestana === "tarifario"} onClick={() => setPestana("tarifario")} className={`border-b-2 px-4 py-3 text-sm font-bold ${pestana === "tarifario" ? "border-blue-800 text-blue-900" : "border-transparent text-slate-600 hover:text-slate-900"}`}>Tarifario TUPA</button>
-          <button type="button" aria-pressed={pestana === "rutas"} onClick={() => setPestana("rutas")} className={`border-b-2 px-4 py-3 text-sm font-bold ${pestana === "rutas" ? "border-blue-800 text-blue-900" : "border-transparent text-slate-600 hover:text-slate-900"}`}>Rutas por concepto</button>
-          <button type="button" aria-pressed={pestana === "reportes"} onClick={() => { setPestana("reportes"); void cargarReporte(); }} className={`border-b-2 px-4 py-3 text-sm font-bold ${pestana === "reportes" ? "border-blue-800 text-blue-900" : "border-transparent text-slate-600 hover:text-slate-900"}`}>Reportes</button>
+        <div className="mb-5 flex flex-wrap items-center gap-2 border-b border-slate-200" role="tablist" aria-label="Secciones de Tesorería">
+          <button type="button" role="tab" aria-selected={pestana === "bandeja"} aria-pressed={pestana === "bandeja"} onClick={() => setPestana("bandeja")} className={`border-b-2 px-4 py-3 text-sm font-bold ${pestana === "bandeja" ? "border-emerald-800 text-[#123746]" : "border-transparent text-slate-600 hover:text-slate-900"}`}>Bandeja de expedientes ({totalExpedientes})</button>
+          <button type="button" role="tab" aria-selected={pestana === "pagos"} aria-pressed={pestana === "pagos"} onClick={() => setPestana("pagos")} className={`border-b-2 px-4 py-3 text-sm font-bold ${pestana === "pagos" ? "border-emerald-800 text-[#123746]" : "border-transparent text-slate-600 hover:text-slate-900"}`}>Pagos y conciliación</button>
+          <button type="button" role="tab" aria-selected={pestana === "tarifario"} aria-pressed={pestana === "tarifario"} onClick={() => setPestana("tarifario")} className={`border-b-2 px-4 py-3 text-sm font-bold ${pestana === "tarifario" ? "border-emerald-800 text-[#123746]" : "border-transparent text-slate-600 hover:text-slate-900"}`}>Tarifario TUPA</button>
+          <button type="button" role="tab" aria-selected={pestana === "rutas"} aria-pressed={pestana === "rutas"} onClick={() => setPestana("rutas")} className={`border-b-2 px-4 py-3 text-sm font-bold ${pestana === "rutas" ? "border-emerald-800 text-[#123746]" : "border-transparent text-slate-600 hover:text-slate-900"}`}>Rutas por concepto</button>
+          <button type="button" role="tab" aria-selected={pestana === "reportes"} aria-pressed={pestana === "reportes"} onClick={() => { setPestana("reportes"); void cargarReporte(); }} className={`border-b-2 px-4 py-3 text-sm font-bold ${pestana === "reportes" ? "border-emerald-800 text-[#123746]" : "border-transparent text-slate-600 hover:text-slate-900"}`}>Reportes</button>
           {pestana === "pagos" && puedeRegistrar && (
-            <button type="button" onClick={() => setMostrarFormulario((visible) => !visible)} className="ml-auto rounded-lg bg-blue-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-900">
+            <button type="button" onClick={() => { setMostrarFormulario((visible) => !visible); if (mostrarFormulario) setPagoInicial(undefined); }} className="ml-auto rounded-lg bg-[#123746] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#0d2d39]">
               {mostrarFormulario ? "Cerrar formulario" : "Registrar comprobante"}
             </button>
           )}
+          {tienePermiso(permisos, PERMISOS.TESORERIA_RESULTADO) && (
+            <Link to="/tesoreria/resultado" className="ml-auto rounded-lg border border-[#123746] px-4 py-2.5 text-sm font-semibold text-[#123746] hover:bg-slate-50">Consultar resultado por CUT</Link>
+          )}
         </div>
+
+        {pestana === "bandeja" && (
+          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5" aria-labelledby="bandeja-tesoreria-heading">
+            <div className="mb-5 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+              <div>
+                <h2 id="bandeja-tesoreria-heading" className="text-xl font-bold text-[#123746]">Expedientes derivados a Tesorería</h2>
+                <p className="mt-1 text-sm text-slate-600">Consulta el CUT, solicitante, trámite y documentos. Recibe el expediente antes de revisar sus pagos.</p>
+              </div>
+              <div className="flex gap-2">
+                <label className="min-w-0 flex-1 md:w-72">
+                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Buscar en bandeja</span>
+                  <input value={busqueda} onChange={(event) => actualizarBusqueda(event.target.value)} placeholder="CUT, solicitante o asunto" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-100" />
+                </label>
+                <button type="button" onClick={() => void cargarBandeja()} disabled={cargandoBandeja} className="h-10 self-end rounded-lg border border-slate-300 px-3 text-sm font-semibold text-[#123746] hover:bg-slate-50 disabled:opacity-50">Actualizar</button>
+              </div>
+            </div>
+            {cargandoBandeja ? <p role="status" className="rounded-lg bg-slate-50 p-5 text-center text-sm text-slate-600">Cargando expedientes…</p> : expedientes.length === 0 ? <p className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-sm text-slate-600">No hay expedientes asignados actualmente a Tesorería.</p> : (
+              <div className="space-y-3">
+                {expedientes.map((expediente) => (
+                  <article key={expediente.id_expediente} className="rounded-xl border border-slate-200 p-4 sm:p-5">
+                    <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-sm font-black text-[#123746]">{expediente.cut}</span>
+                          <span className={`rounded-full border px-2.5 py-1 text-xs font-bold ${expediente.estado_actual === "DERIVADO" ? "border-amber-200 bg-amber-50 text-amber-900" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>
+                            {expediente.estado_actual === "DERIVADO" ? "Pendiente de recepción" : `Recibido · ${expediente.estado_actual.replaceAll("_", " ")}`}
+                          </span>
+                        </div>
+                        <h3 className="mt-2 text-lg font-bold text-slate-900">{expediente.tipo_tramite ?? "Trámite sin denominación TUPA"}</h3>
+                        <p className="mt-1 text-sm text-slate-600">{expediente.asunto}</p>
+                        <div className="mt-3 grid gap-2 text-sm text-slate-700 sm:grid-cols-2 xl:grid-cols-3">
+                          <p><strong>Solicitante:</strong> {expediente.nombre_solicitante ?? "No consignado"}</p>
+                          <p><strong>Documento:</strong> {expediente.documento_solicitante ?? "No consignado"}</p>
+                          <p><strong>Tipo registrado:</strong> {expediente.codigo_tramite ?? "Sin código"}</p>
+                          <p><strong>Radicado:</strong> {formatoFecha(expediente.fecha_radicacion)}</p>
+                          <p><strong>Documentos:</strong> {expediente.cantidad_documentos}</p>
+                          <p><strong>Pagos vinculados:</strong> {expediente.cantidad_pagos} · pendientes: {expediente.pagos_pendientes}</p>
+                        </div>
+                        {expediente.documentos.length > 0 && (
+                          <div className="mt-4 flex flex-wrap gap-2" aria-label={`Documentos de ${expediente.cut}`}>
+                            {expediente.documentos.map((documento) => (
+                              <button key={documento.id} type="button" onClick={() => void abrirDocumento(expediente, documento.id)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-[#123746] hover:bg-slate-50">
+                                Ver · {documento.nombreArchivo}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 flex-wrap gap-2 xl:max-w-64 xl:justify-end">
+                        <button type="button" onClick={() => setExpedienteHistorial({ id: expediente.id_expediente, cut: expediente.cut })} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-[#123746] hover:bg-slate-50">Historial</button>
+                        {puedeRegistrar && expediente.estado_actual === "DERIVADO" && (
+                          <button type="button" disabled={guardando} onClick={() => void recibirExpediente(expediente)} className="rounded-lg bg-[#123746] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#0d2d39] disabled:opacity-50">Recibir expediente</button>
+                        )}
+                        {puedeRegistrar && expediente.estado_actual !== "DERIVADO" && (
+                          <button type="button" onClick={() => { setPagoInicial({ cut: expediente.cut, nombre: expediente.nombre_solicitante ?? "", documento: expediente.documento_solicitante ?? "" }); setMostrarFormulario(true); setPestana("pagos"); }} className="rounded-lg border border-emerald-700 px-4 py-2.5 text-sm font-bold text-emerald-800 hover:bg-emerald-50">Registrar comprobante</button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+            <div className="mt-5 flex items-center justify-between border-t border-slate-200 pt-4 text-sm">
+              <span className="text-slate-600">Página {paginaBandeja} de {totalPaginasBandeja} · {totalExpedientes} expediente(s)</span>
+              <div className="flex gap-2">
+                <button type="button" disabled={paginaBandeja <= 1 || cargandoBandeja} onClick={() => cambiarPaginaBandeja(paginaBandeja - 1)} className="rounded-lg border border-slate-300 px-3 py-2 font-semibold disabled:cursor-not-allowed disabled:opacity-50">Anterior</button>
+                <button type="button" disabled={paginaBandeja >= totalPaginasBandeja || cargandoBandeja} onClick={() => cambiarPaginaBandeja(paginaBandeja + 1)} className="rounded-lg border border-slate-300 px-3 py-2 font-semibold disabled:cursor-not-allowed disabled:opacity-50">Siguiente</button>
+              </div>
+            </div>
+          </section>
+        )}
 
         {pestana === "pagos" && (
           <>
-            {mostrarFormulario && puedeRegistrar && <div className="mb-6"><PagoTupaForm tarifas={tarifas} guardando={guardando} onSubmit={registrarPago} /></div>}
+            {mostrarFormulario && puedeRegistrar && <div className="mb-6"><PagoTupaForm key={pagoInicial?.cut ?? "pago-manual"} tarifas={tarifas} guardando={guardando} initialValues={pagoInicial} onSubmit={registrarPago} /></div>}
             <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5" aria-labelledby="pagos-heading">
               <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
                 <div>
@@ -612,7 +778,7 @@ export default function TesoreriaPage() {
         <PagoSubsanarDialog pago={pagoSubsanar} guardando={guardando} onCancelar={() => setPagoSubsanar(null)} onConfirmar={subsanarPago} />
       )}
       {pagoHistorialId && <PagoHistorialDialog pagoId={pagoHistorialId} onCerrar={() => setPagoHistorialId(null)} />}
-      </main>
-    </div>
+      {expedienteHistorial && <HistorialExpedienteTesoreriaDialog expedienteId={expedienteHistorial.id} cut={expedienteHistorial.cut} onCerrar={() => setExpedienteHistorial(null)} />}
+    </main>
   );
 }

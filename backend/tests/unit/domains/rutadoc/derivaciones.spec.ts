@@ -58,6 +58,25 @@ describe('Actuaciones RutaDoc sobre el contrato 06', () => {
       .rejects.toMatchObject({code:'PAGO_TESORERIA_PENDIENTE',status:409});
     expect(query).toHaveBeenCalledTimes(3);
   });
+  it('permite la derivación a Tesorería mientras el pago está pendiente', async () => {
+    const areaTesoreria = '00000000-0000-4000-8000-000000000003';
+    query.mockResolvedValueOnce({})
+      .mockResolvedValueOnce({rows:[{estado:'EN_REVISION',area_id:area,codigo_expediente:'EXP-2026-000001'}]})
+      .mockResolvedValueOnce({rows:[{codigo:'TESORERIA'}]})
+      .mockResolvedValueOnce({rows:[{id_movimiento:id}]})
+      .mockResolvedValueOnce({rows:[{id_evento:id}]});
+    await runWithContext(contexto, () => registrarActuacion(cliente,id,'DERIVACION',{areaId:areaTesoreria},'ExpedienteDerivado'));
+    expect(query.mock.calls[2][0]).toContain('SELECT codigo FROM sigd_org.area');
+    expect(query).toHaveBeenCalledTimes(5);
+  });
+  it('mantiene el bloqueo si la subsanación enlazada todavía no fue verificada', async () => {
+    query.mockResolvedValueOnce({})
+      .mockResolvedValueOnce({rows:[{estado:'EN_REVISION',area_id:area,codigo_expediente:'EXP-2026-000001'}]})
+      .mockResolvedValueOnce({rows:[{codigo_concepto:'ACA-05',estado:'PENDIENTE_VALIDACION'}]});
+    await expect(runWithContext(contexto, () => registrarActuacion(cliente,id,'DERIVACION',{},'ExpedienteDerivado')))
+      .rejects.toMatchObject({code:'PAGO_TESORERIA_PENDIENTE',status:409});
+    expect(String(query.mock.calls[2][0])).toContain("subsanacion.estado = 'VERIFICADO'");
+  });
   it('permite el avance si la subsanación enlazada ya fue verificada', async () => {
     query.mockResolvedValueOnce({})
       .mockResolvedValueOnce({rows:[{estado:'EN_REVISION',area_id:area,codigo_expediente:'EXP-2026-000001'}]})

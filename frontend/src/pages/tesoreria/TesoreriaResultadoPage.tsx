@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { SearchCheck } from "lucide-react";
 import { apiClient } from "../../api/client";
-import AdminSidebarNav from "../../components/admin/AdminSidebarNav";
 import { ApiHttpError } from "../../types/api";
 
 type EstadoPago = "PENDIENTE_VALIDACION" | "VERIFICADO" | "RECHAZADO" | "ANULADO";
@@ -69,11 +68,9 @@ export default function TesoreriaResultadoPage() {
   }
 
   return (
-    <div className="flex min-h-screen bg-slate-100 text-slate-900">
-      <AdminSidebarNav />
-      <main className="min-w-0 flex-1 p-5 sm:p-8">
+    <main className="min-h-screen bg-slate-50 p-5 text-slate-900 sm:p-8">
         <header className="mx-auto max-w-4xl">
-          <p className="text-sm font-semibold uppercase tracking-wide text-blue-700">Tesorería · Consulta interna</p>
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">Área operativa · Tesorería</p>
           <h1 className="mt-1 text-3xl font-black text-slate-950">Resultado de validación</h1>
           <p className="mt-2 max-w-2xl text-slate-600">
             Consulte por CUT si Tesorería validó, observó o aún revisa el comprobante. Esta vista no permite modificar pagos y no muestra datos del pagador ni referencias de operación.
@@ -126,7 +123,6 @@ export default function TesoreriaResultadoPage() {
             </div>
           )}
         </section>
-      </main>
-    </div>
+    </main>
   );
 }

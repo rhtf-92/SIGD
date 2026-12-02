@@ -542,6 +542,12 @@ permisosIniciales.TESORERO = permisosIniciales.TESORERO.map((fila) =>
     ? { ...fila, ver: true, gestionar: true, crear: true }
     : fila,
 );
+permisosIniciales.SUPER_ADMIN = permisosIniciales.SUPER_ADMIN.map((fila) =>
+  fila.modulo === "Tesorería" ? { ...fila, ver: true } : fila,
+);
+permisosIniciales.DIRECTOR = permisosIniciales.DIRECTOR.map((fila) =>
+  fila.modulo === "Tesorería" ? { ...fila, ver: true, aprobarRutas: true } : fila,
+);
 
 // Invariante WORM: el módulo Auditoría jamás admite mutaciones, ni para admin
 export const ACCIONES_INMUTABLES_AUDITORIA: ClavePermiso[] = [

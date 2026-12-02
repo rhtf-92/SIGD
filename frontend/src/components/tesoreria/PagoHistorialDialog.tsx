@@ -5,6 +5,7 @@ interface EventoPago {
   estadoAnterior: string | null;
   estadoNuevo: string;
   motivo: string | null;
+  registroOficialReferencia: string | null;
   ocurridoEn: string;
 }
 
@@ -51,6 +52,7 @@ export default function PagoHistorialDialog({ pagoId, onCerrar }: Props) {
                 <p className="font-bold text-slate-900">{evento.estadoAnterior ? `${evento.estadoAnterior.replaceAll("_", " ")} → ` : ""}{evento.estadoNuevo.replaceAll("_", " ")}</p>
                 <p className="text-xs text-slate-500">{fechaHora(evento.ocurridoEn)}</p>
                 {evento.motivo && <p className="mt-1 text-sm text-slate-700">{evento.motivo}</p>}
+                {evento.registroOficialReferencia && <p className="mt-1 text-sm text-emerald-800"><strong>Registro oficial conciliado:</strong> {evento.registroOficialReferencia}</p>}
               </li>
             ))}
             {eventos.length === 0 && <li className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">Sin eventos registrados.</li>}

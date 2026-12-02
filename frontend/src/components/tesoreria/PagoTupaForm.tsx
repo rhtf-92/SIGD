@@ -37,6 +37,7 @@ export interface NuevoPagoFormulario {
 interface PagoTupaFormProps {
   tarifas: TarifaTesoreria[];
   guardando: boolean;
+  initialValues?: { cut: string; nombre: string; documento: string };
   onSubmit: (entrada: NuevoPagoFormulario) => Promise<boolean>;
 }
 
@@ -49,11 +50,11 @@ function formatoSoles(importe: number): string {
   return new Intl.NumberFormat("es-PE", { style: "currency", currency: "PEN" }).format(importe);
 }
 
-export default function PagoTupaForm({ tarifas, guardando, onSubmit }: PagoTupaFormProps) {
+export default function PagoTupaForm({ tarifas, guardando, initialValues, onSubmit }: PagoTupaFormProps) {
   const [tarifaId, setTarifaId] = useState("");
-  const [documentoPagador, setDocumentoPagador] = useState("");
-  const [nombrePagador, setNombrePagador] = useState("");
-  const [referenciaExpediente, setReferenciaExpediente] = useState("");
+  const [documentoPagador, setDocumentoPagador] = useState(initialValues?.documento ?? "");
+  const [nombrePagador, setNombrePagador] = useState(initialValues?.nombre ?? "");
+  const [referenciaExpediente, setReferenciaExpediente] = useState(initialValues?.cut ?? "");
   const [documentoAdjuntoId, setDocumentoAdjuntoId] = useState("");
   const [consultaDocumentos, setConsultaDocumentos] = useState<{
     cut: string;
@@ -168,11 +169,11 @@ export default function PagoTupaForm({ tarifas, guardando, onSubmit }: PagoTupaF
 
         <label>
           <span className="mb-1.5 block text-sm font-semibold text-slate-700">DNI, CE o RUC del pagador</span>
-          <input required value={documentoPagador} onChange={(event) => setDocumentoPagador(event.target.value)} minLength={5} maxLength={20} autoComplete="off" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100" />
+          <input required value={documentoPagador} readOnly={Boolean(initialValues?.documento)} onChange={(event) => setDocumentoPagador(event.target.value)} minLength={5} maxLength={20} autoComplete="off" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base read-only:bg-slate-50 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100" />
         </label>
         <label>
           <span className="mb-1.5 block text-sm font-semibold text-slate-700">Nombre del pagador</span>
-          <input required value={nombrePagador} onChange={(event) => setNombrePagador(event.target.value)} minLength={3} maxLength={180} autoComplete="off" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100" />
+          <input required value={nombrePagador} readOnly={Boolean(initialValues?.nombre)} onChange={(event) => setNombrePagador(event.target.value)} minLength={3} maxLength={180} autoComplete="off" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base read-only:bg-slate-50 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100" />
         </label>
         <label>
           <span className="mb-1.5 block text-sm font-semibold text-slate-700">Medio de pago</span>
@@ -192,8 +193,8 @@ export default function PagoTupaForm({ tarifas, guardando, onSubmit }: PagoTupaF
           <input type="date" required max={fechaLocal()} value={fechaPago} onChange={(event) => setFechaPago(event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100" />
         </label>
         <label>
-          <span className="mb-1.5 block text-sm font-semibold text-slate-700">Referencia del expediente (opcional)</span>
-          <input value={referenciaExpediente} onChange={(event) => { setReferenciaExpediente(event.target.value.toUpperCase()); setDocumentoAdjuntoId(""); }} maxLength={15} autoComplete="off" placeholder="EXP-2026-000123" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100" />
+          <span className="mb-1.5 block text-sm font-semibold text-slate-700">CUT del expediente{initialValues?.cut ? " (fijado al expediente recibido)" : " (opcional)"}</span>
+          <input required={Boolean(initialValues?.cut)} readOnly={Boolean(initialValues?.cut)} value={referenciaExpediente} onChange={(event) => { setReferenciaExpediente(event.target.value.toUpperCase()); setDocumentoAdjuntoId(""); }} maxLength={15} autoComplete="off" placeholder="EXP-2026-000123" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base read-only:bg-slate-50 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100" />
         </label>
 
         {documentosExpediente.length > 0 && (

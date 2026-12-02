@@ -33,6 +33,11 @@ const filtrosPagosSchema = z.object({
   limite: z.coerce.number().int().min(1).max(100).default(25),
   pagina: z.coerce.number().int().min(1).max(100000).default(1),
 }).strict();
+const filtrosBandejaSchema = z.object({
+  busqueda: z.string().trim().max(160).optional(),
+  limite: z.coerce.number().int().min(1).max(100).default(50),
+  pagina: z.coerce.number().int().min(1).max(100000).default(1),
+}).strict();
 
 const nuevoPagoSchema = z.object({
   tarifaId: z.string().uuid(),
@@ -86,12 +91,32 @@ const borradorRutaSchema = z.object({
   if (value.etapas.some((etapa, index) => index > 0 && etapa.orden <= value.etapas[index - 1]!.orden)) {
     ctx.addIssue({ code: 'custom', path: ['etapas'], message: 'Ordene las etapas de menor a mayor.' });
   }
+  const tesoreria = value.etapas.filter((etapa) => etapa.area === 'TESORERIA');
+  if (tesoreria.length !== 1) {
+    ctx.addIssue({ code: 'custom', path: ['etapas'], message: 'La ruta debe incluir Tesorería exactamente una vez.' });
+  } else {
+    const siguiente = value.etapas.find((etapa) => etapa.orden === tesoreria[0]!.orden + 1);
+    if (!siguiente || siguiente.area === 'ENTREGA' || siguiente.area === 'TESORERIA') {
+      ctx.addIssue({ code: 'custom', path: ['etapas'], message: 'Defina un área institucional después de Tesorería para continuar el expediente.' });
+    }
+  }
+  if (new Set(value.etapas.map((etapa) => etapa.area)).size !== value.etapas.length) {
+    ctx.addIssue({ code: 'custom', path: ['etapas'], message: 'No repita la misma área dentro de una ruta.' });
+  }
 });
 
 const cambioEstadoSchema = z.object({
   estado: z.enum(['VERIFICADO', 'RECHAZADO', 'ANULADO']),
   motivo: z.string().trim().max(500).optional(),
-}).strict();
+  registroOficialReferencia: z.string().trim().min(3).max(160).optional(),
+}).strict().superRefine((value, ctx) => {
+  if (value.estado === 'VERIFICADO' && !value.registroOficialReferencia) {
+    ctx.addIssue({ code: 'custom', path: ['registroOficialReferencia'], message: 'La conciliación requiere la referencia del registro oficial consultado.' });
+  }
+  if (value.estado !== 'VERIFICADO' && value.registroOficialReferencia) {
+    ctx.addIssue({ code: 'custom', path: ['registroOficialReferencia'], message: 'La referencia oficial solo aplica al verificar un pago.' });
+  }
+});
 
 function idCuenta(req: Request): string {
   const actorId = req.cuentaActual?.idUsuario;
@@ -201,6 +226,21 @@ export function crearRouterAdminTesoreria(pool: Pool): Router {
     } });
   });
 
+  router.get('/bandeja', autorizarPermisos(pool, PERMISOS_TESORERIA.LEER), async (req, res) => {
+    const filtros = filtrosBandejaSchema.parse(req.query);
+    const resultado = await servicio.listarBandeja(filtros);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(resultado);
+  });
+
+  router.get('/expedientes/:id/trazabilidad', autorizarPermisos(pool, PERMISOS_TESORERIA.LEER), async (req, res) => {
+    const expedienteId = z.string().uuid().parse(req.params.id);
+    const roles = req.cuentaActual?.roles ?? [];
+    const historial = await servicio.obtenerTrazabilidadExpediente(expedienteId, idCuenta(req), roles);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(historial);
+  });
+
   router.get('/pagos', autorizarPermisos(pool, PERMISOS_TESORERIA.LEER), async (req, res) => {
     const filtros = filtrosPagosSchema.parse(req.query);
     if (filtros.desde && filtros.hasta && filtros.desde > filtros.hasta) {
@@ -228,6 +268,7 @@ export function crearRouterAdminTesoreria(pool: Pool): Router {
       estadoAnterior: evento.estado_anterior,
       estadoNuevo: evento.estado_nuevo,
       motivo: evento.motivo,
+      registroOficialReferencia: evento.registro_oficial_referencia,
       ocurridoEn: evento.ocurrido_en,
     })) });
   });
@@ -250,6 +291,26 @@ export function crearRouterAdminTesoreria(pool: Pool): Router {
     const documentos = await servicio.listarAdjuntosExpediente(cut);
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({ documentos });
+  });
+
+  router.get('/documentos/:documentoId/descarga', autorizarPermisos(pool, PERMISOS_TESORERIA.LEER), async (req, res) => {
+    const documentoId = z.string().uuid().parse(req.params.documentoId);
+    const cut = z.string().regex(CUT_PATTERN).parse(req.query.cut);
+    const adjunto = await servicio.obtenerAdjuntoExpediente(cut, documentoId);
+    if (!adjunto) {
+      res.status(404).json({ detail: 'El documento no pertenece al expediente consultado.' });
+      return;
+    }
+    const config = obtenerConfiguracionS3();
+    const downloadUrl = generarUrlPresigned(adjunto.key, { ...config, endpoint: config.publicEndpoint, bucket: adjunto.bucket }, { metodo: 'GET' });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ nombreArchivo: adjunto.nombreArchivo, downloadUrl, expiraEnSegundos: config.presignExpirationSegundos });
+  });
+
+  router.post('/expedientes/:id/recepcion', autorizarPermisos(pool, PERMISOS_TESORERIA.REGISTRAR), async (req, res) => {
+    const expedienteId = z.string().uuid().parse(req.params.id);
+    await servicio.recibirExpediente(expedienteId, idCuenta(req));
+    res.status(204).end();
   });
 
   router.get('/reportes/conceptos', autorizarPermisos(pool, PERMISOS_TESORERIA.LEER), async (req, res) => {
@@ -317,8 +378,8 @@ export function crearRouterAdminTesoreria(pool: Pool): Router {
   router.patch('/pagos/:id/estado', autorizarPermisos(pool, PERMISOS_TESORERIA.VALIDAR), async (req, res) => {
     const pagoId = z.string().uuid().parse(req.params.id);
     const cambio = cambioEstadoSchema.parse(req.body);
-    const pago = await servicio.cambiarEstadoPago(pagoId, cambio, idCuenta(req));
-    res.json({ pago: presentarPago(pago) });
+    const resultado = await servicio.cambiarEstadoPago(pagoId, cambio, idCuenta(req));
+    res.json({ pago: presentarPago(resultado.pago), continuacion: resultado.continuacion });
   });
 
   return router;
