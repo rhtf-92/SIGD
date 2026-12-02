@@ -7,7 +7,10 @@
 import { afterEach, describe, it, expect, beforeEach, vi } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import AsistenteVirtualWidget from "./AsistenteVirtualWidget";
+import AsistenteVirtualWidget, {
+  obtenerPosicionRedimensionada,
+  obtenerTamanoBoton,
+} from "./AsistenteVirtualWidget";
 import { apiClient } from "../../api/client";
 
 class MockWidgetUtterance {
@@ -33,6 +36,21 @@ describe("AsistenteCore - Widget del Asistente Virtual", () => {
     vi.useRealTimers();
   });
 
+  it("elige el tamaño del avatar según el ancho del dispositivo", () => {
+    expect(obtenerTamanoBoton(1280)).toBe(120);
+    expect(obtenerTamanoBoton(800)).toBe(105);
+    expect(obtenerTamanoBoton(390)).toBe(85);
+  });
+
+  it("mantiene el avatar abajo a la derecha al volver de móvil a escritorio", () => {
+    expect(
+      obtenerPosicionRedimensionada({ x: 293, y: 747 }, 1280, 720, 120, false),
+    ).toEqual({ x: 1148, y: 588 });
+    expect(
+      obtenerPosicionRedimensionada({ x: 293, y: 747 }, 1280, 720, 120, true),
+    ).toEqual({ x: 293, y: 588 });
+  });
+
   it("renderiza el botón flotante y abre el panel con la bienvenida", async () => {
     const user = userEvent.setup();
     render(<AsistenteVirtualWidget />);
@@ -40,6 +58,10 @@ describe("AsistenteCore - Widget del Asistente Virtual", () => {
     const boton = screen.getByRole("button", { name: "Abrir asistente virtual" });
     expect(boton).toBeInTheDocument();
     expect(boton).toHaveClass("sigd-asistente-boton--idle");
+    expect(boton.querySelector("img")).toHaveAttribute(
+      "src",
+      "/assets/sigd-chatbot-holografico.png",
+    );
 
     await user.click(boton);
 
