@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "../../api/client";
 import AccionModal from "./AccionModal";
 import { useAuthStore } from "../../stores/authStore";
-import { adaptarErrorAccion } from "../../utils/expedienteActions";
 import type { ExpedienteAccionReferencia } from "../../types/expedienteActions";
 
 export interface CandidatoAsignacion {
@@ -155,8 +154,11 @@ function FormularioAsignacion({ expediente, onClose, onAsignado }: AsignacionMod
       onClose();
     } catch (err: any) {
       console.error("Error al asignar expediente:", err);
-      const adaptado = adaptarErrorAccion(err);
-      setErrorEnvio(adaptado.message || "No se pudo completar la asignación del expediente.");
+      setErrorEnvio(
+        err.response?.data?.message ||
+        err.response?.data?.detail ||
+        "No se pudo completar la asignación del expediente."
+      );
     } finally {
       setEnviando(false);
     }

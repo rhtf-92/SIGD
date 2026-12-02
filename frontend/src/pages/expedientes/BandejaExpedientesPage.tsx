@@ -2,15 +2,14 @@ import { useState, useEffect, useCallback, type FormEvent } from "react";
 import { apiClient } from "../../api/client";
 import { useNavigate } from "react-router-dom";
 import BandejaTabFilter from "../../components/expedientes/BandejaTabFilter";
+import { ModuleHero, BandejaIllustration } from "../../components/tramite/ModuleHero";
 import ExpedienteTable from "../../components/expedientes/ExpedienteTable";
 import { useBandejaExpedientes } from "../../hooks/useBandejaExpedientes";
 import { useAuthStore } from "../../stores/authStore";
-import { AREA_ID_DIR, AREA_ID_SDA } from "../../utils/areaPresentacion";
-import type { Filtros, Sla } from "./rutadoc/rutadoc.dto";
+import { AREA_ID_DIR, AREA_ID_SDA, AREA_ID_CI, obtenerInfoArea } from "../../utils/areaPresentacion";
+import type { Filtros } from "./rutadoc/rutadoc.dto";
 import RutaDocEstado from "./rutadoc/RutaDocEstado";
 import { tesoreriaService, type DtoSolicitudDevolucion } from "../../services/tesoreria.service";
-import { rutaDoc } from "./rutadoc/rutadoc.service";
-import { calcularConteosSla, estadoSlaAplicable, generarCsvExpedientes, resolverEstadoSla, type FiltroSlaLocal } from "./rutadoc/rutadoc.summary";
 
 export interface SolicitudVinculacionPendiente {
   solicitudId: string;
@@ -33,17 +32,25 @@ export default function BandejaExpedientesPage() {
   const rol = usuario?.rol;
 
   const esAdminOGlobal = rol === "ADMINISTRADOR" || rol === "DIRECTOR";
-  const esOperadorSDA = rol === "ESPECIALISTA" || rol === "SECRETARIO";
+  const esCoordinadorOGestor =
+    usuario?.perfiles?.includes("GESTOR_AREA_ACADEMICA") ||
+    usuario?.correo?.includes("coordinador") ||
+    rol === "SECRETARIO" ||
+    rol === "DIRECTOR" ||
+    rol === "ADMINISTRADOR" ||
+    rol === "MESA_PARTES";
 
-  const [tipoBandeja, setTipoBandeja] = useState<"AREA" | "PERSONAL">("AREA");
-  const [ordenUrgencia, setOrdenUrgencia] = useState(false);
-  const [ordenUrgencia, setOrdenUrgencia] = useState(false);
+  const infoAreaUsuario = obtenerInfoArea(usuario?.areaId, null, rol);
+
+  const [tipoBandeja, setTipoBandeja] = useState<"AREA" | "PERSONAL">(
+    esCoordinadorOGestor ? "AREA" : (rol === "ESPECIALISTA" ? "PERSONAL" : "AREA")
+  );
 
   const [filtros, setFiltros] = useState<Filtros>(() => ({
     pestana: "PENDIENTES",
     limite: 20,
     areaId: undefined,
-    bandeja: "AREA",
+    bandeja: esCoordinadorOGestor ? "AREA" : (rol === "ESPECIALISTA" ? "PERSONAL" : "AREA"),
   }));
 
   const handleCambiarTipoBandeja = (nuevoTipo: "AREA" | "PERSONAL") => {
@@ -58,81 +65,6 @@ export default function BandejaExpedientesPage() {
 
   const [anteriores, setAnteriores] = useState<(string | undefined)[]>([]);
   const consulta = useBandejaExpedientes(filtros);
-  const expedientes = consulta.data?.elementos ?? [];
-  const [busquedaReactiva, setBusquedaReactiva] = useState("");
-  const [estadosSla, setEstadosSla] = useState<Map<string, Sla["estado"]>>(() => new Map());
-  const [fechasLimiteSla, setFechasLimiteSla] = useState<Map<string, string>>(() => new Map());
-  const [slaPendiente, setSlaPendiente] = useState(false);
-  const [slaConError, setSlaConError] = useState(false);
-  const idsExpedientes = expedientes.map((expediente) => expediente.idExpediente).join("|");
-  useEffect(() => {
-    if (!idsExpedientes) {
-      setEstadosSla(new Map());
-      setFechasLimiteSla(new Map());
-      setSlaPendiente(false);
-      setSlaConError(false);
-      return;
-    }
-    const controller = new AbortController();
-    const ids = idsExpedientes.split("|");
-    setEstadosSla(new Map());
-    setFechasLimiteSla(new Map());
-    setSlaPendiente(true);
-    setSlaConError(false);
-    void Promise.allSettled(ids.map((id) => rutaDoc.sla(id, controller.signal))).then((resultados) => {
-      if (controller.signal.aborted) return;
-      const estados = new Map<string, Sla["estado"]>();
-      const fechasLimite = new Map<string, string>();
-      resultados.forEach((resultado, indice) => {
-        if (resultado.status === "fulfilled") {
-          const estado = resolverEstadoSla(expedientes[indice]?.estadoActual ?? "", resultado.value);
-          if (estado) estados.set(ids[indice], estado);
-          const fechaLimite = resultado.value.fechaLimiteRegistrada ?? resultado.value.fechaLimite;
-          if (typeof fechaLimite === "string" && Number.isFinite(Date.parse(fechaLimite))) {
-            fechasLimite.set(ids[indice], fechaLimite);
-          }
-        }
-      });
-      setEstadosSla(estados);
-      setFechasLimiteSla(fechasLimite);
-      setSlaConError(resultados.some((resultado) => resultado.status === "rejected"));
-      setSlaPendiente(false);
-    });
-    return () => controller.abort();
-  }, [idsExpedientes]);
-  const terminoLocal = busquedaReactiva.trim().toLocaleLowerCase();
-  const expedientesCoincidentes = terminoLocal
-    ? expedientes.filter((expediente) =>
-      expediente.cut.toLocaleLowerCase().includes(terminoLocal)
-      || expediente.asunto.toLocaleLowerCase().includes(terminoLocal))
-    : expedientes;
-  const conteosSla = calcularConteosSla(expedientesCoincidentes, estadosSla);
-  const [filtroSlaLocal, setFiltroSlaLocal] = useState<FiltroSlaLocal>("TOTAL");
-  useEffect(() => {
-    setFiltroSlaLocal("TOTAL");
-  }, [filtros]);
-  const expedientesVisibles = filtroSlaLocal === "TOTAL"
-    ? expedientesCoincidentes
-    : expedientesCoincidentes.filter((expediente) => estadoSlaAplicable(
-      expediente.estadoActual, estadosSla.get(expediente.idExpediente),
-    ) === filtroSlaLocal);
-  const exportarCsv = () => {
-    const blob = new Blob([generarCsvExpedientes(expedientesVisibles)], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const enlace = document.createElement("a");
-    enlace.href = url;
-    enlace.download = "expedientes-rutadoc.csv";
-    enlace.click();
-    URL.revokeObjectURL(url);
-  };
-  const limpiarFiltrosLocales = () => {
-    setBusquedaReactiva("");
-    setFiltroSlaLocal("TOTAL");
-    if (filtros.terminoBusqueda) {
-      setAnteriores([]);
-      setFiltros((prev) => ({ ...prev, terminoBusqueda: undefined, cursor: undefined }));
-    }
-  };
 
   const [solicitudesPendientes, setSolicitudesPendientes] = useState<SolicitudVinculacionPendiente[]>([]);
   const [modalVinculacionesOpen, setModalVinculacionesOpen] = useState(false);
@@ -205,7 +137,6 @@ export default function BandejaExpedientesPage() {
 
   function filtrar(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setFiltroSlaLocal("TOTAL");
     const datos = new FormData(event.currentTarget);
     const texto = (nombre: string) => String(datos.get(nombre) ?? "").trim() || undefined;
     setAnteriores([]);
@@ -213,10 +144,12 @@ export default function BandejaExpedientesPage() {
     let areaIdFiltro = texto("areaId");
     if (areaIdFiltro) {
       const limpia = areaIdFiltro.trim().toUpperCase();
-      if (limpia === "SDA" || limpia.includes("SUBDIRECCIÓN ACADÉMICA")) {
+      if (limpia === "SDA" || limpia.includes("SUBDIRECCIÓN") || limpia.includes("ACADÉMICA")) {
         areaIdFiltro = AREA_ID_SDA;
-      } else if (limpia === "DIR" || limpia.includes("DIRECCIÓN GENERAL")) {
+      } else if (limpia === "DIR" || limpia.includes("DIRECCIÓN")) {
         areaIdFiltro = AREA_ID_DIR;
+      } else if (limpia === "CI" || limpia.includes("IDIOMA")) {
+        areaIdFiltro = AREA_ID_CI;
       }
     }
 
@@ -290,48 +223,46 @@ export default function BandejaExpedientesPage() {
 
   return (
     <main className="mx-auto max-w-7xl space-y-6 p-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <button
-          type="button"
-          className="rounded px-2 py-1 text-blue-800 underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
-          onClick={handleVolver}
-        >
-          ← Volver
-        </button>
-        <div className="flex items-center gap-2">
-          {(rol === 'MESA_PARTES' || rol === 'ADMINISTRADOR') && (
-            <button type="button" onClick={() => { setMostrarDevoluciones(true); void cargarDevoluciones(estadoDevoluciones, 1, buscarDevoluciones); }} className="rounded-lg border border-blue-300 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800">
-              Solicitudes de devolución
-            </button>
-          )}
-          {(rol === 'MESA_PARTES' || rol === 'ADMINISTRADOR') && (
+      <ModuleHero
+        eyebrow={infoRol.badge}
+        title={infoRol.titulo}
+        subtitle={infoRol.subtitulo}
+        illustration={<BandejaIllustration className="h-40 w-auto" />}
+        actions={
+          <>
             <button
               type="button"
-              onClick={() => {
-                setModalVinculacionesOpen(true);
-                setMensajeVinculacion(null);
-                void cargarSolicitudesPendientes();
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-300 bg-cyan-50 px-3 py-1 text-xs font-semibold text-cyan-800 shadow-2xs hover:bg-cyan-100 transition cursor-pointer"
+              className="rounded-xl border border-white/30 bg-white/15 px-3.5 py-1.5 text-xs font-bold text-white backdrop-blur transition hover:bg-white/25"
+              onClick={handleVolver}
             >
-              <span>🔗 Solicitudes de Vinculación</span>
-              {solicitudesPendientes.length > 0 && (
-                <span className="rounded-full bg-cyan-700 text-white px-1.5 py-0.2 text-[10px] font-bold">
-                  {solicitudesPendientes.length}
-                </span>
-              )}
+              ← Volver
             </button>
-          )}
-          <span className={`inline-block rounded px-2.5 py-1 text-xs font-bold border uppercase tracking-wide ${infoRol.badgeClase}`}>
-            {infoRol.badge}
-          </span>
-        </div>
-      </div>
-
-      <header className="space-y-1">
-        <h1 className="text-2xl font-bold text-slate-900">{infoRol.titulo}</h1>
-        <p className="text-sm text-slate-600">{infoRol.subtitulo}</p>
-      </header>
+            {(rol === 'MESA_PARTES' || rol === 'ADMINISTRADOR') && (
+              <button type="button" onClick={() => { setMostrarDevoluciones(true); void cargarDevoluciones(estadoDevoluciones, 1, buscarDevoluciones); }} className="rounded-xl border border-white bg-white px-3.5 py-1.5 text-xs font-bold text-blue-950 shadow-sm transition hover:bg-blue-50">
+                Solicitudes de devolución
+              </button>
+            )}
+            {(rol === 'MESA_PARTES' || rol === 'ADMINISTRADOR') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setModalVinculacionesOpen(true);
+                  setMensajeVinculacion(null);
+                  void cargarSolicitudesPendientes();
+                }}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-300 px-3.5 py-1.5 text-xs font-bold text-blue-950 shadow-sm transition hover:bg-amber-200"
+              >
+                <span>🔗 Solicitudes de Vinculación</span>
+                {solicitudesPendientes.length > 0 && (
+                  <span className="rounded-full bg-blue-950 px-1.5 text-[10px] font-bold text-white">
+                    {solicitudesPendientes.length}
+                  </span>
+                )}
+              </button>
+            )}
+          </>
+        }
+      />
 
       {/* Selector de Bandeja de Área vs Mi Bandeja (Regla 22 y 23 Fase 5H) */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
@@ -416,60 +347,107 @@ export default function BandejaExpedientesPage() {
 
       <form
         onSubmit={filtrar}
-        className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 [&_label]:flex [&_label]:min-w-0 [&_label]:flex-col [&_label]:gap-1 [&_input]:min-w-0 [&_input]:w-full [&_input]:rounded [&_input]:border [&_input]:border-slate-500 [&_input]:bg-white [&_input]:px-3 [&_input]:py-2 [&_select]:w-full [&_select]:rounded [&_select]:border [&_select]:border-slate-500 [&_select]:bg-white [&_select]:px-3 [&_select]:py-2 [&_input:focus-visible]:outline-2 [&_input:focus-visible]:outline-offset-2 [&_input:focus-visible]:outline-blue-700 [&_select:focus-visible]:outline-2 [&_select:focus-visible]:outline-offset-2 [&_select:focus-visible]:outline-blue-700"
+        className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
       >
-        <label>
-          <span className="text-sm font-medium text-slate-700">Buscar CUT o asunto</span>
-          <input name="terminoBusqueda" maxLength={100} type="search" value={busquedaReactiva}
-            onChange={(event) => setBusquedaReactiva(event.target.value)} placeholder="Ej: EXP-2026-000001 o constancia" />
-        </label>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="terminoBusqueda" className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+            Buscar CUT o Asunto
+          </label>
+          <input
+            id="terminoBusqueda"
+            name="terminoBusqueda"
+            maxLength={100}
+            type="search"
+            placeholder="Ej: EXP-2026-000001 o constancia"
+            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-blue-900 focus:ring-1 focus:ring-blue-900 focus:outline-none transition"
+          />
+        </div>
 
         {esAdminOGlobal ? (
-          <label>
-            <span className="text-sm font-medium text-slate-700">Área o Unidad Orgánica</span>
-            <select name="areaId" defaultValue={filtros.areaId ?? ""} aria-label="Área UUID">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="areaId" className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+              Área o Unidad Orgánica
+            </label>
+            <select
+              id="areaId"
+              name="areaId"
+              defaultValue={filtros.areaId ?? ""}
+              aria-label="Área UUID"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-800 focus:border-blue-900 focus:ring-1 focus:ring-blue-900 focus:outline-none transition"
+            >
               <option value="">Todas las áreas (Institucional Global)</option>
               <option value={AREA_ID_SDA}>Subdirección Académica (SDA)</option>
               <option value={AREA_ID_DIR}>Dirección General (DIR)</option>
+              <option value={AREA_ID_CI}>Centro de Idiomas (CI)</option>
             </select>
-          </label>
+          </div>
         ) : (
-          <label>
-            <span className="text-sm font-medium text-slate-700">
-              Área institucional {esOperadorSDA && <span className="text-xs font-semibold text-sky-700">(Subdirección Académica)</span>}
-            </span>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="areaId" className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+              Área institucional {infoAreaUsuario.nombre && (
+                <span className="text-[11px] font-semibold text-sky-700">({infoAreaUsuario.nombre})</span>
+              )}
+            </label>
             <input
+              id="areaId"
               name="areaId"
               aria-label="Área UUID"
               defaultValue={filtros.areaId ?? ""}
-              placeholder={esOperadorSDA ? "Subdirección Académica (SDA)" : "Código o identificador de área"}
+              placeholder={`${infoAreaUsuario.nombre} (${infoAreaUsuario.codigo})`}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-blue-900 focus:ring-1 focus:ring-blue-900 focus:outline-none transition"
             />
-          </label>
+          </div>
         )}
 
-        <label>
-          <span className="text-sm font-medium text-slate-700">Desde</span>
-          <input name="fechaDesde" type="date" />
-        </label>
-        <label>
-          <span className="text-sm font-medium text-slate-700">Hasta</span>
-          <input name="fechaHasta" type="date" />
-        </label>
-        <label>
-          <span className="text-sm font-medium text-slate-700">Por página</span>
-          <select name="limite" defaultValue="20">
-            <option>1</option>
-            <option>20</option>
-            <option>50</option>
-            <option>100</option>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="fechaDesde" className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+            Fecha Desde
+          </label>
+          <input
+            id="fechaDesde"
+            name="fechaDesde"
+            type="date"
+            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-800 focus:border-blue-900 focus:ring-1 focus:ring-blue-900 focus:outline-none transition"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="fechaHasta" className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+            Fecha Hasta
+          </label>
+          <input
+            id="fechaHasta"
+            name="fechaHasta"
+            type="date"
+            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-800 focus:border-blue-900 focus:ring-1 focus:ring-blue-900 focus:outline-none transition"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="limite" className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+            Por página
+          </label>
+          <select
+            id="limite"
+            name="limite"
+            defaultValue="20"
+            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-800 focus:border-blue-900 focus:ring-1 focus:ring-blue-900 focus:outline-none transition"
+          >
+            <option value="10">10 registros</option>
+            <option value="20">20 registros</option>
+            <option value="50">50 registros</option>
+            <option value="100">100 registros</option>
           </select>
-        </label>
-        <button
-          type="submit"
-          className="self-end rounded border border-blue-800 bg-blue-800 px-4 py-2 font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
-        >
-          Aplicar filtros
-        </button>
+        </div>
+
+        <div className="flex items-end">
+          <button
+            type="submit"
+            className="w-full rounded-xl bg-blue-900 hover:bg-blue-800 px-5 py-2.5 text-sm font-bold text-white shadow-xs transition cursor-pointer flex items-center justify-center gap-2"
+          >
+            <span>🔍 Aplicar Filtros</span>
+          </button>
+        </div>
       </form>
 
       <BandejaTabFilter
@@ -477,7 +455,6 @@ export default function BandejaExpedientesPage() {
         conteos={consulta.data?.contadores}
         estadoConteos={consulta.isPending ? "cargando" : consulta.isError ? "error" : "disponible"}
         onCambiarEstado={(pestana) => {
-          setFiltroSlaLocal("TOTAL");
           setAnteriores([]);
           setFiltros((f) => ({ ...f, pestana, cursor: undefined }));
         }}
@@ -492,98 +469,45 @@ export default function BandejaExpedientesPage() {
       >
         {consulta.data && (
           <>
-            <section aria-label="Indicadores SLA de la página" className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-sm font-semibold text-slate-800">Estado SLA · expedientes cargados</h2>
-                <div className="flex items-center gap-2">
-                  <button type="button" onClick={() => setOrdenUrgencia((actual) => !actual)}
-                    className="whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
-                    aria-label={ordenUrgencia ? "Orden: Urgencia SLA" : "Orden: CUT ascendente"}>
-                    {ordenUrgencia ? "Orden: Urgencia SLA" : "Orden: CUT ↑"}
-                  </button>
-                  <button type="button" onClick={() => setOrdenUrgencia((actual) => !actual)}
-                    className="whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
-                    aria-label={ordenUrgencia ? "Orden: Urgencia SLA" : "Orden: CUT ascendente"}>
-                    {ordenUrgencia ? "Orden: Urgencia SLA" : "Orden: CUT ↑"}
-                  </button>
-                  {(Boolean(busquedaReactiva.trim()) || Boolean(filtros.terminoBusqueda?.trim()) || filtroSlaLocal !== "TOTAL") && (
-                    <button type="button" onClick={limpiarFiltrosLocales}
-                      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
-                      Limpiar filtros
-                    </button>
-                  )}
-                  <button type="button" onClick={exportarCsv} disabled={!expedientesVisibles.length}
-                    className="rounded-lg border border-blue-800 bg-blue-800 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-900 disabled:cursor-not-allowed disabled:opacity-50">
-                    Exportar CSV <span aria-hidden="true">({expedientesVisibles.length})</span>
-                  </button>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {([ ["TOTAL", "Total"], ["VERDE", "En plazo"], ["AMARILLO", "Por vencer"], ["ROJO", "Vencidos"] ] as const).map(([estado, etiqueta]) => (
-                  (() => {
-                    const conteo = conteosSla[estado];
-                    const seleccionado = filtroSlaLocal === estado;
-                    const tono = conteo > 0 ? {
-                      TOTAL: "border-blue-200 bg-blue-50 text-blue-900 hover:bg-blue-100",
-                      VERDE: "border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100",
-                      AMARILLO: "border-amber-200 bg-amber-50 text-amber-950 hover:bg-amber-100",
-                      ROJO: "border-rose-200 bg-rose-50 text-rose-900 hover:bg-rose-100",
-                    }[estado] : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50";
-                    const anillo = seleccionado ? {
-                      TOTAL: "ring-blue-600",
-                      VERDE: "ring-emerald-600",
-                      AMARILLO: "ring-amber-600",
-                      ROJO: "ring-rose-600",
-                    }[estado] : "";
-                    return (
-                      <button key={estado} type="button" aria-pressed={seleccionado}
-                        onClick={() => setFiltroSlaLocal(estado === "TOTAL" || seleccionado ? "TOTAL" : estado)}
-                        className={`rounded-xl border p-3 text-left shadow-sm transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${tono} ${seleccionado ? `ring-2 ring-offset-1 ${anillo}` : ""}`}>
-                    <span className="block text-xs font-semibold text-slate-600">{etiqueta}</span>
-                    <span className="mt-1 block text-2xl font-bold">{slaPendiente ? "…" : conteo}</span>
-                      </button>
-                    );
-                  })()
-                ))}
-              </div>
-              {!slaPendiente && slaConError && <p className="text-xs text-amber-800">Algunos estados SLA no están disponibles; los conteos incluyen solo respuestas recibidas correctamente.</p>}
-            </section>
             <ExpedienteTable
-              expedientes={expedientesVisibles}
-              estadosSla={estadosSla}
-              fechasLimiteSla={fechasLimiteSla}
-              ordenUrgencia={ordenUrgencia}
-              slaPendiente={slaPendiente}
+              expedientes={consulta.data.elementos}
               onVerExpediente={(e) => navigate(`/expedientes/${encodeURIComponent(e.idExpediente)}`)}
             />
             <nav
-              aria-label="Paginación"
-              className="flex gap-4 [&_button]:rounded [&_button]:border [&_button]:border-slate-500 [&_button]:px-3 [&_button]:py-2 [&_button]:text-slate-900 [&_button:disabled]:cursor-not-allowed [&_button:disabled]:bg-slate-100 [&_button:disabled]:text-slate-600 [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-blue-700"
+              aria-label="Paginación de expedientes"
+              className="flex items-center justify-between border-t border-slate-200 pt-3 text-xs"
             >
-              <button
-                type="button"
-                disabled={!anteriores.length}
-                onClick={() => {
-                  const copia = [...anteriores];
-                  const cursor = copia.pop();
-                  setAnteriores(copia);
-                  setFiltros((f) => ({ ...f, cursor }));
-                }}
-              >
-                Anterior
-              </button>
-              <button
-                type="button"
-                disabled={!consulta.data.tieneMas || consulta.isFetching}
-                onClick={() => {
-                  const cursor = consulta.data?.siguienteCursor;
-                  if (!cursor) return;
-                  setAnteriores((a) => [...a, filtros.cursor]);
-                  setFiltros((f) => ({ ...f, cursor }));
-                }}
-              >
-                Siguiente
-              </button>
+              <div className="text-slate-500 font-medium">
+                Navegación de registros
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!anteriores.length}
+                  onClick={() => {
+                    const copia = [...anteriores];
+                    const cursor = copia.pop();
+                    setAnteriores(copia);
+                    setFiltros((f) => ({ ...f, cursor }));
+                  }}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50 transition disabled:opacity-40 disabled:cursor-not-allowed shadow-2xs"
+                >
+                  ← Anterior
+                </button>
+                <button
+                  type="button"
+                  disabled={!consulta.data.tieneMas || consulta.isFetching}
+                  onClick={() => {
+                    const cursor = consulta.data?.siguienteCursor;
+                    if (!cursor) return;
+                    setAnteriores((a) => [...a, filtros.cursor]);
+                    setFiltros((f) => ({ ...f, cursor }));
+                  }}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50 transition disabled:opacity-40 disabled:cursor-not-allowed shadow-2xs"
+                >
+                  Siguiente →
+                </button>
+              </div>
             </nav>
           </>
         )}

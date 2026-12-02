@@ -566,10 +566,12 @@ export class A4GeneratorService {
     const unidades = this.compilar(contenido, opciones, medir);
     const compositor = this.componer(unidades, membrete);
 
-    const logoImagen =
-      membrete.logoPng && membrete.logoPng.byteLength > 0
-        ? await documento.embedPng(membrete.logoPng).catch(() => undefined)
-        : undefined;
+    let logoImagen: PDFImage | undefined;
+    try {
+      logoImagen = await documento.embedPng(obtenerLogoSuizaPngBuffer());
+    } catch {
+      // Si la imagen no está disponible continúa sin fallar
+    }
 
     const paginas = compositor.finalizar();
     for (const [indice, paginaCompuesta] of paginas.entries()) {
@@ -622,21 +624,18 @@ export class A4GeneratorService {
     const anchoLinea = ANCHO_UTIL - sangriaIzquierda;
     const particion = ajustarLineas(aPalabras(tramos), medir, cuerpo, anchoLinea - sangria);
 
-    return particion.map((palabras, indice) => {
-      const sangriaPrimeraLinea = indice === 0 ? sangria : 0;
-      return {
-        palabras,
-        anchoPalabras: anchoDeLinea(palabras, medir, cuerpo),
-        cuerpo,
-        interlineado,
-        alto: cuerpo * interlineado,
-        alineacion,
-        justificada: alineacion === "justificado" && indice < particion.length - 1,
-        sangriaX: sangriaIzquierda + sangriaPrimeraLinea,
-        anchoLinea: Math.max(cuerpo, anchoLinea - sangriaPrimeraLinea),
-        color,
-      };
-    });
+    return particion.map((palabras, indice) => ({
+      palabras,
+      anchoPalabras: anchoDeLinea(palabras, medir, cuerpo),
+      cuerpo,
+      interlineado,
+      alto: cuerpo * interlineado,
+      alineacion,
+      justificada: alineacion === "justificado" && indice < particion.length - 1,
+      sangriaX: sangriaIzquierda + (indice === 0 ? sangria : 0),
+      anchoLinea,
+      color,
+    }));
   }
 
   private compilar(
@@ -1207,10 +1206,7 @@ export class A4GeneratorService {
   // -------------------------------------------------------------------------
 
   private altoMembrete(membrete: MembreteInstitucional): number {
-    let alto = 3 * 12 + 22;
-    if (membrete.direccion !== undefined) {
-      alto += 10;
-    }
+    let alto = 114;
     if (membrete.tipoDocumento !== undefined) {
       alto += 42;
     }
@@ -1379,43 +1375,8 @@ export class A4GeneratorService {
     logoImagen?: PDFImage,
   ): void {
     const colorAzulSuiza = rgb(0.05, 0.18, 0.38);
-    const colorVerdeSuiza = rgb(0.06, 0.42, 0.25);
+    const colorVerdeSuiza = rgb(0.06, 0.38, 0.24);
     const colorDoradoSuiza = rgb(0.82, 0.62, 0.12);
-    const ySuperior = A4_PUNTOS.alto - MARGEN_PUNTOS;
-    let y = ySuperior;
-
-    const altoLogo = logoImagen ? 34 : 0;
-    const anchoLogo = logoImagen
-      ? altoLogo * (logoImagen.width / Math.max(1, logoImagen.height))
-      : 0;
-    if (logoImagen) {
-      hoja.drawImage(logoImagen, {
-        x: MARGEN_PUNTOS,
-        y: ySuperior - altoLogo + 10,
-        width: anchoLogo,
-        height: altoLogo,
-      });
-    }
-
-    const xTextoMin = MARGEN_PUNTOS + (anchoLogo > 0 ? anchoLogo + 8 : 0);
-    const anchoDisponibleCabecera = Math.max(180, A4_PUNTOS.ancho - MARGEN_PUNTOS - xTextoMin);
-
-    const centrarCabecera = (texto: string, estilo: EstiloFuente, cuerpoBase: number, color: RGB): void => {
-      let cuerpo = cuerpoBase;
-      let ancho = fuentes[estilo].widthOfTextAtSize(texto, cuerpo);
-      if (ancho > anchoDisponibleCabecera) {
-        cuerpo = Math.max(7.5, cuerpoBase * (anchoDisponibleCabecera / ancho));
-        ancho = fuentes[estilo].widthOfTextAtSize(texto, cuerpo);
-      }
-      hoja.drawText(texto, {
-        x: xTextoMin + (anchoDisponibleCabecera - ancho) / 2,
-        y,
-        size: cuerpo,
-        font: fuentes[estilo],
-        color,
-      });
-      y -= cuerpo * 1.35;
-    };
 
     const topY = A4_PUNTOS.alto - MARGEN_PUNTOS;
 
@@ -1462,38 +1423,38 @@ export class A4GeneratorService {
     }
 
     // Bloque central de identidad institucional (centrado con respecto a la página completa)
-    let yCentral = logoY - 12;
+    let y = logoY - 12;
 
     const centrarEnCabecera = (texto: string, estilo: EstiloFuente, cuerpo: number, color: RGB): void => {
       const ancho = fuentes[estilo].widthOfTextAtSize(texto, cuerpo);
       hoja.drawText(texto, {
         x: (A4_PUNTOS.ancho - ancho) / 2,
-        y: yCentral,
+        y,
         size: cuerpo,
         font: fuentes[estilo],
         color,
       });
-      yCentral -= cuerpo * 1.30;
+      y -= cuerpo * 1.30;
     };
 
-    centrarCabecera(membrete.institucion, "negrita", 10.5, COLOR_TEXTO);
+    centrarEnCabecera(
+      "MINISTERIO DE EDUCACIÓN · DIRECCIÓN REGIONAL DE EDUCACIÓN DE UCAYALI",
+      "negrita",
+      7.5,
+      COLOR_SECUNDARIO,
+    );
+    centrarEnCabecera(membrete.institucion, "negrita", 11.5, colorAzulSuiza);
     if (membrete.unidad !== undefined) {
-      centrarCabecera(membrete.unidad, "normal", 9.5, COLOR_TEXTO);
-    }
-    if (membrete.direccion !== undefined) {
-      centrarCabecera(membrete.direccion, "normal", 8.5, COLOR_SECUNDARIO);
+      centrarEnCabecera(membrete.unidad, "negrita", 8.8, colorVerdeSuiza);
     }
     const direccionOficial =
       membrete.direccion ??
       "Av. Túpac Amaru Km. 4.200, Callería - Pucallpa, Región Ucayali · Revalidado R.D. N° 0507-2006-ED";
     centrarEnCabecera(direccionOficial, "normal", 7.0, COLOR_SECUNDARIO);
 
-    if (logoImagen) {
-      yCentral = Math.min(yCentral, ySuperior - altoLogo + 6);
-    }
-    const reglaY = Math.min(y, yCentral) - 6;
-    this.regla(hoja, MARGEN_PUNTOS, A4_PUNTOS.ancho - MARGEN_PUNTOS, reglaY, 1.4, COLOR_REGLA);
-    this.regla(hoja, MARGEN_PUNTOS, A4_PUNTOS.ancho - MARGEN_PUNTOS, reglaY - 3, 0.5, COLOR_REGLA);
+    const reglaY = y - 3;
+    this.regla(hoja, MARGEN_PUNTOS, A4_PUNTOS.ancho - MARGEN_PUNTOS, reglaY, 1.2, colorAzulSuiza);
+    this.regla(hoja, MARGEN_PUNTOS, A4_PUNTOS.ancho - MARGEN_PUNTOS, reglaY - 2.5, 0.6, colorDoradoSuiza);
 
     if (membrete.tipoDocumento !== undefined) {
       const boxTop = reglaY - 8;
@@ -1720,7 +1681,7 @@ export class A4GeneratorService {
     const x = MARGEN_PUNTOS + linea.sangriaX;
 
     if (linea.justificada && linea.palabras.length > 1 && holgura >= 0) {
-      const huecoExtra = holgura / (linea.palabras.length - 1);
+      const extraPorEspacio = holgura / (linea.palabras.length - 1);
       let cursor = x;
       for (const [indice, palabra] of linea.palabras.entries()) {
         const fuente = fuentes[palabra.estilo];
@@ -1731,10 +1692,11 @@ export class A4GeneratorService {
           font: fuente,
           color: linea.color,
         });
-        cursor +=
-          fuente.widthOfTextAtSize(palabra.texto, linea.cuerpo) +
-          fuente.widthOfTextAtSize(" ", linea.cuerpo) +
-          huecoExtra;
+        cursor += fuente.widthOfTextAtSize(palabra.texto, linea.cuerpo);
+        if (indice < linea.palabras.length - 1) {
+          const anchoEspacioBase = fuente.widthOfTextAtSize(" ", linea.cuerpo);
+          cursor += anchoEspacioBase + extraPorEspacio;
+        }
       }
       return;
     }
@@ -1808,7 +1770,7 @@ export class A4GeneratorService {
       color: COLOR_SECUNDARIO,
     });
 
-    const textoDerecha = `Página ${pagina} de ${total}`;
+    const textoDerecha = `Pagina ${pagina} de ${total}`;
     const anchoDerecha = fuentes["negrita"].widthOfTextAtSize(textoDerecha, 8);
     hoja.drawText(textoDerecha, {
       x: A4_PUNTOS.ancho - MARGEN_PUNTOS - anchoDerecha,

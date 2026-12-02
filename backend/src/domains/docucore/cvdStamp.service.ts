@@ -41,44 +41,77 @@ export class CvdStampService {
     const qr = await pdf.embedPng(Buffer.from(qrBase64, 'base64'));
 
     for (const pagina of pdf.getPages()) {
-      const { width, height } = pagina.getSize();
-      // Franja estrictamente a la derecha del margen util (595.28 - 70.87 = 524.41 pt)
-      // para nunca superponerse con la fecha alineada a la derecha ni con el pie de pagina.
-      const xInicioFranja = width - 64;
+      const { width } = pagina.getSize();
+      const margenX = 70.86;
+      const boxY = 100;
+      const boxHeight = 54;
+      const boxWidth = width - margenX * 2;
 
       // Recuadro inferior formal de certificación digital IESTP "Suiza" de Pucallpa
       pagina.drawRectangle({
-        x: xInicioFranja,
-        y: height - 68,
-        width: 58,
-        height: 58,
-        color: rgb(1, 1, 1),
-        opacity: 0.96,
-      });
-
-      pagina.drawRectangle({
-        x: width - 24,
-        y: 12,
-        width: 18,
-        height: Math.max(40, height - 84),
-        color: rgb(1, 1, 1),
-        opacity: 0.96,
-      });
-
-      pagina.drawText(`DOCUMENTO FIRMADO DIGITALMENTE | CVD: ${cvd}`, {
-        x: width - 14,
-        y: 20,
-        size: 6.5,
-        font: fuente,
-        color: rgb(0, 0, 0),
-        rotate: degrees(90),
+        x: margenX,
+        y: boxY,
+        width: boxWidth,
+        height: boxHeight,
+        color: rgb(0.97, 0.98, 1),
+        borderColor: rgb(0.05, 0.18, 0.38),
+        borderWidth: 0.8,
       });
 
       pagina.drawImage(qr, {
-        x: xInicioFranja + 3,
-        y: height - 65,
-        width: 52,
-        height: 52,
+        x: margenX + 5,
+        y: boxY + 4,
+        width: 46,
+        height: 46,
+      });
+
+      const textX = margenX + 58;
+      pagina.drawText('IESTP "SUIZA" DE PUCALLPA · SELLO DE FIRMA Y VERIFICACIÓN DIGITAL (SIGD)', {
+        x: textX,
+        y: boxY + 41,
+        size: 7.5,
+        font: fuenteNegrita,
+        color: rgb(0.05, 0.18, 0.38),
+      });
+
+      pagina.drawText(`Código de Verificación Digital (CVD): ${cvd}`, {
+        x: textX,
+        y: boxY + 29,
+        size: 8,
+        font: fuenteNegrita,
+        color: rgb(0.06, 0.38, 0.24),
+      });
+
+      pagina.drawText(
+        'Documento oficial emitido conforme a la Ley N° 27269 (Ley de Firmas y Certificados Digitales) y D.S. N° 052-2008-PCM.',
+        {
+          x: textX,
+          y: boxY + 18,
+          size: 6.7,
+          font: fuente,
+          color: rgb(0.22, 0.22, 0.22),
+        },
+      );
+
+      pagina.drawText(
+        `Verifique la validez e integridad escaneando el código QR o en: ${urlPortal}/validador`,
+        {
+          x: textX,
+          y: boxY + 8,
+          size: 6.7,
+          font: fuente,
+          color: rgb(0.25, 0.25, 0.25),
+        },
+      );
+
+      // Glosa lateral fina de seguridad en el margen derecho exterior (sin invadir el área de texto)
+      pagina.drawText(`IESTP "SUIZA" PUCALLPA - UCAYALI | DOCUMENTO FIRMADO DIGITALMENTE | CVD: ${cvd}`, {
+        x: width - 18,
+        y: 100,
+        size: 6,
+        font: fuente,
+        color: rgb(0.35, 0.35, 0.35),
+        rotate: degrees(90),
       });
     }
 

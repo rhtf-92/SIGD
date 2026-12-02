@@ -15,10 +15,10 @@ export interface DtoExpedienteAsignacion {
   desasignadoEn: string | null;
   desasignadoPor: string | null;
   motivoDesasignacion: string | null;
-  personaNombre?: string | null;
-  nombreCompleto?: string | null;
-  usuario?: string | null;
+  personaNombre?: string;
   areaNombre?: string;
+  usuario?: string;
+  nombreCompleto?: string;
   rolCodigo?: string | null;
   perfilCodigo?: string | null;
   alcance?: any;
@@ -327,33 +327,32 @@ export class ExpedienteAsignacionService {
       asignado_por: string;
       motivo: string;
       activo: boolean;
-      asignado_en: Date | string;
-      desasignado_en: Date | string | null;
+      asignado_en: Date;
+      desasignado_en: Date | null;
       desasignado_por: string | null;
       motivo_desasignacion: string | null;
       area_nombre: string;
-      nombre_completo?: string | null;
-      perfil_codigo?: string | null;
-      alcance?: any;
-      usuario?: string | null;
+      usuario: string;
+      nombre_completo: string;
+      rol_codigo: string | null;
+      perfil_codigo: string | null;
+      alcance: any;
     }>(
-      `SELECT a.*, ar.nombre AS area_nombre, pn.nombre_completo, cu.usuario,
-              perfil.perfil_codigo, perfil.alcance
+      `SELECT a.*,
+              ar.nombre AS area_nombre,
+              cu.usuario,
+              pn.nombre_completo,
+              rs.codigo AS rol_codigo,
+              po.codigo AS perfil_codigo,
+              apo.alcance
          FROM sigd_rut.expediente_asignacion a
          JOIN sigd_org.area ar ON ar.area_id = a.id_area
-         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = a.id_persona
          LEFT JOIN sigd_auth.cuenta_usuario cu ON cu.id_usuario = a.id_usuario
-         LEFT JOIN LATERAL (
-           SELECT po.codigo AS perfil_codigo, apo.alcance
-             FROM sigd_org.asignacion_perfil_operativo apo
-             JOIN sigd_org.perfil_operativo po ON po.perfil_id = apo.perfil_id
-            WHERE apo.id_usuario = a.id_usuario
-              AND apo.estado = 'ACTIVO'
-              AND (apo.vigente_hasta IS NULL OR apo.vigente_hasta > now())
-              AND (apo.area_id = a.id_area OR apo.area_id IS NULL)
-            ORDER BY (apo.area_id = a.id_area) DESC, apo.vigente_desde DESC
-            LIMIT 1
-         ) perfil ON true
+         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = a.id_persona
+         LEFT JOIN sigd_org.usuario_rol ur ON ur.id_usuario = a.id_usuario AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+         LEFT JOIN sigd_org.rol_sistema rs ON rs.rol_id = ur.rol_id
+         LEFT JOIN sigd_org.asignacion_perfil_operativo apo ON apo.id_usuario = a.id_usuario AND apo.estado = 'ACTIVO'
+         LEFT JOIN sigd_org.perfil_operativo po ON po.perfil_id = apo.perfil_id
         WHERE a.expediente_id = $1::uuid
           AND a.activo = true
         LIMIT 1`,
@@ -377,23 +376,17 @@ export class ExpedienteAsignacionService {
       asignadoPor: r.asignado_por,
       motivo: r.motivo,
       activo: r.activo,
-      asignadoEn:
-        r.asignado_en instanceof Date
-          ? r.asignado_en.toISOString()
-          : r.asignado_en
-            ? String(r.asignado_en)
-            : new Date().toISOString(),
-      desasignadoEn:
-        r.desasignado_en instanceof Date
-          ? r.desasignado_en.toISOString()
-          : r.desasignado_en
-            ? String(r.desasignado_en)
-            : null,
+      asignadoEn: r.asignado_en.toISOString(),
+      desasignadoEn: r.desasignado_en ? r.desasignado_en.toISOString() : null,
       desasignadoPor: r.desasignado_por,
       motivoDesasignacion: r.motivo_desasignacion,
       areaNombre: r.area_nombre,
-      personaNombre: r.nombre_completo ?? null,
-      nombreCompleto: r.nombre_completo ?? null,
+      usuario: r.usuario,
+      nombreCompleto: r.nombre_completo,
+      rolCodigo: r.rol_codigo,
+      perfilCodigo: r.perfil_codigo,
+      alcance: r.alcance,
+      esCoordinador,
     };
   }
 
@@ -411,16 +404,21 @@ export class ExpedienteAsignacionService {
       asignado_por: string;
       motivo: string;
       activo: boolean;
-      asignado_en: Date | string;
-      desasignado_en: Date | string | null;
+      asignado_en: Date;
+      desasignado_en: Date | null;
       desasignado_por: string | null;
       motivo_desasignacion: string | null;
       area_nombre: string;
-      nombre_completo?: string | null;
+      usuario: string;
+      nombre_completo: string;
     }>(
-      `SELECT a.*, ar.nombre AS area_nombre, pn.nombre_completo
+      `SELECT a.*,
+              ar.nombre AS area_nombre,
+              cu.usuario,
+              pn.nombre_completo
          FROM sigd_rut.expediente_asignacion a
          JOIN sigd_org.area ar ON ar.area_id = a.id_area
+         LEFT JOIN sigd_auth.cuenta_usuario cu ON cu.id_usuario = a.id_usuario
          LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = a.id_persona
         WHERE a.expediente_id = $1::uuid
         ORDER BY a.asignado_en ASC`,
@@ -436,23 +434,13 @@ export class ExpedienteAsignacionService {
       asignadoPor: r.asignado_por,
       motivo: r.motivo,
       activo: r.activo,
-      asignadoEn:
-        r.asignado_en instanceof Date
-          ? r.asignado_en.toISOString()
-          : r.asignado_en
-            ? String(r.asignado_en)
-            : new Date().toISOString(),
-      desasignadoEn:
-        r.desasignado_en instanceof Date
-          ? r.desasignado_en.toISOString()
-          : r.desasignado_en
-            ? String(r.desasignado_en)
-            : null,
+      asignadoEn: r.asignado_en.toISOString(),
+      desasignadoEn: r.desasignado_en ? r.desasignado_en.toISOString() : null,
       desasignadoPor: r.desasignado_por,
       motivoDesasignacion: r.motivo_desasignacion,
       areaNombre: r.area_nombre,
-      personaNombre: r.nombre_completo ?? null,
-      nombreCompleto: r.nombre_completo ?? null,
+      usuario: r.usuario,
+      nombreCompleto: r.nombre_completo,
     }));
   }
 

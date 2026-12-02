@@ -11,9 +11,8 @@ export class TicketTermicoUtil {
     const separador = "-".repeat(40);
     
     const ticketStr = [
-      '             IESTP "SUIZA"              ',
-      '   SISTEMA INTEGRAL SIGD — PUCALLPA     ',
-      '       MESA DE PARTES PRESENCIAL        ',
+      "      SISTEMA DE GESTION DOCUMENTARIA     ",
+      "           MESA DE PARTES FISICA          ",
       separador,
       `CUT: ${datos.cut}`,
       `FECHA/HORA: ${datos.timestamp.toLocaleString('es-PE')}`,

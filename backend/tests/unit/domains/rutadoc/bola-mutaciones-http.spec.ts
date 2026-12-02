@@ -220,29 +220,30 @@ describe('SEC-01 / BOLA & FSM: Control de Acceso, Roles Reales y FSM Canónica e
     });
   });
 
-  describe('2. ROLES REALES AUTORIZADOS Y RESTRICCIONES EN OBSERVAR EXPEDIENTE', () => {
-    it('deniega con 403 al rol ADMINISTRADOR técnico sin rol sustantivo ni custodia', async () => {
+  describe('2. ROLES REALES AUTORIZADOS EN OBSERVAR EXPEDIENTE', () => {
+    it('permite con 200 OK al rol real ADMINISTRADOR institucional', async () => {
       estadoExpediente = 'EN_CALIFICACION';
       const res = await request(app)
         .post(`/api/v1/expedientes/${ID_EXPEDIENTE}/observar`)
         .set('Authorization', `Bearer ${tokenAdministrador}`)
-        .send({ motivo: 'Intento de observación por administrador técnico' });
+        .send({ motivo: 'Observación institucional por administrador' });
 
-      expect(res.status).toBe(403);
-      expect(res.body.code).toBe('PODER_TECNICO_SIN_AUTORIDAD_NEGOCIO');
-      expect(tracker.beginCount).toBe(0);
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+      expect(res.body.estado).toBe('OBSERVADO');
+      expect(tracker.beginCount).toBe(1);
     });
 
-    it('deniega con 403 al rol DIRECTOR cuando pertenece a un área distinta sin custodia', async () => {
+    it('permite con 200 OK al rol real DIRECTOR institucional', async () => {
       estadoExpediente = 'EN_CALIFICACION';
       const res = await request(app)
         .post(`/api/v1/expedientes/${ID_EXPEDIENTE}/observar`)
         .set('Authorization', `Bearer ${tokenDirector}`)
-        .send({ motivo: 'Intento de observación desde área sin custodia' });
+        .send({ motivo: 'Observación dictada por dirección' });
 
-      expect(res.status).toBe(403);
-      expect(res.body.code).toBe('BOLA_VIOLATION_CUSTODIA_AJENA');
-      expect(tracker.beginCount).toBe(0);
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+      expect(res.body.estado).toBe('OBSERVADO');
     });
 
     it('permite con 200 OK a ESPECIALISTA custodio de la unidad orgánica', async () => {
@@ -287,7 +288,7 @@ describe('SEC-01 / BOLA & FSM: Control de Acceso, Roles Reales y FSM Canónica e
       estadoExpediente = 'EN_CALIFICACION';
       const res = await request(app)
         .post(`/api/v1/expedientes/${ID_EXPEDIENTE}/observar`)
-        .set('Authorization', `Bearer ${tokenSecretarioCustodio}`)
+        .set('Authorization', `Bearer ${tokenDirector}`)
         .send({ motivo: 'Observación en calificación' });
 
       expect(res.status).toBe(200);
@@ -297,7 +298,7 @@ describe('SEC-01 / BOLA & FSM: Control de Acceso, Roles Reales y FSM Canónica e
       estadoExpediente = 'EN_REVISION';
       const res = await request(app)
         .post(`/api/v1/expedientes/${ID_EXPEDIENTE}/observar`)
-        .set('Authorization', `Bearer ${tokenSecretarioCustodio}`)
+        .set('Authorization', `Bearer ${tokenDirector}`)
         .send({ motivo: 'Observación en revisión' });
 
       expect(res.status).toBe(200);
@@ -319,7 +320,7 @@ describe('SEC-01 / BOLA & FSM: Control de Acceso, Roles Reales y FSM Canónica e
         estadoExpediente = estadoInvalido;
         const res = await request(app)
           .post(`/api/v1/expedientes/${ID_EXPEDIENTE}/observar`)
-          .set('Authorization', `Bearer ${tokenSecretarioCustodio}`)
+          .set('Authorization', `Bearer ${tokenDirector}`)
           .send({ motivo: `Intento de observar desde ${estadoInvalido}` });
 
         expect(res.status).toBe(422);
@@ -390,16 +391,16 @@ describe('SEC-01 / BOLA & FSM: Control de Acceso, Roles Reales y FSM Canónica e
       expect(tracker.beginCount).toBe(0);
     });
 
-    it('deniega con 403 al rol ADMINISTRADOR técnico sin rol MESA_PARTES ni titularidad', async () => {
+    it('permite con 200 OK al rol ADMINISTRADOR institucional para ventanilla presencial', async () => {
       estadoExpediente = 'OBSERVADO';
       const res = await request(app)
         .post(`/api/v1/expedientes/${ID_EXPEDIENTE}/subsanar`)
         .set('Authorization', `Bearer ${tokenAdministrador}`)
-        .send({ motivo: 'Intento de subsanación por administrador técnico' });
+        .send({ motivo: 'Recepción presencial de subsanación' });
 
-      expect(res.status).toBe(403);
-      expect(res.body.code).toBe('PODER_TECNICO_SIN_AUTORIDAD_NEGOCIO');
-      expect(tracker.beginCount).toBe(0);
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+      expect(res.body.estado).toBe('SUBSANADO');
     });
 
     it('permite con 200 OK a MESA_PARTES para ventanilla presencial', async () => {

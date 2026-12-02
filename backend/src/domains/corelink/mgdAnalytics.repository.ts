@@ -273,19 +273,22 @@ export class RepositorioMgdAnalytics {
         nombres.set(fila.id, { nombre: fila.nombre, sigla: fila.sigla });
       }
     } catch {
-      // Fallback al esquema orgánico vigente (sigd_org.area)
-      try {
-        const { rows } = await this.pool.query<{ id: string; sigla: string | null; nombre: string }>(
-          `SELECT area_id::text AS id, codigo AS sigla, nombre
-             FROM sigd_org.area
-            WHERE vigente = true`,
-        );
-        for (const fila of rows) {
+      // Degradación documentada: sin unidad_organica se consulta sigd_org.area.
+    }
+    try {
+      const { rows: rowsArea } = await this.pool.query<{ id: string; sigla: string | null; nombre: string }>(
+        `SELECT area_id::text AS id, codigo AS sigla, nombre
+           FROM sigd_org.area
+          WHERE vigente = TRUE
+          ORDER BY nivel ASC, nombre ASC`,
+      );
+      for (const fila of rowsArea) {
+        if (!nombres.has(fila.id)) {
           nombres.set(fila.id, { nombre: fila.nombre, sigla: fila.sigla });
         }
-      } catch {
-        // Degradación documentada: sin OrganiCore se conserva el identificador.
       }
+    } catch {
+      // Ignorar si sigd_org.area no está disponible en mocks unitarios.
     }
     return nombres;
   }

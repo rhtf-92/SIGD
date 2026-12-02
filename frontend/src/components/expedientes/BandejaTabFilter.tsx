@@ -25,14 +25,6 @@ export default function BandejaTabFilter({
             : estadoConteos === "error"
             ? "—"
             : conteos?.[p] ?? 0;
-        const totalAccesible =
-          estadoConteos === "cargando"
-            ? "Cargando…"
-            : estadoConteos === "error"
-              ? "No disponible"
-              : conteos?.[p] == null
-                ? "Sin dato"
-                : String(conteos[p]);
 
         return (
           <button
@@ -40,11 +32,10 @@ export default function BandejaTabFilter({
             role="tab"
             key={p}
             aria-selected={esActivo}
-            aria-label={`${ETIQUETAS[p]} (${totalAccesible})`}
             onClick={() => onCambiarEstado(p)}
             className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition border cursor-pointer ${
               esActivo
-                ? "bg-blue-800 underline border-blue-900 text-white shadow-xs font-bold ring-2 ring-blue-900/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+                ? "bg-blue-900 border-blue-900 text-white shadow-xs font-bold ring-2 ring-blue-900/20"
                 : "bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50"
             }`}
           >

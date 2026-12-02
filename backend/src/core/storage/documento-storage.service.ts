@@ -8,19 +8,11 @@ import {
   DeleteObjectCommand,
   HeadObjectCommand,
 } from '@aws-sdk/client-s3';
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb, type PDFFont, type RGB } from 'pdf-lib';
+import * as QRCode from 'qrcode';
+import { obtenerLogoSuizaPngBuffer } from '../../shared/logoInstitucional.js';
 import { obtenerConfiguracionS3, type ConfiguracionS3 } from '../../config/s3.config.js';
 import { ValidationError, NotFoundError } from '../../shared/domain/errors/index.js';
-import {
-  A4InstitutionalDocBuilder,
-  INSTITUCION_SISTEMA,
-} from '../../domains/docucore/institucionalPdf.helper.js';
-
-export interface DocumentoPresentadoCargo {
-  nombre: string;
-  folios?: number;
-  tipo?: string;
-}
 
 export interface DatosCargoPdf {
   cut: string;
@@ -30,11 +22,6 @@ export interface DatosCargoPdf {
   asunto: string;
   folios: number;
   operadorMesa: string;
-  canalRecepcion?: string | null;
-  estadoInicial?: string | null;
-  documentosPresentados?: readonly DocumentoPresentadoCargo[];
-  observacionHorario?: string | null;
-  hashRecepcion?: string | null;
   codigoTupa?: string | null;
   denominacionTupa?: string | null;
   costoTupa?: number | null;
@@ -49,8 +36,6 @@ export interface DatosResolucionPdf {
   observacionInterna?: string | null;
   operador: string;
   area: string;
-  numeroResolucion?: string | null;
-  tramiteNombre?: string | null;
 }
 
 export interface ObjetoS3Verificado {
@@ -207,30 +192,153 @@ export class DocumentoStorageService {
   }
 
   /**
-   * Resuelve una etiqueta legible del canal real de ingreso sin asumir ventanilla física.
-   */
-  private resolverCanalLegible(datos: DatosCargoPdf): string {
-    const raw = (datos.canalRecepcion ?? '').trim().toUpperCase();
-    if (raw === 'MESA_PARTES_DIGITAL' || raw === 'VIRTUAL') {
-      return 'Mesa de Partes Digital (Virtual)';
-    }
-    if (raw === 'VENTANILLA_PRESENCIAL' || raw === 'PRESENCIAL') {
-      return 'Ventanilla Presencial — Mesa de Partes';
-    }
-    if (raw) {
-      return datos.canalRecepcion!.trim();
-    }
-    if ((datos.operadorMesa ?? '').toLowerCase().includes('digital')) {
-      return 'Mesa de Partes Digital (Virtual)';
-    }
-    return 'Ventanilla Presencial — Mesa de Partes';
-  }
-
-  /**
-   * Genera el PDF oficial en hoja A4 de Cargo de Recepción Documentaria
-   * (Mesa de Partes Digital o Ventanilla Presencial).
+   * Genera el PDF físico oficial de Cargo de Recepción para Ventanilla Presencial.
    */
   public async generarCargoPdf(datos: DatosCargoPdf): Promise<Buffer> {
+    const pdfDoc = await PDFDocument.create();
+    pdfDoc.setTitle(`Cargo Oficial de Recepción - ${datos.cut}`);
+    pdfDoc.setAuthor('IESTP "Suiza" de Pucallpa');
+    pdfDoc.setProducer('SIGD - IESTP Suiza');
+
+    const page = pdfDoc.addPage([595.28, 841.89]); // A4 estándar
+    const { width, height } = page.getSize();
+    const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+    const colorAzulSuiza = rgb(0.05, 0.18, 0.38);
+    const colorVerdeSuiza = rgb(0.06, 0.38, 0.24);
+    const colorDoradoSuiza = rgb(0.82, 0.62, 0.12);
+    const colorTextoPrincipal = rgb(0.09, 0.13, 0.20);
+    const colorTextoSecundario = rgb(0.38, 0.44, 0.52);
+    const colorFondoEncabezado = rgb(0.96, 0.97, 0.99);
+    const colorBorde = rgb(0.78, 0.82, 0.88);
+    const colorFilaPar = rgb(0.97, 0.98, 1);
+    const colorBlanco = rgb(1, 1, 1);
+
+    const margenX = 45;
+    const anchoUtil = width - margenX * 2;
+
+    // 1. Franja Tricolor Superior Institucional
+    const yTop = height - 28;
+    page.drawRectangle({
+      x: margenX,
+      y: yTop,
+      width: anchoUtil * 0.62,
+      height: 4,
+      color: colorAzulSuiza,
+    });
+    page.drawRectangle({
+      x: margenX + anchoUtil * 0.62,
+      y: yTop,
+      width: anchoUtil * 0.08,
+      height: 4,
+      color: colorDoradoSuiza,
+    });
+    page.drawRectangle({
+      x: margenX + anchoUtil * 0.70,
+      y: yTop,
+      width: anchoUtil * 0.30,
+      height: 4,
+      color: colorVerdeSuiza,
+    });
+
+    // 2. Logo Oficial del IESTP "Suiza" de Pucallpa (Emblema institucional de la boleta de pago / caja)
+    const logoW = 54;
+    const logoH = 54;
+    const logoX = (width - logoW) / 2;
+    const logoY = height - 88;
+
+    try {
+      const logoBuffer = obtenerLogoSuizaPngBuffer();
+      if (logoBuffer && logoBuffer.length > 0) {
+        const logoImg = await pdfDoc.embedPng(logoBuffer);
+        // Logo oficial centrado en la cabecera
+        page.drawImage(logoImg, {
+          x: logoX,
+          y: logoY,
+          width: logoW,
+          height: logoH,
+        });
+
+        // Marca de agua institucional sutil en el fondo de la página
+        page.drawImage(logoImg, {
+          x: (width - 240) / 2,
+          y: (height - 240) / 2 - 20,
+          width: 240,
+          height: 240,
+          opacity: 0.035,
+        });
+      }
+    } catch {
+      // Continuar si no estuviera disponible
+    }
+
+    // 3. Membrete Institucional Centrado Oficial
+    const centrarTexto = (texto: string, yPos: number, tamano: number, f: PDFFont, c: RGB): void => {
+      const w = f.widthOfTextAtSize(texto, tamano);
+      page.drawText(texto, {
+        x: (width - w) / 2,
+        y: yPos,
+        size: tamano,
+        font: f,
+        color: c,
+      });
+    };
+
+    centrarTexto('GOBIERNO REGIONAL DE UCAYALI · DIRECCIÓN REGIONAL DE EDUCACIÓN DE UCAYALI', height - 102, 7.5, fontBold, colorTextoSecundario);
+    centrarTexto('INSTITUTO DE EDUCACIÓN SUPERIOR TECNOLÓGICO PÚBLICO "SUIZA"', height - 116, 12, fontBold, colorAzulSuiza);
+    centrarTexto('SISTEMA INTEGRAL DE GESTIÓN DOCUMENTARIA (SIGD 2026) · MESA DE PARTES', height - 128, 8.5, fontBold, colorVerdeSuiza);
+    centrarTexto('R.D. N° 0778-2006-ED · Revalidado R.D. N° 0507-2006-ED · Av. Túpac Amaru Km. 4.200, Pucallpa', height - 139, 7.2, font, colorTextoSecundario);
+
+    // Separador institucional
+    const sepY = height - 146;
+    page.drawLine({
+      start: { x: margenX, y: sepY },
+      end: { x: width - margenX, y: sepY },
+      thickness: 1.2,
+      color: colorAzulSuiza,
+    });
+    page.drawLine({
+      start: { x: margenX, y: sepY - 2.5 },
+      end: { x: width - margenX, y: sepY - 2.5 },
+      thickness: 0.6,
+      color: colorDoradoSuiza,
+    });
+
+    // 4. Banner del Título del Documento y Recuadro CUT Centrado
+    const bannerY = sepY - 50;
+    const bannerH = 44;
+    page.drawRectangle({
+      x: margenX,
+      y: bannerY,
+      width: anchoUtil,
+      height: bannerH,
+      color: colorFondoEncabezado,
+      borderColor: colorBorde,
+      borderWidth: 0.8,
+    });
+    // Borde izquierdo decorativo azul
+    page.drawRectangle({
+      x: margenX,
+      y: bannerY,
+      width: 4.5,
+      height: bannerH,
+      color: colorAzulSuiza,
+    });
+    // Borde derecho decorativo verde
+    page.drawRectangle({
+      x: width - margenX - 4.5,
+      y: bannerY,
+      width: 4.5,
+      height: bannerH,
+      color: colorVerdeSuiza,
+    });
+
+    centrarTexto('CARGO OFICIAL DE RECEPCIÓN DOCUMENTARIA', bannerY + 27, 12.5, fontBold, colorAzulSuiza);
+    centrarTexto('CONSTANCIA FORMAL DE PRESENTACIÓN · CONFORME AL ART. 136 DEL TUO DE LA LEY N° 27444 (LPAG)', bannerY + 16, 7, font, colorTextoSecundario);
+    centrarTexto(`CÓDIGO ÚNICO DE TRÁMITE: ${datos.cut}`, bannerY + 5, 9.5, fontBold, colorAzulSuiza);
+
+    // 5. Tabla de Metadatos Oficiales
     const fechaFormateada = datos.fechaHora.toLocaleString('es-PE', {
       timeZone: 'America/Lima',
       year: 'numeric',
@@ -241,88 +349,369 @@ export class DocumentoStorageService {
       second: '2-digit',
     });
 
-    const canalLegible = this.resolverCanalLegible(datos);
-    const builder = await A4InstitutionalDocBuilder.create({
-      tituloDocumento: 'CARGO OFICIAL DE RECEPCIÓN DOCUMENTARIA',
-      subtituloDocumento: canalLegible,
-      unidadEmisora: 'MESA DE PARTES Y TRÁMITE DOCUMENTARIO',
-      codigoReferencia: `CUT: ${datos.cut}`,
-      fechaEmisionTexto: `Fecha y hora (Lima): ${fechaFormateada}`,
-      metadataTitle: `Cargo de Recepción - ${datos.cut}`,
+    const costoStr = datos.costoTupa !== undefined && datos.costoTupa !== null && Number(datos.costoTupa) > 0
+      ? ` · Tasa TUPA: S/ ${Number(datos.costoTupa).toFixed(2)}`
+      : ' · Gratuito';
+
+    const tupaDetalle = datos.codigoTupa
+      ? `${datos.codigoTupa}${datos.denominacionTupa ? ` - ${datos.denominacionTupa}` : ''}${costoStr}`
+      : 'Procedimiento Administrativo General (TUPA)';
+
+    const campos: Array<[string, string]> = [
+      ['CÓDIGO ÚNICO DE TRÁMITE (CUT):', datos.cut],
+      ['FECHA Y HORA OFICIAL DE INGRESO:', fechaFormateada],
+      ['CANAL DE RECEPCIÓN:', 'Ventanilla Presencial — Mesa de Partes Digital'],
+      ['ADMINISTRADO / SOLICITANTE:', datos.nombreSolicitante],
+      ['DOCUMENTO DE IDENTIDAD:', datos.documentoEnmascarado],
+      ['ASUNTO DEL TRÁMITE:', datos.asunto],
+      ['TOTAL DE FOLIOS PRESENTADOS:', `${datos.folios} folio(s)`],
+      ['PROCEDIMIENTO TUPA:', tupaDetalle],
+      ['OPERADOR DE MESA DE PARTES:', datos.operadorMesa || 'Mesa de Partes Central'],
+    ];
+
+    if (datos.urlConsulta) {
+      campos.push(['CONSULTA EN LÍNEA DE ESTADO:', datos.urlConsulta]);
+    }
+
+    let cursorY = bannerY - 14;
+    const colEtiquetaW = 185;
+    const colValorW = anchoUtil - colEtiquetaW;
+
+    for (let i = 0; i < campos.length; i++) {
+      const [etiqueta, valor] = campos[i];
+      const esPar = i % 2 === 0;
+
+      const palabras = valor.split(' ');
+      const lineasValor: string[] = [];
+      let lineaActual = '';
+      for (const p of palabras) {
+        const testLinea = lineaActual ? `${lineaActual} ${p}` : p;
+        if (font.widthOfTextAtSize(testLinea, 8.2) > colValorW - 14) {
+          if (lineaActual) lineasValor.push(lineaActual);
+          lineaActual = p;
+        } else {
+          lineaActual = testLinea;
+        }
+      }
+      if (lineaActual) lineasValor.push(lineaActual);
+
+      const altoFila = Math.max(22, lineasValor.length * 11 + 9);
+
+      page.drawRectangle({
+        x: margenX,
+        y: cursorY - altoFila,
+        width: anchoUtil,
+        height: altoFila,
+        color: esPar ? colorFilaPar : colorBlanco,
+        borderColor: colorBorde,
+        borderWidth: 0.5,
+      });
+
+      page.drawLine({
+        start: { x: margenX + colEtiquetaW, y: cursorY },
+        end: { x: margenX + colEtiquetaW, y: cursorY - altoFila },
+        thickness: 0.5,
+        color: colorBorde,
+      });
+
+      page.drawText(etiqueta, {
+        x: margenX + 8,
+        y: cursorY - 14,
+        size: 8,
+        font: fontBold,
+        color: colorAzulSuiza,
+      });
+
+      let valorY = cursorY - 14;
+      for (const lv of lineasValor) {
+        page.drawText(lv, {
+          x: margenX + colEtiquetaW + 8,
+          y: valorY,
+          size: 8.2,
+          font: (i === 0 || i === 3) ? fontBold : font,
+          color: colorTextoPrincipal,
+        });
+        valorY -= 11;
+      }
+
+      cursorY -= altoFila;
+    }
+
+    // 6. Recuadro Inferior de Verificación Digital y Código QR
+    const qrBoxH = 74;
+    const qrBoxY = 76;
+    page.drawRectangle({
+      x: margenX,
+      y: qrBoxY,
+      width: anchoUtil,
+      height: qrBoxH,
+      color: colorFondoEncabezado,
+      borderColor: colorAzulSuiza,
+      borderWidth: 0.8,
+    });
+    page.drawRectangle({
+      x: margenX,
+      y: qrBoxY,
+      width: 4,
+      height: qrBoxH,
+      color: colorVerdeSuiza,
     });
 
-    builder.drawSectionTitle('1. IDENTIFICACIÓN DEL EXPEDIENTE Y RECEPCIÓN');
-    const filasExpediente = [
-      { label: 'Código Único de Trámite (CUT)', value: datos.cut, mono: true, highlight: true },
-      { label: 'Canal de recepción', value: canalLegible },
-      { label: 'Fecha y hora de radicación', value: fechaFormateada },
-      { label: 'Estado inicial registrado', value: datos.estadoInicial || 'REGISTRADO' },
-      { label: 'Operador / canal registrante', value: datos.operadorMesa || canalLegible },
-    ];
-    builder.drawKeyValueTable(filasExpediente);
+    const basePortalPublico = (process.env.FRONTEND_URL || 'http://192.168.1.50:5173').replace(/\/+$/, '');
+    const urlConsultaFinal = datos.urlConsulta || `${basePortalPublico}/consulta/${encodeURIComponent(datos.cut)}`;
 
-    builder.drawSectionTitle('2. DATOS DEL ADMINISTRADO Y PROCEDIMIENTO');
-    const filasSolicitante = [
-      { label: 'Solicitante / administrado', value: datos.nombreSolicitante },
-      { label: 'Documento (enmascarado)', value: datos.documentoEnmascarado, mono: true },
-    ];
-    if (datos.codigoTupa || datos.denominacionTupa) {
-      const costoStr =
-        datos.costoTupa !== undefined && datos.costoTupa !== null
-          ? ` | Tasa TUPA: S/ ${Number(datos.costoTupa).toFixed(2)}`
-          : '';
-      const tupaTexto = [datos.codigoTupa, datos.denominacionTupa].filter(Boolean).join(' — ');
-      filasSolicitante.push({ label: 'Procedimiento TUPA', value: `${tupaTexto}${costoStr}` });
-    }
-    filasSolicitante.push(
-      { label: 'Asunto del expediente', value: datos.asunto },
-      { label: 'Total de folios recibidos', value: `${datos.folios} folio(s)` },
-    );
-    builder.drawKeyValueTable(filasSolicitante);
-
-    if (datos.documentosPresentados && datos.documentosPresentados.length > 0) {
-      builder.drawSectionTitle('3. DOCUMENTACIÓN PRESENTADA');
-      const filasDocs = datos.documentosPresentados.map((d, idx) => ({
-        label: `Documento ${idx + 1}`,
-        value: `${d.nombre}${d.tipo ? ` (${d.tipo})` : ''}${d.folios ? ` · ${d.folios} folio(s)` : ''}`,
-      }));
-      builder.drawKeyValueTable(filasDocs);
+    try {
+      const qrPngBuffer = await QRCode.toBuffer(urlConsultaFinal, {
+        errorCorrectionLevel: 'M',
+        width: 300,
+        margin: 1,
+      });
+      const qrImg = await pdfDoc.embedPng(qrPngBuffer);
+      page.drawImage(qrImg, {
+        x: margenX + 10,
+        y: qrBoxY + 7,
+        width: 60,
+        height: 60,
+      });
+    } catch {
+      // Continuar si no se pudo generar QR
     }
 
-    if (datos.observacionHorario) {
-      builder.drawNoticeBox('REGISTRO FUERA DE HORARIO HÁBIL (TUO LEY N° 27444)', [
-        datos.observacionHorario,
-      ], 'warn');
-    }
-
-    const urlTracking =
-      datos.urlConsulta || `https://sigd.iestp-suiza.edu.pe/consulta/${encodeURIComponent(datos.cut)}`;
-
-    await builder.drawVerificationCard({
-      qrContent: urlTracking,
-      qrCaption: 'SEGUIMIENTO EN LÍNEA',
-      titulo: 'SEGUIMIENTO Y AUTENTICIDAD DEL CARGO',
-      filas: [
-        { label: 'Portal de consulta pública', value: urlTracking, mono: true },
-        {
-          label: 'Base legal de recepción',
-          value: 'Expediente registrado conforme al Art. 136 del TUO de la Ley N° 27444 (LPAG).',
-        },
-        ...(datos.hashRecepcion
-          ? [{ label: 'Huella SHA-256 del documento principal', value: datos.hashRecepcion, mono: true }]
-          : []),
-      ],
+    const qrTextoX = margenX + 80;
+    page.drawText('IESTP "SUIZA" DE PUCALLPA · SELLO DE RECEPCIÓN Y VERIFICACIÓN DIGITAL (SIGD)', {
+      x: qrTextoX,
+      y: qrBoxY + 56,
+      size: 7.8,
+      font: fontBold,
+      color: colorAzulSuiza,
+    });
+    page.drawText('Escanee el código QR o ingrese al portal de seguimiento para verificar el estado en tiempo real:', {
+      x: qrTextoX,
+      y: qrBoxY + 44,
+      size: 7,
+      font,
+      color: colorTextoPrincipal,
+    });
+    page.drawText(urlConsultaFinal.length > 70 ? `${urlConsultaFinal.slice(0, 68)}...` : urlConsultaFinal, {
+      x: qrTextoX,
+      y: qrBoxY + 32,
+      size: 7.2,
+      font: fontBold,
+      color: colorVerdeSuiza,
+    });
+    page.drawText('Constancia formal de recepción expedida de conformidad con el Art. 136 del TUO de la Ley N° 27444 (LPAG).', {
+      x: qrTextoX,
+      y: qrBoxY + 20,
+      size: 6.6,
+      font,
+      color: colorTextoSecundario,
+    });
+    page.drawText('La información registrada en este cargo goza de fe pública y acredita el inicio del procedimiento administrativo.', {
+      x: qrTextoX,
+      y: qrBoxY + 9,
+      size: 6.4,
+      font,
+      color: colorTextoSecundario,
     });
 
-    return builder.finalize(
-      `${INSTITUCION_SISTEMA} · Cargo oficial ${datos.cut}`,
-    );
+    // 7. Pie de Página Formal
+    page.drawLine({
+      start: { x: margenX, y: 64 },
+      end: { x: width - margenX, y: 64 },
+      thickness: 0.5,
+      color: colorBorde,
+    });
+    page.drawText('IESTP «Suiza» de Pucallpa — Sede Digital Central · Mesa de Partes Digital (SIGD 2026)', {
+      x: margenX,
+      y: 50,
+      size: 7.2,
+      font,
+      color: colorTextoSecundario,
+    });
+    const pagTxt = 'Página 1 de 1';
+    const pagW = fontBold.widthOfTextAtSize(pagTxt, 7.2);
+    page.drawText(pagTxt, {
+      x: width - margenX - pagW,
+      y: 50,
+      size: 7.2,
+      font: fontBold,
+      color: colorTextoSecundario,
+    });
+
+    const pdfBytes = await pdfDoc.save();
+    return Buffer.from(pdfBytes);
   }
 
   /**
-   * Genera el PDF oficial en hoja A4 de Constancia / Resolución de Atención Administrativa.
+   * Genera el PDF físico oficial de Resolución / Atención Administrativa.
    */
   public async generarResolucionPdf(datos: DatosResolucionPdf): Promise<Buffer> {
+    const pdfDoc = await PDFDocument.create();
+    pdfDoc.setTitle(`Resolución de Atención - ${datos.cut}`);
+    pdfDoc.setAuthor('IESTP "Suiza" de Pucallpa');
+    pdfDoc.setProducer('SIGD - IESTP Suiza');
+
+    const page = pdfDoc.addPage([595.28, 841.89]);
+    const { width, height } = page.getSize();
+    const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+    const colorAzulSuiza = rgb(0.05, 0.18, 0.38);
+    const colorVerdeSuiza = rgb(0.06, 0.38, 0.24);
+    const colorDoradoSuiza = rgb(0.82, 0.62, 0.12);
+    const colorTextoPrincipal = rgb(0.09, 0.13, 0.20);
+    const colorTextoSecundario = rgb(0.38, 0.44, 0.52);
+    const colorFondoEncabezado = rgb(0.96, 0.97, 0.99);
+    const colorBorde = rgb(0.78, 0.82, 0.88);
+    const colorFilaPar = rgb(0.97, 0.98, 1);
+    const colorBlanco = rgb(1, 1, 1);
+
+    const margenX = 45;
+    const anchoUtil = width - margenX * 2;
+
+    // 1. Franja Tricolor Superior
+    const yTop = height - 32;
+    page.drawRectangle({
+      x: margenX,
+      y: yTop,
+      width: anchoUtil * 0.62,
+      height: 4,
+      color: colorAzulSuiza,
+    });
+    page.drawRectangle({
+      x: margenX + anchoUtil * 0.62,
+      y: yTop,
+      width: anchoUtil * 0.08,
+      height: 4,
+      color: colorDoradoSuiza,
+    });
+    page.drawRectangle({
+      x: margenX + anchoUtil * 0.70,
+      y: yTop,
+      width: anchoUtil * 0.30,
+      height: 4,
+      color: colorVerdeSuiza,
+    });
+
+    // 2. Logo Oficial
+    try {
+      const logoImg = await pdfDoc.embedPng(obtenerLogoSuizaPngBuffer());
+      page.drawImage(logoImg, {
+        x: margenX,
+        y: height - 88,
+        width: 50,
+        height: 50,
+      });
+    } catch {
+      // Continuar si no estuviera disponible
+    }
+
+    // 3. Membrete
+    const textoX = margenX + 58;
+    page.drawText('GOBIERNO REGIONAL DE UCAYALI · DIRECCIÓN REGIONAL DE EDUCACIÓN DE UCAYALI', {
+      x: textoX,
+      y: height - 48,
+      size: 7.2,
+      font: fontBold,
+      color: colorTextoSecundario,
+    });
+    page.drawText('INSTITUTO DE EDUCACIÓN SUPERIOR TECNOLÓGICO PÚBLICO "SUIZA"', {
+      x: textoX,
+      y: height - 61,
+      size: 10.5,
+      font: fontBold,
+      color: colorAzulSuiza,
+    });
+    page.drawText(`SISTEMA INTEGRAL DE GESTIÓN DOCUMENTARIA — ${datos.area.toUpperCase()}`, {
+      x: textoX,
+      y: height - 73,
+      size: 8,
+      font: fontBold,
+      color: colorVerdeSuiza,
+    });
+    page.drawText('R.D. N° 0778-2006-ED · Revalidado R.D. N° 0507-2006-ED · Av. Túpac Amaru Km. 4.200, Pucallpa', {
+      x: textoX,
+      y: height - 84,
+      size: 7.2,
+      font,
+      color: colorTextoSecundario,
+    });
+
+    page.drawLine({
+      start: { x: margenX, y: height - 94 },
+      end: { x: width - margenX, y: height - 94 },
+      thickness: 1.2,
+      color: colorAzulSuiza,
+    });
+    page.drawLine({
+      start: { x: margenX, y: height - 96.5 },
+      end: { x: width - margenX, y: height - 96.5 },
+      thickness: 0.6,
+      color: colorDoradoSuiza,
+    });
+
+    // 4. Banner
+    const bannerY = height - 146;
+    const bannerH = 42;
+    page.drawRectangle({
+      x: margenX,
+      y: bannerY,
+      width: anchoUtil,
+      height: bannerH,
+      color: colorFondoEncabezado,
+      borderColor: colorBorde,
+      borderWidth: 0.8,
+    });
+    page.drawRectangle({
+      x: margenX,
+      y: bannerY,
+      width: 4.5,
+      height: bannerH,
+      color: colorAzulSuiza,
+    });
+
+    page.drawText('RESOLUCIÓN ADMINISTRATIVA DE ATENCIÓN DE EXPEDIENTE', {
+      x: margenX + 14,
+      y: bannerY + 23,
+      size: 11.5,
+      font: fontBold,
+      color: colorAzulSuiza,
+    });
+    page.drawText('ACTO ADMINISTRATIVO EMITIDO EN EL MARCO DEL TUO DE LA LEY N° 27444', {
+      x: margenX + 14,
+      y: bannerY + 10,
+      size: 6.8,
+      font,
+      color: colorTextoSecundario,
+    });
+
+    const cutBoxW = 165;
+    const cutBoxX = width - margenX - cutBoxW - 6;
+    page.drawRectangle({
+      x: cutBoxX,
+      y: bannerY + 5,
+      width: cutBoxW,
+      height: 32,
+      color: colorBlanco,
+      borderColor: colorAzulSuiza,
+      borderWidth: 0.8,
+    });
+    page.drawText('EXPEDIENTE ATENDIDO', {
+      x: cutBoxX + 10,
+      y: bannerY + 24,
+      size: 6.5,
+      font: fontBold,
+      color: colorTextoSecundario,
+    });
+    page.drawText(datos.cut, {
+      x: cutBoxX + 10,
+      y: bannerY + 11,
+      size: 10.5,
+      font: fontBold,
+      color: colorAzulSuiza,
+    });
+
+    // 5. Tabla de Metadatos
     const fechaFormateada = datos.fechaHora.toLocaleString('es-PE', {
       timeZone: 'America/Lima',
       year: 'numeric',
@@ -330,47 +719,181 @@ export class DocumentoStorageService {
       day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
+      second: '2-digit',
     });
 
-    const refDoc = datos.numeroResolucion ? datos.numeroResolucion : datos.cut;
-    const builder = await A4InstitutionalDocBuilder.create({
-      tituloDocumento: 'CONSTANCIA DE ATENCIÓN ADMINISTRATIVA',
-      subtituloDocumento: `Órgano emisor: ${datos.area}`,
-      unidadEmisora: datos.area.toUpperCase(),
-      codigoReferencia: refDoc,
-      fechaEmisionTexto: `Fecha de emisión (Lima): ${fechaFormateada}`,
-      metadataTitle: `Atención Administrativa - ${datos.cut}`,
-    });
-
-    builder.drawSectionTitle('1. REFERENCIA DEL EXPEDIENTE');
-    builder.drawKeyValueTable([
-      { label: 'Expediente Administrativo (CUT)', value: datos.cut, mono: true, highlight: true },
-      ...(datos.numeroResolucion
-        ? [{ label: 'N° de documento / resolución', value: datos.numeroResolucion, mono: true }]
-        : []),
-      ...(datos.tramiteNombre ? [{ label: 'Procedimiento', value: datos.tramiteNombre }] : []),
-      { label: 'Administrado / solicitante', value: datos.administrado },
-      { label: 'Área responsable', value: datos.area },
-      { label: 'Fecha de emisión', value: fechaFormateada },
-      { label: 'Responsable de atención', value: datos.operador || 'Especialista Académico' },
-    ]);
-
-    builder.drawSectionTitle('2. DESARROLLO Y PRONUNCIAMIENTO');
-    builder.drawParagraph(datos.resultadoResumen, { size: 9.6 });
+    const campos: Array<[string, string]> = [
+      ['EXPEDIENTE ADMINISTRATIVO (CUT):', datos.cut],
+      ['FECHA Y HORA DE RESOLUCIÓN:', fechaFormateada],
+      ['ÓRGANO RESOLUTOR INSTITUCIONAL:', datos.area],
+      ['ADMINISTRADO / SOLICITANTE:', datos.administrado],
+      ['DICTAMEN Y RESULTADO TÉCNICO:', datos.resultadoResumen],
+      ['RESPONSABLE DE EMISIÓN:', datos.operador || 'Especialista Académico'],
+    ];
 
     if (datos.observacionInterna) {
-      builder.drawNoticeBox('OBSERVACIONES / SUSTENTO TÉCNICO', [datos.observacionInterna], 'info');
+      campos.push(['OBSERVACIONES TÉCNICAS:', datos.observacionInterna]);
     }
 
-    builder.drawSignatureBlock(
-      datos.area.toUpperCase(),
-      datos.operador || 'Especialista Responsable',
-      'Instituto de Educación Superior Tecnológico Público "Suiza"',
-    );
+    let cursorY = bannerY - 14;
+    const colEtiquetaW = 185;
+    const colValorW = anchoUtil - colEtiquetaW;
 
-    return builder.finalize(
-      `${INSTITUCION_SISTEMA} · TUO Ley N° 27444 · ${datos.cut}`,
-    );
+    for (let i = 0; i < campos.length; i++) {
+      const [etiqueta, valor] = campos[i];
+      const esPar = i % 2 === 0;
+
+      const palabras = valor.split(' ');
+      const lineasValor: string[] = [];
+      let lineaActual = '';
+      for (const p of palabras) {
+        const testLinea = lineaActual ? `${lineaActual} ${p}` : p;
+        if (font.widthOfTextAtSize(testLinea, 8.2) > colValorW - 14) {
+          if (lineaActual) lineasValor.push(lineaActual);
+          lineaActual = p;
+        } else {
+          lineaActual = testLinea;
+        }
+      }
+      if (lineaActual) lineasValor.push(lineaActual);
+
+      const altoFila = Math.max(22, lineasValor.length * 11 + 9);
+
+      page.drawRectangle({
+        x: margenX,
+        y: cursorY - altoFila,
+        width: anchoUtil,
+        height: altoFila,
+        color: esPar ? colorFilaPar : colorBlanco,
+        borderColor: colorBorde,
+        borderWidth: 0.5,
+      });
+
+      page.drawLine({
+        start: { x: margenX + colEtiquetaW, y: cursorY },
+        end: { x: margenX + colEtiquetaW, y: cursorY - altoFila },
+        thickness: 0.5,
+        color: colorBorde,
+      });
+
+      page.drawText(etiqueta, {
+        x: margenX + 8,
+        y: cursorY - 14,
+        size: 8,
+        font: fontBold,
+        color: colorAzulSuiza,
+      });
+
+      let valorY = cursorY - 14;
+      for (const lv of lineasValor) {
+        page.drawText(lv, {
+          x: margenX + colEtiquetaW + 8,
+          y: valorY,
+          size: 8.2,
+          font: (i === 0 || i === 3) ? fontBold : font,
+          color: colorTextoPrincipal,
+        });
+        valorY -= 11;
+      }
+
+      cursorY -= altoFila;
+    }
+
+    // 6. Recuadro de Validez
+    const qrBoxH = 68;
+    const qrBoxY = 76;
+    page.drawRectangle({
+      x: margenX,
+      y: qrBoxY,
+      width: anchoUtil,
+      height: qrBoxH,
+      color: colorFondoEncabezado,
+      borderColor: colorAzulSuiza,
+      borderWidth: 0.8,
+    });
+    page.drawRectangle({
+      x: margenX,
+      y: qrBoxY,
+      width: 4,
+      height: qrBoxH,
+      color: colorAzulSuiza,
+    });
+
+    const basePortalVerif = (process.env.FRONTEND_URL || 'http://192.168.1.50:5173').replace(/\/+$/, '');
+    const urlVerif = `${basePortalVerif}/consulta/${encodeURIComponent(datos.cut)}`;
+    try {
+      const qrPngBuffer = await QRCode.toBuffer(urlVerif, {
+        errorCorrectionLevel: 'M',
+        width: 300,
+        margin: 1,
+      });
+      const qrImg = await pdfDoc.embedPng(qrPngBuffer);
+      page.drawImage(qrImg, {
+        x: margenX + 10,
+        y: qrBoxY + 6,
+        width: 56,
+        height: 56,
+      });
+    } catch {
+      // Continuar si no se pudo generar QR
+    }
+
+    const qrTextoX = margenX + 76;
+    page.drawText('IESTP "SUIZA" DE PUCALLPA · CERTIFICACIÓN Y FIRMA DIGITAL INSTITUCIONAL', {
+      x: qrTextoX,
+      y: qrBoxY + 50,
+      size: 7.8,
+      font: fontBold,
+      color: colorAzulSuiza,
+    });
+    page.drawText('Acto resolutivo oficial emitido conforme al TUO de la Ley N° 27444 y Ley N° 27269.', {
+      x: qrTextoX,
+      y: qrBoxY + 38,
+      size: 7,
+      font,
+      color: colorTextoPrincipal,
+    });
+    page.drawText(`Enlace oficial de verificación: ${urlVerif}`, {
+      x: qrTextoX,
+      y: qrBoxY + 26,
+      size: 7.2,
+      font: fontBold,
+      color: colorVerdeSuiza,
+    });
+    page.drawText('Documento electrónico con valor probatorio legal e inalterabilidad garantizada por el SIGD.', {
+      x: qrTextoX,
+      y: qrBoxY + 14,
+      size: 6.6,
+      font,
+      color: colorTextoSecundario,
+    });
+
+    // 7. Pie
+    page.drawLine({
+      start: { x: margenX, y: 64 },
+      end: { x: width - margenX, y: 64 },
+      thickness: 0.5,
+      color: colorBorde,
+    });
+    page.drawText('IESTP «Suiza» de Pucallpa — Sistema Integral de Gestión Documentaria (SIGD 2026)', {
+      x: margenX,
+      y: 50,
+      size: 7.2,
+      font,
+      color: colorTextoSecundario,
+    });
+    const pagTxt = 'Página 1 de 1';
+    const pagW = fontBold.widthOfTextAtSize(pagTxt, 7.2);
+    page.drawText(pagTxt, {
+      x: width - margenX - pagW,
+      y: 50,
+      size: 7.2,
+      font: fontBold,
+      color: colorTextoSecundario,
+    });
+
+    const pdfBytes = await pdfDoc.save();
+    return Buffer.from(pdfBytes);
   }
 
   /**

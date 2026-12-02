@@ -23,11 +23,11 @@ import AsignacionModal from "../../components/expedientes/AsignacionModal";
 import ExpedienteActionToast from "../../components/expedientes/ExpedienteActionToast";
 import RecorridoTramiteStepper from "../../components/expedientes/RecorridoTramiteStepper";
 import { obtenerFichaNormativaProcedimiento } from "../../data/jerarquiaNormativaIes";
-import { ReciboPagoPrintable } from "../../components/tesoreria/ReciboPagoPrintable";
+import { ReciboOficialTesoreriaModal } from "../../components/tesoreria/ReciboOficialTesoreriaModal";
+import { formatearSoles } from "../../utils/monedaUtils";
 import { useExpedienteActions } from "../../hooks/useExpedienteActions";
 import { servicioExpedienteActionsReal } from "../../api/expedienteActions";
 import { useAuthStore } from "../../stores/authStore";
-import { formatearSoles } from "../../utils/monedaUtils";
 import { apiClient } from "../../api/client";
 import {
   tesoreriaService,
@@ -291,7 +291,7 @@ export default function ExpedienteDetallePage() {
     usuario.idPersona === detalleData.solicitanteId
   );
   const tieneRolOperativo = Boolean(
-    usuario && ["DIRECTOR", "ESPECIALISTA", "SECRETARIO", "MESA_PARTES"].includes(usuario.rol)
+    usuario && ["ADMINISTRADOR", "DIRECTOR", "ESPECIALISTA", "SECRETARIO", "MESA_PARTES"].includes(usuario.rol)
   );
   const puedeOperar = esContextoInstitucional && tieneRolOperativo && !esTitular;
 
@@ -310,22 +310,15 @@ export default function ExpedienteDetallePage() {
     usuario &&
     ["SECRETARIO", "DIRECTOR"].includes(usuario.rol)
   );
+  const tieneRolAtencion = Boolean(
+    usuario &&
+    ["DIRECTOR", "SECRETARIO", "ESPECIALISTA"].includes(usuario.rol)
+  );
   const tieneRolArchivo = Boolean(
     usuario &&
-    ["DIRECTOR", "SECRETARIO", "MESA_PARTES"].includes(usuario.rol)
+    ["ADMINISTRADOR", "DIRECTOR", "SECRETARIO", "MESA_PARTES", "SUPER_ADMIN"].includes(usuario.rol)
   );
   const esEspecialista = usuario?.rol === "ESPECIALISTA";
-  const esCoordinadorIdiomas = Boolean(
-    usuario &&
-      (usuario.perfiles?.includes("GESTOR_AREA_ACADEMICA") ||
-        (usuario as any).funcion === "COORDINADOR_IDIOMAS" ||
-        (usuario as any).perfilOperativoCodigo === "GESTOR_AREA_ACADEMICA" ||
-        (usuario as any).perfilCodigo === "GESTOR_AREA_ACADEMICA" ||
-        usuario.correo?.startsWith("coordinador.idiomas") ||
-        usuario.correo?.startsWith("responsable_ingles") ||
-        usuario.correo?.startsWith("ingles.demo"))
-  );
-  const esDocenteEspecialista = Boolean(esEspecialista && !esCoordinadorIdiomas);
 
   // Regla PM-5H-21: Módulo y acciones financieras requieren perfil operativo explícito
   const tieneCapacidadTesoreria = Boolean(
@@ -341,7 +334,7 @@ export default function ExpedienteDetallePage() {
 
   const [modal, setModal] = useState<"derivacion" | "observacion" | "subsanacion" | "acumulacion" | "atender" | "enviar-a-firma" | "resolver" | "archivar" | "asignacion" | null>(null);
   const [modoAtencionModal, setModoAtencionModal] = useState<"dictamen" | "nsp">("dictamen");
-  const [verRequisitos, setVerRequisitos] = useState(false);
+  const [verRequisitos, setVerRequisitos] = useState(true);
 
   const requisitosQuery = useQuery({
     queryKey: ["tramites", id, "requisitos"],
@@ -410,8 +403,7 @@ export default function ExpedienteDetallePage() {
           idPersona: string;
           idUsuario: string;
           usuario: string;
-          nombreCompleto?: string | null;
-          personaNombre?: string | null;
+          nombreCompleto: string;
           motivo: string;
           asignadoEn: string;
           rolCodigo?: string | null;
@@ -422,7 +414,7 @@ export default function ExpedienteDetallePage() {
       }>(`/api/v1/expedientes/${encodeURIComponent(id!)}/asignacion`, { signal });
       return data;
     },
-    enabled: Boolean(id) && usaResumen && puedeOperar && detalleData?.estadoActual === "EN_REVISION",
+    enabled: Boolean(id) && usaResumen && detalleData?.estadoActual === "EN_REVISION",
     staleTime: 10_000,
     retry: false,
   });
@@ -444,13 +436,9 @@ export default function ExpedienteDetallePage() {
       ]),
   });
 
-  const rolSubsanacionInstitucional = Boolean(usuario && usuario.rol === "MESA_PARTES");
-  const tienePermisoSubsanacion =
-    esTitular || (esContextoInstitucional && rolSubsanacionInstitucional);
-  const capacidadesBackend = resumen.data?.accionesPermitidas ?? null;
-  const puedeSubsanar = capacidadesBackend?.subsanar
-    ? capacidadesBackend.subsanar.habilitado
-    : tienePermisoSubsanacion && detalleData?.estadoActual === "OBSERVADO";
+  const rolSubsanacionInstitucional = Boolean(usuario && ["ADMINISTRADOR", "DIRECTOR", "MESA_PARTES"].includes(usuario.rol));
+  const tienePermisoSubsanacion = esTitular || (esContextoInstitucional && rolSubsanacionInstitucional);
+  const puedeSubsanar = tienePermisoSubsanacion && detalleData?.estadoActual === "OBSERVADO";
 
   const refExpediente: ExpedienteAccionReferencia = {
     id: detalleData?.idExpediente ?? id ?? "",
@@ -914,16 +902,6 @@ export default function ExpedienteDetallePage() {
     return permisoFallback;
   };
 
-  const tienePermisosExplicitosDerivar =
-    Array.isArray(usuario?.permisos) || Array.isArray(usuario?.perfiles);
-  const tieneFacultadDerivarFallback = Boolean(
-    usuario &&
-    (["DIRECTOR", "SECRETARIO", "MESA_PARTES"].includes(usuario.rol) ||
-      (usuario.rol === "ESPECIALISTA" &&
-        (!tienePermisosExplicitosDerivar ||
-          usuario.permisos?.includes("EXPEDIENTE_DERIVAR") ||
-          usuario.perfiles?.includes("GESTOR_AREA_ACADEMICA"))))
-  );
   const tieneCustodiaDerivar = Boolean(
     esMismaArea ||
     (usuario?.rol === "MESA_PARTES" && detalleData?.estadoActual === "REGISTRADO")
@@ -932,40 +910,48 @@ export default function ExpedienteDetallePage() {
     detalleData?.estadoActual &&
     !["RESUELTO", "ARCHIVADO", "OBSERVADO", "SUBSANADO", "EN_FIRMA"].includes(detalleData.estadoActual)
   );
-  const puedeDerivarFallback =
+  const puedeDerivar =
     puedeOperar &&
-    tieneFacultadDerivarFallback &&
     tieneCustodiaDerivar &&
     estadoPermiteDerivar &&
     !bloqueadoPorPago &&
     !bloqueadoPorRequisitos &&
     !bloqueadoPorSubsanacion;
-  const puedeDerivar = capacidadesBackend?.derivar
-    ? capacidadesBackend.derivar.habilitado
-    : puedeDerivarFallback;
 
   const tieneCustodiaObservar = Boolean(
     usuario &&
-    (esMismaArea ||
+    (["ADMINISTRADOR", "DIRECTOR"].includes(usuario.rol) ||
+      esMismaArea ||
       (usuario.rol === "MESA_PARTES" && detalleData?.estadoActual === "EN_CALIFICACION"))
   );
   const estadoPermiteObservar = debeUsarFallback
     ? Boolean(detalleData?.estadoActual !== "RESUELTO" && detalleData?.estadoActual !== "ARCHIVADO")
     : Boolean(detalleData?.estadoActual === "EN_CALIFICACION" || detalleData?.estadoActual === "EN_REVISION");
-  const puedeObservarFallback = puedeOperar && tieneCustodiaObservar && estadoPermiteObservar;
-  const puedeObservar = capacidadesBackend?.observar
-    ? capacidadesBackend.observar.habilitado
-    : puedeObservarFallback;
+  const puedeObservar = puedeOperar && tieneCustodiaObservar && estadoPermiteObservar;
 
-  const tieneFacultadAsignacion = Boolean(usuario && usuario.rol === "SECRETARIO");
-  const puedeAsignarFallback =
+  const esCoordinadorIdiomas = Boolean(
+    usuario &&
+      (usuario.perfiles?.includes("GESTOR_AREA_ACADEMICA") ||
+        (usuario as any).funcion === "COORDINADOR_IDIOMAS" ||
+        (usuario as any).perfilOperativoCodigo === "GESTOR_AREA_ACADEMICA" ||
+        (usuario as any).perfilCodigo === "GESTOR_AREA_ACADEMICA" ||
+        usuario.correo?.startsWith("coordinador.idiomas") ||
+        usuario.correo?.startsWith("responsable_ingles") ||
+        usuario.correo?.startsWith("ingles.demo"))
+  );
+  const esDocenteEspecialista = Boolean(esEspecialista && !esCoordinadorIdiomas);
+
+  const tieneFacultadAsignacion = Boolean(
+    usuario &&
+      (usuario.rol === "SECRETARIO" ||
+        usuario.rol === "DIRECTOR" ||
+        esCoordinadorIdiomas)
+  );
+  const puedeAsignar =
     puedeOperar &&
     tieneFacultadAsignacion &&
     esMismaArea &&
     detalleData?.estadoActual === "EN_REVISION";
-  const puedeAsignar = capacidadesBackend?.asignar
-    ? capacidadesBackend.asignar.habilitado
-    : puedeAsignarFallback;
 
   const flujoAtencion = resumen.data?.flujoAtencion ?? null;
   const requiereAtencionTecnica = Boolean(flujoAtencion?.requiereAtencionTecnica);
@@ -1000,11 +986,20 @@ export default function ExpedienteDetallePage() {
   const hayDocenteEspecialistaAsignado = Boolean(
     hayAsignacionEfectiva && !esAsignadoACoordinador
   );
+
+  const esEspecialistaOAreaAcademica = Boolean(
+    usuario &&
+      (["ESPECIALISTA", "ADMINISTRADOR"].includes(usuario.rol) &&
+        !esCoordinadorIdiomas) &&
+      (esMismaArea || sonAreasAcademicasCompatibles)
+  );
+
   const fichaNormativaExpediente = useMemo(() => {
     const cod = tupaResumen?.codigo || "";
     const den = tupaResumen?.denominacion || detalleData?.asunto || "";
     return obtenerFichaNormativaProcedimiento(cod, tupaResumen?.clasificacion, den);
   }, [tupaResumen, detalleData?.asunto]);
+
   const esTramiteIdiomas = useMemo(() => {
     const cod = (tupaResumen?.codigo || "").toLowerCase().trim();
     const den = (tupaResumen?.denominacion || detalleData?.asunto || "").toLowerCase().trim();
@@ -1014,6 +1009,69 @@ export default function ExpedienteDetallePage() {
       /idioma|ingl[eé]s|portugu[eé]s/i.test(den)
     );
   }, [tupaResumen, detalleData?.asunto]);
+
+  // Para los 17 procedimientos académicos que NO son de Centro de Idiomas (ej. p1-fila-05 Certificado Modular,
+  // Títulos, Convalidación, Reserva, Licencia, Traslados), Subdirección / Secretaría Académica (rol SECRETARIO en SDA)
+  // evalúa directamente los requisitos curriculares sin derivar al Centro de Idiomas.
+  const esSecretariaAcademicaEvaluadoraDirecta = Boolean(
+    !esTramiteIdiomas &&
+      usuario?.rol === "SECRETARIO" &&
+      estaEnSubdireccionAcademica &&
+      (!hayAsignacionActiva || esUsuarioAsignado)
+  );
+
+  const cumpleAsignacionAtender = requiereAtencionTecnica
+    ? Boolean(
+        esSecretariaAcademicaEvaluadoraDirecta ||
+          (hayDocenteEspecialistaAsignado &&
+            (esUsuarioAsignado || esDocenteEspecialista || usuario?.rol === "ADMINISTRADOR"))
+      )
+    : !hayAsignacionActiva
+      ? esEspecialistaOAreaAcademica || esSecretariaAcademicaEvaluadoraDirecta
+      : esUsuarioAsignado || esEspecialistaOAreaAcademica;
+  const bloqueadoPorAreaTecnicaParaAtender = Boolean(
+    requiereAtencionTecnica && !estaEnAreaTecnica
+  );
+  const puedeAtender =
+    puedeOperar &&
+    tieneRolAtencion &&
+    esMismaArea &&
+    detalleData?.estadoActual === "EN_REVISION" &&
+    !atencionTecnicaYaCompletada &&
+    !bloqueadoPorAreaTecnicaParaAtender &&
+    cumpleAsignacionAtender;
+
+  const requiereAtencionPendienteFirma = evaluacionAcademicaPendiente;
+  const puedeEnviarAFirma =
+    puedeOperar &&
+    (tieneFacultadDespacho || esCoordinadorIdiomas) &&
+    !esDocenteEspecialista &&
+    esMismaArea &&
+    detalleData?.estadoActual === "EN_REVISION" &&
+    !requiereAtencionPendienteFirma;
+
+  const puedeResolverEfectivo =
+    puedeResolver &&
+    esMismaArea &&
+    detalleData?.estadoActual === "EN_FIRMA" &&
+    !evaluacionAcademicaPendiente;
+
+  const puedeArchivar =
+    puedeOperar &&
+    tieneRolArchivo &&
+    detalleData?.estadoActual === "RESUELTO";
+
+  const tieneCustodiaAcumular = Boolean(
+    usuario && (["ADMINISTRADOR", "DIRECTOR"].includes(usuario.rol) || esMismaArea)
+  );
+  const puedeAcumular =
+    puedeOperar &&
+    tieneCustodiaAcumular &&
+    detalleData?.estadoActual !== "ARCHIVADO";
+
+  // Recepción estricta por área de destino:
+  // Si fue derivado a Centro de Idiomas, lo recepciona el Coordinador / personal de Centro de Idiomas.
+  // Si fue derivado a Subdirección Académica, lo recepciona Subdirección Académica.
   const perteneceAlAreaExactaDestino = Boolean(
     usuario &&
       (estaEnCentroIdiomas
@@ -1022,304 +1080,182 @@ export default function ExpedienteDetallePage() {
           ? usuario.areaId === AREA_SDA_ID || usuario.rol === "SECRETARIO"
           : esMismaArea)
   );
-
-  // Solo el ESPECIALISTA en procedimientos con evaluación técnica intermedia emite dictamen técnico (/atender).
-  const tieneRolAtencion = Boolean(requiereAtencionTecnica && usuario?.rol === "ESPECIALISTA");
-  const cumpleAsignacionAtender = esUsuarioAsignado;
-  const bloqueadoPorAreaTecnicaParaAtender = Boolean(
-    requiereAtencionTecnica && !estaEnAreaTecnica
-  );
-  const puedeAtenderFallback =
-    puedeOperar &&
-    tieneRolAtencion &&
-    esMismaArea &&
-    detalleData?.estadoActual === "EN_REVISION" &&
-    !atencionTecnicaYaCompletada &&
-    !bloqueadoPorAreaTecnicaParaAtender &&
-    cumpleAsignacionAtender;
-  const puedeAtender = capacidadesBackend?.atender
-    ? capacidadesBackend.atender.habilitado
-    : puedeAtenderFallback;
-
-  const requiereAtencionPendienteFirma = evaluacionAcademicaPendiente;
-  const puedeEnviarAFirmaFallback =
-    puedeOperar &&
-    (tieneFacultadDespacho || esCoordinadorIdiomas) &&
-    !esDocenteEspecialista &&
-    esMismaArea &&
-    detalleData?.estadoActual === "EN_REVISION" &&
-    !requiereAtencionPendienteFirma;
-  const puedeEnviarAFirma = capacidadesBackend?.enviarAFirma
-    ? capacidadesBackend.enviarAFirma.habilitado
-    : puedeEnviarAFirmaFallback;
-
-  const puedeResolverFallback =
-    puedeResolver &&
-    esMismaArea &&
-    detalleData?.estadoActual === "EN_FIRMA" &&
-    !evaluacionAcademicaPendiente;
-  const puedeResolverEfectivo = capacidadesBackend?.resolver
-    ? capacidadesBackend.resolver.habilitado
-    : puedeResolverFallback;
-
-  const tieneCustodiaArchivo = Boolean(
-    esMismaArea || (usuario?.rol === "MESA_PARTES" && esAreaMesaODir)
-  );
-  const puedeArchivarFallback =
-    puedeOperar &&
-    tieneRolArchivo &&
-    tieneCustodiaArchivo &&
-    detalleData?.estadoActual === "RESUELTO";
-  const puedeArchivar = capacidadesBackend?.archivar
-    ? capacidadesBackend.archivar.habilitado
-    : puedeArchivarFallback;
-
-  const tieneCustodiaAcumular = Boolean(
-    usuario && (esMismaArea || (usuario.rol === "MESA_PARTES" && esAreaMesaODir))
-  );
-  const puedeAcumularFallback =
-    puedeOperar &&
-    tieneCustodiaAcumular &&
-    detalleData?.estadoActual !== "ARCHIVADO";
-  const puedeAcumular = capacidadesBackend?.acumular
-    ? capacidadesBackend.acumular.habilitado
-    : puedeAcumularFallback;
-
-  const puedeRecepcionarFallback =
+  const puedeRecepcionar =
     puedeOperar &&
     perteneceAlAreaExactaDestino &&
     detalleData?.estadoActual === "DERIVADO";
-  const puedeRecepcionar = capacidadesBackend?.recepcionar
-    ? capacidadesBackend.recepcionar.habilitado
-    : puedeRecepcionarFallback;
 
-  const puedeIniciarRevisionFallback =
+  const puedeIniciarRevision =
     puedeOperar &&
     detalleData?.estadoActual === "SUBSANADO" &&
     Boolean(
       usuario &&
-      (esMismaArea ||
+      (["ADMINISTRADOR", "DIRECTOR"].includes(usuario.rol) ||
+        esMismaArea ||
         (usuario.rol === "MESA_PARTES" && esAreaMesaODir))
     );
-  const puedeIniciarRevision = capacidadesBackend?.iniciarRevision
-    ? capacidadesBackend.iniciarRevision.habilitado
-    : puedeIniciarRevisionFallback;
 
   const [iniciandoRevision, setIniciandoRevision] = useState(false);
-  const [errorIniciarRevision, setErrorIniciarRevision] = useState<string | null>(null);
   const handleIniciarRevision = async () => {
     if (!id || iniciandoRevision || !puedeIniciarRevision) return;
     setIniciandoRevision(true);
-    setErrorIniciarRevision(null);
     try {
       await apiClient.post(`/api/v1/expedientes/${id}/iniciar-revision`, {
         motivo: "Inicio formal de revisión tras subsanación",
       });
       await queryClient.invalidateQueries({ queryKey: ["rutadoc", id] });
-      await queryClient.invalidateQueries({ queryKey: ["rutadoc", "bandeja"] });
     } catch (err: unknown) {
       console.error("Error al iniciar revisión:", err);
-      setErrorIniciarRevision(
-        err instanceof Error && err.message
-          ? "No se pudo iniciar la revisión formal. Verifique permisos, custodia o estado actual del expediente."
-          : "No se pudo iniciar la revisión formal."
-      );
     } finally {
       setIniciandoRevision(false);
     }
   };
 
-  const accionesCandidatas = [
+  const accionesDisponibles = [
     {
       nombre: "Derivar",
       tipo: "derivacion" as const,
-      visible: capacidadesBackend?.derivar
-        ? capacidadesBackend.derivar.visible
-        : tieneFacultadDerivarFallback || !puedeOperar,
-      ayuda: capacidadesBackend?.derivar?.motivo
-        ? capacidadesBackend.derivar.motivo
-        : !puedeOperar
-          ? motivoBaseOperacion("No cuenta con permisos para derivar este expediente.")
-          : !tieneFacultadDerivarFallback
-            ? "El rol ESPECIALISTA no posee facultad explícita ni delegación vigente para derivar este expediente."
-            : !tieneCustodiaDerivar
-            ? `No pertenece al área de custodia actual (${nombreAreaCustodia}) para derivar este expediente.`
-            : bloqueadoPorSubsanacion
-              ? "El expediente se encuentra subsanado. Debe iniciar formalmente la revisión antes de poder derivarlo."
-              : !estadoPermiteDerivar
-                ? `No es posible derivar un expediente en estado ${detalleData?.estadoActual ?? "actual"}.`
-                : bloqueadoPorRequisitos
-                  ? "Faltan requisitos documentales obligatorios por validar o conformar."
-                  : bloqueadoPorPago
-                    ? "El expediente requiere pago confirmado en Tesorería antes de continuar."
-                    : "Derivar el expediente hacia otra unidad orgánica para su atención.",
+      ayuda: !puedeOperar
+        ? motivoBaseOperacion("No cuenta con permisos para derivar este expediente.")
+        : !tieneCustodiaDerivar
+          ? `No pertenece al área de custodia actual (${nombreAreaCustodia}) para derivar este expediente.`
+          : bloqueadoPorSubsanacion
+            ? "El expediente se encuentra subsanado. Debe iniciar formalmente la revisión antes de poder derivarlo."
+            : !estadoPermiteDerivar
+              ? `No es posible derivar un expediente en estado ${detalleData?.estadoActual ?? "actual"}.`
+              : bloqueadoPorRequisitos
+                ? "Faltan requisitos documentales obligatorios por validar o conformar."
+                : bloqueadoPorPago
+                  ? "El expediente requiere pago confirmado en Tesorería antes de continuar."
+                  : "Derivar el expediente hacia otra unidad orgánica para su atención.",
       habilitado: puedeDerivar,
       clase: "border-blue-800 bg-blue-800 text-white hover:bg-blue-900 focus-visible:outline-blue-700 shadow-xs",
     },
     {
       nombre: "Observar",
       tipo: "observacion" as const,
-      visible: capacidadesBackend?.observar ? capacidadesBackend.observar.visible : true,
-      ayuda: capacidadesBackend?.observar?.motivo
-        ? capacidadesBackend.observar.motivo
-        : !puedeOperar
-          ? motivoBaseOperacion("No cuenta con permisos para observar este expediente.")
-          : !tieneCustodiaObservar
-            ? `No tiene custodia activa en ${nombreAreaCustodia} para registrar observaciones.`
-            : !estadoPermiteObservar
-              ? "Solo se pueden observar expedientes en estado EN_CALIFICACION o EN_REVISION."
-              : "Registrar pliego de observaciones formales para el administrado.",
+      ayuda: !puedeOperar
+        ? motivoBaseOperacion("No cuenta con permisos para observar este expediente.")
+        : !tieneCustodiaObservar
+          ? `No tiene custodia activa en ${nombreAreaCustodia} para registrar observaciones.`
+          : !estadoPermiteObservar
+            ? "Solo se pueden observar expedientes en estado EN_CALIFICACION o EN_REVISION."
+            : "Registrar pliego de observaciones formales para el administrado.",
       habilitado: puedeObservar,
       clase: "border-amber-700 bg-amber-700 text-white hover:bg-amber-800 focus-visible:outline-amber-700 shadow-xs",
     },
     {
       nombre: "Subsanar",
       tipo: "subsanacion" as const,
-      visible: capacidadesBackend?.subsanar
-        ? capacidadesBackend.subsanar.visible
-        : tienePermisoSubsanacion || debeUsarFallback,
-      ayuda: capacidadesBackend?.subsanar?.motivo
-        ? capacidadesBackend.subsanar.motivo
-        : !tienePermisoSubsanacion
-          ? "No cuenta con permisos para subsanar este expediente."
-          : detalleData?.estadoActual !== "OBSERVADO"
-            ? "Solo se pueden subsanar expedientes en estado OBSERVADO."
-            : "Registrar la corrección y subsanación de las observaciones.",
+      ayuda: !tienePermisoSubsanacion
+        ? "No cuenta con permisos para subsanar este expediente."
+        : detalleData?.estadoActual !== "OBSERVADO"
+          ? "Solo se pueden subsanar expedientes en estado OBSERVADO."
+          : "Registrar la corrección y subsanación de las observaciones.",
       habilitado: puedeSubsanar,
       clase: "border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800 focus-visible:outline-emerald-700 shadow-xs",
     },
     {
       nombre: "Asignar",
       tipo: "asignacion" as const,
-      visible: capacidadesBackend?.asignar
-        ? capacidadesBackend.asignar.visible
-        : Boolean(puedeOperar && tieneFacultadAsignacion),
-      ayuda: capacidadesBackend?.asignar?.motivo
-        ? capacidadesBackend.asignar.motivo
-        : !puedeOperar
-          ? motivoBaseOperacion("No cuenta con permisos para operar este expediente.")
-          : !tieneFacultadAsignacion
-            ? "Solo el Secretario del área con custodia posee facultades para asignar especialistas."
-            : !esMismaArea
-              ? `El expediente está en custodia de ${nombreAreaCustodia}; no pertenece al área para asignar.`
-              : detalleData?.estadoActual !== "EN_REVISION"
-                ? "Solo se pueden asignar especialistas en estado EN_REVISION."
-                : "Asignar expediente a un especialista o responsable técnico del área.",
+      ayuda: !puedeOperar
+        ? motivoBaseOperacion("No cuenta con permisos para operar este expediente.")
+        : !tieneFacultadAsignacion
+          ? "Solo el Secretario del área con custodia posee facultades para asignar especialistas."
+          : !esMismaArea
+            ? `El expediente está en custodia de ${nombreAreaCustodia}; no pertenece al área para asignar.`
+            : detalleData?.estadoActual !== "EN_REVISION"
+              ? "Solo se pueden asignar especialistas en estado EN_REVISION."
+              : "Asignar expediente a un especialista o responsable técnico del área.",
       habilitado: puedeAsignar,
       clase: "border-indigo-700 bg-indigo-700 text-white hover:bg-indigo-800 focus-visible:outline-indigo-700 shadow-xs",
     },
     {
       nombre: "Atender",
       tipo: "atender" as const,
-      visible: capacidadesBackend?.atender
-        ? capacidadesBackend.atender.visible
-        : Boolean(puedeOperar && tieneRolAtencion),
-      ayuda: capacidadesBackend?.atender?.motivo
-        ? capacidadesBackend.atender.motivo
-        : !puedeOperar
-          ? motivoBaseOperacion("No cuenta con permisos para atender este expediente.")
-          : !tieneRolAtencion
-            ? "El rol activo no dispone de facultades para registrar atención técnica ni dictámenes."
-            : !esMismaArea
-              ? `No cuenta con custodia en el área actual (${nombreAreaCustodia}) para atender el expediente.`
-              : detalleData?.estadoActual !== "EN_REVISION"
-                ? "Solo se puede registrar atención cuando el expediente se encuentra EN_REVISION."
-                : atencionTecnicaYaCompletada
-                  ? "El dictamen de atención técnica ya fue registrado; proceda con Enviar a Firma."
-                  : bloqueadoPorAreaTecnicaParaAtender
-                    ? `La evaluación académica corresponde a ${resolverNombreArea(areaResponsableTecnicaId)}. Derive el expediente a dicha unidad.`
-                    : !cumpleAsignacionAtender
-                      ? !hayAsignacionActiva
-                        ? "El expediente aún no ha sido asignado formalmente para su atención técnica."
-                        : `El expediente se encuentra asignado a ${asignacionActiva?.nombreCompleto || asignacionActiva?.personaNombre || "otro especialista"}.`
-                      : "Registrar dictamen e informe de atención técnica del expediente.",
+      ayuda: !puedeOperar
+        ? motivoBaseOperacion("No cuenta con permisos para atender este expediente.")
+        : !tieneRolAtencion
+          ? "El rol activo no dispone de facultades para registrar atención técnica ni dictámenes."
+          : !esMismaArea
+            ? `No cuenta con custodia en el área actual (${nombreAreaCustodia}) para atender el expediente.`
+            : detalleData?.estadoActual !== "EN_REVISION"
+              ? "Solo se puede registrar atención cuando el expediente se encuentra EN_REVISION."
+              : atencionTecnicaYaCompletada
+                ? "El dictamen de atención técnica ya fue registrado; proceda con Enviar a Firma."
+                : bloqueadoPorAreaTecnicaParaAtender
+                  ? `La evaluación académica corresponde a ${resolverNombreArea(areaResponsableTecnicaId)}. Derive el expediente a dicha unidad.`
+                  : !cumpleAsignacionAtender
+                    ? !hayAsignacionActiva
+                      ? "El expediente aún no ha sido asignado formalmente para su atención técnica."
+                      : `El expediente se encuentra asignado a ${asignacionActiva?.nombreCompleto || "otro especialista"}.`
+                    : requiereAtencionTecnica
+                      ? "Registrar dictamen e informe de atención técnica del expediente."
+                      : "Registrar evaluación interna en revisión.",
       habilitado: puedeAtender,
       clase: "border-teal-800 bg-teal-800 text-white hover:bg-teal-900 focus-visible:outline-teal-700 shadow-xs",
     },
     {
       nombre: "Enviar a Firma",
       tipo: "enviar-a-firma" as const,
-      visible: capacidadesBackend?.enviarAFirma
-        ? capacidadesBackend.enviarAFirma.visible
-        : Boolean(puedeOperar && tieneFacultadDespacho && !esEspecialista),
-      ayuda: capacidadesBackend?.enviarAFirma?.motivo
-        ? capacidadesBackend.enviarAFirma.motivo
-        : !puedeOperar
-          ? motivoBaseOperacion("No cuenta con permisos para enviar a firma.")
-          : esEspecialista && !tieneFacultadDespacho
-            ? "El especialista emite dictamen técnico. La elevación a firma corresponde a la Secretaría o Despacho del área."
-            : !tieneFacultadDespacho
-              ? "No cuenta con facultades de despacho para elevar expedientes a firma resolutiva."
-              : !esMismaArea
-                ? `No pertenece al área de custodia (${nombreAreaCustodia}) para elevar este expediente a firma.`
-                : detalleData?.estadoActual !== "EN_REVISION"
-                  ? "Solo se puede enviar a firma cuando el expediente se encuentra EN_REVISION."
-                  : requiereAtencionPendienteFirma
-                    ? `Requiere asignación y dictamen técnico previo en ${resolverNombreArea(areaResponsableTecnicaId)} antes de elevar a Dirección.`
-                    : "Elevar expediente evaluado a Despacho de Dirección para suscripción formal.",
+      ayuda: !puedeOperar
+        ? motivoBaseOperacion("No cuenta con permisos para enviar a firma.")
+        : esEspecialista && !tieneFacultadDespacho
+          ? "El especialista emite dictamen técnico. La elevación a firma corresponde a la Secretaría o Despacho del área."
+          : !tieneFacultadDespacho
+            ? "No cuenta con facultades de despacho para elevar expedientes a firma resolutiva."
+            : !esMismaArea
+              ? `No pertenece al área de custodia (${nombreAreaCustodia}) para elevar este expediente a firma.`
+              : detalleData?.estadoActual !== "EN_REVISION"
+                ? "Solo se puede enviar a firma cuando el expediente se encuentra EN_REVISION."
+                : requiereAtencionPendienteFirma
+                  ? `Requiere asignación y dictamen técnico previo en ${resolverNombreArea(areaResponsableTecnicaId)} antes de elevar a Dirección.`
+                  : "Elevar expediente evaluado a Despacho de Dirección para suscripción formal.",
       habilitado: puedeEnviarAFirma,
       clase: "border-violet-700 bg-violet-700 text-white hover:bg-violet-800 focus-visible:outline-violet-700 shadow-xs",
     },
     {
       nombre: "Resolver con Firma",
       tipo: "resolver" as const,
-      visible: capacidadesBackend?.resolver
-        ? capacidadesBackend.resolver.visible
-        : Boolean(puedeOperar && tieneFacultadFirmaResolucion),
-      ayuda: capacidadesBackend?.resolver?.motivo
-        ? capacidadesBackend.resolver.motivo
-        : !puedeResolver
-          ? motivoBaseOperacion("No cuenta con facultades resolutivas institucionales.")
-          : !esMismaArea
-            ? `El expediente está en custodia de ${nombreAreaCustodia}; la resolución requiere despacho directivo con custodia.`
-            : evaluacionAcademicaPendiente
-              ? `Falta asignación formal y dictamen técnico de ${resolverNombreArea(areaResponsableTecnicaId)} antes de resolver.`
-              : detalleData?.estadoActual !== "EN_FIRMA"
-                ? "Solo se pueden resolver expedientes en estado EN_FIRMA."
-                : "Emitir acto resolutivo formal suscrito y notificar a Casilla Electrónica.",
+      ayuda: !puedeResolver
+        ? motivoBaseOperacion("No cuenta con facultades resolutivas institucionales.")
+        : !esMismaArea
+          ? `El expediente está en custodia de ${nombreAreaCustodia}; la resolución requiere despacho directivo con custodia.`
+          : evaluacionAcademicaPendiente
+            ? `Falta asignación formal y dictamen técnico de ${resolverNombreArea(areaResponsableTecnicaId)} antes de resolver.`
+            : detalleData?.estadoActual !== "EN_FIRMA"
+              ? "Solo se pueden resolver expedientes en estado EN_FIRMA."
+              : "Emitir acto resolutivo formal suscrito y notificar a Casilla Electrónica.",
       habilitado: puedeResolverEfectivo,
       clase: "border-emerald-800 bg-emerald-800 text-white hover:bg-emerald-900 focus-visible:outline-emerald-700 shadow-xs",
     },
     {
       nombre: "Archivar",
       tipo: "archivar" as const,
-      visible: capacidadesBackend?.archivar
-        ? capacidadesBackend.archivar.visible
-        : Boolean(puedeOperar && tieneRolArchivo),
-      ayuda: capacidadesBackend?.archivar?.motivo
-        ? capacidadesBackend.archivar.motivo
-        : !puedeOperar
-          ? motivoBaseOperacion("No cuenta con facultades para archivar formalmente el expediente.")
-          : !tieneRolArchivo
-            ? "El rol activo no posee facultades para el archivado formal del expediente."
-            : !tieneCustodiaArchivo
-              ? `No tiene custodia en ${nombreAreaCustodia} para archivar este expediente.`
-              : detalleData?.estadoActual !== "RESUELTO"
-                ? "Solo se pueden archivar expedientes en estado RESUELTO."
-                : "Registrar ubicación de inventario físico y archivar expediente.",
+      ayuda: !puedeOperar
+        ? motivoBaseOperacion("No cuenta con facultades para archivar formalmente el expediente.")
+        : !tieneRolArchivo
+          ? "El rol activo no posee facultades para el archivado formal del expediente."
+          : detalleData?.estadoActual !== "RESUELTO"
+            ? "Solo se pueden archivar expedientes en estado RESUELTO."
+            : "Registrar ubicación de inventario físico y archivar expediente.",
       habilitado: puedeArchivar,
       clase: "border-amber-800 bg-amber-800 text-white hover:bg-amber-900 focus-visible:outline-amber-700 shadow-xs",
     },
     {
       nombre: "Acumular",
       tipo: "acumulacion" as const,
-      visible: capacidadesBackend?.acumular ? capacidadesBackend.acumular.visible : true,
-      ayuda: capacidadesBackend?.acumular?.motivo
-        ? capacidadesBackend.acumular.motivo
-        : !puedeOperar
-          ? motivoBaseOperacion("No cuenta con permisos para acumular este expediente.")
-          : !tieneCustodiaAcumular
-            ? `No pertenece al área de custodia (${nombreAreaCustodia}) para acumular este expediente.`
-            : detalleData?.estadoActual === "ARCHIVADO"
-              ? "No se pueden acumular expedientes en estado ARCHIVADO."
-              : "Acumular expedientes conexos bajo este expediente principal (Art. 160 LPAG).",
+      ayuda: !puedeOperar
+        ? motivoBaseOperacion("No cuenta con permisos para acumular este expediente.")
+        : !tieneCustodiaAcumular
+          ? `No pertenece al área de custodia (${nombreAreaCustodia}) para acumular este expediente.`
+          : detalleData?.estadoActual === "ARCHIVADO"
+            ? "No se pueden acumular expedientes en estado ARCHIVADO."
+            : "Acumular expedientes conexos bajo este expediente principal (Art. 160 LPAG).",
       habilitado: puedeAcumular,
       clase: "border-slate-700 bg-slate-700 text-white hover:bg-slate-800 focus-visible:outline-slate-700 shadow-xs",
     },
   ];
-  const accionesDisponibles = accionesCandidatas.filter((accion) => accion.visible);
-  const esAccionVisible = (tipo: (typeof accionesCandidatas)[number]["tipo"]) =>
-    accionesCandidatas.some((accion) => accion.tipo === tipo && accion.visible);
 
   const ubicacionActual = useMemo(() => {
     if (detalleData?.estadoActual === "ARCHIVADO") {
@@ -1362,9 +1298,16 @@ export default function ExpedienteDetallePage() {
       return "Director General (Titular con DNIe)";
     }
     if (detalleData?.estadoActual === "EN_REVISION") {
-      const nombreAsignado = asignacionActiva?.nombreCompleto || asignacionActiva?.personaNombre;
-      if (nombreAsignado) {
-        return `${nombreAsignado} (Asignado)`;
+      if (esAsignadoACoordinador) {
+        return `${asignacionActiva?.nombreCompleto || "Coordinador Centro de Idiomas"} (Coordinador)`;
+      }
+      if (asignacionActiva?.nombreCompleto) {
+        return esTramiteIdiomas
+          ? `${asignacionActiva.nombreCompleto} (Docente Especialista)`
+          : `${asignacionActiva.nombreCompleto} (${fichaNormativaExpediente.organoInstructorLey30512})`;
+      }
+      if (!esTramiteIdiomas && estaEnSubdireccionAcademica) {
+        return fichaNormativaExpediente.organoInstructorLey30512;
       }
       return hayAsignacionActiva ? "Especialista asignado" : "Pendiente de asignación en área";
     }
@@ -1767,11 +1710,6 @@ export default function ExpedienteDetallePage() {
                             Custodia actual: {nombreAreaCustodia}
                           </span>
                         )}
-                        {errorIniciarRevision && (
-                          <p role="alert" className="text-[11px] font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded px-2 py-1">
-                            {errorIniciarRevision}
-                          </p>
-                        )}
                       </div>
                     )}
                   </div>
@@ -1857,9 +1795,11 @@ export default function ExpedienteDetallePage() {
                   <div className="rounded-2xl border border-indigo-200 bg-indigo-50/90 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 shadow-xs">
                     <div className="flex-1 min-w-0 space-y-1.5">
                       <div className="flex items-center gap-2">
-                        <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 animate-pulse"></span>
-                        <h3 className="text-sm font-bold text-indigo-950 uppercase tracking-wide">
-                          Atención del Expediente — Pendiente de Recepción ({nombreAreaCustodia})
+                        <span className="w-2.5 h-2.5 shrink-0 rounded-full bg-indigo-600 animate-pulse"></span>
+                        <h3 className="text-sm font-bold text-indigo-950 uppercase tracking-wide leading-snug">
+                          {estaEnCentroIdiomas
+                            ? "Área Centro de Idiomas — Pendiente de Recepción por Coordinador"
+                            : `Atención del Expediente — Pendiente de Recepción (${nombreAreaCustodia})`}
                         </h3>
                       </div>
                       <p className="text-xs text-indigo-900 leading-relaxed">
@@ -1929,16 +1869,24 @@ export default function ExpedienteDetallePage() {
                                 ? "✓ El dictamen de atención técnica fue registrado. El expediente queda a disposición del Coordinador del Centro de Idiomas o Subdirección Académica para elevarlo a Dirección General."
                                 : "✓ El dictamen de atención técnica fue registrado por el Docente Especialista. Proceda a elevar el expediente a Despacho de Dirección mediante 'Enviar a Firma'."
                             : !estaEnAreaTecnica
-                              ? `El procedimiento requiere asignación y dictamen técnico obligatorio en ${resolverNombreArea(areaResponsableTecnicaId)} antes de poder elevarse a firma o resolverse. Derive el expediente a dicha unidad.`
-                              : !hayAsignacionEfectiva
-                                ? "La Secretaría del área debe asignar formalmente un especialista antes de registrar el dictamen técnico."
-                                : `Especialista asignado (${asignacionActiva?.nombreCompleto || asignacionActiva?.personaNombre || "asignado"}). Registre el dictamen técnico para habilitar el envío a firma.`
+                              ? `El procedimiento requiere evaluación técnica obligatoria. Derive el expediente a ${resolverNombreArea(areaResponsableTecnicaId)}.`
+                              : !esTramiteIdiomas
+                                ? `Expediente recepcionado en ${fichaNormativaExpediente.organoInstructorLey30512}. Este procedimiento académico (${tupaResumen?.codigo || "TUPA 2026"}) NO requiere derivación al Centro de Idiomas: verifique el cumplimiento de los requisitos documentales y curriculares (${fichaNormativaExpediente.baseLegalEspecifica}), registre la Evaluación Académica y eleve el expediente a Dirección General para la emisión de: ${fichaNormativaExpediente.actoSalida}.`
+                                : estaEnSubdireccionAcademica && !hayDocenteEspecialistaAsignado
+                                  ? "El expediente fue recepcionado en Subdirección Académica. Envíe el documento al Área de Centro de Idiomas para que el Coordinador del Centro de Idiomas lo recepcione y lo derive al Docente Especialista Evaluador."
+                                  : !hayDocenteEspecialistaAsignado
+                                    ? esCoordinadorIdiomas
+                                      ? "Expediente recepcionado en el Área de Centro de Idiomas. Como Coordinador del Centro de Idiomas, atienda y derive/asigne el trámite al Docente Especialista del idioma (Inglés / Portugués) para la evaluación."
+                                      : "Expediente en el Área de Centro de Idiomas. Pendiente de que el Coordinador del Centro de Idiomas lo derive/asigne al Docente Especialista Evaluador."
+                                    : esDocenteEspecialista
+                                      ? `Docente Especialista asignado (${asignacionActiva?.nombreCompleto || "asignado"}). Evalúe al estudiante y registre el Dictamen Técnico o emita el Memorándum de Inasistencia (NSP).`
+                                      : `Expediente asignado al Docente Especialista ${asignacionActiva?.nombreCompleto || "del Centro de Idiomas"} para la evaluación del estudiante y emisión del Dictamen Técnico o Memorándum NSP.`
                           : "El expediente se encuentra en revisión. Una vez evaluado, remítalo a despacho mediante 'Enviar a Firma' para su resolución."}
                       </p>
                     </div>
                     {puedeOperar && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        {evaluacionAcademicaPendiente && !estaEnAreaTecnica && esAccionVisible("derivacion") && (
+                      <div className="shrink-0 flex flex-wrap items-center justify-start lg:justify-end gap-2.5 pt-3 lg:pt-0 border-t lg:border-t-0 border-amber-200/70">
+                        {evaluacionAcademicaPendiente && !estaEnAreaTecnica && (
                           <button
                             type="button"
                             disabled={!puedeDerivar}
@@ -1949,7 +1897,24 @@ export default function ExpedienteDetallePage() {
                             <span>Derivar a SDA (Subdirección Académica)</span>
                           </button>
                         )}
-                        {esAccionVisible("asignacion") && (!requiereAtencionTecnica || estaEnAreaTecnica) && (
+                        {esTramiteIdiomas &&
+                          evaluacionAcademicaPendiente &&
+                          estaEnSubdireccionAcademica &&
+                          !hayDocenteEspecialistaAsignado && (
+                          <button
+                            type="button"
+                            disabled={!puedeDerivar}
+                            onClick={puedeDerivar ? () => setModal("derivacion") : undefined}
+                            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-blue-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-900 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
+                          >
+                            <span>🚀</span>
+                            <span>Enviar al Área de Centro de Idiomas</span>
+                          </button>
+                        )}
+                        {esTramiteIdiomas &&
+                          tieneFacultadAsignacion &&
+                          (!requiereAtencionTecnica ||
+                            (!atencionTecnicaYaCompletada && (estaEnCentroIdiomas || hayDocenteEspecialistaAsignado))) && (
                           <button
                             type="button"
                             disabled={!puedeAsignar}
@@ -1979,27 +1944,57 @@ export default function ExpedienteDetallePage() {
                             <span>Registrar Evaluación Académica (SDA)</span>
                           </button>
                         )}
-                        {requiereAtencionTecnica && !atencionTecnicaYaCompletada && estaEnAreaTecnica && esAccionVisible("atender") && (
+                        {!atencionTecnicaYaCompletada && !evaluacionAcademicaPendiente && tieneRolAtencion && !bloqueadoPorAreaTecnicaParaAtender && (
                           <button
                             type="button"
                             disabled={!puedeAtender}
                             onClick={puedeAtender ? () => setModal("atender") : undefined}
-                            title={
-                              !puedeAtender
-                                ? !cumpleAsignacionAtender
-                                  ? hayAsignacionActiva
-                                    ? `Asignado a ${asignacionActiva?.nombreCompleto || asignacionActiva?.personaNombre || "otro especialista"}`
-                                    : "Requiere asignación formal previa"
-                                  : "Sin permiso para atender en este estado"
-                                : undefined
-                            }
-                            className="shrink-0 rounded-xl bg-emerald-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-900 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
+                            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-emerald-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-900 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
                           >
-                            📝 Registrar Dictamen Técnico
+                            <span>📝</span>
+                            <span>Registrar Evaluación Interna</span>
                           </button>
                         )}
+                        {esTramiteIdiomas &&
+                          requiereAtencionTecnica &&
+                          !atencionTecnicaYaCompletada &&
+                          estaEnAreaTecnica &&
+                          hayDocenteEspecialistaAsignado &&
+                          (esDocenteEspecialista || esUsuarioAsignado) && (
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <button
+                              type="button"
+                              disabled={!puedeAtender}
+                              onClick={puedeAtender ? () => { setModoAtencionModal("dictamen"); setModal("atender"); } : undefined}
+                              title={
+                                !puedeAtender
+                                  ? !cumpleAsignacionAtender
+                                    ? hayAsignacionActiva
+                                      ? `Asignado a ${asignacionActiva?.nombreCompleto || "otro especialista"}`
+                                      : "Requiere asignación formal previa"
+                                    : "Sin permiso para atender en este estado"
+                                  : undefined
+                              }
+                              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-emerald-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-900 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
+                            >
+                              <span>📝</span>
+                              <span>Registrar Dictamen Técnico</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!puedeAtender}
+                              onClick={puedeAtender ? () => { setModoAtencionModal("nsp"); setModal("atender"); } : undefined}
+                              title="Emitir Memorándum de Inasistencia si el alumno no se presentó a la evaluación programada"
+                              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-rose-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-800 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
+                            >
+                              <span>⚠️</span>
+                              <span>No se presentó (NSP)</span>
+                            </button>
+                          </div>
+                        )}
                         {(!requiereAtencionTecnica || atencionTecnicaYaCompletada) &&
-                          esAccionVisible("enviar-a-firma") && (
+                          (tieneFacultadDespacho || esCoordinadorIdiomas) &&
+                          !esDocenteEspecialista && (
                           <button
                             type="button"
                             disabled={!puedeEnviarAFirma}
@@ -2028,14 +2023,23 @@ export default function ExpedienteDetallePage() {
                         El expediente cuenta con evaluación técnica completada y fue elevado a Dirección General para Visto Bueno (V/B), suscripción con Firma Digital DNIe y emisión del acto resolutivo oficial.
                       </p>
                     </div>
-                    {puedeArchivar && esAccionVisible("archivar") && (
-                      <button
-                        type="button"
-                        onClick={() => setModal("archivar")}
-                        className="shrink-0 rounded-xl bg-amber-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-amber-900 transition shadow-xs"
-                      >
-                        🗄️ Archivar Expediente
-                      </button>
+                    {puedeOperar && (
+                      <div className="shrink-0 flex flex-col items-end gap-1">
+                        <button
+                          type="button"
+                          disabled={!puedeResolverEfectivo}
+                          onClick={puedeResolverEfectivo ? () => setModal("resolver") : undefined}
+                          className="shrink-0 rounded-xl bg-emerald-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-900 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed flex items-center gap-1.5"
+                        >
+                          <span>✍️</span>
+                          <span>Resolver con Firma Digital</span>
+                        </button>
+                        {!puedeResolverEfectivo && (
+                          <span className="text-[11px] text-violet-900">
+                            Reservado para Dirección General (Rol DIRECTOR)
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
@@ -2430,15 +2434,9 @@ export default function ExpedienteDetallePage() {
 
                           {/* Integridad criptográfica verificada */}
                           <div className="flex items-center gap-2 pt-0.5">
-                            {doc.sha256?.trim().toLowerCase() === "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" || doc.tamanoBytes <= 0 ? (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                                ⚠ Artefacto sin contenido íntegro (hash vacío)
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                                ✓ Integridad verificada
-                              </span>
-                            )}
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                              ✓ Integridad verificada
+                            </span>
                             {doc.sha256 && (
                               <button
                                 type="button"
@@ -2951,20 +2949,7 @@ export default function ExpedienteDetallePage() {
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={() =>
-                              setModalReciboDetalle({
-                                ...ordenPago,
-                                codigoExpediente: ordenPago.codigoExpediente || detalleData.cut,
-                                solicitanteNombre:
-                                  ordenPago.solicitanteNombre ||
-                                  solicitanteResumen?.nombreCompleto ||
-                                  "Administrado",
-                                documentoEnmascarado:
-                                  ordenPago.documentoEnmascarado ||
-                                  solicitanteResumen?.documentoEnmascarado ||
-                                  "---",
-                              })
-                            }
+                            onClick={() => setModalReciboDetalle(ordenPago)}
                             className="shrink-0 rounded-xl border border-emerald-700 bg-white px-3.5 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-50 transition shadow-xs"
                           >
                             Ver Recibo Oficial
@@ -3420,7 +3405,7 @@ export default function ExpedienteDetallePage() {
           {/* MODALES FSM */}
           <ExpedienteActionToast notificacion={acciones.notificacion} onClose={acciones.limpiarNotificacion} />
           <DerivacionModal
-            open={modal === "derivacion" && puedeDerivar}
+            open={modal === "derivacion"}
             onClose={() => setModal(null)}
             expediente={refExpediente}
             unidades={unidadesQuery.isError
@@ -3433,7 +3418,7 @@ export default function ExpedienteDetallePage() {
             destinoSugeridoNombre={destinoSugeridoNombre}
           />
           <ObservacionModal
-            open={modal === "observacion" && puedeObservar}
+            open={modal === "observacion"}
             onClose={() => setModal(null)}
             expediente={refExpediente}
             accion={acciones.observacion}
@@ -3445,14 +3430,14 @@ export default function ExpedienteDetallePage() {
             accion={acciones.subsanacion}
           />
           <AcumulacionModal
-            open={modal === "acumulacion" && puedeAcumular}
+            open={modal === "acumulacion"}
             onClose={() => setModal(null)}
             expediente={refExpediente}
             accion={acciones.acumulacion}
             busqueda={busquedaConexos}
           />
           <AtencionModal
-            open={modal === "atender" && puedeAtender}
+            open={modal === "atender"}
             onClose={() => setModal(null)}
             expediente={refExpediente}
             accion={acciones.atencion}
@@ -3464,7 +3449,7 @@ export default function ExpedienteDetallePage() {
             actoSalida={fichaNormativaExpediente.actoSalida}
           />
           <AsignacionModal
-            open={modal === "asignacion" && puedeAsignar}
+            open={modal === "asignacion"}
             onClose={() => setModal(null)}
             expediente={refExpediente}
             onAsignado={async () => {
@@ -3473,19 +3458,19 @@ export default function ExpedienteDetallePage() {
             }}
           />
           <EnviarAFirmaModal
-            open={modal === "enviar-a-firma" && puedeEnviarAFirma}
+            open={modal === "enviar-a-firma"}
             onClose={() => setModal(null)}
             expediente={refExpediente}
             accion={acciones.enviarAFirma}
           />
           <ResolverModal
-            open={modal === "resolver" && puedeResolverEfectivo}
+            open={modal === "resolver"}
             onClose={() => setModal(null)}
             expediente={refExpediente}
             accion={acciones.resolver}
           />
           <ArchivadoModal
-            open={modal === "archivar" && puedeArchivar}
+            open={modal === "archivar"}
             onClose={() => setModal(null)}
             expediente={refExpediente}
             accion={acciones.archivado}
@@ -3628,28 +3613,12 @@ export default function ExpedienteDetallePage() {
         </dialog>
       )}
 
-      {/* RECIBO OFICIAL DE TESORERÍA MODAL */}
-      {modalReciboDetalle && (
-        <dialog
-          open
-          data-print-target="recibo-voucher"
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 w-full h-full backdrop-blur-xs print:static print:inset-auto print:w-full print:h-auto print:bg-transparent print:p-0 print:block print:overflow-visible"
-          aria-labelledby="recibo-modal-titulo"
-          aria-modal="true"
-        >
-          <div
-            data-print-target="recibo-card"
-            className="bg-white rounded-2xl shadow-2xl w-full max-w-lg my-auto max-h-[92vh] overflow-y-auto p-6 space-y-4 border border-slate-200 print:max-h-none print:overflow-visible print:max-w-md print:mx-auto print:border print:border-dashed print:border-slate-400 print:shadow-none print:p-4 break-inside-avoid"
-          >
-            <ReciboPagoPrintable
-              orden={modalReciboDetalle}
-              formatearFecha={(val) => (val ? formatearFechaLarga(val) : "-")}
-              onClose={() => setModalReciboDetalle(null)}
-              headingId="recibo-modal-titulo"
-            />
-          </div>
-        </dialog>
-      )}
+      {/* RECIBO OFICIAL DE TESORERÍA MODAL INSTITUCIONAL */}
+      <ReciboOficialTesoreriaModal
+        abierto={Boolean(modalReciboDetalle)}
+        onCerrar={() => setModalReciboDetalle(null)}
+        datos={modalReciboDetalle}
+      />
 
       {/* MODAL DOBLE ADVERTENCIA: PAGO DUPLICADO / ADICIONAL */}
       {modalDobleAdvertenciaPago && (

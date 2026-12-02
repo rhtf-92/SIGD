@@ -18,33 +18,26 @@ const periodo = z.preprocess(
   }),
 );
 
-const fechaIso = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, {
-  message: 'La fecha debe tener formato YYYY-MM-DD.',
-});
-
 /**
  * Rango de años admitidos.
  */
-const anio = z.coerce.number().int().min(2000).max(2100);
-const mesSchema = z.string().regex(/^(0[1-9]|1[0-2])$/, {
-  message: 'El mes debe tener formato MM (01-12).',
-});
+const anio = z.preprocess(helperVacio, z.coerce.number().int().min(2000).max(2100));
 
 /**
  * `diasLimite` es el umbral de estancamiento EN DÍAS HÁBILES.
  */
 const diasLimite = z.preprocess(helperVacio, z.coerce.number().int().min(0).max(365).default(5));
 
-/** Filtros del tablero consolidado (#50): admite modo mensual YYYY-MM o filtros del dashboard ejecutivo. */
+/** Filtros del tablero consolidado (#50). */
 export const filtrosResumenSchema = z.object({
-  periodo: z.union([periodo, z.enum(['anual', 'mensual', 'personalizado'])]).optional(),
-  fechaInicio: fechaIso.optional(),
-  fechaFin: fechaIso.optional(),
+  periodo: periodo.optional(),
+  fechaInicio: z.preprocess(helperVacio, z.string().optional()),
+  fechaFin: z.preprocess(helperVacio, z.string().optional()),
   diasLimite: diasLimite.optional(),
   anio: anio.optional(),
-  mes: mesSchema.optional(),
-  unidadOrganicaId: z.string().uuid().optional(),
-}).strict();
+  mes: z.preprocess(helperVacio, z.string().optional()),
+  unidadOrganicaId: z.preprocess(helperVacio, z.string().optional()),
+}).passthrough();
 
 /** Filtros del ranking de cuellos de botella (#51). */
 export const filtrosCuellosBotellaSchema = z.object({

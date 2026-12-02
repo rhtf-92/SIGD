@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { QRCodeSVG } from "qrcode.react";
 import { ModuleHero, TesoreriaIllustration } from "../../components/tramite/ModuleHero";
-import { ReciboPagoPrintable } from "../../components/tesoreria/ReciboPagoPrintable";
+import { ReciboOficialTesoreriaModal } from "../../components/tesoreria/ReciboOficialTesoreriaModal";
 import { formatearSoles } from "../../utils/monedaUtils";
 import {
   tesoreriaService,
@@ -721,13 +721,6 @@ export default function TesoreriaPage() {
                               <>
                                 <button
                                   type="button"
-                                  onClick={() => handleAbrirRecibo(ord)}
-                                  className="rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
-                                >
-                                  Ver Orden
-                                </button>
-                                <button
-                                  type="button"
                                   onClick={() => handleAbrirConfirmar(ord)}
                                   className="rounded-xl border border-emerald-700 bg-emerald-700 px-2.5 py-1 text-xs font-bold text-white hover:bg-emerald-800 transition shadow-xs"
                                 >
@@ -751,21 +744,10 @@ export default function TesoreriaPage() {
                                 Ver Recibo
                               </button>
                             )}
-                            {(ord.estado === "RECHAZADO" || ord.estado === "ANULADO" || ord.estado === "VENCIDO") && (
-                              <div className="inline-flex items-center gap-2">
-                                {ord.motivoRechazo && (
-                                  <span className="text-[11px] text-rose-600 italic truncate max-w-xs inline-block" title={ord.motivoRechazo}>
-                                    {ord.motivoRechazo}
-                                  </span>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => handleAbrirRecibo(ord)}
-                                  className="rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
-                                >
-                                  Ver Orden
-                                </button>
-                              </div>
+                            {ord.estado === "RECHAZADO" && ord.motivoRechazo && (
+                              <span className="text-[11px] text-rose-600 italic truncate max-w-xs inline-block" title={ord.motivoRechazo}>
+                                {ord.motivoRechazo}
+                              </span>
                             )}
                           </td>
                         </tr>
@@ -1459,25 +1441,12 @@ export default function TesoreriaPage() {
         </div>
       )}
 
-      {/* MODAL 3: RECIBO OFICIAL DE TESORERÍA (PRINTABLE VOUCHER) */}
-      {modalReciboAbierto && reciboData && (
-        <div
-          data-print-target="recibo-voucher"
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/60 backdrop-blur-xs p-4 print:static print:inset-auto print:bg-transparent print:p-0 print:block print:overflow-visible"
-        >
-          <div
-            data-print-target="recibo-card"
-            className="w-full max-w-lg my-auto max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl p-6 space-y-4 print:max-h-none print:overflow-visible print:max-w-md print:mx-auto print:border print:border-dashed print:border-slate-400 print:shadow-none print:p-4 break-inside-avoid"
-          >
-            <ReciboPagoPrintable
-              orden={reciboData}
-              formatearFecha={(val) => formatearFecha(val || "")}
-              onClose={() => setModalReciboAbierto(false)}
-              headingId="tesoreria-recibo-modal-titulo"
-            />
-          </div>
-        </div>
-      )}
+      {/* MODAL 3: RECIBO OFICIAL DE TESORERÍA (PRINTABLE VOUCHER INSTITUCIONAL IESTP SUIZA) */}
+      <ReciboOficialTesoreriaModal
+        abierto={modalReciboAbierto}
+        onCerrar={() => setModalReciboAbierto(false)}
+        datos={reciboData}
+      />
 
       {/* MODAL 4: EJECUTAR DESEMBOLSO DE DEVOLUCIÓN (TESORERÍA) */}
       {modalEjecutarDevAbierto && devSeleccionada && (
