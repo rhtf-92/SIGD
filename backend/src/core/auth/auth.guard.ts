@@ -155,13 +155,22 @@ export async function verificarFacultadFirma(
 ): Promise<FacultadFirma> {
   const resultado = await pool.query<{
     rol_codigo: string | null;
+    tiene_permiso_firma: boolean;
     tipo_resolucion: string | null;
     vigente: boolean;
     motivo_no_habilitado: string | null;
   }>(
-    `SELECT r.codigo AS rol_codigo, f.tipo_resolucion, f.vigente, f.motivo_no_habilitado
+    `SELECT r.codigo AS rol_codigo,
+            EXISTS (
+              SELECT 1
+                FROM sigd_org.rol_permiso rp
+                JOIN sigd_org.permiso_sistema ps ON ps.permiso_id = rp.permiso_id
+               WHERE rp.rol_id = r.rol_id
+                 AND ps.codigo = 'FIRMA_FIRMAR'
+            ) AS tiene_permiso_firma,
+            f.tipo_resolucion, f.vigente, f.motivo_no_habilitado
        FROM sigd_org.usuario_rol ur
-       JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id
+       JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id AND r.vigente
        LEFT JOIN sigd_org.facultad_despacho f
               ON f.usuario_id = ur.id_usuario
              AND f.cargo_id IS NOT NULL
@@ -169,7 +178,8 @@ export async function verificarFacultadFirma(
         AND ur.vigente_desde <= now()
         AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
      UNION ALL
-     SELECT NULL AS rol_codigo, e.tipo_resolucion, e.vigente, e.motivo_no_habilitado
+     SELECT NULL AS rol_codigo, FALSE AS tiene_permiso_firma,
+            e.tipo_resolucion, e.vigente, e.motivo_no_habilitado
        FROM sigd_org.encargatura_despacho e
       WHERE e.usuario_id = $1
         AND e.vigente
@@ -182,6 +192,7 @@ export async function verificarFacultadFirma(
   const roles = new Set<string>(rolesPerfilActivo);
   const tipos = new Set<string>();
   let facultadGlobal = false;
+  let rolFirmante = false;
   let motivo: string | null = null;
 
   for (const fila of resultado.rows) {
@@ -189,7 +200,10 @@ export async function verificarFacultadFirma(
     // el JWT. Un usuario multirrol solo ejerce el rol activo de esta sesión.
     if (fila.rol_codigo) {
       const rol = rolCanonico(fila.rol_codigo);
-      if (rolesPerfilActivo.has(rol)) roles.add(rol);
+      if (rolesPerfilActivo.has(rol)) {
+        roles.add(rol);
+        if (fila.tiene_permiso_firma) rolFirmante = true;
+      }
     }
     if (!fila.vigente) {
       motivo ??= fila.motivo_no_habilitado;
@@ -198,8 +212,6 @@ export async function verificarFacultadFirma(
     if (fila.tipo_resolucion === null) facultadGlobal = true;
     else tipos.add(fila.tipo_resolucion);
   }
-
-  const rolFirmante = [...roles].some((rol) => (ROLES_FIRMA as readonly string[]).includes(rol));
 
   return {
     puedeFirmar: rolFirmante || facultadGlobal || tipos.size > 0,

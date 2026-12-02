@@ -210,6 +210,17 @@ export async function conmutarEstadoUsuario(
   return normalizado;
 }
 
+export async function eliminarUsuario(
+  id: string,
+): Promise<{ id: string; eliminado: boolean }> {
+  const response = await apiClient.delete(`${RUTA_CANONICA_USUARIOS}/${id}`);
+  const data = response.data as { id?: string; eliminado?: boolean } | undefined;
+  return {
+    id: typeof data?.id === "string" ? data.id : id,
+    eliminado: data?.eliminado ?? true,
+  };
+}
+
 export function useUsuariosQuery(
   filtros: FiltrosUsuarios,
 ): UseQueryResult<Usuario[], Error> {
@@ -293,6 +304,19 @@ export function useConmutarEstadoMutation(): UseMutationResult<
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: usuariosAdminKeys.todos });
     },
+  });
+}
+
+export function useEliminarUsuarioMutation(): UseMutationResult<
+  { id: string; eliminado: boolean },
+  ApiHttpError,
+  string
+> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => eliminarUsuario(id),
+    onSuccess: (_data, id) => queryClient.removeQueries({ queryKey: usuariosAdminKeys.detalle(id) }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: usuariosAdminKeys.todos }),
   });
 }
 

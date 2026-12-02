@@ -368,8 +368,14 @@ export default function LoginPage() {
             <p className="sigd-auth-validation__status">
               {faseValidacion === 'rechazado' ? 'Acceso rechazado' : 'Seguridad SIGD'}
             </p>
-            <h2 id="sigd-auth-validation-title">{MENSAJE_VALIDACION[faseValidacion].titulo}</h2>
-            <p id="sigd-auth-validation-detail">{MENSAJE_VALIDACION[faseValidacion].detalle}</p>
+            <h2 id="sigd-auth-validation-title">
+              {faseValidacion === 'rechazado' && error && error !== 'Correo o contraseña incorrectos'
+                ? 'No se pudo iniciar sesión'
+                : MENSAJE_VALIDACION[faseValidacion].titulo}
+            </h2>
+            <p id="sigd-auth-validation-detail">
+              {faseValidacion === 'rechazado' && error ? error : MENSAJE_VALIDACION[faseValidacion].detalle}
+            </p>
 
             {faseValidacion === 'rechazado' ? (
               <button type="button" onClick={cerrarValidacionRechazada}>Intentar nuevamente</button>

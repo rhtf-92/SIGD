@@ -52,9 +52,10 @@ export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDo
   router.get('/expedientes/:id', controlador.obtener);
   router.post('/expedientes/:id/revertir-actuacion', controlador.revertir);
   const derivaciones = Router();
-  derivaciones.use(async (req, _res, next) => {
+  derivaciones.use(async (req, res, next) => {
     const actor = await proveedorActor.obtenerActor(req);
     if (!actor) throw new UnauthorizedError();
+    res.locals.actorRutaDoc = actor;
     setUsuarioId(actor.id);
     setUnidadOrganicaId(actor.unidadOrganicaId ?? null);
     next();

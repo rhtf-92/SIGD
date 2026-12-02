@@ -165,4 +165,42 @@ describe('Auth Router — perfiles institucionales activos', () => {
     expect((await request(app).get('/api/v1/admin/roles-permisos')
       .set('Authorization', `Bearer ${token}`)).status).toBe(401);
   });
+
+  it('actualiza ultimo_acceso, trunca User-Agent largo y normaliza códigos de rol en select-role/switch-role', async () => {
+    const { pool, query } = crearPool([
+      { rol_codigo: 'SECRETARIO', permiso_codigo: 'EXPEDIENTE_LEER' },
+      { rol_codigo: 'DIRECTOR', permiso_codigo: 'REPORTE_LEER' },
+    ]);
+    const app = construirApp(pool);
+    const userAgentLargo = `Mozilla/5.0 ${'A'.repeat(650)}`;
+
+    const login = await request(app)
+      .post('/api/v1/auth/login')
+      .set('User-Agent', userAgentLargo)
+      .send({ identificador: 'persona', password: PASSWORD });
+    expect(login.status).toBe(200);
+    expect(login.body.requiresRoleSelection).toBe(true);
+
+    const updateCorrecto = query.mock.calls.find(
+      ([sql]) => String(sql).includes('UPDATE sigd_auth.cuenta_usuario') && String(sql).includes('ultimo_acceso = now()'),
+    );
+    expect(updateCorrecto).toBeDefined();
+
+    const seleccion = await request(app)
+      .post('/api/v1/auth/select-role')
+      .set('User-Agent', userAgentLargo)
+      .send({ selectionToken: login.body.selectionToken, rol: 'SECRETARIO' });
+    expect(seleccion.status).toBe(200);
+    expect(seleccion.body.usuario.rol).toBe('DOCENTE');
+
+    const insertSesion = query.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO sigd_auth.sesion_usuario'));
+    expect(String(insertSesion?.[1]?.[3] ?? '').length).toBeLessThanOrEqual(512);
+
+    const cambio = await request(app)
+      .post('/api/v1/auth/switch-role')
+      .set('Authorization', `Bearer ${seleccion.body.accessToken}`)
+      .send({ rol: 'director', refreshToken: seleccion.body.refreshToken });
+    expect(cambio.status).toBe(200);
+    expect(cambio.body.usuario.rol).toBe('DIRECTOR');
+  });
 });

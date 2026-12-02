@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import AdminPageHeader from "../../components/administracion/AdminPageHeader";
 import UserEditModal from "../../components/administracion/UserEditModal";
 import UserCreateModal from "../../components/administracion/UserCreateModal";
+import UserDeleteConfirmModal from "../../components/administracion/UserDeleteConfirmModal";
 import { useUsuariosAdmin } from "../../hooks/useUsuariosAdmin";
 import type { ApiHttpError } from "../../types/api";
-import type { EstadoUsuario } from "../../types/usuarioAdmin";
+import type { EstadoUsuario, Usuario } from "../../types/usuarioAdmin";
 
 function estiloEstado(estado: EstadoUsuario) {
   if (estado === "Activo") return "bg-emerald-100 text-emerald-700";
@@ -17,6 +18,8 @@ export default function UsuariosPage() {
   const [mensaje, setMensaje] = useState("");
   const [errorServidor, setErrorServidor] = useState("");
   const [creando, setCreando] = useState(false);
+  const [usuarioEliminando, setUsuarioEliminando] = useState<Usuario | null>(null);
+  const eliminandoRef = useRef(false);
 
   const {
     usuarios,
@@ -35,10 +38,12 @@ export default function UsuariosPage() {
     conmutarEstado,
     cambiarEstado,
     crearUsuario,
+    eliminarUsuario,
     isLoading,
     isFetching,
     error,
     guardarPendiente,
+    eliminarPendiente,
     catalogos,
   } = useUsuariosAdmin();
 
@@ -78,6 +83,23 @@ export default function UsuariosPage() {
     } catch {
       setMensaje("");
       setErrorServidor("No se pudo cambiar el bloqueo de la cuenta.");
+    }
+  }
+
+  async function confirmarEliminacion() {
+    if (!usuarioEliminando || eliminandoRef.current || eliminarPendiente) return;
+    eliminandoRef.current = true;
+    setErrorServidor("");
+    try {
+      await eliminarUsuario(usuarioEliminando.id);
+      setUsuarioEliminando(null);
+      setMensaje("El usuario fue eliminado correctamente.");
+    } catch (err) {
+      setUsuarioEliminando(null);
+      setMensaje("");
+      setErrorServidor(err instanceof Error && err.message ? err.message : "No se pudo eliminar el usuario.");
+    } finally {
+      eliminandoRef.current = false;
     }
   }
 
@@ -322,6 +344,18 @@ export default function UsuariosPage() {
                             className="rounded-lg border border-amber-300 px-3 py-2 text-xs font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-60">
                             {usuario.estado === "Bloqueado" ? "Desbloquear" : "Bloquear"}
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMensaje("");
+                              setErrorServidor("");
+                              setUsuarioEliminando(usuario);
+                            }}
+                            disabled={guardarPendiente || eliminarPendiente}
+                            className="rounded-lg border border-red-300 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
+                          >
+                            Eliminar
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -367,6 +401,16 @@ export default function UsuariosPage() {
               throw error;
             }
           }} />
+      )}
+      {usuarioEliminando && (
+        <UserDeleteConfirmModal
+          usuario={usuarioEliminando}
+          isDeleting={eliminarPendiente}
+          onClose={() => {
+            if (!eliminarPendiente) setUsuarioEliminando(null);
+          }}
+          onConfirm={confirmarEliminacion}
+        />
       )}
     </main>
   );

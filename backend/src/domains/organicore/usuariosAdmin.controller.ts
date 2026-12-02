@@ -110,6 +110,35 @@ export function crearUsuariosAdminController(
         await service.actualizarUsuario(
           id,
           datos,
+          req.cuentaActual?.idUsuario,
+        );
+
+      res.status(200).json(resultado);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * DELETE /api/v1/admin/usuarios/:id
+   *
+   * Valida el identificador y elimina la cuenta institucional.
+   */
+  async function eliminarUsuario(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const { id } =
+        usuarioIdParamSchema.parse(
+          req.params,
+        );
+
+      const resultado =
+        await service.eliminarUsuario(
+          id,
+          req.cuentaActual?.idUsuario,
         );
 
       res.status(200).json(resultado);
@@ -122,6 +151,7 @@ export function crearUsuariosAdminController(
     listarUsuarios,
     crearUsuario,
     actualizarUsuario,
+    eliminarUsuario,
   };
 }
 

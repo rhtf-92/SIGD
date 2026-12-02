@@ -57,5 +57,15 @@ export function crearUsuariosAdminRouter(pool: Pool): Router {
     controller.actualizarUsuario,
   );
 
+  /**
+   * Eliminación de usuario institucional.
+   */
+  router.delete(
+    "/:id",
+    autenticar,
+    permisoGestion,
+    controller.eliminarUsuario,
+  );
+
   return router;
 }

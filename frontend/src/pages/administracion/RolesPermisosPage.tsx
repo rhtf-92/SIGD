@@ -13,6 +13,10 @@ export default function RolesPermisosPage() {
     permisosRolActual,
     alternarPermiso,
     guardarPermisos,
+    iniciarEdicion,
+    cancelarEdicion,
+    modoEdicion,
+    isSaving,
     crearRol,
     editarRol,
     cambiarVigenciaRol,
@@ -85,6 +89,7 @@ export default function RolesPermisosPage() {
                   key={rol.id}
                   type="button"
                   onClick={() => {
+                    cancelarEdicion();
                     setRolSeleccionado(rol.id);
                     setMensaje("");
                   }}
@@ -135,13 +140,13 @@ export default function RolesPermisosPage() {
                   </div>
                   {canEdit && isLoaded && (
                     <div className="flex flex-wrap gap-2">
-                      {rolActual.id !== "DOCENTE" && (
+                      {rolActual.id !== "DOCENTE" && rolActual.id !== "SUPER_ADMIN" && (
                         <button
                           type="button"
                           onClick={abrirEditarRol}
                           className="rounded-lg border border-blue-300 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
                         >
-                          Editar rol
+                          Editar datos
                         </button>
                       )}
                       {rolActual.id !== "SUPER_ADMIN" && rolActual.id !== "DOCENTE" && (
@@ -167,37 +172,53 @@ export default function RolesPermisosPage() {
             )}
 
             <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-              <div className="border-b border-slate-200 px-6 py-4">
-                <h3 className="font-bold">Matriz de permisos</h3>
-                <p className="mt-1 text-xs text-slate-500">
-                  Los controles corresponden a permisos canónicos aplicados por
-                  el backend. Las demás acciones quedan bloqueadas.
-                </p>
+              <div className="flex flex-col gap-3 border-b border-slate-200 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h3 className="font-bold">Matriz de permisos</h3>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Los controles corresponden a permisos canónicos aplicados por
+                    el backend. Las demás acciones quedan bloqueadas.
+                  </p>
+                </div>
+                {canEdit && isLoaded && rolActual.id !== "SUPER_ADMIN" && rolActual.vigente !== false && (
+                  modoEdicion ? (
+                    <div className="flex gap-2">
+                      <button type="button" onClick={cancelarEdicion} disabled={isSaving}
+                        className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50">
+                        Cancelar
+                      </button>
+                      <button type="button" onClick={() => void guardarPermisos()} disabled={isSaving}
+                        className="rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                        {isSaving ? "Guardando…" : "Guardar cambios"}
+                      </button>
+                    </div>
+                  ) : (
+                    <button type="button" onClick={iniciarEdicion}
+                      className="rounded-lg border border-blue-300 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50">
+                      Editar rol
+                    </button>
+                  )
+                )}
               </div>
 
               <RolePermissionMatrix
                 permisos={permisosRolActual}
                 onAlternar={alternarPermiso}
-                readOnly={!canEdit || !isLoaded || rolActual.vigente === false}
+                readOnly={!canEdit || !isLoaded || rolActual.vigente === false || !modoEdicion || rolActual.id === "SUPER_ADMIN"}
               />
 
-              {canEdit && isLoaded ? (
-                <div className="flex justify-end p-5">
-                  <button
-                    type="button"
-                    onClick={() => void guardarPermisos()}
-                    disabled={isLoading || !isLoaded || rolActual.vigente === false}
-                    className="rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
-                  >
-                    Guardar permisos
-                  </button>
-                </div>
-              ) : (
+              {rolActual.id === "SUPER_ADMIN" ? (
+                <p className="border-t border-slate-200 px-6 py-4 text-sm font-semibold text-slate-700">
+                  Rol protegido del sistema
+                </p>
+              ) : !canEdit || !isLoaded ? (
                 <p className="border-t border-slate-200 px-6 py-4 text-sm text-slate-600">
                   {!isLoaded
                     ? "La matriz solo se puede modificar después de cargar los permisos vigentes del servidor."
                     : "Vista de solo lectura. Solo SUPER_ADMIN puede guardar cambios en roles."}
                 </p>
+              ) : (
+                null
               )}
             </section>
           </div>

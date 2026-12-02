@@ -1,7 +1,8 @@
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
 
 import { registrarMutacion } from '../../audit/bitacora-auditoria.repository.js';
-import { AppError, ConflictError, NotFoundError } from '../../shared/domain/errors/index.js';
+import { getRequestContext } from '../../shared/request-context/request-context.js';
+import { AppError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/domain/errors/index.js';
 import { Argon2Service } from '../identicore/argon2.service.js';
 import type { ActualizarUsuarioAdminDTO, CrearUsuarioAdminDTO, ListarUsuariosQuery } from './dto/usuarioAdmin.dto.js';
 
@@ -64,6 +65,9 @@ const PROYECCION_USUARIO = `
 
 function esDuplicado(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
+}
+function esReferenciaInvalida(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === '23503';
 }
 async function obtenerUsuario(db: Consultable, usuarioId: string): Promise<UsuarioDirectorio> {
   const resultado = await db.query<UsuarioDirectorio>(`${PROYECCION_USUARIO} WHERE cu.id_usuario = $1`, [usuarioId]);
@@ -215,22 +219,69 @@ export function crearUsuariosAdminService(pool: Pool) {
     } finally { cliente.release(); }
   }
 
-  async function actualizarUsuario(usuarioId: string, datos: ActualizarUsuarioAdminDTO): Promise<UsuarioDirectorio> {
+  async function actualizarUsuario(usuarioId: string, datos: ActualizarUsuarioAdminDTO, actorId?: string): Promise<UsuarioDirectorio> {
     const cliente = await pool.connect();
     try {
       await cliente.query('BEGIN');
       const existente = await cliente.query<{
         id_usuario: string;
         id_persona: string;
+        usuario: string;
         correo?: string;
         activo?: boolean;
         bloqueado_hasta?: Date | string | null;
       }>(
-        'SELECT id_usuario, id_persona, correo, activo, bloqueado_hasta FROM sigd_auth.cuenta_usuario WHERE id_usuario = $1 FOR UPDATE', [usuarioId],
+        'SELECT id_usuario, id_persona, usuario, correo, activo, bloqueado_hasta FROM sigd_auth.cuenta_usuario WHERE id_usuario = $1 FOR UPDATE', [usuarioId],
       );
       const cuenta = existente.rows[0];
       if (!cuenta) throw new NotFoundError({ message: 'El usuario indicado no existe.' });
+      if (actorId === usuarioId && (datos.estado === 'INACTIVO' || datos.estado === 'BLOQUEADO')) {
+        throw new AppError({ status: 422, code: 'OPERACION_INCONSISTENTE', message: 'No puede desactivar o bloquear su propia cuenta mientras mantiene la sesión activa.' });
+      }
       const correoNormalizado = datos.correo?.trim().toLowerCase() ?? null;
+      if (datos.correo !== undefined) {
+        const duplicado = await cliente.query<{ id_usuario: string }>(
+          'SELECT id_usuario FROM sigd_auth.cuenta_usuario WHERE lower(correo) = lower($1) AND id_usuario <> $2 LIMIT 1',
+          [correoNormalizado, usuarioId],
+        );
+        if (duplicado.rows[0]) {
+          throw new ConflictError({ code: 'USUARIO_DUPLICADO', message: 'El correo ya está registrado.' });
+        }
+      }
+      const rolesQuitarProteccion = [...new Set(datos.rolesQuitar ?? [])];
+      if (datos.estado === 'INACTIVO' || datos.estado === 'BLOQUEADO' || rolesQuitarProteccion.length > 0) {
+        const rolAdmin = await cliente.query<{ rol_id: string }>(
+          `SELECT ur.rol_id FROM sigd_org.usuario_rol ur
+             JOIN sigd_org.rol_sistema rs ON rs.rol_id = ur.rol_id
+            WHERE ur.id_usuario = $1 AND rs.codigo = 'ADMINISTRADOR' AND rs.vigente = TRUE
+              AND ur.vigente_desde <= now() AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+            LIMIT 1`,
+          [usuarioId],
+        );
+        const rolAdminId = rolAdmin.rows[0]?.rol_id;
+        const esAdmin = Boolean(rolAdminId);
+        const quitaRolAdmin = Boolean(rolAdminId && rolesQuitarProteccion.includes(rolAdminId));
+        const desactivaCuenta = datos.estado === 'INACTIVO' || datos.estado === 'BLOQUEADO';
+        if (cuenta.usuario?.trim().toLowerCase() === 'superadmin' && (quitaRolAdmin || desactivaCuenta)) {
+          throw new AppError({ status: 422, code: 'CUENTA_PROTEGIDA', message: 'La cuenta principal de superadministración está protegida y debe permanecer activa con su rol.' });
+        }
+        if (esAdmin && (quitaRolAdmin || desactivaCuenta)) {
+          const otrosAdmins = await cliente.query<{ total: number }>(
+            `SELECT COUNT(DISTINCT cu.id_usuario)::int AS total
+               FROM sigd_auth.cuenta_usuario cu
+               JOIN sigd_org.usuario_rol ur ON ur.id_usuario = cu.id_usuario
+               JOIN sigd_org.rol_sistema rs ON rs.rol_id = ur.rol_id
+              WHERE cu.id_usuario <> $1 AND cu.activo = TRUE
+                AND (cu.bloqueado_hasta IS NULL OR cu.bloqueado_hasta <= now())
+                AND rs.codigo = 'ADMINISTRADOR' AND rs.vigente = TRUE
+                AND ur.vigente_desde <= now() AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())`,
+            [usuarioId],
+          );
+          if ((otrosAdmins.rows[0]?.total ?? 0) < 1) {
+            throw new AppError({ status: 422, code: 'ULTIMO_SUPERADMIN', message: 'El sistema debe conservar al menos un Administrador del Sistema activo.' });
+          }
+        }
+      }
       if (datos.correo !== undefined || datos.estado !== undefined) {
         await cliente.query(
           `UPDATE sigd_auth.cuenta_usuario SET correo = COALESCE($2, correo),
@@ -341,6 +392,95 @@ export function crearUsuariosAdminService(pool: Pool) {
     const resultado = await pool.query(`UPDATE sigd_auth.sesion_usuario SET revocado_en = now() WHERE id_usuario = $1 AND revocado_en IS NULL`, [usuarioId]);
     return resultado.rowCount ?? 0;
   }
-  return { listarUsuarios, crearUsuario, actualizarUsuario, revocarSesionesUsuario };
+
+  async function eliminarUsuario(
+    usuarioId: string,
+    actorId?: string,
+  ): Promise<{ id: string; eliminado: true }> {
+    if (actorId && actorId === usuarioId) {
+      throw new AppError({ status: 422, code: 'OPERACION_INCONSISTENTE', message: 'No puede eliminar su propia cuenta mientras mantiene la sesión activa.' });
+    }
+
+    const cliente = await pool.connect();
+    try {
+      await cliente.query('BEGIN');
+      const existente = await cliente.query<{
+        id_usuario: string;
+        id_persona: string;
+        usuario: string;
+        correo: string;
+        activo: boolean;
+      }>(
+        `SELECT id_usuario, id_persona, usuario, correo, activo
+           FROM sigd_auth.cuenta_usuario
+          WHERE id_usuario = $1
+          FOR UPDATE`,
+        [usuarioId],
+      );
+      const cuenta = existente.rows[0];
+      if (!cuenta) throw new NotFoundError({ message: 'El usuario indicado no existe.' });
+      if (cuenta.usuario.trim().toLowerCase() === 'superadmin') {
+        throw new ForbiddenError({ message: 'No se puede eliminar la cuenta principal de superadministración del sistema.' });
+      }
+
+      const proteccionAdmin = await cliente.query<{ es_admin: boolean; otros_admins_activos: number }>(
+        `SELECT EXISTS (
+                  SELECT 1
+                    FROM sigd_org.usuario_rol ur
+                    JOIN sigd_org.rol_sistema rs ON rs.rol_id = ur.rol_id
+                   WHERE ur.id_usuario = $1 AND rs.codigo = 'ADMINISTRADOR' AND rs.vigente = TRUE
+                     AND ur.vigente_desde <= now() AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+                ) AS es_admin,
+                (
+                  SELECT COUNT(DISTINCT cu.id_usuario)::int
+                    FROM sigd_auth.cuenta_usuario cu
+                    JOIN sigd_org.usuario_rol ur ON ur.id_usuario = cu.id_usuario
+                    JOIN sigd_org.rol_sistema rs ON rs.rol_id = ur.rol_id
+                   WHERE cu.id_usuario <> $1 AND cu.activo = TRUE
+                     AND (cu.bloqueado_hasta IS NULL OR cu.bloqueado_hasta <= now())
+                     AND rs.codigo = 'ADMINISTRADOR' AND rs.vigente = TRUE
+                     AND ur.vigente_desde <= now() AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+                ) AS otros_admins_activos`,
+        [usuarioId],
+      );
+      const adminRow = proteccionAdmin.rows[0];
+      if (adminRow?.es_admin && (adminRow.otros_admins_activos ?? 0) < 1) {
+        throw new AppError({ status: 422, code: 'OPERACION_INCONSISTENTE', message: 'No se puede eliminar al último administrador activo del sistema.' });
+      }
+
+      await cliente.query('DELETE FROM sigd_auth.cuenta_usuario WHERE id_usuario = $1', [usuarioId]);
+      await cliente.query('SAVEPOINT sp_eliminar_persona');
+      try {
+        await cliente.query('DELETE FROM sigd_auth.persona WHERE id_persona = $1', [cuenta.id_persona]);
+        await cliente.query('RELEASE SAVEPOINT sp_eliminar_persona');
+      } catch (personaError) {
+        await cliente.query('ROLLBACK TO SAVEPOINT sp_eliminar_persona');
+        await cliente.query('RELEASE SAVEPOINT sp_eliminar_persona');
+        if (!esReferenciaInvalida(personaError)) throw personaError;
+      }
+
+      if (getRequestContext()?.correlation_id) {
+        await registrarMutacion(cliente, {
+          esquema: 'sigd_auth',
+          tabla: 'cuenta_usuario',
+          operacion: 'DELETE',
+          datos_antes: { id_usuario: cuenta.id_usuario, id_persona: cuenta.id_persona, usuario: cuenta.usuario, correo: cuenta.correo, activo: cuenta.activo },
+          datos_despues: { eliminado: true, eliminado_por: actorId ?? null },
+        });
+      }
+      await cliente.query('COMMIT');
+      return { id: usuarioId, eliminado: true };
+    } catch (error) {
+      await cliente.query('ROLLBACK').catch(() => undefined);
+      if (esReferenciaInvalida(error)) {
+        throw new ConflictError({ code: 'USUARIO_CON_DEPENDENCIAS', message: 'No se puede eliminar el usuario porque tiene documentos, encargaturas o registros vinculados en el sistema.' });
+      }
+      throw error;
+    } finally {
+      cliente.release();
+    }
+  }
+
+  return { listarUsuarios, crearUsuario, actualizarUsuario, revocarSesionesUsuario, eliminarUsuario };
 }
 export type UsuariosAdminService = ReturnType<typeof crearUsuariosAdminService>;

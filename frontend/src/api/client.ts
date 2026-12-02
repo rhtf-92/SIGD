@@ -98,6 +98,9 @@ apiClient.interceptors.response.use(
           const refreshToken = useAuthStore.getState().refreshToken;
           const { data } = await apiClient.post("/api/v1/auth/refresh", { refreshToken });
           useAuthStore.getState().setToken(data.accessToken, data.refreshToken);
+          if (data.usuario) {
+            useAuthStore.setState({ usuario: data.usuario, isAuthenticated: true });
+          }
           procesarCola(null, data.accessToken);
           originalRequest.headers.Authorization = `Bearer ${data.accessToken}`;
           isRefreshing = false;
@@ -114,6 +117,9 @@ apiClient.interceptors.response.use(
 
     if (axios.isAxiosError(error)) {
       const status = error.response?.status ?? 500;
+      if (status === 403 && !error.config?.url?.includes("/auth/")) {
+        void useAuthStore.getState().sincronizarPerfil();
+      }
       const responseData = error.response?.data as Record<string, unknown> | undefined;
 
       const correlationId =

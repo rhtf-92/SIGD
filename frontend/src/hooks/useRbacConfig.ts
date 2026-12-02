@@ -529,6 +529,8 @@ export function useRbacConfig() {
   const [isLoading, setIsLoading] = useState(false);
   const [isError, setIsError] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [modoEdicion, setModoEdicion] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [codigosPorRol, setCodigosPorRol] = useState<Record<string, string[]>>({});
   const rolUsuario = useAuthStore((state) => state.usuario?.rol);
 
@@ -637,17 +639,34 @@ export function useRbacConfig() {
     }));
   }
 
+  function iniciarEdicion() {
+    if (!esSuperAdmin(rolUsuario) || !isLoaded || rolSeleccionado === "SUPER_ADMIN" || rolActual.vigente === false) return;
+    setPermisos((actuales) => ({
+      ...actuales,
+      [rolSeleccionado]: (permisosPersistidos[rolSeleccionado] ?? []).map((fila) => ({ ...fila })),
+    }));
+    setModoEdicion(true);
+    setMensaje("");
+  }
+
+  function cancelarEdicion() {
+    setPermisos((actuales) => ({
+      ...actuales,
+      [rolSeleccionado]: (permisosPersistidos[rolSeleccionado] ?? []).map((fila) => ({ ...fila })),
+    }));
+    setModoEdicion(false);
+    setMensaje("");
+  }
+
   function construirPayload(): RoleRBACPayload {
     const permissions = permissionsByModule(permisos[rolSeleccionado] ?? []);
     return { roleId: rolSeleccionado, permissions };
   }
 
   async function guardarPermisos() {
-    if (!esSuperAdmin(rolUsuario) || !isLoaded) {
+    if (!isLoaded) {
       setIsError(true);
-      setMensaje(!esSuperAdmin(rolUsuario)
-        ? "Solo SUPER_ADMIN puede modificar permisos de roles."
-        : "Carga la matriz desde el servidor antes de guardar cambios.");
+      setMensaje("Espere a que cargue la matriz de permisos antes de guardar.");
       return;
     }
     const payload = construirPayload();
@@ -664,17 +683,21 @@ export function useRbacConfig() {
       (codigo) => !codigosRepresentados.has(codigo),
     );
     const permisosGuardar = [...new Set([...codigosNoRepresentados, ...codigos])];
+    setIsSaving(true);
     try {
-      await apiClient.put(`/api/v1/admin/roles/${payload.roleId}/permisos`, {
+      const { data } = await apiClient.put<{ permisos?: string[] }>(`/api/v1/admin/roles/${payload.roleId}/permisos`, {
         permisos: permisosGuardar,
+        sincronizarTodos: true,
       });
-      setCodigosPorRol((actual) => ({ ...actual, [payload.roleId]: permisosGuardar }));
+      const confirmados = Array.isArray(data?.permisos) ? data.permisos : permisosGuardar;
+      setCodigosPorRol((actual) => ({ ...actual, [payload.roleId]: confirmados }));
       setPermisosPersistidos((actual) => ({
         ...actual,
         [payload.roleId]: (permisos[payload.roleId] ?? []).map((fila) => ({
           ...fila,
         })),
       }));
+      setModoEdicion(false);
       setIsError(false);
       setMensaje(`Matriz guardada en PostgreSQL para ${rolActual.nombre}.`);
     } catch {
@@ -686,6 +709,8 @@ export function useRbacConfig() {
         }));
       setIsError(true);
       setMensaje(`No fue posible guardar la matriz de ${rolActual.nombre}.`);
+    } finally {
+      setIsSaving(false);
     }
   }
 
@@ -764,6 +789,10 @@ export function useRbacConfig() {
     permisosRolActual,
     alternarPermiso,
     guardarPermisos,
+    iniciarEdicion,
+    cancelarEdicion,
+    modoEdicion,
+    isSaving,
     crearRol,
     editarRol,
     cambiarVigenciaRol,

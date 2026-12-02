@@ -5,6 +5,7 @@ import {
   useActualizarUsuarioMutation,
   useConmutarEstadoMutation,
   useCrearUsuarioMutation,
+  useEliminarUsuarioMutation,
   useUsuariosQuery,
 } from "../services/adminUsuariosService";
 import {
@@ -61,6 +62,7 @@ export function useUsuariosAdmin() {
   const mutacionActualizacion = useActualizarUsuarioMutation();
   const mutacionEstado = useConmutarEstadoMutation();
   const mutacionCreacion = useCrearUsuarioMutation();
+  const mutacionEliminacion = useEliminarUsuarioMutation();
   const usuarios = useMemo(() => consulta.data ?? [], [consulta.data]);
 
   function actualizarUsuario(usuario: Usuario) {
@@ -90,6 +92,9 @@ export function useUsuariosAdmin() {
   function conmutarEstado(id: string) {
     const usuario = usuarios.find((item) => item.id === id);
     if (!usuario) return undefined;
+    if (usuario.estado === "Bloqueado") {
+      return Promise.reject(new Error("Las cuentas bloqueadas deben desbloquearse con el botón Desbloquear."));
+    }
     return mutacionEstado.mutateAsync({ id, estado: siguienteEstado(usuario.estado) });
   }
 
@@ -102,11 +107,13 @@ export function useUsuariosAdmin() {
     busqueda, setBusqueda, areaId, setAreaId, rolId, setRolId, estado, setEstado,
     usuarioEditando, setUsuarioEditando, actualizarUsuario, conmutarEstado, cambiarEstado,
     crearUsuario: mutacionCreacion.mutateAsync,
+    eliminarUsuario: mutacionEliminacion.mutateAsync,
     catalogos,
     isLoading: consulta.isLoading, isFetching: consulta.isFetching,
     error: consulta.error ?? errorCatalogos,
     guardarPendiente: mutacionActualizacion.isPending,
     estadoPendiente: mutacionEstado.isPending,
     crearPendiente: mutacionCreacion.isPending,
+    eliminarPendiente: mutacionEliminacion.isPending,
   };
 }

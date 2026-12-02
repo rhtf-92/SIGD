@@ -51,6 +51,8 @@ export default function DashboardEjecutivoPage() {
 
   const state: DashboardPageState = isLoading ? "loading" : isError ? "error" : "ready";
   const summaryMetrics = summary?.metrics ?? [];
+  const totalRadicados = summaryMetrics.find((metric) => metric.id === "radicados")?.value ?? 0;
+  const sinRegistrosEnPeriodo = state === "ready" && totalRadicados === 0 && cuellosBotella.length === 0;
   const filterControls = (
     <TimeFilterControls
       year={year}
@@ -173,6 +175,15 @@ export default function DashboardEjecutivoPage() {
         </header>
 
         {filterControls}
+        {sinRegistrosEnPeriodo && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600 shadow-sm"
+          >
+            No existen expedientes registrados para los filtros seleccionados ({start} al {end}). Los indicadores muestran valores en cero hasta que existan registros en este periodo.
+          </div>
+        )}
         <ExecutiveKpiSummary metrics={executive} />
         <KpiMetricGrid metrics={summaryMetrics} />
 

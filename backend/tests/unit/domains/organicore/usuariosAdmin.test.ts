@@ -216,3 +216,75 @@ describe('UsuariosAdminService · actualización transaccional', () => {
     expect(sql).toContain('cu.correo ILIKE');
   });
 });
+
+describe('UsuariosAdminService · eliminación segura', () => {
+  function crearPoolEliminacion(options: {
+    cuenta?: { id_usuario: string; id_persona: string; usuario: string; correo: string; activo: boolean } | null;
+    esAdmin?: boolean;
+    otrosAdminsActivos?: number;
+    errorCuentaDelete?: { code: string };
+    errorPersonaDelete?: { code: string };
+  } = {}) {
+    const consultas: Array<{ sql: string; values?: unknown[] }> = [];
+    const cuenta = options.cuenta === undefined
+      ? { id_usuario: USUARIO_ID, id_persona: PERSONA_ID, usuario: '74851201', correo: 'leonardo@iestpsuiza.edu.pe', activo: true }
+      : options.cuenta;
+    const client = {
+      query: vi.fn(async (sql: string, values?: unknown[]) => {
+        consultas.push({ sql, values });
+        if (sql.includes('FROM sigd_auth.cuenta_usuario') && sql.includes('FOR UPDATE')) {
+          return { rows: cuenta ? [cuenta] : [], rowCount: cuenta ? 1 : 0 };
+        }
+        if (sql.includes('AS es_admin')) {
+          return { rows: [{ es_admin: options.esAdmin ?? false, otros_admins_activos: options.otrosAdminsActivos ?? 1 }], rowCount: 1 };
+        }
+        if (sql.includes('DELETE FROM sigd_auth.cuenta_usuario') && options.errorCuentaDelete) {
+          throw Object.assign(new Error('fk'), options.errorCuentaDelete);
+        }
+        if (sql.includes('DELETE FROM sigd_auth.persona') && options.errorPersonaDelete) {
+          throw Object.assign(new Error('fk'), options.errorPersonaDelete);
+        }
+        return { rows: [], rowCount: 1 };
+      }),
+      release: vi.fn(),
+    } as unknown as PoolClient;
+    return { pool: { connect: vi.fn(async () => client) } as unknown as Pool, consultas };
+  }
+
+  it('elimina cuenta y persona dentro de una transacción', async () => {
+    const { pool, consultas } = crearPoolEliminacion();
+    const resultado = await crearUsuariosAdminService(pool).eliminarUsuario(USUARIO_ID, '99999999-9999-4999-8999-999999999999');
+    expect(resultado).toEqual({ id: USUARIO_ID, eliminado: true });
+    expect(consultas.map((consulta) => consulta.sql)).toContain('DELETE FROM sigd_auth.cuenta_usuario WHERE id_usuario = $1');
+    expect(consultas.map((consulta) => consulta.sql)).toContain('DELETE FROM sigd_auth.persona WHERE id_persona = $1');
+    expect(consultas.at(-1)?.sql).toBe('COMMIT');
+  });
+
+  it('conserva la persona con documentos vinculados, pero elimina la cuenta', async () => {
+    const { pool, consultas } = crearPoolEliminacion({ errorPersonaDelete: { code: '23503' } });
+    const resultado = await crearUsuariosAdminService(pool).eliminarUsuario(USUARIO_ID, '99999999-9999-4999-8999-999999999999');
+    expect(resultado.eliminado).toBe(true);
+    expect(consultas.map((consulta) => consulta.sql)).toContain('ROLLBACK TO SAVEPOINT sp_eliminar_persona');
+    expect(consultas.at(-1)?.sql).toBe('COMMIT');
+  });
+
+  it('impide autoeliminación y protege la cuenta superadmin', async () => {
+    const { pool } = crearPoolEliminacion();
+    await expect(crearUsuariosAdminService(pool).eliminarUsuario(USUARIO_ID, USUARIO_ID))
+      .rejects.toMatchObject({ status: 422, code: 'OPERACION_INCONSISTENTE' });
+    const cuentaProtegida = crearPoolEliminacion({
+      cuenta: { id_usuario: USUARIO_ID, id_persona: PERSONA_ID, usuario: 'superadmin', correo: 'superadmin@sigd.local', activo: true },
+    });
+    await expect(crearUsuariosAdminService(cuentaProtegida.pool).eliminarUsuario(USUARIO_ID, '99999999-9999-4999-8999-999999999999'))
+      .rejects.toMatchObject({ status: 403 });
+  });
+
+  it('impide eliminar al último administrador y devuelve conflicto si la cuenta tiene referencias', async () => {
+    const ultimoAdmin = crearPoolEliminacion({ esAdmin: true, otrosAdminsActivos: 0 });
+    await expect(crearUsuariosAdminService(ultimoAdmin.pool).eliminarUsuario(USUARIO_ID, '99999999-9999-4999-8999-999999999999'))
+      .rejects.toMatchObject({ status: 422, code: 'OPERACION_INCONSISTENTE' });
+    const dependencias = crearPoolEliminacion({ errorCuentaDelete: { code: '23503' } });
+    await expect(crearUsuariosAdminService(dependencias.pool).eliminarUsuario(USUARIO_ID, '99999999-9999-4999-8999-999999999999'))
+      .rejects.toMatchObject({ status: 409, code: 'USUARIO_CON_DEPENDENCIAS' });
+  });
+});
