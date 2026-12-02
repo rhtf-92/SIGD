@@ -612,6 +612,12 @@ export default function MesaPartesDigitalPage() {
         )),
   );
 
+  const requiereAdjuntarDocumentos = Boolean(
+    !esFlujoBienOServicioEspecial &&
+      requisitosDocumentales.length > 0 &&
+      (requisitosAdjuntables.length > 0 || !tieneSolicitudEspecifica),
+  );
+
   const handleAvanzarAPaso4 = () => {
     setErrorValidacionDocumentos(null);
 
@@ -854,36 +860,61 @@ export default function MesaPartesDigitalPage() {
                 Progreso de tu Solicitud Documentaria
               </span>
               <span className="inline-flex items-center rounded-full bg-blue-50 px-3 py-0.5 text-xs font-bold text-blue-900 border border-blue-200">
-                Paso {paso} de 4
+                {procedimientoSeleccionado && !cargandoRequisitos && !requiereAdjuntarDocumentos
+                  ? `Paso ${paso === 4 ? 3 : paso} de 3`
+                  : `Paso ${paso} de 4`}
               </span>
             </div>
             <ProcessStepper
-              steps={[
-                {
-                  id: '1',
-                  title: 'Tus datos',
-                  description: 'Identificación',
-                  status: paso === 1 ? 'current' : paso > 1 ? 'completed' : 'pending',
-                },
-                {
-                  id: '2',
-                  title: 'Tu trámite',
-                  description: 'Procedimiento',
-                  status: paso === 2 ? 'current' : paso > 2 ? 'completed' : 'pending',
-                },
-                {
-                  id: '3',
-                  title: 'Documentos',
-                  description: 'Requisitos PDF',
-                  status: paso === 3 ? 'current' : paso > 3 ? 'completed' : 'pending',
-                },
-                {
-                  id: '4',
-                  title: 'Confirmación',
-                  description: 'Revisión final',
-                  status: paso === 4 ? 'current' : 'pending',
-                },
-              ]}
+              steps={
+                procedimientoSeleccionado && !cargandoRequisitos && !requiereAdjuntarDocumentos
+                  ? [
+                      {
+                        id: '1',
+                        title: 'Tus datos',
+                        description: 'Identificación',
+                        status: paso === 1 ? 'current' : paso > 1 ? 'completed' : 'pending',
+                      },
+                      {
+                        id: '2',
+                        title: 'Tu trámite',
+                        description: 'Procedimiento',
+                        status: paso === 2 ? 'current' : paso > 2 ? 'completed' : 'pending',
+                      },
+                      {
+                        id: '3',
+                        title: 'Confirmación',
+                        description: 'Revisión final',
+                        status: paso === 4 ? 'current' : 'pending',
+                      },
+                    ]
+                  : [
+                      {
+                        id: '1',
+                        title: 'Tus datos',
+                        description: 'Identificación',
+                        status: paso === 1 ? 'current' : paso > 1 ? 'completed' : 'pending',
+                      },
+                      {
+                        id: '2',
+                        title: 'Tu trámite',
+                        description: 'Procedimiento',
+                        status: paso === 2 ? 'current' : paso > 2 ? 'completed' : 'pending',
+                      },
+                      {
+                        id: '3',
+                        title: 'Documentos',
+                        description: 'Requisitos PDF',
+                        status: paso === 3 ? 'current' : paso > 3 ? 'completed' : 'pending',
+                      },
+                      {
+                        id: '4',
+                        title: 'Confirmación',
+                        description: 'Revisión final',
+                        status: paso === 4 ? 'current' : 'pending',
+                      },
+                    ]
+              }
             />
           </section>
         )}
@@ -1746,11 +1777,15 @@ export default function MesaPartesDigitalPage() {
                   </button>
                   <button
                     type="button"
-                    disabled={!procedimientoSeleccionado || !asunto.trim()}
-                    onClick={() => setPaso(3)}
+                    disabled={!procedimientoSeleccionado || !asunto.trim() || cargandoRequisitos}
+                    onClick={() => setPaso(requiereAdjuntarDocumentos ? 3 : 4)}
                     className="px-6 py-2.5 rounded-xl bg-cyan-800 text-white font-semibold text-sm hover:bg-cyan-900 transition disabled:opacity-50"
                   >
-                    Continuar: Adjuntar documentos →
+                    {cargandoRequisitos
+                      ? 'Verificando requisitos...'
+                      : requiereAdjuntarDocumentos
+                      ? 'Continuar: Adjuntar documentos →'
+                      : 'Continuar: Revisar y presentar →'}
                   </button>
                 </div>
               </div>
@@ -2069,70 +2104,7 @@ export default function MesaPartesDigitalPage() {
                       );
                     })}
                   </div>
-                ) : (
-                  <div className="rounded-2xl border border-sky-200 bg-gradient-to-br from-sky-50/70 via-white to-blue-50/40 p-4 sm:p-5 space-y-3 shadow-2xs">
-                    <div className="flex items-start gap-3">
-                      <span className="text-xl">✨</span>
-                      <div>
-                        <h4 className="text-xs font-bold uppercase tracking-wider text-sky-950">
-                          Trámite 100% Digital Simplificado (Sin requisitos documentales adicionales)
-                        </h4>
-                        <p className="text-[11px] text-sky-800 mt-0.5">
-                          Conforme al TUPA oficial vigente, este procedimiento no exige que adjunte documentos externos ni solicitudes escaneadas obligatorias.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="p-3 bg-white/80 border border-sky-100 rounded-xl text-xs text-slate-700 space-y-1">
-                      <p>
-                        Sus datos de identificación y petitorio registrados en este formulario constituyen formalmente su <strong>Solicitud Digital Oficial (FUT Digital — Art. 113 LPAG)</strong>.
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        El sistema generará automáticamente su expediente y cargo digital con 1 folio certificado. Puede continuar directamente al paso de confirmación.
-                      </p>
-                    </div>
-
-                    {/* Adjunto opcional para el administrado si desea presentar sustento voluntario */}
-                    {adjuntos.length > 0 ? (
-                      <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-50/60 p-3 rounded-xl border border-emerald-200">
-                        <div className="flex items-center gap-2 overflow-hidden">
-                          <span className="text-emerald-700 font-bold text-xs">✓ Documento opcional adjuntado:</span>
-                          <span className="text-xs font-bold text-slate-800 truncate max-w-xs sm:max-w-md">
-                            {adjuntos[0].nombreArchivo}
-                          </span>
-                          <span className="text-xs bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded font-mono font-bold">
-                            Folio {adjuntos[0].folioInicio} al {adjuntos[0].folioFin}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoverAdjunto(0)}
-                          className="text-xs text-rose-600 hover:text-rose-800 hover:underline font-semibold"
-                        >
-                          Quitar
-                        </button>
-                      </div>
-                    ) : (
-                      <label className="flex items-center justify-center p-3 border border-dashed border-sky-300 rounded-xl cursor-pointer hover:border-sky-500 bg-sky-50/40 hover:bg-sky-50/70 transition">
-                        <span className="text-xs text-sky-900 font-semibold">
-                          + Adjuntar documento o sustento adicional (Opcional)
-                        </span>
-                        <input
-                          type="file"
-                          accept=".pdf,application/pdf"
-                          className="hidden"
-                          onChange={(e) =>
-                            handleAdjuntarArchivo(
-                              e,
-                              undefined,
-                              `Sustento Opcional - ${procedimientoSeleccionado?.denominacion || 'Trámite'}`,
-                              true,
-                            )
-                          }
-                        />
-                      </label>
-                    )}
-                  </div>
-                )}
+                ) : null}
 
                 {/* SECCIÓN 3: Requisitos Financieros y Gestión de Pago */}
                 {(requisitosFinancieros.length > 0 || (procedimientoSeleccionado && procedimientoSeleccionado.monto && procedimientoSeleccionado.monto !== 'Gratuito')) && (
@@ -2159,50 +2131,6 @@ export default function MesaPartesDigitalPage() {
                         <strong>Aviso importante:</strong> La orden de pago oficial se generará automáticamente tras la radicación digital de su solicitud. Podrá cancelarla en la ventanilla de Tesorería del IESTP Suiza o a través de los canales autorizados. <em>El pago previo no es obligatorio para presentar su trámite.</em>
                       </p>
                     </div>
-
-                    {/* Opción voluntaria de adjuntar comprobante previo si el usuario ya canceló */}
-                    {requisitosFinancieros.length > 0 && (() => {
-                      const reqFin = requisitosFinancieros[0];
-                      const adjFin = adjuntos.find((a) => a.idRequisito === reqFin.idRequisito);
-
-                      return (
-                        <div className="pt-2 border-t border-sky-200/60">
-                          <p className="text-[11px] font-semibold text-sky-950 mb-1.5">
-                            ¿Ya canceló el derecho previamente en caja o banco? (Opcional):
-                          </p>
-                          {adjFin ? (
-                            <div className="flex items-center justify-between bg-white p-2.5 rounded-xl border border-sky-200">
-                              <div className="flex items-center gap-2">
-                                <span className="text-xs font-bold text-emerald-700">✓ Comprobante previo:</span>
-                                <span className="text-xs font-semibold text-slate-800 truncate max-w-xs">
-                                  {adjFin.nombreArchivo}
-                                </span>
-                                <span className="text-xs bg-sky-100 text-sky-900 px-2 py-0.5 rounded font-mono font-bold">
-                                  Folio {adjFin.folioInicio} al {adjFin.folioFin}
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => handleRemoverAdjunto(adjuntos.indexOf(adjFin))}
-                                className="text-xs text-rose-600 hover:underline font-semibold"
-                              >
-                                Quitar
-                              </button>
-                            </div>
-                          ) : (
-                            <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-sky-300 bg-white hover:bg-sky-50 text-xs font-semibold text-sky-900 cursor-pointer transition">
-                              <span>+ Adjuntar Comprobante de Pago previo (Opcional)</span>
-                              <input
-                                type="file"
-                                accept=".pdf,application/pdf"
-                                className="hidden"
-                                onChange={(e) => handleAdjuntarArchivo(e, reqFin.idRequisito, 'Comprobante de Pago', false)}
-                              />
-                            </label>
-                          )}
-                        </div>
-                      );
-                    })()}
                   </div>
                 )}
 
@@ -2375,9 +2303,9 @@ export default function MesaPartesDigitalPage() {
                   <Button
                     type="button"
                     variant="secondary"
-                    onClick={() => setPaso(3)}
+                    onClick={() => setPaso(requiereAdjuntarDocumentos ? 3 : 2)}
                   >
-                    ← Modificar Archivos
+                    {requiereAdjuntarDocumentos ? '← Modificar Archivos' : '← Modificar Trámite'}
                   </Button>
                   <Button
                     type="submit"

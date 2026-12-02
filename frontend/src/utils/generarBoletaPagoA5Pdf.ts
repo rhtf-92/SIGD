@@ -174,6 +174,8 @@ export async function generarBoletaPagoA5PdfBytes(datos: DatosBoletaPagoA5): Pro
   const page = {
     drawRectangle: rawPage.drawRectangle.bind(rawPage),
     drawLine: rawPage.drawLine.bind(rawPage),
+    drawEllipse: rawPage.drawEllipse.bind(rawPage),
+    drawCircle: rawPage.drawCircle.bind(rawPage),
     drawImage: rawPage.drawImage.bind(rawPage),
     drawText: (text: string, options?: Parameters<typeof rawPage.drawText>[1]) => {
       rawPage.drawText(sanitizarWinAnsi(text), options);
@@ -729,7 +731,7 @@ export async function generarBoletaPagoA5PdfBytes(datos: DatosBoletaPagoA5): Pro
   centrarEnCaja('CANCELADO', xFoot2 + 10, colFoot2W - 20, footerY + 24, 8.5, fontBold, colorVerdeSuiza);
   centrarEnCaja(fechaFormateada.split(',')[0] || '2026', xFoot2 + 10, colFoot2W - 20, footerY + 15, 5.8, font, colorTextoSecundario);
 
-  // Celda 3: Firma Digital y Rúbrica del Responsable de Tesorería
+  // Celda 3: Sello Oficial de Firma Digital con Escudo Nacional del Perú (Ley N° 27269 / IOFE RENIEC)
   const xFoot3 = xFoot2 + colFoot2W;
   page.drawRectangle({
     x: xFoot3,
@@ -740,66 +742,136 @@ export async function generarBoletaPagoA5PdfBytes(datos: DatosBoletaPagoA5): Pro
     borderColor: colorBorde,
     borderWidth: 0.7,
   });
-  // Glosa Gráfica de Firma Digital (Estándar ReFirma / IOFE)
+
+  const rojoBordeReniec = rgb(0.64, 0.08, 0.11);
+  const rojoPeru = rgb(0.85, 0.06, 0.14);
+  const celesteVicuna = rgb(0.22, 0.74, 0.97);
+  const doradoEscudo = rgb(0.84, 0.67, 0.14);
+  const marronVicuna = rgb(0.7, 0.41, 0.12);
+  const verdeCorona = rgb(0.11, 0.5, 0.22);
+
+  const boxSelloX = xFoot3 + 4;
+  const boxSelloY = footerY + 13;
+  const boxSelloW = colFoot3W - 8;
+  const boxSelloH = footerH - 18;
+
   page.drawRectangle({
-    x: xFoot3 + 6,
-    y: footerY + 42,
-    width: colFoot3W - 12,
-    height: 27,
-    color: colorFondoCabecera,
-    borderColor: colorAzulSuiza,
-    borderWidth: 0.5,
+    x: boxSelloX,
+    y: boxSelloY,
+    width: boxSelloW,
+    height: boxSelloH,
+    color: colorBlanco,
+    borderColor: rojoBordeReniec,
+    borderWidth: 1.15,
   });
-  page.drawText('FIRMADO DIGITALMENTE POR:', {
-    x: xFoot3 + 9,
-    y: footerY + 61,
-    size: 4.8,
+
+  // Escudo Nacional del Perú vectorial a la izquierda del sello
+  const escW = 34;
+  const ecx = boxSelloX + 18;
+  const ecy = boxSelloY + boxSelloH * 0.5;
+  const er = 12.5;
+
+  // Banderas laterales rojo-blanco-rojo
+  page.drawRectangle({ x: ecx - er * 1.12, y: ecy - er * 0.68, width: 3.2, height: er * 1.32, color: rojoPeru });
+  page.drawRectangle({ x: ecx - er * 0.88, y: ecy - er * 0.62, width: 2.6, height: er * 1.2, color: colorBlanco, borderColor: rojoPeru, borderWidth: 0.3 });
+  page.drawRectangle({ x: ecx + er * 0.62, y: ecy - er * 0.62, width: 2.6, height: er * 1.2, color: colorBlanco, borderColor: rojoPeru, borderWidth: 0.3 });
+  page.drawRectangle({ x: ecx + er * 0.8, y: ecy - er * 0.68, width: 3.2, height: er * 1.32, color: rojoPeru });
+
+  // Corona cívica verde superior
+  page.drawEllipse({ x: ecx, y: ecy + er * 0.92, xScale: er * 0.35, yScale: er * 0.16, color: verdeCorona });
+  page.drawEllipse({ x: ecx, y: ecy + er * 0.92, xScale: er * 0.18, yScale: er * 0.07, color: colorBlanco });
+
+  // Blazón central tripartito
+  const shW = er * 1.35;
+  const shH = er * 1.56;
+  const shX = ecx - shW / 2;
+  const shY = ecy - shH / 2;
+  const halfH = shH * 0.48;
+  const halfW = shW / 2;
+
+  page.drawRectangle({ x: shX, y: shY, width: shW, height: halfH, color: rojoPeru });
+  page.drawEllipse({ x: ecx, y: shY + halfH * 0.5, xScale: shW * 0.22, yScale: halfH * 0.18, color: doradoEscudo });
+  page.drawRectangle({ x: shX, y: shY + halfH, width: halfW, height: shH - halfH, color: celesteVicuna });
+  page.drawEllipse({ x: shX + halfW * 0.5, y: shY + halfH + (shH - halfH) * 0.45, xScale: halfW * 0.24, yScale: (shH - halfH) * 0.14, color: marronVicuna });
+  page.drawRectangle({ x: shX + halfW, y: shY + halfH, width: halfW, height: shH - halfH, color: colorBlanco });
+  page.drawCircle({ x: shX + halfW * 1.5, y: shY + halfH + (shH - halfH) * 0.58, size: er * 0.19, color: verdeCorona });
+  page.drawLine({ start: { x: shX, y: shY + halfH }, end: { x: shX + shW, y: shY + halfH }, thickness: 0.65, color: doradoEscudo });
+  page.drawLine({ start: { x: shX + halfW, y: shY + halfH }, end: { x: shX + halfW, y: shY + shH }, thickness: 0.65, color: doradoEscudo });
+  page.drawRectangle({ x: shX, y: shY, width: shW, height: shH, borderColor: doradoEscudo, borderWidth: 0.75 });
+
+  // Glosa oficial FIRMA DIGITAL a la derecha del escudo
+  const tx = boxSelloX + escW + 2;
+  const maxTxtW = Math.max(30, boxSelloW - escW - 5);
+  let ty = boxSelloY + boxSelloH - 8.5;
+
+  page.drawText('FIRMA DIGITAL', {
+    x: tx,
+    y: ty,
+    size: 6.1,
     font: fontBold,
-    color: colorAzulSuiza,
+    color: colorTextoPrincipal,
   });
+  ty -= 6.2;
+  page.drawText('Firmado digitalmente por:', {
+    x: tx,
+    y: ty,
+    size: 4.5,
+    font,
+    color: colorTextoSecundario,
+  });
+  ty -= 6.1;
   page.drawText(
-    truncarAjustado((datos.tesoreroNombre || 'UNIDAD DE TESORERÍA Y CAJA').toUpperCase(), fontBold, 5.2, colFoot3W - 18),
+    truncarAjustado((datos.tesoreroNombre || 'UNIDAD DE TESORERIA Y CAJA').toUpperCase(), fontBold, 4.8, maxTxtW),
     {
-      x: xFoot3 + 9,
-      y: footerY + 54,
-      size: 5.2,
+      x: tx,
+      y: ty,
+      size: 4.8,
       font: fontBold,
       color: colorTextoPrincipal,
     },
   );
-  page.drawText('Motivo: Doy fe de recaudación', {
-    x: xFoot3 + 9,
-    y: footerY + 48,
-    size: 4.7,
+  ty -= 5.8;
+  page.drawText(truncarAjustado('RUC: 20496155601', fontBold, 4.5, maxTxtW), {
+    x: tx,
+    y: ty,
+    size: 4.5,
+    font: fontBold,
+    color: colorTextoSecundario,
+  });
+  ty -= 5.8;
+  page.drawText(truncarAjustado(`Fecha: ${fechaFormateada}`, font, 4.4, maxTxtW), {
+    x: tx,
+    y: ty,
+    size: 4.4,
     font,
     color: colorTextoSecundario,
   });
-  // Trazo caligráfico vectorial de firma sobre la línea
-  const rx = xFoot3 + 22;
-  const ry = footerY + 28;
-  page.drawLine({ start: { x: rx, y: ry + 2 }, end: { x: rx + 16, y: ry + 11 }, thickness: 1.1, color: colorAzulSuiza });
-  page.drawLine({ start: { x: rx + 16, y: ry + 11 }, end: { x: rx + 28, y: ry + 3 }, thickness: 1.0, color: colorAzulSuiza });
-  page.drawLine({ start: { x: rx + 28, y: ry + 3 }, end: { x: rx + 46, y: ry + 12 }, thickness: 1.1, color: colorAzulSuiza });
-  page.drawLine({ start: { x: rx + 46, y: ry + 12 }, end: { x: rx + 58, y: ry + 4 }, thickness: 1.0, color: colorAzulSuiza });
-  page.drawLine({ start: { x: rx + 58, y: ry + 4 }, end: { x: rx + 82, y: ry + 9 }, thickness: 1.1, color: colorAzulSuiza });
-  page.drawLine({ start: { x: rx + 8, y: ry + 2 }, end: { x: rx + 76, y: ry + 5 }, thickness: 0.7, color: colorAzulSuiza });
-
-  page.drawLine({
-    start: { x: xFoot3 + 10, y: footerY + 25 },
-    end: { x: xFoot3 + colFoot3W - 10, y: footerY + 25 },
-    thickness: 0.7,
-    color: colorAzulSuiza,
+  ty -= 5.8;
+  page.drawText(truncarAjustado('Motivo: Conformidad recaudacion', font, 4.4, maxTxtW), {
+    x: tx,
+    y: ty,
+    size: 4.4,
+    font,
+    color: colorTextoSecundario,
   });
+  ty -= 5.8;
+  page.drawText(truncarAjustado('Entidad: RENIEC - IESTP Suiza', fontBold, 4.5, maxTxtW), {
+    x: tx,
+    y: ty,
+    size: 4.5,
+    font: fontBold,
+    color: rojoBordeReniec,
+  });
+
   centrarEnCaja(
-    truncarAjustado(datos.tesoreroNombre || 'Responsable de Tesorería', fontBold, 6.4, colFoot3W - 12),
+    'Sello Electronico de Caja - Ley N 27269',
     xFoot3,
     colFoot3W,
-    footerY + 15,
-    6.4,
+    footerY + 4.5,
+    5.1,
     fontBold,
-    colorTextoPrincipal,
+    colorTextoSecundario,
   );
-  centrarEnCaja('Caja y Recaudación · IESTP «Suiza»', xFoot3, colFoot3W, footerY + 7, 5.6, font, colorTextoSecundario);
 
   // 9. Leyenda inferior institucional
   centrarEnCaja(

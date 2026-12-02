@@ -1374,7 +1374,9 @@ export default function VentanillaPresencialPage() {
                 </div>
               ) : null}
 
-              {/* CARGA DE DOCUMENTOS ADICIONALES */}
+              {/* CARGA DE DOCUMENTOS ADICIONALES (solo cuando el procedimiento exige adjuntos documentales) */}
+              {(!requisitosEstructurados ||
+                (requisitosEstructurados.anexosDigitales?.length ?? 0) > 0) && (
               <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800">
@@ -1427,6 +1429,7 @@ export default function VentanillaPresencialPage() {
                   </div>
                 )}
               </div>
+              )}
 
               {/* RESUMEN DE FOLIACIÓN FÍSICA AUTORITATIVA */}
               {documentosConFolios.length > 0 && (
