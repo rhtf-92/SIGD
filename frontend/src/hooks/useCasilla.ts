@@ -133,35 +133,35 @@ export function useCasilla() {
   // Handlers para actualizar filtros
   const handleSetTipo = useCallback((tipo: TipoNotificacion | "TODOS") => {
     setFiltros((prev) => ({ ...prev, tipo, page: 1 }));
-  }, []);
+  }, [setFiltros]);
 
   const handleSetEstado = useCallback((estado: EstadoNotificacion | "TODOS") => {
     setFiltros((prev) => ({ ...prev, estado, page: 1 }));
-  }, []);
+  }, [setFiltros]);
 
   const handleSetFechaInicio = useCallback((fechaInicio: string) => {
     setFiltros((prev) => ({ ...prev, fechaInicio, page: 1 }));
-  }, []);
+  }, [setFiltros]);
 
   const handleSetFechaFin = useCallback((fechaFin: string) => {
     setFiltros((prev) => ({ ...prev, fechaFin, page: 1 }));
-  }, []);
+  }, [setFiltros]);
 
   const handleSetBusqueda = useCallback((busqueda: string) => {
     setFiltros((prev) => ({ ...prev, busqueda, page: 1 }));
-  }, []);
+  }, [setFiltros]);
 
   const handleSetPage = useCallback((page: number) => {
     setFiltros((prev) => ({ ...prev, page }));
-  }, []);
+  }, [setFiltros]);
 
   const handleSetLimit = useCallback((limit: number) => {
     setFiltros((prev) => ({ ...prev, limit, page: 1 }));
-  }, []);
+  }, [setFiltros]);
 
   const handleResetFiltros = useCallback(() => {
     setFiltros(FILTROS_INICIALES);
-  }, []);
+  }, [setFiltros]);
 
   // Abrir modal de detalle
   function handleOpenDetalle(notificacion: Notificacion) {
@@ -172,7 +172,7 @@ export function useCasilla() {
   // Cerrar modal de detalle
   const handleCloseDetalle = useCallback(() => {
     setSelectedNotificacion(null);
-  }, []);
+  }, [setSelectedNotificacion]);
 
   // Determinar si hay filtros activos diferentes a los valores iniciales
   const hasActiveFilters = useMemo(() => {

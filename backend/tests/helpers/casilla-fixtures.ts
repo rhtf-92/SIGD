@@ -44,8 +44,8 @@ export async function crearCiudadanoCasilla(pool: Pool, etiqueta: string) {
   );
   await pool.query(
     `INSERT INTO sigd_auth.persona_natural (id_persona, nombres, apellidos, nombre_completo)
-     VALUES ($1, 'Ciudadano', $2, 'Ciudadano de prueba ' || $2)`,
-    [persona.id_persona, etiqueta],
+     VALUES ($1, 'Ciudadano', $2, $3)`,
+    [persona.id_persona, etiqueta, `Ciudadano de prueba ${etiqueta}`],
   );
   const { rows: [cuenta] } = await pool.query<{ id_usuario: string }>(
     `INSERT INTO sigd_auth.cuenta_usuario (id_persona, usuario, correo, password_hash)
