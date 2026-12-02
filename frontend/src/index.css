@@ -2454,8 +2454,8 @@
 }
 
 .sigd-asistente-robot {
-  width: 54px;
-  height: 54px;
+  width: 62px;
+  height: 62px;
   pointer-events: none;
   filter: drop-shadow(0 2px 4px rgba(2, 8, 28, 0.35));
   animation: sigd-asistente-flota 3.2s ease-in-out infinite;
