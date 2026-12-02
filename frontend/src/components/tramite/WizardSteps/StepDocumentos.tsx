@@ -53,14 +53,29 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
 }) => {
   const formId = useId();
   const { upload, status: uploadStatus, progress: uploadProgress, error: uploadError } = usePresignedUpload();
-  const [CATALOGO_TUPA_INSTITUCIONAL,setCatalogo]=useState<{id:string;codigo:string;nombre:string;unidad:string}[]>([]);
+  const [CATALOGO_TUPA_INSTITUCIONAL,setCatalogo]=useState<{
+    id:string;
+    codigo:string;
+    nombre:string;
+    unidad:string;
+    plazoDias?:number;
+    derechoPago?:string | null;
+  }[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [fileError, setFileError] = useState<string | null>(null);
   useEffect(() => {
     const control = new AbortController();
     apiClient
-      .get<Array<{ id: string; codigo?: string; denominacion: string; unidad_organica: string }>>(
+      .get<Array<{
+        id: string;
+        codigo?: string;
+        denominacion: string;
+        unidad_organica: string;
+        plazo_dias?: number;
+        monto_soles?: string | number | null;
+        derecho_pago_texto?: string | null;
+      }>>(
         '/api/v1/tramites/tupa',
         { signal: control.signal },
       )
@@ -71,6 +86,10 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
             codigo: tramite.codigo ?? tramite.id,
             nombre: tramite.denominacion,
             unidad: tramite.unidad_organica,
+            plazoDias: tramite.plazo_dias,
+            derechoPago:
+              tramite.derecho_pago_texto ??
+              (tramite.monto_soles != null ? `S/. ${Number(tramite.monto_soles).toFixed(2)}` : null),
           })),
         );
       })
@@ -263,10 +282,32 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
             <option value="">-- Seleccione un procedimiento oficial --</option>
             {CATALOGO_TUPA_INSTITUCIONAL.map((t) => (
               <option key={t.id} value={t.id}>
-                {t.codigo} — {t.nombre} ({t.unidad})
+                {t.codigo} — {t.nombre}{t.derechoPago ? ` · ${t.derechoPago}` : ''} ({t.unidad})
               </option>
             ))}
           </select>
+          {(() => {
+            const seleccionado = CATALOGO_TUPA_INSTITUCIONAL.find((t) => t.id === data.tipoTramiteId);
+            if (!seleccionado) return null;
+            return (
+              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-slate-700">
+                <span>
+                  <strong>Área:</strong> {seleccionado.unidad}
+                </span>
+                {seleccionado.derechoPago && (
+                  <span>
+                    <strong>Derecho de pago:</strong>{' '}
+                    <span className="font-bold text-[#006EC7]">{seleccionado.derechoPago}</span>
+                  </span>
+                )}
+                {seleccionado.plazoDias && (
+                  <span>
+                    <strong>Plazo legal:</strong> {seleccionado.plazoDias} días hábiles
+                  </span>
+                )}
+              </div>
+            );
+          })()}
           {touched.tipoTramiteId && errors.tipoTramiteId && (
             <p
               id={`${formId}-tipoTramiteId-error`}
