@@ -83,9 +83,6 @@ function MesaPartesPublica() {
               </p>
             </div>
 
-            <Link to="/" className="sigd-public-back-btn">
-              ← Volver al inicio
-            </Link>
           </div>
         </header>
 
@@ -202,18 +199,6 @@ export default function TramitePage() {
             </div>
 
             <div className="flex flex-wrap shrink-0 items-center gap-3 self-start md:self-auto">
-              <Link
-                to="/consulta"
-                className="inline-flex items-center gap-2 rounded-lg border border-emerald-300 bg-white px-4 py-2.5 text-sm font-semibold text-emerald-700 transition hover:bg-emerald-50"
-              >
-                Consultar trámite (CUT)
-              </Link>
-              <Link
-                to="/"
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
-              >
-                ← Volver al inicio
-              </Link>
               <span className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 shadow-xs">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
                 Ventanilla Virtual Abierta

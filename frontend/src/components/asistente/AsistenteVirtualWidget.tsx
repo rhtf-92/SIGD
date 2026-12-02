@@ -5,6 +5,7 @@
  */
 
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -13,6 +14,9 @@ import {
 } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
 import { Bot, RotateCcw, Send, User, X } from "lucide-react";
+import ChatbotAvatar from "./ChatbotAvatar";
+import type { EstadoChatbotAvatar } from "./ChatbotAvatar";
+import ChatbotGreeting from "./ChatbotGreeting";
 import { useAsistente } from "../../hooks/useAsistente";
 import type { MensajeAsistente } from "../../types/asistente";
 
@@ -24,108 +28,6 @@ const PANEL_ALTO = 560;
 
 function limitar(valor: number, minimo: number, maximo: number): number {
   return Math.min(Math.max(valor, minimo), Math.max(minimo, maximo));
-}
-
-/** Pequeño robot institucional que da cuerpo al asistente. */
-function RobotAvatar() {
-  return (
-    <svg
-      className="sigd-asistente-robot"
-      viewBox="0 0 64 64"
-      role="img"
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id="sigd-robot-cuerpo" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#e0f2fe" />
-          <stop offset="100%" stopColor="#7dd3fc" />
-        </linearGradient>
-        <linearGradient id="sigd-robot-pantalla" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#0b1f4d" />
-          <stop offset="100%" stopColor="#15358d" />
-        </linearGradient>
-      </defs>
-
-      <line
-        x1="32"
-        y1="6"
-        x2="32"
-        y2="12"
-        stroke="#7dd3fc"
-        strokeWidth="2.4"
-        strokeLinecap="round"
-      />
-      <circle cx="32" cy="5" r="3" fill="#22d3ee">
-        <animate
-          attributeName="opacity"
-          values="1;0.35;1"
-          dur="1.8s"
-          repeatCount="indefinite"
-        />
-      </circle>
-
-      <rect
-        x="14"
-        y="12"
-        width="36"
-        height="26"
-        rx="9"
-        fill="url(#sigd-robot-cuerpo)"
-        stroke="#38bdf8"
-        strokeWidth="1.4"
-      />
-      <rect
-        x="19"
-        y="17"
-        width="26"
-        height="16"
-        rx="6"
-        fill="url(#sigd-robot-pantalla)"
-      />
-      <circle cx="26" cy="24" r="2.6" fill="#67e8f9">
-        <animate
-          attributeName="ry"
-          values="2.6;0.6;2.6"
-          keyTimes="0;0.5;1"
-          dur="4.2s"
-          repeatCount="indefinite"
-        />
-      </circle>
-      <circle cx="38" cy="24" r="2.6" fill="#67e8f9">
-        <animate
-          attributeName="ry"
-          values="2.6;0.6;2.6"
-          keyTimes="0;0.5;1"
-          dur="4.2s"
-          repeatCount="indefinite"
-        />
-      </circle>
-      <path
-        d="M27 29 Q32 32 37 29"
-        stroke="#67e8f9"
-        strokeWidth="1.6"
-        fill="none"
-        strokeLinecap="round"
-      />
-
-      <rect x="29" y="38" width="6" height="3" fill="#60a5fa" />
-      <rect
-        x="20"
-        y="41"
-        width="24"
-        height="16"
-        rx="6"
-        fill="url(#sigd-robot-cuerpo)"
-        stroke="#38bdf8"
-        strokeWidth="1.4"
-      />
-      <circle cx="32" cy="49" r="3" fill="#22d3ee" />
-      <rect x="12" y="43" width="6" height="12" rx="3" fill="#93c5fd" />
-      <rect x="46" y="43" width="6" height="12" rx="3" fill="#93c5fd" />
-      <rect x="22" y="57" width="8" height="4" rx="2" fill="#60a5fa" />
-      <rect x="34" y="57" width="8" height="4" rx="2" fill="#60a5fa" />
-    </svg>
-  );
 }
 
 function BurbujaMensaje({
@@ -189,10 +91,17 @@ function BurbujaMensaje({
 
 export default function AsistenteVirtualWidget() {
   const [abierto, setAbierto] = useState(false);
+  const [vozHablando, setVozHablando] = useState(false);
+  const [avatarEscuchando, setAvatarEscuchando] = useState(false);
   const { mensajes, cargando, error, enviar, reiniciar } = useAsistente();
   const [texto, setTexto] = useState("");
   const contenedorRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const onSpeakingChange = useCallback((speaking: boolean) => {
+    setVozHablando(speaking);
+    if (!speaking) setAvatarEscuchando(false);
+  }, []);
 
   const [posicion, setPosicion] = useState(() => ({
     x:
@@ -335,6 +244,21 @@ export default function AsistenteVirtualWidget() {
     posicion.y < Math.min(PANEL_ALTO, viewport.h - 120) + MARGEN_PANTALLA;
   const alinearIzquierda =
     posicion.x < PANEL_ANCHO - BOTON_TAMANO + MARGEN_PANTALLA;
+  const espacioSaludoIzquierda = Math.max(0, posicion.x - MARGEN_PANTALLA - 14);
+  const espacioSaludoDerecha = Math.max(
+    0,
+    viewport.w - posicion.x - BOTON_TAMANO - MARGEN_PANTALLA - 14,
+  );
+  const saludoADerecha = espacioSaludoDerecha > espacioSaludoIzquierda;
+  const anchoMaximoSaludo = Math.min(
+    320,
+    saludoADerecha ? espacioSaludoDerecha : espacioSaludoIzquierda,
+  );
+  const estadoAvatar: EstadoChatbotAvatar = vozHablando
+    ? "talking"
+    : avatarEscuchando
+      ? "listening"
+      : "idle";
 
   return (
     <div
@@ -346,6 +270,14 @@ export default function AsistenteVirtualWidget() {
         bottom: "auto",
       }}
     >
+      <ChatbotGreeting
+        visible={!abierto}
+        alinearDerecha={saludoADerecha}
+        debajo={abrirAbajo}
+        anchoMaximo={anchoMaximoSaludo}
+        onSpeakingChange={onSpeakingChange}
+      />
+
       {abierto ? (
         <section
           className={`sigd-asistente-panel${
@@ -456,10 +388,16 @@ export default function AsistenteVirtualWidget() {
               ref={inputRef}
               type="text"
               value={texto}
-              onChange={(evento) => setTexto(evento.target.value)}
               placeholder="Escribe tu consulta…"
               maxLength={500}
               disabled={cargando}
+              onFocus={() => setAvatarEscuchando(true)}
+              onBlur={() => setAvatarEscuchando(false)}
+              onKeyDown={() => setAvatarEscuchando(true)}
+              onChange={(evento) => {
+                setTexto(evento.target.value);
+                setAvatarEscuchando(true);
+              }}
               className="sigd-asistente-input"
             />
             <button
@@ -478,7 +416,7 @@ export default function AsistenteVirtualWidget() {
         type="button"
         className={`sigd-asistente-boton${
           arrastrando ? " sigd-asistente-boton--arrastrando" : ""
-        }`}
+        } sigd-asistente-boton--${estadoAvatar}`}
         onClick={alternarPanel}
         onPointerDown={iniciarArrastre}
         onPointerMove={moverArrastre}
@@ -490,7 +428,7 @@ export default function AsistenteVirtualWidget() {
         aria-expanded={abierto}
         title="Arrastra el robot para moverlo"
       >
-        <RobotAvatar />
+        <ChatbotAvatar estado={estadoAvatar} />
         {!abierto ? <span className="sigd-asistente-badge">1</span> : null}
       </button>
     </div>

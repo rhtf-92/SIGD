@@ -119,9 +119,13 @@ const secciones = [
 
 export default function HomePage() {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const rol = useAuthStore((state) => state.usuario?.rol);
   const permisosUsuario = useAuthStore((state) => state.usuario?.permisos) ?? [];
 
   const seccionesVisibles = secciones.filter((seccion) => {
+    if (rol === "ESTUDIANTE" && ["/expedientes", "/reportes/dashboard", "/administracion"].includes(seccion.ruta)) {
+      return false;
+    }
     if ("requiereSesion" in seccion && seccion.requiereSesion && !isAuthenticated) {
       return false;
     }

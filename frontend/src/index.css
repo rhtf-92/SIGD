@@ -2443,6 +2443,16 @@
   box-shadow: 0 18px 40px rgba(37, 99, 235, 0.55);
 }
 
+.sigd-asistente-boton--talking {
+  border-color: rgba(103, 232, 249, 0.9);
+  box-shadow: 0 0 0 4px rgba(34, 211, 238, 0.12), 0 16px 38px rgba(6, 182, 212, 0.42);
+}
+
+.sigd-asistente-boton--listening {
+  border-color: rgba(125, 211, 252, 0.75);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.1), 0 14px 32px rgba(37, 99, 235, 0.38);
+}
+
 .sigd-asistente-robot {
   width: 54px;
   height: 54px;
@@ -2451,11 +2461,81 @@
   animation: sigd-asistente-flota 3.2s ease-in-out infinite;
 }
 
+.sigd-chatbot-avatar__mouth-frame,
+.sigd-chatbot-avatar__mouth-inner,
+.sigd-chatbot-avatar__listening-ring {
+  opacity: 0;
+}
+
+.sigd-chatbot-avatar__mouth-smile {
+  opacity: 1;
+  transition: opacity 100ms ease;
+}
+
+.sigd-chatbot-avatar--talking .sigd-chatbot-avatar__mouth-smile {
+  opacity: 0;
+}
+
+.sigd-chatbot-avatar--talking .sigd-chatbot-avatar__mouth-inner {
+  opacity: 0.85;
+}
+
+.sigd-chatbot-avatar--talking .sigd-chatbot-avatar__mouth-frame--one {
+  animation: sigd-avatar-speech-frame-one 720ms steps(1, end) infinite;
+}
+
+.sigd-chatbot-avatar--talking .sigd-chatbot-avatar__mouth-frame--two {
+  animation: sigd-avatar-speech-frame-two 720ms steps(1, end) infinite;
+}
+
+.sigd-chatbot-avatar--talking .sigd-chatbot-avatar__mouth-frame--three {
+  animation: sigd-avatar-speech-frame-three 720ms steps(1, end) infinite;
+}
+
+.sigd-chatbot-avatar--talking .sigd-chatbot-avatar__eye {
+  filter: drop-shadow(0 0 3px rgba(103, 232, 249, 0.9));
+}
+
+.sigd-chatbot-avatar--listening .sigd-chatbot-avatar__listening-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sigd-avatar-listening-pulse 1.8s ease-in-out infinite;
+}
+
+.sigd-chatbot-avatar--listening .sigd-chatbot-avatar__antenna-light {
+  animation: sigd-avatar-listening-light 1.8s ease-in-out infinite;
+}
+
 .sigd-asistente-boton--arrastrando .sigd-asistente-robot { animation: none; }
 
 @keyframes sigd-asistente-flota {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-2px); }
+}
+
+@keyframes sigd-avatar-speech-frame-one {
+  0%, 32.9% { opacity: 1; }
+  33%, 100% { opacity: 0; }
+}
+
+@keyframes sigd-avatar-speech-frame-two {
+  0%, 32.9%, 66%, 100% { opacity: 0; }
+  33%, 65.9% { opacity: 1; }
+}
+
+@keyframes sigd-avatar-speech-frame-three {
+  0%, 65.9% { opacity: 0; }
+  66%, 100% { opacity: 1; }
+}
+
+@keyframes sigd-avatar-listening-pulse {
+  0%, 100% { opacity: 0.25; transform: scale(0.96); }
+  50% { opacity: 0.9; transform: scale(1.04); }
+}
+
+@keyframes sigd-avatar-listening-light {
+  0%, 100% { opacity: 0.72; }
+  50% { opacity: 1; }
 }
 
 .sigd-asistente-badge {
@@ -2472,6 +2552,130 @@
   background: #06b6d4;
   font-size: 0.66rem;
   font-weight: 800;
+}
+
+.sigd-chatbot-bienvenida {
+  position: absolute;
+  z-index: 2;
+  right: calc(100% + 14px);
+  bottom: 4px;
+  width: min(320px, calc(100vw - 100px));
+  padding: 14px 15px 11px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  border-radius: 18px;
+  color: #111827;
+  background: #fff;
+  box-shadow: 0 16px 38px rgba(2, 8, 28, 0.24);
+  animation: sigd-chatbot-bienvenida-entrada 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  pointer-events: auto;
+}
+
+.sigd-chatbot-bienvenida::after {
+  position: absolute;
+  right: -8px;
+  bottom: 21px;
+  width: 14px;
+  height: 14px;
+  border-right: 1px solid rgba(15, 23, 42, 0.1);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.1);
+  background: #fff;
+  content: "";
+  transform: rotate(-45deg);
+}
+
+.sigd-chatbot-bienvenida--derecha {
+  right: auto;
+  left: calc(100% + 14px);
+}
+
+.sigd-chatbot-bienvenida--derecha::after {
+  right: auto;
+  left: -8px;
+  border: 0;
+  border-top: 1px solid rgba(15, 23, 42, 0.1);
+  border-left: 1px solid rgba(15, 23, 42, 0.1);
+  transform: rotate(-45deg);
+}
+
+.sigd-chatbot-bienvenida--debajo {
+  top: calc(100% + 14px);
+  bottom: auto;
+}
+
+.sigd-chatbot-bienvenida--debajo::after {
+  top: -8px;
+  right: 24px;
+  bottom: auto;
+  border: 0;
+  border-top: 1px solid rgba(15, 23, 42, 0.1);
+  border-left: 1px solid rgba(15, 23, 42, 0.1);
+  transform: rotate(45deg);
+}
+
+.sigd-chatbot-bienvenida--derecha.sigd-chatbot-bienvenida--debajo::after {
+  right: auto;
+  left: 24px;
+  transform: rotate(45deg);
+}
+
+.sigd-chatbot-bienvenida__texto {
+  margin: 0;
+  padding-right: 17px;
+  font-size: 0.79rem;
+  font-weight: 600;
+  line-height: 1.55;
+}
+
+.sigd-chatbot-bienvenida__cerrar {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  color: #64748b;
+  background: transparent;
+  cursor: pointer;
+}
+
+.sigd-chatbot-bienvenida__voz {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+  padding: 4px 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 9999px;
+  color: #334155;
+  background: #f8fafc;
+  font-size: 0.67rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sigd-chatbot-bienvenida__cerrar:hover,
+.sigd-chatbot-bienvenida__voz:hover:not(:disabled) {
+  color: #0f172a;
+  background: #eef2f7;
+}
+
+.sigd-chatbot-bienvenida__cerrar:focus-visible,
+.sigd-chatbot-bienvenida__voz:focus-visible {
+  outline: 3px solid rgba(14, 165, 233, 0.45);
+  outline-offset: 2px;
+}
+
+.sigd-chatbot-bienvenida__voz:disabled {
+  color: #64748b;
+  cursor: default;
+}
+
+@keyframes sigd-chatbot-bienvenida-entrada {
+  from { opacity: 0; transform: translateY(7px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 .sigd-asistente-panel {
@@ -2649,4 +2853,17 @@
 @media (prefers-reduced-motion: reduce) {
   .sigd-asistente-puntos { animation: none; }
   .sigd-asistente-robot { animation: none; }
+  .sigd-chatbot-avatar--listening .sigd-chatbot-avatar__listening-ring {
+    opacity: 0.7;
+    animation: none;
+  }
+  .sigd-chatbot-avatar--listening .sigd-chatbot-avatar__antenna-light { animation: none; }
+  .sigd-chatbot-avatar--talking .sigd-chatbot-avatar__mouth-smile { opacity: 0; }
+  .sigd-chatbot-avatar--talking .sigd-chatbot-avatar__mouth-frame--one,
+  .sigd-chatbot-avatar--talking .sigd-chatbot-avatar__mouth-frame--three { animation: none; }
+  .sigd-chatbot-avatar--talking .sigd-chatbot-avatar__mouth-frame--two {
+    opacity: 1;
+    animation: none;
+  }
+  .sigd-chatbot-bienvenida { animation: none; }
 }

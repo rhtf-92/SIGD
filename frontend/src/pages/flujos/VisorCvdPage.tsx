@@ -14,12 +14,6 @@ export default function VisorCvdPage() {
         <div className="mx-auto max-w-7xl px-6 py-5">
           <div className="mb-4 flex flex-wrap gap-2">
             <Link
-              to="/"
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
-            >
-              ← Volver al inicio
-            </Link>
-            <Link
               to="/flujo-validez-legal"
               className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
             >
