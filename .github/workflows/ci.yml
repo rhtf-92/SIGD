@@ -1,6 +1,9 @@
 name: SIGD CI
 
 on:
+  push:
+    branches:
+      - F_JASTIN
   pull_request:
     branches:
       - F_BARTRA
@@ -18,6 +21,19 @@ jobs:
     name: Backend
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      CASILLA_UNIT_SUITES: >-
+        tests/unit/domains/identicore/casilla.seguridad.spec.ts
+        tests/unit/domains/corelink/destino-casilla-recipient.spec.ts
+        tests/unit/domains/corelink/outbox-casilla.spec.ts
+        tests/unit/domains/corelink/realtime-session-security.spec.ts
+        tests/unit/domains/corelink/sseStream.security.spec.ts
+        tests/unit/core/storage/storage-download-security.spec.ts
+        tests/unit/domains/rutadoc/derivaciones.spec.ts
+        tests/unit/error-middleware-url-redaction.spec.ts
+      CASILLA_DB_SUITES: >-
+        tests/integration/domains/identicore/casilla-concurrency.test.ts
+        tests/integration/domains/identicore/casilla-migracion.test.ts
     defaults:
       run:
         working-directory: backend
@@ -33,25 +49,58 @@ jobs:
           cache-dependency-path: backend/package-lock.json
 
       - name: Instalar dependencias
+        id: deps
         run: npm ci
 
       - name: Pruebas de Seguridad (Dependencias)
         run: npm audit --audit-level=high
 
       - name: Verificar TypeScript
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: npm run typecheck
 
       - name: Compilar backend
         run: npm run build
 
-      - name: Ejecutar pruebas unitarias
-        run: npm exec -- vitest run --config vitest.unit.config.ts --configLoader runner --maxWorkers=1
+      - name: Casilla | Backend unitario y seguridad
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: |
+          read -r -a suites <<< "$CASILLA_UNIT_SUITES"
+          node ../.github/ci/vitest-explicit.mjs vitest.unit.config.ts "${suites[@]}"
 
-      - name: Ejecutar integraciones con PostgreSQL 18
-        run: npm exec -- vitest run --config vitest.integration.config.ts --configLoader runner --maxWorkers=1
+      - name: Verificar Docker y recursos del runner para Testcontainers
+        id: docker
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: |
+          docker info --format 'Docker {{.ServerVersion}}'
+          awk '/^MemAvailable:/ { print "RAM disponible:", int($2 / 1024), "MiB"; ok = ($2 >= 3145728) } END { exit !ok }' /proc/meminfo
+          df -Pk "$RUNNER_TEMP" | awk 'NR == 2 { print "Disco disponible:", int($4 / 1024), "MiB"; ok = ($4 >= 5242880) } END { exit !ok }'
 
-      - name: Ejecutar integraciones de migraciones correctivas 22–24
-        run: npm run test:db -- --maxWorkers=1
+      - name: Casilla | Migración 27, PostgreSQL 18, outbox y S3
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.docker.outcome == 'success' }}
+        run: |
+          read -r -a suites <<< "$CASILLA_DB_SUITES"
+          node ../.github/ci/vitest-explicit.mjs vitest.db.config.ts "${suites[@]}"
+
+      # Las exclusiones evitan volver a ejecutar las suites de los pasos Casilla.
+      - name: Ejecutar las demás pruebas unitarias
+        run: |
+          read -r -a suites <<< "$CASILLA_UNIT_SUITES"
+          for i in "${!suites[@]}"; do suites[$i]="--exclude=${suites[$i]}"; done
+          npm run test:unit -- --maxWorkers=1 --no-file-parallelism "${suites[@]}"
+
+      - name: Ejecutar las demás integraciones con PostgreSQL 18
+        run: |
+          read -r -a suites <<< "$CASILLA_DB_SUITES"
+          for i in "${!suites[@]}"; do suites[$i]="--exclude=${suites[$i]}"; done
+          npm exec -- vitest run --config vitest.integration.config.ts --configLoader runner --maxWorkers=1 --no-file-parallelism "${suites[@]}" --exclude=tests/unit/domains/corelink/outbox.spec.ts
+
+      # outbox.spec.ts presupone una tabla outbox sin depósitos de Casilla.
+      - name: Ejecutar integraciones generales de base de datos y outbox
+        run: |
+          read -r -a suites <<< "$CASILLA_DB_SUITES"
+          for i in "${!suites[@]}"; do suites[$i]="--exclude=${suites[$i]}"; done
+          npm run test:db -- --maxWorkers=1 --no-file-parallelism "${suites[@]}"
 
       - name: Ejecutar suite E2E completa con PostgreSQL 18
         run: npm run test:e2e -- --maxWorkers=1
@@ -134,6 +183,11 @@ jobs:
     name: Frontend
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      CASILLA_FRONTEND_SUITES: >-
+        tests/integration/m1/casillaElectronica.test.tsx
+        tests/integration/m1/casillaService.test.ts
+        tests/integration/m1/casillaSesion.test.ts
     defaults:
       run:
         working-directory: frontend
@@ -149,10 +203,17 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Instalar dependencias
+        id: deps
         run: npm ci
 
       - name: Verificar TypeScript
         run: npm run typecheck
+
+      - name: Casilla | Frontend, SSE y sesión
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: |
+          read -r -a suites <<< "$CASILLA_FRONTEND_SUITES"
+          node ../.github/ci/vitest-explicit.mjs vitest.config.ts "${suites[@]}"
 
       - name: Verificar TypeScript M03
         run: npm run typecheck:m03
@@ -160,8 +221,11 @@ jobs:
       - name: Ejecutar ESLint
         run: npm run lint
 
-      - name: Ejecutar pruebas
-        run: npm test
+      - name: Ejecutar las demás pruebas
+        run: |
+          read -r -a suites <<< "$CASILLA_FRONTEND_SUITES"
+          for i in "${!suites[@]}"; do suites[$i]="--exclude=${suites[$i]}"; done
+          npm test -- --maxWorkers=1 --no-file-parallelism "${suites[@]}"
 
       - name: Compilar frontend
         run: npm run build

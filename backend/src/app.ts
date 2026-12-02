@@ -176,6 +176,9 @@ export function construirApp(
 
   app.use(crearRouterSalud(pool));
 
+  // Casilla valida sus UUID antes de revalidar la sesión en su propio router.
+  app.use('/api/v1', crearRouterCasilla(pool));
+
   // A signed access token is valid only while its persisted session remains active.
   // Public endpoints without a bearer token retain their existing route policy.
   app.use('/api', async (req, res, next) => {
@@ -264,7 +267,6 @@ export function construirApp(
   }
   app.use('/api/v1', crearRouterIdenticore(pool, opts.ubigeoCache));
   app.use('/api/v1', crearRouterAuth(pool));
-  app.use('/api/v1', crearRouterCasilla(pool));
   app.use('/api/v1', crearRouterStorage(pool));
   app.use('/api/v1', crearRouterTramites(pool));
   app.use(

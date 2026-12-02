@@ -8,12 +8,17 @@
 import { useEffect, useRef, useState } from "react";
 
 import { casillaService } from "../../services/casillaService";
+import { useAuthStore } from "../../stores/authStore";
 import type { Notificacion } from "../../types/casilla";
+import { mensajeErrorCasilla } from "./mensajeErrorCasilla";
 
 interface NotificacionDetailModalProps {
-  isOpen: boolean;
-  notificacion: Notificacion | null;
+  notificacion: Notificacion;
+  isRegistrandoLectura: boolean;
+  lecturaError: unknown;
+  onRegistrarLectura: (notificacionId: string) => void;
   isGenerandoAcuse: boolean;
+  acuseError: unknown;
   onClose: () => void;
   onGenerarAcuse: (notificacionId: string) => void;
 }
@@ -36,22 +41,24 @@ function formatIsoFecha(isoString?: string | null): string {
 }
 
 export default function NotificacionDetailModal({
-  isOpen,
   notificacion,
+  isRegistrandoLectura,
+  lecturaError,
+  onRegistrarLectura,
   isGenerandoAcuse,
+  acuseError,
   onClose,
   onGenerarAcuse,
 }: NotificacionDetailModalProps) {
   const modalRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const descargaActiva = useRef<AbortController | null>(null);
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
-  const [errorDescarga, setErrorDescarga] = useState<string | null>(null);
-  const [descargando, setDescargando] = useState(false);
+  const [errorDescarga, setErrorDescarga] = useState<{ tipo: "acto" | "acuse"; error: unknown }>();
+  const [descargando, setDescargando] = useState<"acto" | "acuse" | null>(null);
 
   // Manejo de teclado (Escape para cerrar) y foco accesible
   useEffect(() => {
-    if (!isOpen) return;
-
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         onClose();
@@ -66,15 +73,19 @@ export default function NotificacionDetailModal({
 
     // Evitar scroll en el fondo mientras el modal está abierto
     document.body.style.overflow = "hidden";
+    const version = useAuthStore.getState().versionSesion;
+    const suscripcion = useAuthStore.subscribe(() => {
+      if (useAuthStore.getState().versionSesion !== version) descargaActiva.current?.abort();
+    });
 
     return () => {
+      suscripcion();
+      descargaActiva.current?.abort();
       window.removeEventListener("keydown", handleKeyDown);
       clearTimeout(timeout);
       document.body.style.overflow = "unset";
     };
-  }, [isOpen, onClose]);
-
-  if (!isOpen || !notificacion) return null;
+  }, [onClose]);
 
   const acuse = notificacion.acuse;
   const acto = notificacion.actoAdministrativo;
@@ -86,29 +97,20 @@ export default function NotificacionDetailModal({
     });
   }
 
-  async function descargarDocumento() {
-    if (!notificacion) return;
-    setErrorDescarga(null);
-    setDescargando(true);
+  async function descargar(tipo: "acto" | "acuse") {
+    if (descargaActiva.current) return;
+    const controller = new AbortController();
+    descargaActiva.current = controller;
+    setErrorDescarga(undefined);
+    setDescargando(tipo);
+    const operacion = tipo === "acto" ? casillaService.descargarDocumento : casillaService.descargarAcuse;
     try {
-      await casillaService.descargarDocumento(notificacion.id);
-    } catch {
-      setErrorDescarga("No se pudo descargar el acto. Inténtalo nuevamente.");
+      await operacion(notificacion.id, controller.signal);
+    } catch (error) {
+      if (!controller.signal.aborted) setErrorDescarga({ tipo, error });
     } finally {
-      setDescargando(false);
-    }
-  }
-
-  async function descargarAcuse() {
-    if (!notificacion) return;
-    setErrorDescarga(null);
-    setDescargando(true);
-    try {
-      await casillaService.descargarAcuse(notificacion.id);
-    } catch {
-      setErrorDescarga("No se pudo descargar el acuse. Inténtalo nuevamente.");
-    } finally {
-      setDescargando(false);
+      descargaActiva.current = null;
+      if (!controller.signal.aborted) setDescargando(null);
     }
   }
 
@@ -197,8 +199,16 @@ export default function NotificacionDetailModal({
               <p className="mt-0.5 font-medium text-slate-900">
                 {notificacion.fechaLecturaIso
                   ? formatIsoFecha(notificacion.fechaLecturaIso)
-                  : "Lectura en este momento"}
+                  : isRegistrandoLectura ? "Registrando lectura…" : "Lectura sin registrar"}
               </p>
+              {Boolean(lecturaError) && !notificacion.fechaLecturaIso && (
+                <div role="alert" className="mt-2 text-red-700">
+                  <p>No se pudo registrar la lectura. {mensajeErrorCasilla(lecturaError, "")}</p>
+                  <button type="button" onClick={() => onRegistrarLectura(notificacion.id)} className="mt-1 font-semibold underline">
+                    Reintentar lectura
+                  </button>
+                </div>
+              )}
             </div>
             <div>
               <p className="font-semibold text-slate-500">
@@ -220,7 +230,7 @@ export default function NotificacionDetailModal({
                         d="M5 13l4 4L19 7"
                       />
                     </svg>
-                    Notificado válidamente
+                    Acuse registrado
                   </span>
                 ) : (
                   <span className="text-amber-700">
@@ -351,10 +361,10 @@ export default function NotificacionDetailModal({
                   </div>
                 </div>
 
-                <button
+                {notificacion.documentoUrl ? <button
                   type="button"
-                  onClick={descargarDocumento}
-                  disabled={descargando}
+                  onClick={() => void descargar("acto")}
+                  disabled={descargando !== null}
                   className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-2.5 text-xs font-bold text-blue-700 transition hover:bg-blue-100"
                 >
                   <svg
@@ -370,9 +380,12 @@ export default function NotificacionDetailModal({
                       d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
                     />
                   </svg>
-                  {descargando ? "Preparando descarga…" : "Descargar Acto Administrativo (.PDF)"}
-                </button>
-                {errorDescarga && <p role="alert" className="mt-2 text-sm text-red-700">{errorDescarga}</p>}
+                  {descargando === "acto" ? "Preparando descarga…" : errorDescarga?.tipo === "acto"
+                    ? "Reintentar descarga del acto" : "Descargar Acto Administrativo (.PDF)"}
+                </button> : <p className="mt-3 text-sm text-slate-600">Esta notificación no tiene un PDF adjunto.</p>}
+                {errorDescarga?.tipo === "acto" && <p role="alert" className="mt-2 text-sm text-red-700">
+                  {mensajeErrorCasilla(errorDescarga.error, "No se pudo descargar el acto.")}
+                </p>}
               </div>
 
               {/* Tarjeta de Firmantes Digitales */}
@@ -526,8 +539,8 @@ export default function NotificacionDetailModal({
                 <div className="flex justify-end pt-1">
                   <button
                     type="button"
-                    onClick={descargarAcuse}
-                    disabled={descargando}
+                    onClick={() => void descargar("acuse")}
+                    disabled={descargando !== null}
                     className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-800"
                   >
                     <svg
@@ -543,10 +556,13 @@ export default function NotificacionDetailModal({
                         d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
                       />
                     </svg>
-                    {descargando ? "Preparando descarga…" : "Descargar Cédula de Acuse (.PDF)"}
+                    {descargando === "acuse" ? "Preparando descarga…" : errorDescarga?.tipo === "acuse"
+                      ? "Reintentar descarga del acuse" : "Descargar Cédula de Acuse (.PDF)"}
                   </button>
                 </div>
-                {errorDescarga && <p role="alert" className="text-sm text-red-700">{errorDescarga}</p>}
+                {errorDescarga?.tipo === "acuse" && <p role="alert" className="text-sm text-red-700">
+                  {mensajeErrorCasilla(errorDescarga.error, "No se pudo descargar el acuse.")}
+                </p>}
               </div>
             ) : (
               /* CASO B: AÚN NO SE HA GENERADO EL ACUSE DIGITAL */
@@ -583,6 +599,9 @@ export default function NotificacionDetailModal({
                   </ul>
                 </div>
 
+                {Boolean(acuseError) && <p role="alert" className="text-sm text-red-700">
+                  No se pudo registrar el acuse. {mensajeErrorCasilla(acuseError, "")}
+                </p>}
                 <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
                   <span className="text-[11px] text-amber-800">
                     * El registro queda asociado a su sesión y notificación.
@@ -632,7 +651,7 @@ export default function NotificacionDetailModal({
                             d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
                           />
                         </svg>
-                        Confirmar y registrar acuse
+                        {acuseError ? "Reintentar registro del acuse" : "Confirmar y registrar acuse"}
                       </>
                     )}
                   </button>

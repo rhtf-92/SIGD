@@ -81,34 +81,75 @@ describe("casillaService (ENT-M01-05): consumo HTTP real y manejo de errores RFC
 
     const resultado = await casillaService.getEstadisticas();
 
-    expect(getSpy).toHaveBeenCalledWith(CASILLA_ENDPOINTS.ESTADISTICAS);
+    expect(getSpy).toHaveBeenCalledWith(CASILLA_ENDPOINTS.ESTADISTICAS, { signal: undefined });
     expect(resultado).toEqual(estadisticas);
   });
 
   it("marcarComoLeido usa PATCH sobre el endpoint de lectura con el id correcto", async () => {
     const patchSpy = vi
       .spyOn(apiClient, "patch")
-      .mockResolvedValueOnce({ data: {} } as never);
+      .mockResolvedValueOnce({ data: { id: "NOT-2026-000184", fechaLecturaIso: "2026-10-01T12:00:00Z" } } as never);
 
     await casillaService.marcarComoLeido("NOT-2026-000184");
 
     expect(patchSpy).toHaveBeenCalledWith(
       CASILLA_ENDPOINTS.MARCAR_LEIDO("NOT-2026-000184"),
+      undefined,
+      { signal: undefined },
     );
   });
 
-  it("descargarDocumento obtiene el enlace temporal autenticado y navega al archivo real", async () => {
+  it("descarga el PDF desde el enlace firmado sin enviar credenciales al almacenamiento", async () => {
     const getSpy = vi.spyOn(apiClient, "get")
       .mockResolvedValueOnce({ data: { downloadUrl: "/api/v1/storage/download/private/acto.pdf" } } as never)
       .mockResolvedValueOnce({ data: { downloadUrl: "https://storage.example.test/acto.pdf?sig=abc" } } as never);
-    const windowMock = { location: { assign: vi.fn() } };
-    vi.stubGlobal("window", windowMock);
+    const obtenerObjeto = vi.fn(async () => new Response("%PDF-real", { headers: { "Content-Type": "application/pdf" } }));
+    vi.stubGlobal("fetch", obtenerObjeto);
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:acto");
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
 
     await casillaService.descargarDocumento("notificacion-1");
 
-    expect(getSpy).toHaveBeenNthCalledWith(1, CASILLA_ENDPOINTS.DESCARGAR_DOCUMENTO("notificacion-1"));
-    expect(getSpy).toHaveBeenNthCalledWith(2, "/api/v1/storage/download/private/acto.pdf");
-    expect(windowMock.location.assign).toHaveBeenCalledWith("https://storage.example.test/acto.pdf?sig=abc");
+    expect(getSpy).toHaveBeenNthCalledWith(1, CASILLA_ENDPOINTS.DESCARGAR_DOCUMENTO("notificacion-1"), { signal: undefined });
+    expect(getSpy).toHaveBeenNthCalledWith(2, "/api/v1/storage/download/private/acto.pdf", { signal: undefined });
+    expect(obtenerObjeto).toHaveBeenCalledExactlyOnceWith(new URL("https://storage.example.test/acto.pdf?sig=abc"), {
+      credentials: "omit", referrerPolicy: "no-referrer", signal: undefined,
+    });
+    expect(click).toHaveBeenCalledOnce();
+  });
+
+  it("informa si el almacenamiento rechaza el enlace del documento", async () => {
+    vi.spyOn(apiClient, "get")
+      .mockResolvedValueOnce({ data: { downloadUrl: "/api/v1/storage/download/private/acto.pdf" } } as never)
+      .mockResolvedValueOnce({ data: { downloadUrl: "https://storage.example.test/acto.pdf?sig=abc" } } as never);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("AccessDenied", { status: 403 })));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    await expect(casillaService.descargarDocumento("notificacion-1")).rejects.toThrow("HTTP 403");
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it("rechaza respuestas que no confirman lectura o acuse", async () => {
+    vi.spyOn(apiClient, "patch").mockResolvedValueOnce({ data: {} } as never);
+    vi.spyOn(apiClient, "post").mockResolvedValueOnce({ data: { success: false } } as never);
+    await expect(casillaService.marcarComoLeido("notificacion-1")).rejects.toThrow("no confirmó");
+    await expect(casillaService.generarAcuseLegal("notificacion-1")).rejects.toThrow("no confirmó");
+  });
+
+  it("envía la confirmación afirmativa y conserva la notificación actualizada por el servidor", async () => {
+    const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const acuse = { idAcuse: `ACU-2026-${id}`, idNotificacion: id };
+    const resultado = {
+      success: true, data: acuse,
+      notificacionActualizada: { id, estado: "NOTIFICADO", acuse },
+    };
+    const post = vi.spyOn(apiClient, "post").mockResolvedValueOnce({ data: resultado } as never);
+
+    await expect(casillaService.generarAcuseLegal(id)).resolves.toEqual(resultado);
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      CASILLA_ENDPOINTS.GENERAR_ACUSE(id),
+      expect.objectContaining({ notificacionId: id, confirmacionAdministrado: true }),
+      { signal: undefined },
+    );
   });
 
   it("descargarAcuse solicita el PDF real al endpoint de la notificación", async () => {
@@ -119,7 +160,7 @@ describe("casillaService (ENT-M01-05): consumo HTTP real y manejo de errores RFC
 
     await casillaService.descargarAcuse("notificacion-2");
 
-    expect(getSpy).toHaveBeenCalledWith(CASILLA_ENDPOINTS.DESCARGAR_ACUSE("notificacion-2"), { responseType: "blob" });
+    expect(getSpy).toHaveBeenCalledWith(CASILLA_ENDPOINTS.DESCARGAR_ACUSE("notificacion-2"), { responseType: "blob", signal: undefined });
     expect(click).toHaveBeenCalledOnce();
     expect(URL.createObjectURL).toHaveBeenCalledWith(pdf);
   });

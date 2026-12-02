@@ -43,6 +43,7 @@ interface SeleccionResponse {
 export type LoginResult = { requiresRoleSelection: boolean };
 
 export interface AuthState {
+  versionSesion: number;
   accessToken: string | null;
   refreshToken: string | null;
   usuario: UsuarioPerfil | null;
@@ -111,7 +112,11 @@ function createStore() {
 
   const set: SetStateFn = (updater) => {
     const nextPartial = typeof updater === 'function' ? updater(state) : updater;
-    state = Object.assign({}, state, nextPartial);
+    const siguiente = { ...state, ...nextPartial };
+    if (siguiente.usuario !== state.usuario || siguiente.isAuthenticated !== state.isAuthenticated) {
+      siguiente.versionSesion = state.versionSesion + 1;
+    }
+    state = siguiente;
     persistState(state);
     listeners.forEach((listener) => listener());
   };
@@ -130,6 +135,7 @@ function createStore() {
 
   state = {
     ...initialPersisted,
+    versionSesion: 0,
     selectionToken: null,
     rolesDisponibles: [],
     usuarioPendiente: null,
