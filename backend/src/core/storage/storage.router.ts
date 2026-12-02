@@ -52,11 +52,15 @@ export function crearRouterStorage(pool?: Pool): Router {
     const extension = datos.nombreArchivo.split('.').pop() ?? 'pdf';
     const s3Key = `expedientes/${new Date().getFullYear()}/${uuid}.${extension}`;
 
-    const uploadUrl = generarUrlPresigned(s3Key, config, {
-      metodo: 'PUT',
-      contentType: datos.mimeType,
-      expiraSegundos: config.presignExpirationSegundos,
-    });
+    const uploadUrl = generarUrlPresigned(
+      s3Key,
+      { ...config, endpoint: config.publicEndpoint },
+      {
+        metodo: 'PUT',
+        contentType: datos.mimeType,
+        expiraSegundos: config.presignExpirationSegundos,
+      },
+    );
 
     res.status(200).json({
       uploadUrl,

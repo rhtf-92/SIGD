@@ -24,9 +24,9 @@ import ProyectorResolucionesPage from "../pages/flujos/ProyectorResolucionesPage
 import AdminRoutes from "./AdminRoutes";
 import ProtectedRoute from "./ProtectedRoute";
 
-const ROLES_ADMINISTRACION = ["SUPER_ADMIN"] as const;
+const ROLES_ADMINISTRACION = ["SUPER_ADMIN", "ADMINISTRADOR"] as const;
 const ROLES_DIRECCION = ["DIRECTOR"] as const;
-const ROLES_DOCENCIA = ["DOCENTE"] as const;
+const ROLES_DOCENCIA = ["DOCENTE", "SECRETARIO", "ESPECIALISTA"] as const;
 const ROLES_MESA_PARTES = ["MESA_PARTES"] as const;
 const ROLES_ESTUDIANTE = ["ESTUDIANTE", "CIUDADANO"] as const;
 

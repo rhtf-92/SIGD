@@ -58,11 +58,24 @@ try {
   );
 
   await client.query(
-    `INSERT INTO sigd_org.usuario_rol (id_usuario, rol_id, vigente_desde)
-     SELECT $1, r.rol_id, now()
+    `INSERT INTO sigd_org.usuario_rol (id_usuario, rol_id, area_id, vigente_desde)
+     SELECT $1, r.rol_id,
+            (SELECT area_id FROM sigd_org.area WHERE codigo = 'DIRECCION' LIMIT 1),
+            now()
        FROM sigd_org.rol_sistema r
       WHERE r.codigo = 'DIRECTOR'
      ON CONFLICT DO NOTHING`,
+    [ID_USUARIO],
+  );
+
+  await client.query(
+    `INSERT INTO sigd_auth.perfil_usuario (id_usuario, area_id, actualizado_en)
+     SELECT $1, a.area_id, now()
+       FROM sigd_org.area a
+      WHERE a.codigo = 'DIRECCION'
+     ON CONFLICT (id_usuario) DO UPDATE
+       SET area_id = COALESCE(sigd_auth.perfil_usuario.area_id, EXCLUDED.area_id),
+           actualizado_en = now()`,
     [ID_USUARIO],
   );
 

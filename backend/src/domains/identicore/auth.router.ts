@@ -50,14 +50,16 @@ export function crearRouterAuth(pool: Pool): Router {
              c.password_hash, c.activo,
              COALESCE(pn.nombre_completo, pj.razon_social, c.usuario) AS nombre_completo,
              COALESCE(r.codigo, 'ESTUDIANTE') AS rol_codigo,
-             COALESCE(p.area_id, ur.area_id) AS area_id
+             COALESCE(ap.area_id, p.area_id, ur.area_id) AS area_id
         FROM sigd_auth.cuenta_usuario c
         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = c.id_persona
         LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = c.id_persona
         LEFT JOIN sigd_org.usuario_rol ur ON ur.id_usuario = c.id_usuario AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
         LEFT JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id
         LEFT JOIN sigd_auth.perfil_usuario p ON p.id_usuario = c.id_usuario
+        LEFT JOIN sigd_org.asignacion_personal ap ON ap.id_usuario = c.id_usuario AND (ap.vigente_hasta IS NULL OR ap.vigente_hasta > now())
        WHERE (c.usuario = $1 OR c.correo = $1)
+       ORDER BY ur.vigente_desde DESC NULLS LAST, ap.vigente_desde DESC NULLS LAST
        LIMIT 1;
     `;
 
@@ -149,12 +151,14 @@ export function crearRouterAuth(pool: Pool): Router {
     const query = `
       SELECT s.id_usuario, s.expira_en, s.revocado_en,
            COALESCE(r.codigo, 'ESTUDIANTE') AS rol_codigo,
-             COALESCE(p.area_id, ur.area_id) AS area_id
+             COALESCE(ap.area_id, p.area_id, ur.area_id) AS area_id
         FROM sigd_auth.sesion_usuario s
         LEFT JOIN sigd_org.usuario_rol ur ON ur.id_usuario = s.id_usuario AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
         LEFT JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id
          LEFT JOIN sigd_auth.perfil_usuario p ON p.id_usuario = s.id_usuario
+         LEFT JOIN sigd_org.asignacion_personal ap ON ap.id_usuario = s.id_usuario AND (ap.vigente_hasta IS NULL OR ap.vigente_hasta > now())
        WHERE s.refresh_token = $1
+       ORDER BY ur.vigente_desde DESC NULLS LAST, ap.vigente_desde DESC NULLS LAST
        LIMIT 1;
     `;
 
@@ -210,14 +214,16 @@ export function crearRouterAuth(pool: Pool): Router {
       SELECT c.id_usuario, c.id_persona, c.usuario, c.correo,
              COALESCE(pn.nombre_completo, pj.razon_social, c.usuario) AS nombre_completo,
              COALESCE(r.codigo, 'ESTUDIANTE') AS rol_codigo,
-             COALESCE(p.area_id, ur.area_id) AS area_id, p.cargo_id, p.telefono
+             COALESCE(ap.area_id, p.area_id, ur.area_id) AS area_id, p.cargo_id, p.telefono
         FROM sigd_auth.cuenta_usuario c
         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = c.id_persona
         LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = c.id_persona
         LEFT JOIN sigd_org.usuario_rol ur ON ur.id_usuario = c.id_usuario AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
         LEFT JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id
         LEFT JOIN sigd_auth.perfil_usuario p ON p.id_usuario = c.id_usuario
+        LEFT JOIN sigd_org.asignacion_personal ap ON ap.id_usuario = c.id_usuario AND (ap.vigente_hasta IS NULL OR ap.vigente_hasta > now())
        WHERE c.id_usuario = $1
+       ORDER BY ur.vigente_desde DESC NULLS LAST, ap.vigente_desde DESC NULLS LAST
        LIMIT 1;
     `;
 

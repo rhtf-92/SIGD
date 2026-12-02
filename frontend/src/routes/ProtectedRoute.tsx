@@ -17,11 +17,23 @@ interface ProtectedRouteProps {
   requiredAction?: ClavePermiso;
 }
 
+const ALIAS_ROLES_BACKEND: Record<string, string> = {
+  ADMINISTRADOR: "SUPER_ADMIN",
+  SECRETARIO: "DOCENTE",
+  ESPECIALISTA: "DOCENTE",
+  CIUDADANO: "ESTUDIANTE",
+};
+
+function normalizarRolGuard(rol: string | null | undefined): string {
+  const limpio = (rol ?? "").trim().toUpperCase();
+  return ALIAS_ROLES_BACKEND[limpio] ?? limpio;
+}
+
 export function tienePermisoAlmacenado(
   modulo: string,
   accion: string,
 ): boolean {
-  const rol = window.localStorage.getItem(CLAVE_ROL) ?? "";
+  const rol = normalizarRolGuard(window.localStorage.getItem(CLAVE_ROL));
   const crudo = window.localStorage.getItem(CLAVE_PERMISOS);
   if (!crudo) return false;
 
@@ -48,7 +60,7 @@ export default function ProtectedRoute({
   const usuarioRol = useAuthStore((state) => state.usuario?.rol);
   const tokenStore = useAuthStore((state) => state.accessToken);
   const token = tokenStore ?? window.localStorage.getItem(CLAVE_TOKEN);
-  const rol = usuarioRol ?? window.localStorage.getItem(CLAVE_ROL);
+  const rol = normalizarRolGuard(usuarioRol ?? window.localStorage.getItem(CLAVE_ROL));
 
   if (!token) {
     return <Navigate to="/login" replace state={{ from: location }} />;
@@ -57,7 +69,7 @@ export default function ProtectedRoute({
   if (
     requiredRoles.length > 0 &&
     rol !== "SUPER_ADMIN" &&
-    !requiredRoles.includes(rol ?? "")
+    !requiredRoles.includes(rol)
   ) {
     return <Navigate to="/acceso-denegado" replace />;
   }

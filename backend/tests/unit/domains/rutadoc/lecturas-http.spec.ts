@@ -8,6 +8,7 @@ function app(actor: ActorRutaDoc | null) {
   const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   const pool = { query: async (sql: string) => {
     if (sql.includes('fecha_radicacion AT TIME ZONE')) return { rows: [{ fecha_inicio: hoy }] };
+    if (sql.includes('FROM sigd_tra.expediente e')) return { rows: [] };
     throw new Error('No se esperaba acceso a PostgreSQL');
   }, connect: async () => ({
     query: async () => ({ rowCount: 0, rows: [] }),
@@ -66,4 +67,20 @@ describe('endpoints de lectura RutaDoc', () => {
     // La ruta autenticó al actor y consultó el expediente; la base de prueba indica que no existe.
     expect(conActor.status).toBe(404);
   });
+
+  it.each([
+    ['DIRECTOR', 1],
+    ['ADMINISTRADOR', 1],
+    ['SECRETARIO', 0],
+    ['MESA_PARTES', 0],
+    ['DOCENTE', 0],
+  ])(
+    'indicadores responde 200 sin 403 para %s aunque no tenga área asignada',
+    async (rol, volumenEsperado) => {
+      const response = await request(app({ id: '8', roles: [rol], unidadOrganicaId: null }))
+        .get('/api/v1/expedientes/indicadores');
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({ volumenActivo: volumenEsperado, urgentes: 0, proximosAVencer: 0 });
+    },
+  );
 });

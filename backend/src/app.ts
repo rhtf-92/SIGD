@@ -185,13 +185,29 @@ export function construirApp(
         if (actorDemo) return actorDemo;
         try {
           const claims = verificarTokenAcceso(token);
-          const unidadOrganicaId = claims.areaId ?? null;
+          const roles = claims.roles ?? [];
+          let unidadOrganicaId = claims.areaId ?? null;
+          if (!unidadOrganicaId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(claims.sub)) {
+            const areaResuelta = await pool.query<{ area_id: string | null }>(`
+              SELECT COALESCE(ap.area_id, p.area_id, ur.area_id)::text AS area_id
+                FROM sigd_auth.cuenta_usuario c
+                LEFT JOIN sigd_auth.perfil_usuario p ON p.id_usuario = c.id_usuario
+                LEFT JOIN sigd_org.asignacion_personal ap
+                  ON ap.id_usuario = c.id_usuario AND (ap.vigente_hasta IS NULL OR ap.vigente_hasta > now())
+                LEFT JOIN sigd_org.usuario_rol ur
+                  ON ur.id_usuario = c.id_usuario AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+               WHERE c.id_usuario = $1::uuid
+               ORDER BY ur.vigente_desde DESC NULLS LAST, ap.vigente_desde DESC NULLS LAST
+               LIMIT 1`, [claims.sub]).catch(() => null);
+            unidadOrganicaId = areaResuelta?.rows[0]?.area_id ?? null;
+          }
+          const esAccesoGlobal = roles.some((rol) => ['SUPER_ADMIN', 'ADMINISTRADOR', 'DIRECTOR'].includes(rol));
           return {
             id: claims.sub,
-            roles: claims.roles ?? [],
+            roles,
             unidadOrganicaId,
             puedeVerExpediente: async (expedienteId) => {
-              if (claims.roles?.includes('SUPER_ADMIN')) return true;
+              if (esAccesoGlobal) return true;
               if (!unidadOrganicaId) return false;
               const visibilidad = await pool.query<{ permitido: boolean }>(`
                 SELECT EXISTS (

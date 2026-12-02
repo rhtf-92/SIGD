@@ -4,18 +4,34 @@ import { ESTADOS_RUTADOC } from './rutadoc.fsm.js';
 import { codificarCursor, decodificarCursor } from './rutadoc.cursor.js';
 import type { RepositorioRutaDoc } from './rutadoc.repository.js';
 
-const ROLES_BANDEJA = new Set(['DOCENTE', 'DIRECTOR', 'MESA_PARTES', 'SUPER_ADMIN']);
+const ROLES_BANDEJA = new Set(['DOCENTE', 'DIRECTOR', 'MESA_PARTES', 'SUPER_ADMIN', 'ADMINISTRADOR', 'SECRETARIO', 'ESPECIALISTA']);
+const ROLES_ACCESO_GLOBAL = new Set(['SUPER_ADMIN', 'ADMINISTRADOR', 'DIRECTOR']);
+
+const CONTADORES_VACIOS: ContadoresRutaDoc = {
+  PENDIENTES: 0,
+  EN_TRAMITE: 0,
+  DERIVADOS: 0,
+  POR_FIRMAR: 0,
+  ATENDIDOS: 0,
+  ARCHIVADOS: 0,
+};
 
 export class ServicioRutaDoc {
   constructor(private readonly repositorio: RepositorioRutaDoc) {}
 
   async listar(filtros: FiltrosRutaDoc, actor: ActorRutaDoc): Promise<ResultadoBandeja> {
     if (!actor.roles.some((rol) => ROLES_BANDEJA.has(rol))) throw new ForbiddenError();
-    const esAdministrador = actor.roles.includes('SUPER_ADMIN');
-    if (!esAdministrador && !actor.unidadOrganicaId) {
-      throw new ForbiddenError({ detail: 'El perfil del usuario no tiene un área asignada.' });
+    const esAccesoGlobal = actor.roles.some((rol) => ROLES_ACCESO_GLOBAL.has(rol));
+    if (!esAccesoGlobal && !actor.unidadOrganicaId) {
+      return {
+        elementos: [],
+        siguienteCursor: null,
+        tieneMas: false,
+        contadores: { ...CONTADORES_VACIOS },
+        conteosEstado: {},
+      };
     }
-    const filtrosDeArea = esAdministrador
+    const filtrosDeArea = esAccesoGlobal
       ? filtros
       : { ...filtros, areaId: actor.unidadOrganicaId! };
     const estadosDePestana = filtrosDeArea.pestana === 'TODOS'
@@ -57,8 +73,8 @@ export class ServicioRutaDoc {
   async obtener(idExpediente: string, actor: ActorRutaDoc) {
     const expediente = await this.repositorio.obtener(idExpediente);
     if (!expediente) throw new NotFoundError({ detail: 'El expediente no existe.' });
-    const esAdministrador = actor.roles.includes('SUPER_ADMIN');
-    if (!esAdministrador && (!actor.unidadOrganicaId || expediente.areaActualId !== actor.unidadOrganicaId)) {
+    const esAccesoGlobal = actor.roles.some((rol) => ROLES_ACCESO_GLOBAL.has(rol));
+    if (!esAccesoGlobal && (!actor.unidadOrganicaId || expediente.areaActualId !== actor.unidadOrganicaId)) {
       throw new ForbiddenError();
     }
     if (!actor.puedeVerExpediente || !await actor.puedeVerExpediente(idExpediente)) {

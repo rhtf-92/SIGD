@@ -80,3 +80,63 @@ WHERE NOT EXISTS (SELECT 1 FROM sigd_org.calendario_laboral WHERE fecha = '2026-
 INSERT INTO sigd_org.calendario_laboral (fecha, tipo_feriado, descripcion, unidad_territorial, es_laborable, base_legal, activo)
 SELECT '2026-12-25'::date, 'NACIONAL', 'Navidad', 'NACIONAL', FALSE, 'D.Leg. N° 713', TRUE
 WHERE NOT EXISTS (SELECT 1 FROM sigd_org.calendario_laboral WHERE fecha = '2026-12-25'::date AND unidad_territorial = 'NACIONAL');
+
+-- 5. Tipos documentales base (sigd_doc.tipo_documento) requeridos por TramiCore
+INSERT INTO sigd_doc.tipo_documento (codigo, nombre, extension, mime_type, tamano_maximo_mb, exige_firma, vigente)
+SELECT 'SOLICITUD', 'Solicitud', 'pdf', 'application/pdf', 25, FALSE, TRUE
+WHERE NOT EXISTS (SELECT 1 FROM sigd_doc.tipo_documento WHERE codigo = 'SOLICITUD');
+
+INSERT INTO sigd_doc.tipo_documento (codigo, nombre, extension, mime_type, tamano_maximo_mb, exige_firma, vigente)
+SELECT 'OFICIO', 'Oficio', 'pdf', 'application/pdf', 25, TRUE, TRUE
+WHERE NOT EXISTS (SELECT 1 FROM sigd_doc.tipo_documento WHERE codigo = 'OFICIO');
+
+INSERT INTO sigd_doc.tipo_documento (codigo, nombre, extension, mime_type, tamano_maximo_mb, exige_firma, vigente)
+SELECT 'INFORME', 'Informe Técnico', 'pdf', 'application/pdf', 25, FALSE, TRUE
+WHERE NOT EXISTS (SELECT 1 FROM sigd_doc.tipo_documento WHERE codigo = 'INFORME');
+
+-- 6. Área Mesa de Partes y asignación idempotente de área base para usuarios operativos sin área
+INSERT INTO sigd_org.area (codigo, nombre, area_padre_id, path, nivel, vigente)
+SELECT 'MESA_PARTES', 'Mesa de Partes', NULL, 'a.MESA_PARTES'::ltree, 1, TRUE
+WHERE NOT EXISTS (SELECT 1 FROM sigd_org.area WHERE codigo = 'MESA_PARTES');
+
+INSERT INTO sigd_auth.perfil_usuario (id_usuario, area_id, actualizado_en)
+SELECT ur.id_usuario, a.area_id, now()
+  FROM sigd_org.usuario_rol ur
+  JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id
+  JOIN sigd_org.area a ON a.codigo = CASE r.codigo
+    WHEN 'MESA_PARTES' THEN 'MESA_PARTES'
+    WHEN 'SECRETARIO' THEN 'SECRETARIA_ACADEMICA'
+    WHEN 'ESPECIALISTA' THEN 'SECRETARIA_ACADEMICA'
+    WHEN 'DIRECTOR' THEN 'DIRECCION'
+    WHEN 'ADMINISTRADOR' THEN 'ADMIN_SISTEMAS'
+    ELSE NULL
+  END
+ WHERE (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+   AND ur.area_id IS NULL
+ON CONFLICT (id_usuario) DO UPDATE
+  SET area_id = COALESCE(sigd_auth.perfil_usuario.area_id, EXCLUDED.area_id),
+      actualizado_en = now();
+
+UPDATE sigd_org.usuario_rol ur
+   SET area_id = a.area_id
+  FROM sigd_org.rol_sistema r,
+       sigd_org.area a
+ WHERE ur.rol_id = r.rol_id
+   AND ur.area_id IS NULL
+   AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+   AND a.codigo = CASE r.codigo
+     WHEN 'MESA_PARTES' THEN 'MESA_PARTES'
+     WHEN 'SECRETARIO' THEN 'SECRETARIA_ACADEMICA'
+     WHEN 'ESPECIALISTA' THEN 'SECRETARIA_ACADEMICA'
+     WHEN 'DIRECTOR' THEN 'DIRECCION'
+     WHEN 'ADMINISTRADOR' THEN 'ADMIN_SISTEMAS'
+     ELSE NULL
+   END
+   AND NOT EXISTS (
+     SELECT 1
+       FROM sigd_org.usuario_rol ur2
+      WHERE ur2.id_usuario = ur.id_usuario
+        AND ur2.rol_id = ur.rol_id
+        AND ur2.area_id = a.area_id
+        AND (ur2.vigente_hasta IS NULL OR ur2.vigente_hasta > now())
+   );

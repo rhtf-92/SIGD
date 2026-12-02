@@ -144,4 +144,36 @@ describe('Consulta RutaDoc', () => {
     await expect(servicio.obtener('c3401043-807f-41f3-9de8-a042e4b312d4', { id: 'x', roles: ['MESA_PARTES'] }))
       .rejects.toMatchObject({ status: 403 });
   });
+
+  it('permite acceso institucional a DIRECTOR y ADMINISTRADOR sin área asignada', async () => {
+    for (const rol of ['DIRECTOR', 'ADMINISTRADOR']) {
+      const repo = repositorioSimulado();
+      const servicio = new ServicioRutaDoc(repo);
+      const bandeja = await servicio.listar(filtros, { id: 'dir-1', roles: [rol], unidadOrganicaId: null });
+      expect(bandeja.elementos).toEqual([fila]);
+      expect(repo.listar).toHaveBeenCalledWith(filtros, ESTADOS_POR_PESTANA.PENDIENTES, null);
+
+      const detalle = await servicio.obtener(fila.idExpediente, {
+        id: 'dir-1',
+        roles: [rol],
+        unidadOrganicaId: null,
+        puedeVerExpediente: () => true,
+      });
+      expect(detalle.idExpediente).toBe(fila.idExpediente);
+    }
+  });
+
+  it('devuelve bandeja vacía sin 403 cuando un operador operativo aún no tiene área asignada', async () => {
+    for (const rol of ['DOCENTE', 'SECRETARIO', 'ESPECIALISTA', 'MESA_PARTES']) {
+      const repo = repositorioSimulado();
+      const resultado = await new ServicioRutaDoc(repo).listar(filtros, {
+        id: 'op-sin-area',
+        roles: [rol],
+        unidadOrganicaId: null,
+      });
+      expect(resultado.elementos).toEqual([]);
+      expect(resultado.tieneMas).toBe(false);
+      expect(repo.listar).not.toHaveBeenCalled();
+    }
+  });
 });
