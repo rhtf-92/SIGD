@@ -2562,8 +2562,8 @@
 .sigd-chatbot-bienvenida {
   position: absolute;
   z-index: 2;
-  right: calc(100% + 14px);
-  bottom: 4px;
+  right: 0;
+  bottom: auto;
   width: min(320px, calc(100vw - 100px));
   padding: 14px 15px 11px;
   border: 1px solid rgba(15, 23, 42, 0.1);
@@ -2575,52 +2575,35 @@
   pointer-events: auto;
 }
 
+.sigd-chatbot-bienvenida--sobre-avatar {
+  bottom: calc(100% + 14px);
+}
+
 .sigd-chatbot-bienvenida::after {
   position: absolute;
-  right: -8px;
-  bottom: 21px;
+  right: var(--sigd-chatbot-flecha, 24px);
+  bottom: -8px;
   width: 14px;
   height: 14px;
-  border-right: 1px solid rgba(15, 23, 42, 0.1);
+  border: 0;
   border-bottom: 1px solid rgba(15, 23, 42, 0.1);
+  border-right: 1px solid rgba(15, 23, 42, 0.1);
   background: #fff;
   content: "";
-  transform: rotate(-45deg);
+  transform: rotate(45deg);
 }
 
 .sigd-chatbot-bienvenida--derecha {
   right: auto;
-  left: calc(100% + 14px);
+  left: 0;
 }
 
 .sigd-chatbot-bienvenida--derecha::after {
   right: auto;
-  left: -8px;
-  border: 0;
-  border-top: 1px solid rgba(15, 23, 42, 0.1);
+  left: var(--sigd-chatbot-flecha, 24px);
+  border-right: 0;
   border-left: 1px solid rgba(15, 23, 42, 0.1);
   transform: rotate(-45deg);
-}
-
-.sigd-chatbot-bienvenida--debajo {
-  top: calc(100% + 14px);
-  bottom: auto;
-}
-
-.sigd-chatbot-bienvenida--debajo::after {
-  top: -8px;
-  right: 24px;
-  bottom: auto;
-  border: 0;
-  border-top: 1px solid rgba(15, 23, 42, 0.1);
-  border-left: 1px solid rgba(15, 23, 42, 0.1);
-  transform: rotate(45deg);
-}
-
-.sigd-chatbot-bienvenida--derecha.sigd-chatbot-bienvenida--debajo::after {
-  right: auto;
-  left: 24px;
-  transform: rotate(45deg);
 }
 
 .sigd-chatbot-bienvenida__texto {

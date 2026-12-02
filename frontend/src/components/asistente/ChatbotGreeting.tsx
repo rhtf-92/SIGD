@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { VolumeX, X } from "lucide-react";
 
 const SESSION_KEY = "sigd.chatbot.welcome.v1";
@@ -12,8 +12,8 @@ type EstadoGuardado = EstadoBienvenida | null;
 interface ChatbotGreetingProps {
   visible: boolean;
   alinearDerecha: boolean;
-  debajo: boolean;
   anchoMaximo: number;
+  desplazamientoFlecha?: number;
   onSpeakingChange?: (speaking: boolean) => void;
 }
 
@@ -59,8 +59,8 @@ function elegirIdioma(voices: SpeechSynthesisVoice[]): string {
 export default function ChatbotGreeting({
   visible,
   alinearDerecha,
-  debajo,
   anchoMaximo,
+  desplazamientoFlecha = 24,
   onSpeakingChange,
 }: ChatbotGreetingProps) {
   const [inicial] = useState(crearEstadoInicial);
@@ -222,14 +222,17 @@ export default function ChatbotGreeting({
 
   const clases = [
     "sigd-chatbot-bienvenida",
+    "sigd-chatbot-bienvenida--sobre-avatar",
     alinearDerecha ? "sigd-chatbot-bienvenida--derecha" : "",
-    debajo ? "sigd-chatbot-bienvenida--debajo" : "",
   ].filter(Boolean).join(" ");
 
   return (
     <aside
       className={clases}
-      style={{ maxWidth: anchoMaximo }}
+      style={{
+        maxWidth: anchoMaximo,
+        "--sigd-chatbot-flecha": `${desplazamientoFlecha}px`,
+      } as CSSProperties}
       role="status"
       aria-live="polite"
       aria-label="Bienvenida del asistente SIGD"

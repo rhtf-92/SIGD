@@ -60,7 +60,6 @@ describe("ChatbotGreeting", () => {
         <ChatbotGreeting
           visible
           alinearDerecha={false}
-          debajo={false}
           anchoMaximo={320}
           onSpeakingChange={onSpeakingChange}
         />
@@ -84,13 +83,13 @@ describe("ChatbotGreeting", () => {
     expect(window.sessionStorage.getItem("sigd.chatbot.welcome.v1")).toBe("reproducida");
     unmount();
 
-    render(<ChatbotGreeting visible alinearDerecha={false} debajo={false} anchoMaximo={320} />);
+    render(<ChatbotGreeting visible alinearDerecha={false} anchoMaximo={320} />);
     expect(screen.queryByRole("status", { name: "Bienvenida del asistente SIGD" })).not.toBeInTheDocument();
     expect(spoken).toHaveLength(1);
   });
 
   it("reintenta la voz durante la primera interacción cuando el navegador bloquea autoplay", async () => {
-    render(<ChatbotGreeting visible alinearDerecha={false} debajo={false} anchoMaximo={320} />);
+    render(<ChatbotGreeting visible alinearDerecha={false} anchoMaximo={320} />);
     await waitFor(() => expect(spoken).toHaveLength(1), { timeout: 3_000 });
     expect(spoken).toHaveLength(1);
     const primerIntento = spoken[0] as unknown as MockUtterance;
@@ -102,7 +101,7 @@ describe("ChatbotGreeting", () => {
   });
 
   it("permite silenciar la voz y conserva la bienvenida visible", async () => {
-    render(<ChatbotGreeting visible alinearDerecha={false} debajo={false} anchoMaximo={320} />);
+    render(<ChatbotGreeting visible alinearDerecha={false} anchoMaximo={320} />);
     await waitFor(() => expect(spoken).toHaveLength(1), { timeout: 3_000 });
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Silenciar bienvenida hablada" }));

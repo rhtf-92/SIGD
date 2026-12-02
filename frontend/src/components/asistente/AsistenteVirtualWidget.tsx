@@ -300,8 +300,8 @@ export default function AsistenteVirtualWidget() {
       <ChatbotGreeting
         visible={!abierto}
         alinearDerecha={saludoADerecha}
-        debajo={abrirAbajo}
         anchoMaximo={anchoMaximoSaludo}
+        desplazamientoFlecha={tamanoBoton / 2 - 7}
         onSpeakingChange={onSpeakingChange}
       />
 
