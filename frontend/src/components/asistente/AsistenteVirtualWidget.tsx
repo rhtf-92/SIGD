@@ -27,6 +27,7 @@ const PANEL_ALTO = 560;
 const TAMANO_AVATAR_DESKTOP = 120;
 const TAMANO_AVATAR_TABLET = 105;
 const TAMANO_AVATAR_MOVIL = 85;
+const SEPARACION_PANEL = 12;
 
 export function obtenerTamanoBoton(anchoVentana: number): number {
   if (anchoVentana <= 620) return TAMANO_AVATAR_MOVIL;
@@ -36,6 +37,28 @@ export function obtenerTamanoBoton(anchoVentana: number): number {
 
 function limitar(valor: number, minimo: number, maximo: number): number {
   return Math.min(Math.max(valor, minimo), Math.max(minimo, maximo));
+}
+
+function obtenerAlturaPanel(altoVentana: number, tamano: number): number {
+  return Math.min(
+    PANEL_ALTO,
+    Math.max(0, altoVentana - tamano - MARGEN_PANTALLA * 3),
+  );
+}
+
+function obtenerPosicionConPanelEncima(
+  posicion: { x: number; y: number },
+  anchoVentana: number,
+  altoVentana: number,
+  tamano: number,
+): { x: number; y: number } {
+  const alturaPanel = obtenerAlturaPanel(altoVentana, tamano);
+  const yMinimo = alturaPanel + MARGEN_PANTALLA * 2;
+  const yMaximo = altoVentana - tamano - MARGEN_PANTALLA;
+  return {
+    x: limitar(posicion.x, MARGEN_PANTALLA, anchoVentana - tamano - MARGEN_PANTALLA),
+    y: limitar(Math.max(posicion.y, yMinimo), yMinimo, yMaximo),
+  };
 }
 
 export function obtenerPosicionRedimensionada(
@@ -167,19 +190,22 @@ export default function AsistenteVirtualWidget() {
       const siguienteTamano = obtenerTamanoBoton(w);
       setTamanoBoton(siguienteTamano);
       setViewport({ w, h });
-      setPosicion((actual) =>
-        obtenerPosicionRedimensionada(
+      setPosicion((actual) => {
+        const redimensionada = obtenerPosicionRedimensionada(
           actual,
           w,
           h,
           siguienteTamano,
           posicionPersonalizada.current,
-        ),
-      );
+        );
+        return abierto
+          ? obtenerPosicionConPanelEncima(redimensionada, w, h, siguienteTamano)
+          : redimensionada;
+      });
     };
     window.addEventListener("resize", alRedimensionar);
     return () => window.removeEventListener("resize", alRedimensionar);
-  }, []);
+  }, [abierto]);
 
   useEffect(() => {
     if (contenedorRef.current) {
@@ -216,6 +242,9 @@ export default function AsistenteVirtualWidget() {
       Math.hypot(dx, dy),
     );
     if (arrastre.current.movido < UMBRAL_ARRASTRE) return;
+    const yMinimo = abierto
+      ? obtenerAlturaPanel(viewport.h, tamanoBoton) + MARGEN_PANTALLA * 2
+      : MARGEN_PANTALLA;
     setPosicion({
       x: limitar(
         arrastre.current.posX + dx,
@@ -224,7 +253,7 @@ export default function AsistenteVirtualWidget() {
       ),
       y: limitar(
         arrastre.current.posY + dy,
-        MARGEN_PANTALLA,
+        yMinimo,
         viewport.h - tamanoBoton - MARGEN_PANTALLA,
       ),
     });
@@ -251,6 +280,11 @@ export default function AsistenteVirtualWidget() {
       ignorarClick.current = false;
       return;
     }
+    if (!abierto) {
+      setPosicion((actual) =>
+        obtenerPosicionConPanelEncima(actual, viewport.w, viewport.h, tamanoBoton),
+      );
+    }
     setAbierto((valor) => !valor);
   };
 
@@ -265,10 +299,22 @@ export default function AsistenteVirtualWidget() {
     mensajes[mensajes.length - 1]?.sugerencias ?? []
   ).slice(0, 2);
 
-  const abrirAbajo =
-    posicion.y < Math.min(PANEL_ALTO, viewport.h - 120) + MARGEN_PANTALLA;
-  const alinearIzquierda =
+  const alinearPanelHaciaLaDerecha =
     posicion.x < PANEL_ANCHO - tamanoBoton + MARGEN_PANTALLA;
+  const anchoPanel = Math.max(
+    0,
+    Math.min(PANEL_ANCHO, viewport.w - MARGEN_PANTALLA * 2),
+  );
+  const altoPanel = obtenerAlturaPanel(viewport.h, tamanoBoton);
+  const xPanelPreferido = alinearPanelHaciaLaDerecha
+    ? posicion.x
+    : posicion.x + tamanoBoton - anchoPanel;
+  const xPanel = limitar(
+    xPanelPreferido,
+    MARGEN_PANTALLA,
+    viewport.w - anchoPanel - MARGEN_PANTALLA,
+  );
+  const yPanel = posicion.y - altoPanel - SEPARACION_PANEL;
   const espacioSaludoIzquierda = Math.max(0, posicion.x - MARGEN_PANTALLA - 14);
   const espacioSaludoDerecha = Math.max(
     0,
@@ -307,9 +353,16 @@ export default function AsistenteVirtualWidget() {
 
       {abierto ? (
         <section
-          className={`sigd-asistente-panel${
-            abrirAbajo ? " sigd-asistente-panel--abajo" : ""
-          }${alinearIzquierda ? " sigd-asistente-panel--izquierda" : ""}`}
+          className="sigd-asistente-panel"
+          style={{
+            position: "fixed",
+            left: xPanel,
+            top: yPanel,
+            right: "auto",
+            bottom: "auto",
+            width: anchoPanel,
+            height: altoPanel,
+          }}
           aria-label="Asistente virtual del SIGD"
         >
           <header className="sigd-asistente-header">

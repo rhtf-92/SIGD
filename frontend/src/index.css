@@ -2682,16 +2682,6 @@
   backdrop-filter: blur(14px);
 }
 
-.sigd-asistente-panel--abajo {
-  top: calc(100% + 12px);
-  bottom: auto;
-}
-
-.sigd-asistente-panel--izquierda {
-  left: 0;
-  right: auto;
-}
-
 .sigd-asistente-header {
   display: flex;
   align-items: center;
@@ -2822,21 +2812,6 @@
 .sigd-asistente-puntos:nth-of-type(3) { animation-delay: 0.4s; }
 
 @keyframes sigd-asistente-punto { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
-
-@media (max-width: 620px) {
-  .sigd-asistente-panel {
-    position: fixed;
-    left: 12px;
-    right: 12px;
-    top: auto;
-    bottom: 92px;
-    width: auto;
-    height: calc(100vh - 110px);
-  }
-
-  .sigd-asistente-panel--abajo { top: 92px; bottom: auto; }
-  .sigd-asistente-panel--izquierda { left: 12px; right: 12px; }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .sigd-asistente-puntos { animation: none; }
