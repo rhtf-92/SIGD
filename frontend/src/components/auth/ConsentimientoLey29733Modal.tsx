@@ -27,6 +27,22 @@ function ConsentimientoLey29733ModalContent({
   onClose,
   onSubmit,
 }: ConsentimientoLey29733ModalProps) {
+  if (!isOpen) return null;
+
+  return (
+    <ConsentimientoModalContent
+      isSubmitting={isSubmitting}
+      onClose={onClose}
+      onSubmit={onSubmit}
+    />
+  );
+}
+
+function ConsentimientoModalContent({
+  isSubmitting = false,
+  onClose,
+  onSubmit,
+}: Omit<ConsentimientoLey29733ModalProps, "isOpen">) {
   const [consentimiento, setConsentimiento] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

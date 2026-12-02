@@ -41,10 +41,23 @@ export interface DtoConsultaPublica {
 export default function ConsultaPublicaPage() {
   const { cut } = useParams<{ cut: string }>();
   const navigate = useNavigate();
+  const claveConsulta = cut?.trim().toUpperCase() ?? '';
   const [cutInput, setCutInput] = useState(cut ?? '');
-  const [resultado, setResultado] = useState<DtoConsultaPublica | null>(null);
-  const [cargando, setCargando] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [claveSincronizada, setClaveSincronizada] = useState(cut ?? null);
+  const [consulta, setConsulta] = useState<{
+    clave: string;
+    datos: DtoConsultaPublica | null;
+    error: string | null;
+  } | null>(null);
+
+  if (cut !== claveSincronizada) {
+    setClaveSincronizada(cut ?? null);
+    setCutInput(cut ?? '');
+  }
+
+  const cargando = claveConsulta.length > 0 && consulta?.clave !== claveConsulta;
+  const error = consulta?.clave === claveConsulta ? consulta.error : null;
+  const resultado = consulta?.clave === claveConsulta ? consulta.datos : null;
 
   const consultar = useCallback(async (codigoCut: string) => {
     const trimmed = codigoCut.trim().toUpperCase();

@@ -77,7 +77,7 @@ export const TramiteWizard: React.FC<TramiteWizardProps> = ({
 
   const handleSuccess = useCallback(
     (cargo: CargoDigitalResponse, cut: string) => {
-      setModalAbierto(true);
+      setCargoCerrado(null);
       if (onSuccess) {
         onSuccess(cargo, cut);
       }
@@ -134,7 +134,7 @@ export const TramiteWizard: React.FC<TramiteWizardProps> = ({
       {state.cargoEmitido && (
         <CargoDigitalModal
           isOpen={modalAbierto}
-          onClose={() => setModalAbierto(false)}
+          onClose={() => setCargoCerrado(state.cargoEmitido?.cut ?? null)}
           cargo={state.cargoEmitido}
         />
       )}

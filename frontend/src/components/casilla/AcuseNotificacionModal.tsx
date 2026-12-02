@@ -58,6 +58,23 @@ function AcuseNotificacionModalContent({
   onClose,
   onAcuseGenerado,
 }: AcuseNotificacionModalProps) {
+  if (!isOpen || !notificacion) return null;
+
+  return (
+    <AcuseModalContent
+      key={notificacion.id}
+      notificacion={notificacion}
+      onClose={onClose}
+      onAcuseGenerado={onAcuseGenerado}
+    />
+  );
+}
+
+function AcuseModalContent({
+  notificacion: currentNotification,
+  onClose,
+  onAcuseGenerado,
+}: Omit<AcuseNotificacionModalProps, "isOpen"> & { notificacion: Notificacion }) {
   const [confirmed, setConfirmed] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [acuse, setAcuse] = useState<AcuseEmitidoServidor | null>(null);
@@ -126,7 +143,7 @@ function AcuseNotificacionModalContent({
             {acuse ? "Acuse registrado" : "Confirmación de notificación"}
           </h2>
           <p className="mt-1 text-sm text-slate-300">
-            {notificacion.numeroNotificacion} · {notificacion.numeroExpediente}
+            {currentNotification.numeroNotificacion} · {currentNotification.numeroExpediente}
           </p>
         </header>
 
