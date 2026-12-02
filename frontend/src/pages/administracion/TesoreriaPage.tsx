@@ -120,6 +120,7 @@ export default function TesoreriaPage() {
   const [pestana, setPestana] = useState<Pestana>("pagos");
   const [resumen, setResumen] = useState<ResumenTesoreria | null>(null);
   const [tarifas, setTarifas] = useState<TarifaTesoreria[]>([]);
+  const [cargandoTarifas, setCargandoTarifas] = useState(true);
   const [pagos, setPagos] = useState<PagoTesoreria[]>([]);
   const [totalPagos, setTotalPagos] = useState(0);
   const [pagina, setPagina] = useState(1);
@@ -129,6 +130,7 @@ export default function TesoreriaPage() {
   const [desde, setDesde] = useState("");
   const [hasta, setHasta] = useState("");
   const [rutas, setRutas] = useState<RutaAtencionTesoreria[]>([]);
+  const [cargandoRutas, setCargandoRutas] = useState(true);
   const [reporte, setReporte] = useState<ReporteConcepto[]>([]);
   const [cargandoReporte, setCargandoReporte] = useState(false);
   const [cargando, setCargando] = useState(true);
@@ -136,6 +138,7 @@ export default function TesoreriaPage() {
   const [mostrarFormulario, setMostrarFormulario] = useState(false);
   const [mensaje, setMensaje] = useState("");
   const [error, setError] = useState("");
+  const [errorCatalogos, setErrorCatalogos] = useState("");
   const [pagoEnRevision, setPagoEnRevision] = useState<PagoTesoreria | null>(null);
   const [accionRevision, setAccionRevision] = useState<AccionRevision | null>(null);
   const [pagoSubsanar, setPagoSubsanar] = useState<PagoTesoreria | null>(null);
@@ -171,18 +174,24 @@ export default function TesoreriaPage() {
   }, [busqueda, codigo, desde, hasta, estado, pagina]);
 
   const cargarCatalogos = useCallback(async () => {
-    try {
-      const [resumenRes, tarifarioRes, rutasRes] = await Promise.all([
-        apiClient.get<{ resumen: ResumenTesoreria }>("/api/v1/tesoreria/admin/resumen"),
-        apiClient.get<{ tarifas: TarifaTesoreria[] }>("/api/v1/tesoreria/admin/tarifario"),
-        apiClient.get<{ rutas: RutaAtencionTesoreria[] }>("/api/v1/tesoreria/admin/rutas-tupa"),
-      ]);
-      setResumen(resumenRes.data.resumen);
-      setTarifas(tarifarioRes.data.tarifas);
-      setRutas(rutasRes.data.rutas);
-    } catch (causa) {
-      setError(mensajeError(causa, "No se pudieron cargar los datos de Tesorería."));
-    }
+    const fallas: string[] = [];
+    setCargandoTarifas(true);
+    setCargandoRutas(true);
+
+    const resumenTask = apiClient.get<{ resumen: ResumenTesoreria }>("/api/v1/tesoreria/admin/resumen")
+      .then(({ data }) => setResumen(data.resumen))
+      .catch((causa: unknown) => fallas.push(`Resumen: ${mensajeError(causa, "no disponible")}`));
+    const tarifarioTask = apiClient.get<{ tarifas: TarifaTesoreria[] }>("/api/v1/tesoreria/admin/tarifario")
+      .then(({ data }) => setTarifas(data.tarifas))
+      .catch((causa: unknown) => fallas.push(`Tarifario TUPA: ${mensajeError(causa, "no se pudo cargar")}`))
+      .finally(() => setCargandoTarifas(false));
+    const rutasTask = apiClient.get<{ rutas: RutaAtencionTesoreria[] }>("/api/v1/tesoreria/admin/rutas-tupa")
+      .then(({ data }) => setRutas(data.rutas))
+      .catch((causa: unknown) => fallas.push(`Rutas por concepto: ${mensajeError(causa, "no se pudieron cargar; verifica que la migración 28 esté aplicada")}`))
+      .finally(() => setCargandoRutas(false));
+
+    await Promise.all([resumenTask, tarifarioTask, rutasTask]);
+    setErrorCatalogos(fallas.join(" "));
   }, []);
 
   useEffect(() => {
@@ -358,6 +367,7 @@ export default function TesoreriaPage() {
 
         {mensaje && <p role="status" className="mb-5 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{mensaje}</p>}
         {error && <p role="alert" className="mb-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">{error}</p>}
+        {errorCatalogos && <p role="alert" className="mb-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">{errorCatalogos}</p>}
 
         <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
           <article className="rounded-xl border border-amber-200 bg-white p-5 shadow-sm">
@@ -492,7 +502,7 @@ export default function TesoreriaPage() {
               <h2 id="tarifario-heading" className="text-xl font-bold">Conceptos del tarifario TUPA</h2>
               <p className="mt-1 text-sm text-slate-600">Versión 2026. Los importes aplicados al registrar un pago se copian a su historial y permanecen inmutables.</p>
             </div>
-            {cargando ? <p role="status" className="rounded-lg bg-slate-50 p-5 text-center text-sm text-slate-600">Cargando conceptos…</p> : (
+            {cargandoTarifas ? <p role="status" className="rounded-lg bg-slate-50 p-5 text-center text-sm text-slate-600">Cargando conceptos…</p> : (
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                 {consultaTarifas.map((tarifa) => (
                   <article key={tarifa.id} className={`rounded-xl border p-4 ${tarifa.modoImporte === "REVISION" ? "border-amber-200 bg-amber-50/60" : "border-slate-200 bg-white"}`}>
@@ -518,7 +528,7 @@ export default function TesoreriaPage() {
               <p>Las rutas se configuran por concepto y variante. La fuente local del TUPA describe requisitos para algunos trámites, pero no define todas las secuencias internas; cada ruta queda pendiente hasta aprobación institucional.</p>
               <p className="mt-1">Guardar un borrador no deriva expedientes ni cambia estados documentales. La ruta aprobada aún requiere integración formal con RutaDoc antes de aplicarse.</p>
             </div>
-            {cargando ? <p role="status" className="rounded-lg bg-slate-50 p-5 text-center text-sm text-slate-600">Cargando rutas…</p> : (
+            {cargandoRutas ? <p role="status" className="rounded-lg bg-slate-50 p-5 text-center text-sm text-slate-600">Cargando rutas…</p> : (
               <div className="grid gap-4 xl:grid-cols-2">
                 {rutas.map((ruta) => (
                   <RutaTupaEditor
