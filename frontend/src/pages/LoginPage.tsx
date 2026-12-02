@@ -28,6 +28,7 @@ const NOMBRE_ROL: Record<RolInstitucional, string> = {
   DOCENTE: 'Docente',
   MESA_PARTES: 'Mesa de Partes',
   ESTUDIANTE: 'Estudiante',
+  TESORERO: 'Tesorería',
 };
 
 const FUNCIONES_SIGD = [
@@ -43,6 +44,7 @@ const DESTINO_POR_ROL: Record<UsuarioPerfil['rol'], string> = {
   DOCENTE: '/expedientes',
   MESA_PARTES: '/tramite/ventanilla-presencial',
   ESTUDIANTE: '/casilla',
+  TESORERO: '/tesoreria',
 };
 
 type FaseValidacion = 'idle' | 'validando' | 'verificando' | 'autorizado' | 'rechazado';

@@ -30,6 +30,12 @@ export const PERMISOS_RBAC = {
   MAESTRAS_GESTIONAR: 'maestras:gestionar',
   CALENDARIO_LEER: 'calendario:leer',
   CALENDARIO_GESTIONAR: 'calendario:gestionar',
+  TESORERIA_LEER: 'tesoreria:leer',
+  TESORERIA_REGISTRAR: 'tesoreria:registrar',
+  TESORERIA_VALIDAR: 'tesoreria:validar',
+  TESORERIA_RESULTADO: 'tesoreria:resultado',
+  TESORERIA_RUTAS_CONFIGURAR: 'tesoreria:rutas:configurar',
+  TESORERIA_RUTAS_APROBAR: 'tesoreria:rutas:aprobar',
 } as const;
 
 export type PermisoRbac = (typeof PERMISOS_RBAC)[keyof typeof PERMISOS_RBAC];

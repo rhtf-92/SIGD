@@ -7,9 +7,12 @@
 import { Link } from "react-router-dom";
 
 import NotificationList from "../../components/casilla/NotificacionList";
+import { CasillaBadgeRealtime } from "../../components/casilla/CasillaBadgeRealtime";
+import { mensajeErrorCasilla } from "../../components/casilla/mensajeErrorCasilla";
 import NotificacionDetailModal from "../../components/casilla/NotificacionDetailModal";
 import ConsultaExpedientePublico from "../../components/tramite/ConsultaExpedientePublico";
 import { useCasilla } from "../../hooks/useCasilla";
+import { useCasillaNotifications } from "../../hooks/useCasillaNotifications";
 import { useAuthStore, type UsuarioPerfil } from "../../stores/authStore";
 import "../../styles/consulta-publica.css";
 
@@ -75,8 +78,9 @@ function CasillaConsultaPublica() {
 function CasillaAutenticada({
   usuario,
 }: {
-  usuario: Pick<UsuarioPerfil, "nombreCompleto" | "correo">;
+  usuario: Pick<UsuarioPerfil, "id" | "nombreCompleto" | "correo">;
 }) {
+  const realtime = useCasillaNotifications(usuario.id);
   const {
     filtros,
     hasActiveFilters,
@@ -91,16 +95,24 @@ function CasillaAutenticada({
     notificaciones,
     meta,
     isLoading,
+    isFetching,
     isError,
+    error,
     refetch,
     stats,
     isLoadingStats,
-    isModalOpen,
+    isFetchingStats,
+    statsError,
+    refetchStats,
     selectedNotificacion,
     openDetalle,
     closeDetalle,
     generarAcuse,
     isGenerandoAcuse,
+    generarAcuseError,
+    registrarLectura,
+    isRegistrandoLectura,
+    lecturaError,
   } = useCasilla();
 
   return (
@@ -132,6 +144,7 @@ function CasillaAutenticada({
 
             {/* Ficha del Administrado y Dirección de Casilla */}
             <div className="flex items-center gap-3.5">
+              <CasillaBadgeRealtime {...realtime} noLeidas={stats?.noLeidos} isLoadingStats={isLoadingStats} />
               <div className="flex items-center gap-3.5 rounded-2xl border border-blue-200 bg-gradient-to-r from-blue-50/70 to-indigo-50/50 p-3.5 shadow-xs">
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-700 font-bold text-white shadow-sm">
                   @
@@ -150,12 +163,6 @@ function CasillaAutenticada({
                   </div>
                 </div>
               </div>
-              <Link
-                to="/"
-                className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
-              >
-                ← Volver al inicio
-              </Link>
             </div>
           </div>
         </div>
@@ -185,6 +192,14 @@ function CasillaAutenticada({
         </section>
 
         {/* Métricas y Contadores de la Casilla */}
+        {statsError && (
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">
+            <p>No se pudieron cargar los contadores. {mensajeErrorCasilla(statsError, "")}</p>
+            <button type="button" disabled={isFetchingStats} onClick={() => void refetchStats()} className="mt-2 font-semibold underline">
+              Reintentar estadísticas
+            </button>
+          </div>
+        )}
         <section className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           {/* Total */}
           <div className="rounded-2xl border border-slate-200 bg-white p-4.5 shadow-xs transition hover:shadow-md">
@@ -197,7 +212,7 @@ function CasillaAutenticada({
               </span>
             </div>
             <p className="mt-2 text-2xl font-black text-slate-900 sm:text-3xl">
-              {isLoadingStats ? "..." : stats.total}
+              {isLoadingStats ? "..." : stats?.total ?? "—"}
             </p>
             <p className="mt-1 text-[11px] text-slate-500">
               Registros en su buzón oficial
@@ -216,14 +231,14 @@ function CasillaAutenticada({
                 No Leídos
               </span>
               <span className="relative flex h-3 w-3">
-                {stats.noLeidos > 0 && (
+                {stats && stats.noLeidos > 0 && (
                   <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
                 )}
                 <span className="relative inline-flex h-3 w-3 rounded-full bg-amber-500" />
               </span>
             </div>
             <p className="mt-2 text-2xl font-black text-amber-900 sm:text-3xl">
-              {isLoadingStats ? "..." : stats.noLeidos}
+              {isLoadingStats ? "..." : stats?.noLeidos ?? "—"}
             </p>
             <p className="mt-1 text-[11px] text-amber-700 font-semibold">
               Requieren su lectura y revisión
@@ -261,7 +276,7 @@ function CasillaAutenticada({
               </svg>
             </div>
             <p className="mt-2 text-2xl font-black text-slate-800 sm:text-3xl">
-              {isLoadingStats ? "..." : stats.leidos}
+              {isLoadingStats ? "..." : stats?.leidos ?? "—"}
             </p>
             <p className="mt-1 text-[11px] text-slate-500">
               Consultados sin acuse emitido
@@ -294,7 +309,7 @@ function CasillaAutenticada({
               </svg>
             </div>
             <p className="mt-2 text-2xl font-black text-emerald-900 sm:text-3xl">
-              {isLoadingStats ? "..." : stats.notificados}
+              {isLoadingStats ? "..." : stats?.notificados ?? "—"}
             </p>
             <p className="mt-1 text-[11px] text-emerald-700 font-semibold">
               Con fecha y hash registrados
@@ -309,7 +324,9 @@ function CasillaAutenticada({
           filtros={filtros}
           hasActiveFilters={hasActiveFilters}
           isLoading={isLoading}
+          isFetching={isFetching}
           isError={isError}
+          error={error}
           onSelectNotificacion={openDetalle}
           onSetTipo={setTipo}
           onSetEstado={setEstado}
@@ -324,23 +341,30 @@ function CasillaAutenticada({
       </div>
 
       {/* Modal Accesible de Detalle del Acto Administrativo y Acuse Digital */}
-      <NotificacionDetailModal
-        isOpen={isModalOpen}
-        notificacion={selectedNotificacion}
-        isGenerandoAcuse={isGenerandoAcuse}
-        onClose={closeDetalle}
-        onGenerarAcuse={generarAcuse}
-      />
+      {selectedNotificacion && (
+        <NotificacionDetailModal
+          key={selectedNotificacion.id}
+          notificacion={selectedNotificacion}
+          isRegistrandoLectura={isRegistrandoLectura}
+          lecturaError={lecturaError}
+          onRegistrarLectura={registrarLectura}
+          isGenerandoAcuse={isGenerandoAcuse}
+          acuseError={generarAcuseError}
+          onClose={closeDetalle}
+          onGenerarAcuse={generarAcuse}
+        />
+      )}
     </main>
   );
 }
 
 export default function CasillaElectronicaPage() {
-  const usuario = useAuthStore((state) => state.usuario);
+  const usuario = useAuthStore((state) => state.isAuthenticated && state.accessToken ? state.usuario : null);
+  const version = useAuthStore((state) => state.versionSesion);
 
   if (!usuario) {
     return <CasillaConsultaPublica />;
   }
 
-  return <CasillaAutenticada usuario={usuario} />;
+  return <CasillaAutenticada key={`${usuario.id}:${version}`} usuario={usuario} />;
 }

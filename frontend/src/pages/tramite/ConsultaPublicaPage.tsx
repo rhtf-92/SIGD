@@ -1,6 +1,8 @@
 import { ShieldCheck, LogIn } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import ConsultaExpedientePublico from '../../components/tramite/ConsultaExpedientePublico';
+import PagoResultadoPublico from '../../components/tesoreria/PagoResultadoPublico';
+import { useAuthStore } from '../../stores/authStore';
 import '../../styles/consulta-publica.css';
 
 export type {
@@ -11,6 +13,7 @@ export type {
 
 export default function ConsultaPublicaPage() {
   const { cut } = useParams<{ cut: string }>();
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
 
   return (
     <main className="sigd-public-page">
@@ -21,6 +24,7 @@ export default function ConsultaPublicaPage() {
           mostrarEnlacePortal
           asPageHeading
         />
+        <PagoResultadoPublico cut={cut} />
 
         <section className="sigd-public-cta">
           <div className="sigd-public-cta-copy">
@@ -34,10 +38,12 @@ export default function ConsultaPublicaPage() {
               <ShieldCheck size={16} aria-hidden="true" />
               <span>Validar documento firmado (CVD)</span>
             </Link>
-            <Link to="/login" className="sigd-public-btn-primary">
-              <LogIn size={16} aria-hidden="true" />
-              <span>Iniciar sesión con cuenta institucional</span>
-            </Link>
+            {!isAuthenticated && (
+              <Link to="/login" className="sigd-public-btn-primary">
+                <LogIn size={16} aria-hidden="true" />
+                <span>Iniciar sesión con cuenta institucional</span>
+              </Link>
+            )}
           </div>
         </section>
       </div>

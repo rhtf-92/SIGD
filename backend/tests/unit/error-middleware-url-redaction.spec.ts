@@ -12,12 +12,15 @@ describe('redacción de tokens SSE en errores HTTP', () => {
     app.get('/api/v1/realtime/stream', () => { throw new Error('fallo interno'); });
     app.use(errorMiddleware);
 
-    const response = await request(app).get('/api/v1/realtime/stream?token=jwt-secreto&canales=casilla');
+    const response = await request(app).get('/api/v1/realtime/stream?token=jwt-secreto&canales=casilla')
+      .set('Authorization', 'Bearer credencial-privada');
 
     expect(response.status).toBe(500);
     expect(response.body.instance).toBe('/api/v1/realtime/stream');
     expect(JSON.stringify(response.body)).not.toContain('jwt-secreto');
     expect(errorLog.mock.calls.flat().join(' ')).not.toContain('jwt-secreto');
     expect(errorLog.mock.calls.flat().join(' ')).not.toContain('?token=');
+    expect(JSON.stringify(response.body)).not.toContain('credencial-privada');
+    expect(errorLog.mock.calls.flat().join(' ')).not.toContain('credencial-privada');
   });
 });

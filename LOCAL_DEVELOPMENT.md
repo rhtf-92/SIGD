@@ -20,7 +20,8 @@ política del equipo. En ejecuciones posteriores se conserva la base existente.
 
 URLs y puertos predeterminados:
 
-- Frontend: http://localhost:5173/login
+- Inicio para estudiantes: http://localhost:5173/
+- Acceso del personal: http://localhost:5173/login
 - Backend/API: http://localhost:3001/api/v1
 - Readiness: http://localhost:3001/ready
 - PostgreSQL 18: `localhost:5434`, base `sigd_prueba`

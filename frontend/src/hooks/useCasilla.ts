@@ -5,9 +5,12 @@
  */
 
 import { useCallback, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { casillaService } from "../services/casillaService";
+import { CASILLA_QUERY_KEYS } from "../config/casillaCache";
+import { useAuthStore } from "../stores/authStore";
+import { ApiHttpError } from "../types/api";
 import type {
   EstadoNotificacion,
   FiltrosCasilla,
@@ -15,12 +18,9 @@ import type {
   TipoNotificacion,
 } from "../types/casilla";
 
-export const CASILLA_QUERY_KEYS = {
-  all: ["casilla"] as const,
-  list: (filtros: FiltrosCasilla) => ["casilla", "list", filtros] as const,
-  detail: (id: string) => ["casilla", "detail", id] as const,
-  stats: ["casilla", "stats"] as const,
-};
+function reintentarConsulta(fallos: number, error: Error) {
+  return fallos < 1 && error instanceof ApiHttpError && error.problemDetails.retryable;
+}
 
 const FILTROS_INICIALES: FiltrosCasilla = {
   tipo: "TODOS",
@@ -34,6 +34,15 @@ const FILTROS_INICIALES: FiltrosCasilla = {
 
 export function useCasilla() {
   const queryClient = useQueryClient();
+  const usuarioId = useAuthStore((s) => s.isAuthenticated && s.accessToken ? s.usuario?.id : undefined);
+  const version = useAuthStore((s) => s.versionSesion);
+  const scope = CASILLA_QUERY_KEYS.sesion(usuarioId ?? "", version);
+  const lecturaKey = [...scope, "lectura"];
+  const acuseKey = [...scope, "acuse"];
+  const sigueVigente = () => Boolean(usuarioId) && useAuthStore.getState().versionSesion === version;
+  function exigirSesion() {
+    if (!sigueVigente()) throw new Error("La sesión cambió.");
+  }
 
   // Estado de filtros y paginación
   const [filtros, setFiltros] = useState<FiltrosCasilla>(FILTROS_INICIALES);
@@ -41,100 +50,129 @@ export function useCasilla() {
   // Estado del modal de detalle
   const [selectedNotificacion, setSelectedNotificacion] =
     useState<Notificacion | null>(null);
-  const [isModalOpen, setIsModalOpen] = useState(false);
 
   // Query: Listado paginado de notificaciones
   const notificacionesQuery = useQuery({
-    queryKey: CASILLA_QUERY_KEYS.list(filtros),
-    queryFn: () => casillaService.getNotificaciones(filtros),
+    queryKey: [...scope, "list", filtros],
+    enabled: Boolean(usuarioId),
+    queryFn: ({ signal }) => casillaService.getNotificaciones(filtros, signal),
+    retry: reintentarConsulta,
   });
 
   // Query: Estadísticas y contadores
   const statsQuery = useQuery({
-    queryKey: CASILLA_QUERY_KEYS.stats,
-    queryFn: () => casillaService.getEstadisticas(),
+    queryKey: [...scope, "stats"],
+    enabled: Boolean(usuarioId),
+    queryFn: ({ signal }) => casillaService.getEstadisticas(signal),
+    retry: reintentarConsulta,
   });
 
   // Mutation: Marcar como leído
   const marcarLeidoMutation = useMutation({
-    mutationFn: (id: string) => casillaService.marcarComoLeido(id),
+    mutationKey: lecturaKey,
+    mutationFn: (id: string) => {
+      exigirSesion();
+      return casillaService.marcarComoLeido(id);
+    },
     onSuccess: (notificacionActualizada) => {
-      // Actualizar la notificación en el modal si está abierta
-      setSelectedNotificacion((prev) =>
-        prev && prev.id === notificacionActualizada.id
-          ? notificacionActualizada
-          : prev,
-      );
-
-      // Invalidar listas y estadísticas para sincronizar UI
-      queryClient.invalidateQueries({ queryKey: CASILLA_QUERY_KEYS.all });
+      if (!sigueVigente()) return;
+      setSelectedNotificacion((prev) => {
+        if (prev?.id !== notificacionActualizada.id) return prev;
+        // Un PATCH iniciado antes del acuse puede traer una versión anterior.
+        if (prev.acuse && !notificacionActualizada.acuse) {
+          return { ...prev, fechaLecturaIso: notificacionActualizada.fechaLecturaIso };
+        }
+        return notificacionActualizada;
+      });
+      void queryClient.invalidateQueries({ queryKey: scope });
     },
   });
 
   // Mutation: Generar acuse digital legal
   const generarAcuseMutation = useMutation({
-    mutationFn: (notificacionId: string) =>
-      casillaService.generarAcuseLegal(notificacionId),
+    mutationKey: acuseKey,
+    mutationFn: (id: string) => {
+      exigirSesion();
+      return casillaService.generarAcuseLegal(id);
+    },
     onSuccess: (resultado) => {
-      // Actualizar la notificación activa con el acuse generado
-      setSelectedNotificacion(resultado.notificacionActualizada);
-
-      // Sincronizar listas y contadores en caché
-      queryClient.invalidateQueries({ queryKey: CASILLA_QUERY_KEYS.all });
+      if (!sigueVigente()) return;
+      const actualizada = resultado.notificacionActualizada;
+      setSelectedNotificacion((prev) => prev?.id === actualizada.id ? {
+        ...actualizada,
+        fechaLecturaIso: actualizada.fechaLecturaIso ?? prev.fechaLecturaIso,
+      } : prev);
+      void queryClient.invalidateQueries({ queryKey: scope });
     },
   });
+
+  const seleccionId = selectedNotificacion?.id;
+  const estadoLectura = useMutationState({
+    filters: { mutationKey: lecturaKey },
+    select: (m) => ({ id: m.state.variables, status: m.state.status, error: m.state.error }),
+  }).filter((m) => m.id === seleccionId).at(-1);
+  const estadoAcuse = useMutationState({
+    filters: { mutationKey: acuseKey },
+    select: (m) => ({ id: m.state.variables, status: m.state.status, error: m.state.error }),
+  }).filter((m) => m.id === seleccionId).at(-1);
+
+  function registrarLectura(id: string) {
+    if (!sigueVigente() || queryClient.isMutating({
+      mutationKey: lecturaKey, predicate: (m) => m.state.variables === id,
+    })) return;
+    marcarLeidoMutation.mutate(id);
+  }
+
+  function generarAcuse(id: string) {
+    if (!sigueVigente() || queryClient.isMutating({
+      mutationKey: acuseKey, predicate: (m) => m.state.variables === id,
+    })) return;
+    generarAcuseMutation.mutate(id);
+  }
 
   // Handlers para actualizar filtros
   const handleSetTipo = useCallback((tipo: TipoNotificacion | "TODOS") => {
     setFiltros((prev) => ({ ...prev, tipo, page: 1 }));
-  }, []);
+  }, [setFiltros]);
 
   const handleSetEstado = useCallback((estado: EstadoNotificacion | "TODOS") => {
     setFiltros((prev) => ({ ...prev, estado, page: 1 }));
-  }, []);
+  }, [setFiltros]);
 
   const handleSetFechaInicio = useCallback((fechaInicio: string) => {
     setFiltros((prev) => ({ ...prev, fechaInicio, page: 1 }));
-  }, []);
+  }, [setFiltros]);
 
   const handleSetFechaFin = useCallback((fechaFin: string) => {
     setFiltros((prev) => ({ ...prev, fechaFin, page: 1 }));
-  }, []);
+  }, [setFiltros]);
 
   const handleSetBusqueda = useCallback((busqueda: string) => {
     setFiltros((prev) => ({ ...prev, busqueda, page: 1 }));
-  }, []);
+  }, [setFiltros]);
 
   const handleSetPage = useCallback((page: number) => {
     setFiltros((prev) => ({ ...prev, page }));
-  }, []);
+  }, [setFiltros]);
 
   const handleSetLimit = useCallback((limit: number) => {
     setFiltros((prev) => ({ ...prev, limit, page: 1 }));
-  }, []);
+  }, [setFiltros]);
 
   const handleResetFiltros = useCallback(() => {
     setFiltros(FILTROS_INICIALES);
-  }, []);
+  }, [setFiltros]);
 
   // Abrir modal de detalle
-  const handleOpenDetalle = useCallback(
-    (notificacion: Notificacion) => {
-      setSelectedNotificacion(notificacion);
-      setIsModalOpen(true);
-
-      // Si la notificación aún no ha sido leída, marcarla automáticamente
-      if (notificacion.estado === "NO_LEIDO") {
-        marcarLeidoMutation.mutate(notificacion.id);
-      }
-    },
-    [marcarLeidoMutation],
-  );
+  function handleOpenDetalle(notificacion: Notificacion) {
+    setSelectedNotificacion(notificacion);
+    if (notificacion.estado === "NO_LEIDO") registrarLectura(notificacion.id);
+  }
 
   // Cerrar modal de detalle
   const handleCloseDetalle = useCallback(() => {
-    setIsModalOpen(false);
-  }, []);
+    setSelectedNotificacion(null);
+  }, [setSelectedNotificacion]);
 
   // Determinar si hay filtros activos diferentes a los valores iniciales
   const hasActiveFilters = useMemo(() => {
@@ -171,30 +209,29 @@ export function useCasilla() {
       hasPreviousPage: false,
     },
     isLoading: notificacionesQuery.isLoading,
+    isFetching: notificacionesQuery.isFetching,
     isError: notificacionesQuery.isError,
     error: notificacionesQuery.error,
     refetch: notificacionesQuery.refetch,
 
     // Estadísticas
-    stats: statsQuery.data ?? {
-      total: 0,
-      noLeidos: 0,
-      leidos: 0,
-      notificados: 0,
-      urgentes: 0,
-    },
+    stats: statsQuery.isError ? undefined : statsQuery.data,
     isLoadingStats: statsQuery.isLoading,
+    isFetchingStats: statsQuery.isFetching,
+    statsError: statsQuery.error,
+    refetchStats: statsQuery.refetch,
 
     // Modal de Detalle
-    isModalOpen,
     selectedNotificacion,
     openDetalle: handleOpenDetalle,
     closeDetalle: handleCloseDetalle,
 
     // Mutación de Acuse Legal
-    generarAcuse: generarAcuseMutation.mutate,
-    isGenerandoAcuse: generarAcuseMutation.isPending,
-    generarAcuseError: generarAcuseMutation.error,
-    generarAcuseSuccess: generarAcuseMutation.isSuccess,
+    registrarLectura,
+    isRegistrandoLectura: estadoLectura?.status === "pending",
+    lecturaError: estadoLectura?.error,
+    generarAcuse,
+    isGenerandoAcuse: estadoAcuse?.status === "pending",
+    generarAcuseError: estadoAcuse?.error,
   };
 }

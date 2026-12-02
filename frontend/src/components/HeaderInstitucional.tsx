@@ -9,6 +9,7 @@ import {
   LogOut,
   Menu,
   Search,
+  ReceiptText,
   Settings,
   X,
 } from "lucide-react";
@@ -22,6 +23,7 @@ const NAVEGACION = [
   { etiqueta: "Consulta", ruta: "/consulta", icono: Search, exacta: false },
   { etiqueta: "Trámites", ruta: "/tramite", icono: FileInput, exacta: false },
   { etiqueta: "Expedientes", ruta: "/expedientes", icono: Archive, exacta: false, permiso: "EXPEDIENTE_LEER" },
+  { etiqueta: "Tesorería", ruta: "/tesoreria", icono: ReceiptText, exacta: false, permiso: PERMISOS.TESORERIA_LEER },
   { etiqueta: "Casilla", ruta: "/casilla", icono: Inbox, exacta: false },
   { etiqueta: "Reportes", ruta: "/reportes/dashboard", icono: BarChart3, exacta: false, permiso: "REPORTE_LEER" },
   { etiqueta: "Administración", ruta: "/administracion", icono: Settings, exacta: false, permiso: PERMISOS.ADMIN_ACCESO },
@@ -33,11 +35,16 @@ export default function HeaderInstitucional() {
   const [menuAbierto, setMenuAbierto] = useState(false);
   const { pathname } = useLocation();
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const isSessionValidated = useAuthStore((state) => state.isSessionValidated);
+  const rol = useAuthStore((state) => state.usuario?.rol);
   const logout = useAuthStore((state) => state.logout);
   const permisosUsuario = useAuthStore((state) => state.usuario?.permisos) ?? [];
   const navegacionVisible = NAVEGACION.filter((elemento) => {
+    if (isAuthenticated && elemento.ruta === "/") return false;
     if (pathname === "/" && OCULTAR_EN_INICIO.has(elemento.ruta)) return false;
-    return !("permiso" in elemento) || tienePermiso(permisosUsuario, elemento.permiso);
+    // El perfil estudiantil solo necesita las rutas de consulta y atención al ciudadano.
+    if (rol === "ESTUDIANTE" && ["/expedientes", "/reportes/dashboard", "/administracion"].includes(elemento.ruta)) return false;
+    return !("permiso" in elemento) || (isSessionValidated && tienePermiso(permisosUsuario, elemento.permiso));
   });
 
   return (

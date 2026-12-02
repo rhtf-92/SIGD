@@ -11,6 +11,7 @@ import type {
   PaginationMeta,
   TipoNotificacion,
 } from "../../types/casilla";
+import { mensajeErrorCasilla } from "./mensajeErrorCasilla";
 
 interface NotificationListProps {
   notificaciones: Notificacion[];
@@ -19,6 +20,8 @@ interface NotificationListProps {
   hasActiveFilters: boolean;
   isLoading: boolean;
   isError: boolean;
+  error?: unknown;
+  isFetching?: boolean;
   onSelectNotificacion: (notificacion: Notificacion) => void;
   onSetTipo: (tipo: TipoNotificacion | "TODOS") => void;
   onSetEstado: (estado: EstadoNotificacion | "TODOS") => void;
@@ -86,7 +89,7 @@ function renderEstadoBadge(estado: EstadoNotificacion) {
               d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
             />
           </svg>
-          Notificado (Con Acuse)
+          Acuse registrado
         </span>
       );
   }
@@ -162,6 +165,8 @@ export default function NotificationList({
   hasActiveFilters,
   isLoading,
   isError,
+  error,
+  isFetching,
   onSelectNotificacion,
   onSetTipo,
   onSetEstado,
@@ -282,6 +287,7 @@ export default function NotificationList({
               <option value="CITACION">Citaciones</option>
               <option value="CONSTANCIA">Constancias</option>
               <option value="INFORME">Informes Técnicos</option>
+              <option value="OTRO">Otros documentos</option>
             </select>
           </div>
 
@@ -304,7 +310,7 @@ export default function NotificationList({
               <option value="TODOS">Todos los estados</option>
               <option value="NO_LEIDO">No Leído</option>
               <option value="LEIDO">Leído</option>
-              <option value="NOTIFICADO">Notificado (Con Acuse)</option>
+              <option value="NOTIFICADO">Acuse registrado</option>
             </select>
           </div>
 
@@ -395,7 +401,7 @@ export default function NotificationList({
       {/* ESTADO DE ERROR                                                      */}
       {/* ==================================================================== */}
       {isError && !isLoading && (
-        <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center shadow-sm">
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center shadow-sm" role="alert">
           <svg
             className="mx-auto h-12 w-12 text-red-500"
             fill="none"
@@ -413,12 +419,12 @@ export default function NotificationList({
             Error al consultar la Casilla Electrónica
           </h3>
           <p className="mt-1 text-sm text-red-700">
-            No se pudieron recuperar las notificaciones. Por favor, verifica tu
-            conexión o reintenta.
+            {mensajeErrorCasilla(error, "No se pudieron recuperar las notificaciones.")}
           </p>
           <button
             type="button"
             onClick={onRetry}
+            disabled={isFetching}
             className="mt-4 inline-flex items-center gap-2 rounded-xl bg-red-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-red-800 shadow-sm"
           >
             Reintentar consulta

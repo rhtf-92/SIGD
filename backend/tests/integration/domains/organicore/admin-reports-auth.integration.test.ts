@@ -19,6 +19,7 @@ describe('Suite Integral: Administración, Reportes y Autenticación (PostgreSQL
   let rolEspecialistaId: string;
   let rolMesaId: string;
   let rolCiudadanoId: string;
+  let rolTesoreroId: string;
 
   beforeAll(async () => {
     if (!process.env.TEST_DATABASE_URL) {
@@ -62,12 +63,13 @@ describe('Suite Integral: Administración, Reportes y Autenticación (PostgreSQL
     cargoEspId = cargo.rows[0].cargo_id;
 
     const roles = await pool.query<{ rol_id: string; codigo: string }>(
-      `SELECT rol_id, codigo FROM sigd_org.rol_sistema WHERE codigo IN ('DIRECTOR', 'ESPECIALISTA', 'MESA_PARTES', 'CIUDADANO')`,
+      `SELECT rol_id, codigo FROM sigd_org.rol_sistema WHERE codigo IN ('DIRECTOR', 'ESPECIALISTA', 'MESA_PARTES', 'CIUDADANO', 'TESORERO')`,
     );
     rolDirectorId = roles.rows.find((r) => r.codigo === 'DIRECTOR')!.rol_id;
     rolEspecialistaId = roles.rows.find((r) => r.codigo === 'ESPECIALISTA')!.rol_id;
     rolMesaId = roles.rows.find((r) => r.codigo === 'MESA_PARTES')!.rol_id;
     rolCiudadanoId = roles.rows.find((r) => r.codigo === 'CIUDADANO')!.rol_id;
+    rolTesoreroId = roles.rows.find((r) => r.codigo === 'TESORERO')!.rol_id;
 
     const loginAdmin = await request(app).post('/api/v1/auth/login').send({
       identificador: 'admin.qa@iestpsuiza.edu.pe',
@@ -188,13 +190,17 @@ describe('Suite Integral: Administración, Reportes y Autenticación (PostgreSQL
     expect(postLogout.status).toBe(401);
   });
 
-  it('permite login por múltiples roles (DIRECTOR, DOCENTE, ESTUDIANTE) y aplica RBAC real en backend', async () => {
+  it('permite login por múltiples roles y aplica RBAC real en backend, incluida Tesorería', async () => {
     const perfiles = [
       { doc: '72000101', correo: 'director.qa@iestpsuiza.edu.pe', rolId: rolDirectorId, rolEsperado: 'DIRECTOR' },
       { doc: '72000102', correo: 'docente.qa@iestpsuiza.edu.pe', rolId: rolEspecialistaId, rolEsperado: 'DOCENTE' },
       { doc: '72000103', correo: 'estudiante.qa@iestpsuiza.edu.pe', rolId: rolCiudadanoId, rolEsperado: 'ESTUDIANTE' },
+      { doc: '72000104', correo: 'tesorero.qa@iestpsuiza.edu.pe', rolId: rolTesoreroId, rolEsperado: 'TESORERO' },
+      { doc: '72000105', correo: 'mesa.qa@iestpsuiza.edu.pe', rolId: rolMesaId, rolEsperado: 'MESA_PARTES' },
     ];
     let directorToken = '';
+    let tesoreroToken = '';
+    let mesaPartesToken = '';
     for (const p of perfiles) {
       const alta = await request(app)
         .post('/api/v1/admin/usuarios')
@@ -218,7 +224,46 @@ describe('Suite Integral: Administración, Reportes y Autenticación (PostgreSQL
       expect(login.status).toBe(200);
       expect(login.body.usuario.rol).toBe(p.rolEsperado);
       if (p.rolEsperado === 'DIRECTOR') directorToken = login.body.accessToken;
+      if (p.rolEsperado === 'TESORERO') tesoreroToken = login.body.accessToken;
+      if (p.rolEsperado === 'MESA_PARTES') mesaPartesToken = login.body.accessToken;
     }
+
+    // Superadministrador, Dirección y Tesorería consultan la bandeja; Mesa de Partes no.
+    const bandejaSuperAdmin = await request(app)
+      .get('/api/v1/tesoreria/admin/bandeja')
+      .set('Authorization', `Bearer ${superAdminToken}`);
+    expect(bandejaSuperAdmin.status).toBe(200);
+
+    const perfilSuperAdmin = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${superAdminToken}`);
+    expect(perfilSuperAdmin.status).toBe(200);
+    expect(perfilSuperAdmin.body.permisos).toContain('tesoreria:leer');
+
+    const bandejaDirector = await request(app)
+      .get('/api/v1/tesoreria/admin/bandeja')
+      .set('Authorization', `Bearer ${directorToken}`);
+    expect(bandejaDirector.status).toBe(200);
+
+    const bandejaTesorero = await request(app)
+      .get('/api/v1/tesoreria/admin/bandeja')
+      .set('Authorization', `Bearer ${tesoreroToken}`);
+    expect(bandejaTesorero.status).toBe(200);
+
+    const perfilTesorero = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${tesoreroToken}`);
+    expect(perfilTesorero.status).toBe(200);
+    expect(perfilTesorero.body.rol).toBe('TESORERO');
+    expect(perfilTesorero.body.permisos).toEqual(expect.arrayContaining([
+      'tesoreria:leer', 'tesoreria:registrar', 'tesoreria:validar',
+    ]));
+    expect(perfilTesorero.body.permisos).not.toContain('admin:acceso');
+
+    const bandejaMesaPartes = await request(app)
+      .get('/api/v1/tesoreria/admin/bandeja')
+      .set('Authorization', `Bearer ${mesaPartesToken}`);
+    expect(bandejaMesaPartes.status).toBe(403);
 
     // DIRECTOR puede consultar reportes, pero NO modificar roles ni políticas de seguridad
     const repDirector = await request(app)

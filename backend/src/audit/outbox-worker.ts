@@ -12,16 +12,11 @@ export interface EventoPendiente {
   intentos: number;
 }
 
-/**
- * Contrato mínimo de despacho del worker. Al worker solo le interesa que la
- * promesa se resuelva o se rechace: un rechazo activa el backoff exponencial y,
- * agotados los `maxIntentos`, el dead-letter. Por eso el valor de resolución es
- * `unknown` y no `void` — así un despachador puede devolver telemetría propia
- * (p. ej. `ResumenDespacho` con los destinos notificados) sin romper la
- * inyectabilidad.
- */
+type PublicacionConfirmada = () => Promise<void>;
+
 export interface DespachadorEvento {
-  despachar(evento: EventoPendiente): Promise<unknown>;
+  /** Persiste con el cliente del worker y puede programar un aviso tras el COMMIT. */
+  despachar(evento: EventoPendiente, cliente: PoolClient): Promise<void | PublicacionConfirmada>;
 }
 
 export interface ConfiguracionWorker {
@@ -74,17 +69,14 @@ export class OutboxWorker {
   /**
    * Reserva y despacha un lote.
    *
-   * La selección `FOR UPDATE SKIP LOCKED` y la actualización de estado ocurren
-   * en la MISMA transacción que el despacho. Confirmar la reserva antes de
-   * despachar liberaría los bloqueos de fila y dos workers podrían seleccionar
-   * el mismo evento, duplicando la entrega. El trade-off es retener los locks
-   * durante la llamada externa; se acepta porque el lote es acotado y el
-   * transporte es rápido. Migrar a un lease con `reservado_hasta` si el despacho
-   * se vuelve lento o asíncrono.
+   * La reserva, el depósito y la actualización del outbox comparten transacción.
+   * El savepoint permite deshacer solo la entrega fallida y registrar su intento.
    */
   async ciclo(): Promise<number> {
     const cliente = await this.pool.connect();
     let esperaPostCiclo = 0;
+    let procesados = 0;
+    const publicaciones: Array<{ idEvento: string; publicar: PublicacionConfirmada }> = [];
     try {
       await cliente.query('BEGIN');
       const origen = await cliente.query<{
@@ -104,7 +96,6 @@ export class OutboxWorker {
         [this.lote],
       );
 
-      let procesados = 0;
       for (const fila of origen.rows) {
         const evento: EventoPendiente = {
           id_evento: fila.id_evento,
@@ -115,36 +106,51 @@ export class OutboxWorker {
           intentos: fila.intentos,
         };
 
+        await cliente.query('SAVEPOINT entrega_outbox');
+        let publicar: void | PublicacionConfirmada;
         try {
-          await this.despachador.despachar(evento);
+          publicar = await this.despachador.despachar(evento, cliente);
           await this.marcarProcesado(cliente, evento.id_evento);
-          procesados += 1;
-        } catch {
+        } catch (error) {
+          await cliente.query('ROLLBACK TO SAVEPOINT entrega_outbox');
+          await cliente.query('RELEASE SAVEPOINT entrega_outbox');
+          console.error(`[OUTBOX] Falló la entrega del evento ${evento.id_evento}:`, error);
           esperaPostCiclo = Math.max(esperaPostCiclo, await this.registrarFallo(cliente, evento));
+          continue;
         }
+        await cliente.query('RELEASE SAVEPOINT entrega_outbox');
+        if (publicar) publicaciones.push({ idEvento: evento.id_evento, publicar });
+        procesados += 1;
       }
 
-      await cliente.query('COMMIT');
-
-      if (esperaPostCiclo > 0) {
-        await this.esperar(esperaPostCiclo);
-      }
-      return procesados;
+      const resultado = await cliente.query('COMMIT');
+      if (resultado.command !== 'COMMIT') throw new Error('La transacción del outbox no se confirmó.');
     } catch (error) {
       await cliente.query('ROLLBACK').catch(() => undefined);
       throw error;
     } finally {
       cliente.release();
     }
+
+    for (const { idEvento, publicar } of publicaciones) {
+      try {
+        await publicar();
+      } catch (error) {
+        console.error(`[OUTBOX] No se pudo publicar el aviso del evento confirmado ${idEvento}:`, error);
+      }
+    }
+    if (esperaPostCiclo > 0) await this.esperar(esperaPostCiclo);
+    return procesados;
   }
 
   private async marcarProcesado(cliente: PoolClient, idEvento: string): Promise<void> {
-    await cliente.query(
+    const resultado = await cliente.query(
       `UPDATE sigd_audit.evento_outbox
           SET estado = 'PROCESADO', procesado_en = now()
         WHERE id_evento = $1`,
       [idEvento],
     );
+    if (resultado.rowCount !== 1) throw new Error('No se pudo marcar el evento como procesado.');
   }
 
   private async registrarFallo(cliente: PoolClient, evento: EventoPendiente): Promise<number> {

@@ -394,7 +394,8 @@ Redis, almacenamiento S3, backend y frontend. La ejecución puede tardar la
 primera vez mientras Docker descarga imágenes y construye las aplicaciones.
 Al repetir el comando, la base existente se conserva y no se restaura encima.
 
-- Aplicación: http://localhost:5174/login
+- Inicio para estudiantes: http://localhost:5173/
+- Acceso del personal: http://localhost:5173/login
 - API: http://localhost:3001/api/v1
 - Readiness del backend: http://localhost:3001/ready
 - PostgreSQL: `localhost:5434`; Redis: `localhost:6380`

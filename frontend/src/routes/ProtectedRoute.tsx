@@ -47,9 +47,31 @@ export default function ProtectedRoute({
   const accessToken = useAuthStore((state) => state.accessToken);
   const usuario = useAuthStore((state) => state.usuario);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const isSessionValidated = useAuthStore((state) => state.isSessionValidated);
+  const sessionValidationError = useAuthStore((state) => state.sessionValidationError);
 
   if (!accessToken || !usuario || !isAuthenticated) {
     return <Navigate to="/login" replace state={{ from: location }} />;
+  }
+  if (!isSessionValidated) {
+    return (
+      <main className="mx-auto flex min-h-[45vh] max-w-xl flex-col items-center justify-center gap-3 px-6 text-center">
+        {sessionValidationError ? (
+          <>
+            <p role="alert" className="text-sm text-slate-700">{sessionValidationError} El acceso permanece protegido hasta confirmar los permisos vigentes.</p>
+            <button
+              type="button"
+              onClick={() => void useAuthStore.getState().revalidarSesion()}
+              className="rounded-lg bg-blue-800 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-900"
+            >
+              Reintentar verificación
+            </button>
+          </>
+        ) : (
+          <p role="status" className="text-sm text-slate-600">Verificando la sesión y los permisos vigentes…</p>
+        )}
+      </main>
+    );
   }
   if (requiredRoles.length > 0 && !requiredRoles.includes(usuario.rol)) {
     return <Navigate to="/acceso-denegado" replace />;

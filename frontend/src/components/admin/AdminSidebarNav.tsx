@@ -1,5 +1,7 @@
 import { useNavigate, useLocation } from "react-router-dom";
 import { useState } from "react";
+import { PERMISOS, tienePermiso } from "../../auth/permissions";
+import { useAuthStore } from "../../stores/authStore";
 import {
   Users,
   ShieldCheck,
@@ -17,42 +19,49 @@ const ADMIN_ROUTES = [
     ruta: "/administracion/usuarios",
     icono: Users,
     descripcion: "Gestión de cuentas y asignación de roles",
+    permiso: PERMISOS.USUARIOS_LEER,
   },
   {
     titulo: "Roles y Permisos",
     ruta: "/administracion/roles-permisos",
     icono: ShieldCheck,
     descripcion: "Matriz de permisos por rol",
+    permiso: PERMISOS.ROLES_LEER,
   },
   {
     titulo: "Auditoría",
     ruta: "/administracion/auditoria",
     icono: ClipboardList,
     descripcion: "Bitácora y trazabilidad de eventos",
+    permiso: PERMISOS.AUDITORIA_LEER,
   },
   {
     titulo: "Tablas Maestras",
     ruta: "/administracion/tablas-maestras",
     icono: Database,
     descripcion: "Catálogos paramétricos institucionales",
+    permiso: PERMISOS.MAESTRAS_LEER,
   },
   {
     titulo: "Calendario Laboral",
     ruta: "/administracion/calendario-laboral",
     icono: Calendar,
     descripcion: "Feriados, días hábiles y horario de corte",
+    permiso: PERMISOS.CALENDARIO_LEER,
   },
   {
     titulo: "Seguridad",
     ruta: "/administracion/seguridad",
     icono: Lock,
     descripcion: "Políticas y bloqueos de acceso",
+    permiso: PERMISOS.ADMIN_ACCESO,
   },
 ];
 
 export default function AdminSidebarNav() {
   const navigate = useNavigate();
   const location = useLocation();
+  const permisos = useAuthStore((state) => state.usuario?.permisos) ?? [];
   const [colapsado, setColapsado] = useState(() =>
     typeof window !== "undefined" &&
     window.localStorage.getItem("adminSidebarColapsado") === "true",
@@ -100,7 +109,7 @@ export default function AdminSidebarNav() {
       </div>
 
       <ul className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 py-3">
-        {ADMIN_ROUTES.map((rutaItem) => {
+        {ADMIN_ROUTES.filter((rutaItem) => tienePermiso(permisos, rutaItem.permiso)).map((rutaItem) => {
           const Icono = rutaItem.icono;
           const esActiva = location.pathname === rutaItem.ruta;
 

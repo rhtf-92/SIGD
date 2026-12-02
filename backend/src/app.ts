@@ -41,6 +41,7 @@ import { crearRouterReportes } from './domains/corelink/reportes.router.js';
 // Módulos OrganiCore Maestras, Calendario y Organigrama
 import { crearRouterAdminMaestras } from './domains/organicore/adminMaestras.routes.js';
 import { crearRouterAdminSeguridad } from './domains/organicore/adminSeguridad.routes.js';
+import { crearRouterAdminTesoreria, crearRouterTarifarioPublico } from './domains/tesoreria/tesoreria.routes.js';
 import { OrganigramaService } from './domains/organicore/organigrama.service.js';
 import { crearControladorOrganigrama } from './domains/organicore/organigrama.controller.js';
 
@@ -176,6 +177,9 @@ export function construirApp(
 
   app.use(crearRouterSalud(pool));
 
+  // Casilla valida sus UUID antes de revalidar la sesión en su propio router.
+  app.use('/api/v1', crearRouterCasilla(pool));
+
   // A signed access token is valid only while its persisted session remains active.
   // Public endpoints without a bearer token retain their existing route policy.
   app.use('/api', async (req, res, next) => {
@@ -264,9 +268,10 @@ export function construirApp(
   }
   app.use('/api/v1', crearRouterIdenticore(pool, opts.ubigeoCache));
   app.use('/api/v1', crearRouterAuth(pool));
-  app.use('/api/v1', crearRouterCasilla(pool));
   app.use('/api/v1', crearRouterStorage(pool));
   app.use('/api/v1', crearRouterTramites(pool));
+  app.use('/api/v1/tesoreria', crearRouterTarifarioPublico(pool));
+  app.use('/api/v1/tesoreria/admin', autenticarJwt, crearRouterAdminTesoreria(pool));
   app.use(
     '/api/v1',
     crearRouterRutaDoc(

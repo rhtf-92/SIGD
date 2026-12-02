@@ -18,6 +18,9 @@ const databaseUrl = requireDatabaseUrl(process.env);
 const port = Number(process.env.PORT ?? 3000);
 
 const pool = crearPool(databaseUrl);
+// En despliegues con roles separados, el outbox usa su propia conexión a la misma base.
+const outboxDatabaseUrl = process.env.OUTBOX_DATABASE_URL?.trim() || databaseUrl;
+const outboxPool = outboxDatabaseUrl === databaseUrl ? pool : crearPool(outboxDatabaseUrl);
 const busSse = new BusSse();
 
 const app = construirApp(pool, busSse);
@@ -42,8 +45,8 @@ const bridge = new BridgeNotificacion(databaseUrl, busSse);
 await bridge.iniciar();
 
 const outboxWorker = new OutboxWorker(
-  pool,
-  crearDespachadorPorDefecto(busSse, pool, bridge),
+  outboxPool,
+  crearDespachadorPorDefecto(busSse, bridge),
   {
     backoffBaseMs: Number(process.env.OUTBOX_BACKOFF_BASE_MS ?? 1000),
     backoffTechoMs: Number(process.env.OUTBOX_BACKOFF_TECHO_MS ?? 300_000),
@@ -60,6 +63,7 @@ const apagar = (senal: string): void => {
   clearInterval(intervaloHeartbeat);
   detenerRefrescoMgd();
   outboxWorker.detener();
+  if (outboxPool !== pool) void outboxPool.end().catch(() => undefined);
   void bridge.detener();
   busSse.cerrarTodos();
   servidor.close(() => process.exit(0));

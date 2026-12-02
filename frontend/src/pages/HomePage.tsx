@@ -8,6 +8,7 @@ import {
   FileInput,
   Fingerprint,
   Search,
+  Receipt,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -36,6 +37,25 @@ const secciones = [
     icono: Search,
     destacado: true,
     acento: "emerald",
+  },
+  {
+    titulo: "Tarifario TUPA",
+    subtitulo: "Precios y conceptos",
+    descripcion: "Consulta los importes del tarifario institucional vigente antes de realizar un pago.",
+    ruta: "/tarifario-tupa",
+    icono: Receipt,
+    destacado: true,
+    acento: "teal",
+  },
+  {
+    titulo: "Tesorería",
+    subtitulo: "Pagos institucionales",
+    descripcion: "Consulta los movimientos TUPA, registra comprobantes y revisa la conciliación según tus permisos.",
+    ruta: "/tesoreria",
+    icono: Receipt,
+    destacado: false,
+    acento: "cyan",
+    permisos: [PERMISOS.TESORERIA_LEER],
   },
   {
     titulo: "Validador CVD",
@@ -109,9 +129,13 @@ const secciones = [
 
 export default function HomePage() {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const rol = useAuthStore((state) => state.usuario?.rol);
   const permisosUsuario = useAuthStore((state) => state.usuario?.permisos) ?? [];
 
   const seccionesVisibles = secciones.filter((seccion) => {
+    if (rol === "ESTUDIANTE" && ["/expedientes", "/reportes/dashboard", "/administracion"].includes(seccion.ruta)) {
+      return false;
+    }
     if ("requiereSesion" in seccion && seccion.requiereSesion && !isAuthenticated) {
       return false;
     }

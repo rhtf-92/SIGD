@@ -18,7 +18,7 @@ export default function BandejaExpedientesPage() {
   if (!usuario) return <main className="p-8"><h1>Bandeja de Trabajo Diario</h1><Link to="/login">Iniciar sesión</Link></main>;
   return <main className="min-h-screen bg-slate-100 text-slate-900">
     <header className="border-b border-slate-200 bg-white"><div className="mx-auto max-w-7xl px-6 py-5">
-      <Link to="/" className="mb-4 inline-flex rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">← Volver al inicio</Link><p className="text-sm font-bold text-blue-700">SIGD · IESTP "Suiza"</p>
+      <p className="text-sm font-bold text-blue-700">SIGD · IESTP "Suiza"</p>
       <h1 className="text-2xl font-bold">Bandeja de Trabajo Diario</h1><p className="mt-1 text-sm text-slate-500">Gestión operativa de expedientes y seguimiento de su tramitación.</p>
     </div></header><div className="mx-auto max-w-7xl space-y-5 px-6 py-8"><div className="grid gap-4 sm:grid-cols-3">{([ ["Volumen Activo", consulta.data ? ["PENDIENTES","EN_TRAMITE","DERIVADOS","POR_FIRMAR"].reduce((n,p)=>n+consulta.data!.contadores[p as PestanaRutaDoc],0) : undefined], ["Pendientes",consulta.data?.contadores.PENDIENTES], ["En trámite",consulta.data?.contadores.EN_TRAMITE] ] as const).map(([label,value])=><div key={label} className="rounded-xl border border-slate-200 bg-white p-5 text-center shadow-sm"><p className="text-3xl font-bold text-blue-700">{value ?? "—"}</p><p className="mt-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p></div>)}</div>
       <form onSubmit={buscar} className="flex flex-wrap items-end gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">

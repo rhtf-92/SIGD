@@ -40,7 +40,7 @@ export const CASILLA_ENDPOINTS = {
   /**
    * POST /api/v1/casilla/notificaciones/:id/acuse
    * Solicita al backend el registro idempotente del acuse
-   * Body: { confirmacionAdministrado: boolean }
+   * La primera emisión requiere { confirmacionAdministrado: true }.
    * Response: { success: boolean, data: AcuseNotificacion (con timestamp ISO-8601 y hash SHA-256) }
    */
   GENERAR_ACUSE: (id: string) => `/api/v1/casilla/notificaciones/${id}/acuse`,
@@ -66,6 +66,19 @@ export const CASILLA_ENDPOINTS = {
     `/api/v1/casilla/notificaciones/${id}/acuse/descargar`,
 } as const;
 
+async function guardarPdf(blob: Blob, nombre: string, signal?: AbortSignal) {
+  if (await blob.slice(0, 5).text() !== "%PDF-") {
+    throw new Error("El servidor no devolvió un archivo PDF válido.");
+  }
+  signal?.throwIfAborted();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = nombre;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 // ===========================================================================
 // SERVICIO DE CASILLA ELECTRÓNICA
 // ===========================================================================
@@ -75,10 +88,12 @@ export const casillaService = {
    */
   async getNotificaciones(
     filtros: FiltrosCasilla,
+    signal?: AbortSignal,
   ): Promise<NotificacionesResponse> {
     const response = await apiClient.get<NotificacionesResponse>(
       CASILLA_ENDPOINTS.LISTAR_NOTIFICACIONES,
       {
+        signal,
         params: {
           page: filtros.page,
           limit: filtros.limit,
@@ -92,15 +107,19 @@ export const casillaService = {
         },
       },
     );
+    if (!Array.isArray(response.data?.data) || !response.data.meta) {
+      throw new Error("El servidor no devolvió una bandeja válida.");
+    }
     return response.data;
   },
 
   /**
    * Obtiene una notificación por su identificador
    */
-  async getNotificacionById(id: string): Promise<Notificacion> {
+  async getNotificacionById(id: string, signal?: AbortSignal): Promise<Notificacion> {
     const response = await apiClient.get<Notificacion>(
       CASILLA_ENDPOINTS.DETALLE_NOTIFICACION(id),
+      { signal },
     );
     return response.data;
   },
@@ -108,10 +127,15 @@ export const casillaService = {
   /**
    * Marca una notificación como LEÍDA tras su apertura en el modal
    */
-  async marcarComoLeido(id: string): Promise<Notificacion> {
+  async marcarComoLeido(id: string, signal?: AbortSignal): Promise<Notificacion> {
     const response = await apiClient.patch<Notificacion>(
       CASILLA_ENDPOINTS.MARCAR_LEIDO(id),
+      undefined,
+      { signal },
     );
+    if (response.data?.id !== id || !response.data.fechaLecturaIso) {
+      throw new Error("El servidor no confirmó el registro de la lectura.");
+    }
     return response.data;
   },
 
@@ -121,7 +145,7 @@ export const casillaService = {
    */
   async generarAcuseLegal(
     notificacionId: string,
-    payload?: Partial<GenerarAcuseRequest>,
+    signal?: AbortSignal,
   ): Promise<GenerarAcuseResponse> {
     const response = await apiClient.post<GenerarAcuseResponse>(
       CASILLA_ENDPOINTS.GENERAR_ACUSE(notificacionId),
@@ -131,45 +155,72 @@ export const casillaService = {
         metadataCliente: {
           navegador: navigator.userAgent,
           zonaHoraria: Intl.DateTimeFormat().resolvedOptions().timeZone,
-          ...payload?.metadataCliente,
         },
-      },
+      } satisfies GenerarAcuseRequest,
+      { signal },
     );
-    return response.data;
+    const resultado = response.data;
+    if (resultado?.success !== true || resultado.data?.idNotificacion !== notificacionId
+      || resultado.notificacionActualizada?.id !== notificacionId
+      || resultado.notificacionActualizada.estado !== "NOTIFICADO"
+      || !resultado.data.idAcuse || resultado.notificacionActualizada.acuse?.idAcuse !== resultado.data.idAcuse) {
+      throw new Error("El servidor no confirmó el registro del acuse.");
+    }
+    return resultado;
   },
 
   /**
    * Obtiene estadísticas de la casilla del usuario
    */
-  async getEstadisticas(): Promise<EstadisticasCasilla> {
+  async getEstadisticas(signal?: AbortSignal): Promise<EstadisticasCasilla> {
     const response = await apiClient.get<EstadisticasCasilla>(
       CASILLA_ENDPOINTS.ESTADISTICAS,
+      { signal },
     );
-    return response.data;
+    const stats = response.data;
+    if (!stats || [stats.total, stats.noLeidos, stats.leidos, stats.notificados]
+      .some((valor) => !Number.isSafeInteger(valor) || valor < 0)) {
+      throw new Error("El servidor no devolvió contadores válidos.");
+    }
+    return stats;
   },
 
   /** Solicita al backend una URL temporal tras validar la propiedad del documento. */
-  async descargarDocumento(notificacionId: string): Promise<void> {
+  async descargarDocumento(notificacionId: string, signal?: AbortSignal): Promise<void> {
     const { data } = await apiClient.get<{ downloadUrl: string }>(
       CASILLA_ENDPOINTS.DESCARGAR_DOCUMENTO(notificacionId),
+      { signal },
     );
-    if (!data.downloadUrl) throw new Error("El servidor no devolvió el enlace del documento.");
-    const { data: firmado } = await apiClient.get<{ downloadUrl: string }>(data.downloadUrl);
-    if (!firmado.downloadUrl) throw new Error("El servidor no devolvió el enlace temporal de descarga.");
-    window.location.assign(new URL(firmado.downloadUrl, env.apiBaseUrl).toString());
+    if (typeof data?.downloadUrl !== "string" || !data.downloadUrl.startsWith("/api/v1/storage/download/")) {
+      throw new Error("El servidor no devolvió una ruta de descarga válida.");
+    }
+    const origenApi = new URL(env.apiBaseUrl || window.location.origin, window.location.origin);
+    const ruta = new URL(data.downloadUrl, origenApi);
+    if (ruta.origin !== origenApi.origin || !ruta.pathname.startsWith("/api/v1/storage/download/")) {
+      throw new Error("El servidor no devolvió una ruta de descarga válida.");
+    }
+    signal?.throwIfAborted();
+    const { data: firmado } = await apiClient.get<{ downloadUrl: string }>(ruta.pathname, { signal });
+    if (typeof firmado?.downloadUrl !== "string" || !firmado.downloadUrl) {
+      throw new Error("El servidor no devolvió el enlace temporal de descarga.");
+    }
+    const url = new URL(firmado.downloadUrl, origenApi);
+    if (url.protocol !== "https:" && url.protocol !== "http:") {
+      throw new Error("El enlace del documento no usa un protocolo permitido.");
+    }
+    const descarga = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer", signal });
+    if (!descarga.ok) {
+      throw new Error(`El almacenamiento no pudo entregar el documento (HTTP ${descarga.status}).`);
+    }
+    await guardarPdf(await descarga.blob(), `ACTO_${notificacionId}.pdf`, signal);
   },
 
   /** Descarga el PDF de acuse generado y servido por el backend. */
-  async descargarAcuse(notificacionId: string): Promise<void> {
+  async descargarAcuse(notificacionId: string, signal?: AbortSignal): Promise<void> {
     const response = await apiClient.get<Blob>(CASILLA_ENDPOINTS.DESCARGAR_ACUSE(notificacionId), {
       responseType: "blob",
+      signal,
     });
-    const blob = response.data;
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `ACUSE_${notificacionId}.pdf`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    await guardarPdf(response.data, `ACUSE_${notificacionId}.pdf`, signal);
   },
 };

@@ -10,7 +10,8 @@ export type RolCanonicoId =
   | "DOCENTE"
   | "MESA_PARTES"
   | "CIUDADANO"
-  | "ESTUDIANTE";
+  | "ESTUDIANTE"
+  | "TESORERO";
 
 export interface Rol {
   id: string;
@@ -32,6 +33,8 @@ export interface PermisoModulo {
   archivar: boolean;
   eliminar: boolean;
   exportar: boolean;
+  configurarRutas?: boolean;
+  aprobarRutas?: boolean;
 }
 
 export type ClavePermiso = Exclude<keyof PermisoModulo, "modulo">;
