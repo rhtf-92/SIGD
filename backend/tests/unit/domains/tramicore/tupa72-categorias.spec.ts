@@ -13,8 +13,12 @@ describe('clasificación TUPA compartida con formularios', () => {
     expect(Object.entries(CATEGORIA_TUPA_72)).toEqual(filas.map((fila) => [fila.codigo, fila.categoria]));
     expect(filas[0]?.codigo).toBe('p1-fila-01');
     expect(filas.at(-1)?.codigo).toBe('p6-fila-07');
-    expect(filas.filter((fila) => fila.categoria === 'ACTUACION_INTERNA')).toHaveLength(5);
-    expect(filas.filter((fila) => fila.categoria === 'PROCEDIMIENTO_APROBADO')).toHaveLength(18);
-    expect(filas.filter((fila) => fila.categoria !== 'ACTUACION_INTERNA' && fila.categoria !== 'PROCEDIMIENTO_APROBADO')).toHaveLength(49);
+    expect(filas.filter((fila) => fila.categoria === 'ACTUACION_INTERNA')).toHaveLength(0);
+    expect(filas.filter((fila) => fila.categoria === 'PROCEDIMIENTO_PENDIENTE')).toHaveLength(0);
+    expect(filas.filter((fila) => fila.categoria === 'PROCEDIMIENTO_APROBADO')).toHaveLength(23);
+    expect(filas.filter((fila) => fila.categoria === 'SERVICIO_ACADEMICO')).toHaveLength(22);
+    expect(filas.filter((fila) => fila.categoria === 'SERVICIO_COMERCIAL')).toHaveLength(9);
+    expect(filas.filter((fila) => fila.categoria === 'BIEN_PRODUCTIVO')).toHaveLength(9);
+    expect(filas.filter((fila) => fila.categoria === 'OTRO_NO_RADICABLE')).toHaveLength(9);
   });
 });

@@ -120,7 +120,7 @@ export async function obtenerCatalogoAmpliadoMesaPartes(
         if (!raw || typeof raw !== 'object') continue;
         const r = raw as Record<string, unknown>;
         const cat = String(r.categoria || '');
-        if (!['BIEN_PRODUCTIVO', 'SERVICIO_COMERCIAL', 'SERVICIO_ACADEMICO'].includes(cat)) {
+        if (!['BIEN_PRODUCTIVO', 'SERVICIO_COMERCIAL', 'SERVICIO_ACADEMICO', 'OTRO_NO_RADICABLE'].includes(cat)) {
           continue;
         }
         const fuenteObj = (r.fuente && typeof r.fuente === 'object' ? r.fuente : {}) as Record<string, unknown>;

@@ -235,7 +235,7 @@ describe('CatalogoTupaPage — Consulta Pública TUPA y Acceso Institucional', (
     });
   });
 
-  it('para visitantes públicos, los conceptos no radicables muestran ficha informativa y NO botón de solicitud digital', async () => {
+  it('para visitantes públicos, los servicios comerciales muestran botón directo de solicitud con CUT y ocultan registro interno de ventanilla', async () => {
     render(
       <MemoryRouter>
         <CatalogoTupaPage />
@@ -246,22 +246,19 @@ describe('CatalogoTupaPage — Consulta Pública TUPA y Acceso Institucional', (
       expect(screen.getByText(/Catálogo de Procedimientos y Servicios/i)).toBeInTheDocument();
     });
 
-    // Filtrar para encontrar el Galpón (servicio comercial no radicable)
+    // Filtrar para encontrar el Galpón (servicio comercial TUPA)
     const inputBusqueda = screen.getByLabelText(/Buscar por denominación o código:/i);
     fireEvent.change(inputBusqueda, { target: { value: 'Galpón' } });
 
     await waitFor(() => {
       expect(screen.getByText(/Alquiler del Galpón Agrícola/i)).toBeInTheDocument();
-      // Debe mostrar la Ficha Informativa
-      expect(screen.getByText(/Ficha Informativa de Atención/i)).toBeInTheDocument();
-      expect(screen.getAllByText(/Centro de Producción de Bienes y Servicios/i).length).toBeGreaterThanOrEqual(1);
-      // NO debe ofrecer botón de solicitud digital a usuarios externos
-      expect(screen.queryByRole('button', { name: /Iniciar Trámite de Solicitud/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /Registrar en Ventanilla/i })).not.toBeInTheDocument();
+      const linkSolicitud = screen.getByRole('link', { name: /Solicitar Servicio TUPA \(CUT\)/i });
+      expect(linkSolicitud).toHaveAttribute('href', expect.stringContaining('/mesa-partes?procedimiento=p2-fila-01'));
+      expect(screen.queryByRole('button', { name: /Registro Rápido en Ventanilla/i })).not.toBeInTheDocument();
     });
   });
 
-  it('permite a un operador institucional registrar en ventanilla un servicio no radicable mediante el modal por pasos', async () => {
+  it('permite a un operador institucional registrar en ventanilla un servicio mediante el modal por pasos', async () => {
     useAuthStore.setState({
       accessToken: 'token-ventanilla',
       refreshToken: null,
@@ -292,13 +289,13 @@ describe('CatalogoTupaPage — Consulta Pública TUPA y Acceso Institucional', (
 
     await waitFor(
       () => {
-        const botonVentanilla = screen.getByRole('button', { name: /Registrar en Ventanilla/i });
+        const botonVentanilla = screen.getByRole('button', { name: /Registro Rápido en Ventanilla/i });
         expect(botonVentanilla).toBeInTheDocument();
       },
       { timeout: 4000 }
     );
 
-    const botonVentanilla = screen.getByRole('button', { name: /Registrar en Ventanilla/i });
+    const botonVentanilla = screen.getByRole('button', { name: /Registro Rápido en Ventanilla/i });
     await user.click(botonVentanilla);
 
     // Modal debe abrirse en Paso 1 (Orientación)
@@ -327,7 +324,7 @@ describe('CatalogoTupaPage — Consulta Pública TUPA y Acceso Institucional', (
     });
   });
 
-  it('informa con claridad que la radicación digital no está habilitada para procedimientos PENDIENTE (NULL)', async () => {
+  it('habilita radicación directa con CUT para procedimientos homologados como Reincorporación y Derechos/Especies TUPA como FUT', async () => {
     render(
       <MemoryRouter>
         <CatalogoTupaPage />
@@ -338,15 +335,24 @@ describe('CatalogoTupaPage — Consulta Pública TUPA y Acceso Institucional', (
       expect(screen.getByText(/Catálogo de Procedimientos y Servicios/i)).toBeInTheDocument();
     });
 
-    // Filtrar para encontrar "Reincorporación" (p5-fila-05, PROCEDIMIENTO_PENDIENTE)
+    // 1. Filtrar para encontrar "Reincorporación" (p5-fila-05, ahora PROCEDIMIENTO_APROBADO)
     const inputBusqueda = screen.getByLabelText(/Buscar por denominación o código:/i);
     fireEvent.change(inputBusqueda, { target: { value: 'Reincorporación' } });
 
     await waitFor(() => {
       expect(screen.getByText(/Derecho de Reincorporación/i)).toBeInTheDocument();
-      expect(screen.getByText(/Radicación Digital No Habilitada/i)).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /Iniciar Trámite/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: /Iniciar Trámite con CUT/i })).not.toBeInTheDocument();
+      expect(screen.queryByText(/Radicación Digital No Habilitada/i)).not.toBeInTheDocument();
+      const linkReinc = screen.getByRole('link', { name: /Iniciar Trámite con CUT/i });
+      expect(linkReinc).toHaveAttribute('href', expect.stringContaining('/mesa-partes?procedimiento=p5-fila-05'));
+    });
+
+    // 2. Filtrar para encontrar "FUT" (p4-fila-01, OTRO_NO_RADICABLE ahora habilitado con botón de solicitud)
+    fireEvent.change(inputBusqueda, { target: { value: 'p4-fila-01' } });
+
+    await waitFor(() => {
+      expect(screen.getByText('FUT')).toBeInTheDocument();
+      const linkFut = screen.getByRole('link', { name: /Solicitar Derecho \/ Especie \(CUT\)/i });
+      expect(linkFut).toHaveAttribute('href', expect.stringContaining('/mesa-partes?procedimiento=p4-fila-01'));
     });
   });
 

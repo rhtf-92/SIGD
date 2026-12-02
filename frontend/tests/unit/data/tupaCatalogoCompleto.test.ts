@@ -24,24 +24,24 @@ describe('Catálogo TUPA Suiza 2026 Completo (72 Entradas)', () => {
       counts[item.categoria] = (counts[item.categoria] || 0) + 1;
     }
 
-    expect(counts.PROCEDIMIENTO_APROBADO).toBe(18);
-    expect(counts.PROCEDIMIENTO_PENDIENTE).toBe(5);
-    expect(counts.SERVICIO_ACADEMICO).toBe(17);
+    expect(counts.PROCEDIMIENTO_APROBADO).toBe(23);
+    expect(counts.PROCEDIMIENTO_PENDIENTE).toBe(0);
+    expect(counts.SERVICIO_ACADEMICO).toBe(22);
     expect(counts.SERVICIO_COMERCIAL).toBe(9);
     expect(counts.BIEN_PRODUCTIVO).toBe(9);
-    expect(counts.ACTUACION_INTERNA).toBe(5);
+    expect(counts.ACTUACION_INTERNA).toBe(0);
     expect(counts.OTRO_NO_RADICABLE).toBe(9);
 
     const totalSum = Object.values(counts).reduce((a, b) => a + b, 0);
     expect(totalSum).toBe(72);
   });
 
-  it('cuenta con exactamente 18 radicables y 54 no radicables', () => {
+  it('cuenta con exactamente 23 procedimientos documentarios con CUT directo y 49 bienes/servicios/derechos TUPA habilitados', () => {
     const radicables = TUPA_SUIZA_2026_COMPLETO.filter((item) => item.admiteRadicacionSigd);
     const noRadicables = TUPA_SUIZA_2026_COMPLETO.filter((item) => !item.admiteRadicacionSigd);
 
-    expect(radicables).toHaveLength(18);
-    expect(noRadicables).toHaveLength(54);
+    expect(radicables).toHaveLength(23);
+    expect(noRadicables).toHaveLength(49);
 
     // Todos los radicables deben ser PROCEDIMIENTO_APROBADO y estadoValidacion APROBADO
     for (const item of radicables) {

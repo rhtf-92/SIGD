@@ -94,6 +94,8 @@ export interface FilaTupaProcedimiento {
   unidad_resolutiva_id: string | null;
   unidad_financiera_id: string | null;
   intervencion_financiera: string | null;
+  unidad_responsable_nombre?: string | null;
+  unidad_resolutiva_nombre?: string | null;
   perfil_responsable_id?: number | null;
   registro_version_id: string | null;
   activo: boolean;
@@ -363,47 +365,83 @@ export class TupaVersionRepository {
   }
 
   async listarProcedimientosPorVersion(idVersion: string): Promise<FilaTupaProcedimiento[]> {
-    const res = await this.pool.query<FilaTupaProcedimiento>(
-      `SELECT id_procedimiento, id_version, codigo_ref, codigo_externo,
-              denominacion, categoria, tipo_formulario, monto, unidad_cobro,
-              plazo_dias, plazo_fuente, requisitos, genera_expediente, calificacion,
-              calificacion_fuente, canal_presentacion,
-              unidad_receptora_id, unidad_responsable_id, unidad_resolutiva_id,
-              unidad_financiera_id, intervencion_financiera,
-              registro_version_id, activo, orden, creado_en, actualizado_en
-         FROM sigd_doc.tupa_procedimiento
-        WHERE id_version = $1::uuid AND activo = true
-        ORDER BY orden ASC, codigo_ref ASC`,
-      [idVersion],
-    );
-    return res.rows;
+    try {
+      const res = await this.pool.query<FilaTupaProcedimiento>(
+        `SELECT id_procedimiento, id_version, codigo_ref, codigo_externo,
+                denominacion, categoria, tipo_formulario, monto, unidad_cobro,
+                plazo_dias, plazo_fuente, requisitos, genera_expediente, calificacion,
+                calificacion_fuente, canal_presentacion,
+                unidad_receptora_id, unidad_responsable_id, unidad_resolutiva_id,
+                unidad_financiera_id, intervencion_financiera,
+                (SELECT a1.nombre FROM sigd_org.area a1 WHERE a1.area_id = sigd_doc.tupa_procedimiento.unidad_responsable_id) AS unidad_responsable_nombre,
+                (SELECT a2.nombre FROM sigd_org.area a2 WHERE a2.area_id = sigd_doc.tupa_procedimiento.unidad_resolutiva_id) AS unidad_resolutiva_nombre,
+                registro_version_id, activo, orden, creado_en, actualizado_en
+           FROM sigd_doc.tupa_procedimiento
+          WHERE id_version = $1::uuid AND activo = true
+          ORDER BY orden ASC, codigo_ref ASC`,
+        [idVersion],
+      );
+      return res.rows;
+    } catch (err: unknown) {
+      if ((err as { code?: string })?.code !== '58P01') throw err;
+      const fallback = await this.pool.query<FilaTupaProcedimiento>(
+        `SELECT id_procedimiento, id_version, codigo_ref, codigo_externo,
+                denominacion, categoria, tipo_formulario, monto, unidad_cobro,
+                plazo_dias, plazo_fuente, requisitos, genera_expediente, calificacion,
+                calificacion_fuente, canal_presentacion,
+                unidad_receptora_id, unidad_responsable_id, unidad_resolutiva_id,
+                unidad_financiera_id, intervencion_financiera,
+                registro_version_id, activo, orden, creado_en, actualizado_en
+           FROM sigd_doc.tupa_procedimiento
+          WHERE id_version = $1::uuid AND activo = true
+          ORDER BY orden ASC, codigo_ref ASC`,
+        [idVersion],
+      );
+      return fallback.rows;
+    }
   }
 
   async listarProcedimientosVigentes(aprobadosSolo: boolean = false): Promise<FilaTupaProcedimiento[]> {
     const vigente = await this.obtenerVersionVigente();
     if (!vigente) return [];
 
-    let query = `
-      SELECT id_procedimiento, id_version, codigo_ref, codigo_externo,
-             denominacion, categoria, tipo_formulario, monto, unidad_cobro,
-             plazo_dias, plazo_fuente, requisitos, genera_expediente, calificacion,
-             calificacion_fuente, canal_presentacion,
-             unidad_receptora_id, unidad_responsable_id, unidad_resolutiva_id,
-             unidad_financiera_id, intervencion_financiera,
-             registro_version_id, activo, orden, creado_en, actualizado_en
-        FROM sigd_doc.tupa_procedimiento
-       WHERE id_version = $1::uuid AND activo = true
-    `;
+    const filtroAprobados = aprobadosSolo ? ` AND genera_expediente = true` : '';
     const params: unknown[] = [vigente.id_version];
 
-    if (aprobadosSolo) {
-      query += ` AND genera_expediente = true`;
+    try {
+      const res = await this.pool.query<FilaTupaProcedimiento>(
+        `SELECT id_procedimiento, id_version, codigo_ref, codigo_externo,
+                denominacion, categoria, tipo_formulario, monto, unidad_cobro,
+                plazo_dias, plazo_fuente, requisitos, genera_expediente, calificacion,
+                calificacion_fuente, canal_presentacion,
+                unidad_receptora_id, unidad_responsable_id, unidad_resolutiva_id,
+                unidad_financiera_id, intervencion_financiera,
+                (SELECT a1.nombre FROM sigd_org.area a1 WHERE a1.area_id = sigd_doc.tupa_procedimiento.unidad_responsable_id) AS unidad_responsable_nombre,
+                (SELECT a2.nombre FROM sigd_org.area a2 WHERE a2.area_id = sigd_doc.tupa_procedimiento.unidad_resolutiva_id) AS unidad_resolutiva_nombre,
+                registro_version_id, activo, orden, creado_en, actualizado_en
+           FROM sigd_doc.tupa_procedimiento
+          WHERE id_version = $1::uuid AND activo = true${filtroAprobados}
+          ORDER BY orden ASC, codigo_ref ASC`,
+        params,
+      );
+      return res.rows;
+    } catch (err: unknown) {
+      if ((err as { code?: string })?.code !== '58P01') throw err;
+      const fallback = await this.pool.query<FilaTupaProcedimiento>(
+        `SELECT id_procedimiento, id_version, codigo_ref, codigo_externo,
+                denominacion, categoria, tipo_formulario, monto, unidad_cobro,
+                plazo_dias, plazo_fuente, requisitos, genera_expediente, calificacion,
+                calificacion_fuente, canal_presentacion,
+                unidad_receptora_id, unidad_responsable_id, unidad_resolutiva_id,
+                unidad_financiera_id, intervencion_financiera,
+                registro_version_id, activo, orden, creado_en, actualizado_en
+           FROM sigd_doc.tupa_procedimiento
+          WHERE id_version = $1::uuid AND activo = true${filtroAprobados}
+          ORDER BY orden ASC, codigo_ref ASC`,
+        params,
+      );
+      return fallback.rows;
     }
-
-    query += ` ORDER BY orden ASC, codigo_ref ASC`;
-
-    const res = await this.pool.query<FilaTupaProcedimiento>(query, params);
-    return res.rows;
   }
 
   async crearVersionBorrador(dto: CrearVersionDTO): Promise<FilaTupaVersion> {

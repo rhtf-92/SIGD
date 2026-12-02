@@ -53,12 +53,12 @@ describe('SelectorTupaCategorias — Catálogo TUPA 2026 por Categorías', () =>
       conteos[cat] = (conteos[cat] || 0) + 1;
     }
 
-    expect(conteos['PROCEDIMIENTO_APROBADO']).toBe(18);
-    expect(conteos['SERVICIO_ACADEMICO']).toBe(17);
+    expect(conteos['PROCEDIMIENTO_APROBADO']).toBe(23);
+    expect(conteos['SERVICIO_ACADEMICO']).toBe(22);
     expect(conteos['SERVICIO_COMERCIAL']).toBe(9);
     expect(conteos['BIEN_PRODUCTIVO']).toBe(9);
-    expect(conteos['ACTUACION_INTERNA']).toBe(5);
-    expect(conteos['PROCEDIMIENTO_PENDIENTE']).toBe(5);
+    expect(conteos['ACTUACION_INTERNA'] || 0).toBe(0);
+    expect(conteos['PROCEDIMIENTO_PENDIENTE'] || 0).toBe(0);
     expect(conteos['OTRO_NO_RADICABLE']).toBe(9);
 
     const total = Object.values(conteos).reduce((acc, c) => acc + c, 0);

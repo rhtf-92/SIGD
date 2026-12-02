@@ -134,7 +134,14 @@ export default function CatalogoTupaPage() {
                     : 'Gratuito';
 
                 const plazoNum = raw.plazoDiasHabiles ?? raw.plazo_dias_habiles;
-                const plazoTexto = plazoNum ? `${plazoNum} días hábiles` : defBase?.plazo || '30 días hábiles';
+                const plazoTexto =
+                  typeof (raw as Record<string, unknown>).plazo === 'string' && String((raw as Record<string, unknown>).plazo).length > 0
+                    ? String((raw as Record<string, unknown>).plazo)
+                    : plazoNum
+                    ? plazoNum <= 1
+                      ? 'Atención inmediata (1 día hábil)'
+                      : `${plazoNum} días hábiles`
+                    : defBase?.plazo || '15 días hábiles';
                 const reqs = Array.isArray(raw.requisitos) ? raw.requisitos : defBase?.requisitos || [];
                 const generaExp = Boolean(
                   raw.generaExpediente ??
@@ -318,6 +325,8 @@ export default function CatalogoTupaPage() {
         return <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 border border-amber-200">📦 Bien Productivo</span>;
       case 'ACTUACION_INTERNA':
         return <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700 border border-slate-200">🔒 Gestión Interna</span>;
+      case 'OTRO_NO_RADICABLE':
+        return <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-teal-800 border border-teal-200">🧾 Derecho / Especie TUPA</span>;
       default:
         return <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700 border border-slate-200">Trámites y Constancias</span>;
     }
@@ -329,14 +338,14 @@ export default function CatalogoTupaPage() {
       { key: 'SERVICIO_ACADEMICO', label: 'Servicios Académicos' },
       { key: 'BIEN_PRODUCTIVO', label: 'Venta de Productos' },
       { key: 'SERVICIO_COMERCIAL', label: 'Alquiler y Servicios' },
+      { key: 'OTRO_NO_RADICABLE', label: 'Derechos, Especies y Biblioteca' },
       { key: 'PROCEDIMIENTO_PENDIENTE', label: 'Trámites en Homologación' },
-      { key: 'OTRO_NO_RADICABLE', label: 'Trámites y Orientaciones' },
     ];
     if (esInstitucional) {
       todas.push({ key: 'ACTUACION_INTERNA', label: 'Gestión Interna' });
     }
-    return todas;
-  }, [esInstitucional]);
+    return todas.filter((cat) => catalogoBase.some((item) => item.categoria === cat.key));
+  }, [esInstitucional, catalogoBase]);
 
   return (
     <main className="w-full bg-surface-page py-4 sm:py-6 px-4 sm:px-6 lg:px-8 text-slate-900">
@@ -532,7 +541,7 @@ export default function CatalogoTupaPage() {
                         <span className="inline-flex items-center rounded-md bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 text-[10px] font-bold">
                           Pendiente
                         </span>
-                      ) : ['BIEN_PRODUCTIVO', 'SERVICIO_COMERCIAL', 'SERVICIO_ACADEMICO'].includes(def.categoria) ? (
+                      ) : ['BIEN_PRODUCTIVO', 'SERVICIO_COMERCIAL', 'SERVICIO_ACADEMICO', 'OTRO_NO_RADICABLE'].includes(def.categoria) ? (
                         <span className="inline-flex items-center rounded-md bg-sky-50 text-sky-800 border border-sky-200 px-2 py-0.5 text-[10px] font-bold">
                           Solicitud + Boleta TUPA
                         </span>
@@ -674,7 +683,7 @@ export default function CatalogoTupaPage() {
                           Iniciar Trámite con CUT <ArrowRight className="h-4 w-4 ml-1" />
                         </Button>
                       </Link>
-                    ) : ['BIEN_PRODUCTIVO', 'SERVICIO_COMERCIAL', 'SERVICIO_ACADEMICO'].includes(def.categoria) ? (
+                    ) : ['BIEN_PRODUCTIVO', 'SERVICIO_COMERCIAL', 'SERVICIO_ACADEMICO', 'OTRO_NO_RADICABLE'].includes(def.categoria) ? (
                       <div className="space-y-2">
                         <Link
                           to={`/mesa-partes?procedimiento=${encodeURIComponent(def.codigoRef)}`}
@@ -683,6 +692,8 @@ export default function CatalogoTupaPage() {
                           <Button variant="primary" size="md" className="w-full">
                             {def.categoria === 'BIEN_PRODUCTIVO'
                               ? 'Solicitar Compra / Salida (CUT)'
+                              : def.categoria === 'OTRO_NO_RADICABLE'
+                              ? 'Solicitar Derecho / Especie (CUT)'
                               : 'Solicitar Servicio TUPA (CUT)'}{' '}
                             <ArrowRight className="h-4 w-4 ml-1" />
                           </Button>

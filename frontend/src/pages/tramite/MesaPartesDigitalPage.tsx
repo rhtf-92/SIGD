@@ -607,7 +607,7 @@ export default function MesaPartesDigitalPage() {
   const esFlujoBienOServicioEspecial = Boolean(
     procedimientoSeleccionado &&
       (procedimientoSeleccionado.generaExpediente === false ||
-        ['BIEN_PRODUCTIVO', 'SERVICIO_COMERCIAL', 'SERVICIO_ACADEMICO'].includes(
+        ['BIEN_PRODUCTIVO', 'SERVICIO_COMERCIAL', 'SERVICIO_ACADEMICO', 'OTRO_NO_RADICABLE'].includes(
           procedimientoSeleccionado.categoria || '',
         )),
   );
@@ -1704,31 +1704,63 @@ export default function MesaPartesDigitalPage() {
                               <span>→</span>
                               <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200">5. Supervisión de Salida - Vigilancia (VIG)</span>
                             </div>
+                          ) : procedimientoSeleccionado?.categoria === 'SERVICIO_COMERCIAL' ? (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                              <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">1. Solicitud / Reserva (CUT)</span>
+                              <span>→</span>
+                              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">2. Pago en Tesorería + Boleta A5</span>
+                              <span>→</span>
+                              <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-900 border border-sky-200">3. Área de Administración / Centros de Producción</span>
+                              <span>→</span>
+                              <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-900 border border-indigo-200">4. Autorización y Prestación del Servicio</span>
+                            </div>
+                          ) : procedimientoSeleccionado?.categoria === 'SERVICIO_ACADEMICO' ? (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                              <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">1. Solicitud Académica (CUT)</span>
+                              <span>→</span>
+                              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">2. Pago de Tasa en Tesorería</span>
+                              <span>→</span>
+                              <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-900 border border-indigo-200">3. {fichaNormativaSeleccionada.organoInstructorLey30512}</span>
+                              <span>→</span>
+                              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200">4. Atención, Programación y Constancia</span>
+                            </div>
+                          ) : procedimientoSeleccionado?.categoria === 'OTRO_NO_RADICABLE' ? (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                              <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">1. Solicitud de Derecho (CUT)</span>
+                              <span>→</span>
+                              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">2. Pago y Boleta en Tesorería</span>
+                              <span>→</span>
+                              <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-900 border border-teal-200">3. Entrega / Regularización en {fichaNormativaSeleccionada.organoInstructorLey30512}</span>
+                            </div>
                           ) : (
                             <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-700">
                               <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">1. Mesa de Partes (CUT y Foliación)</span>
                               <span>→</span>
                               <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">2. Tesorería (Tasa RDR Art. 98)</span>
                               <span>→</span>
-                              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200">3. Subdirección / Secretaría Académica</span>
+                              <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-900 border border-indigo-200">3. {fichaNormativaSeleccionada.organoInstructorLey30512}</span>
                               <span>→</span>
-                              <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-900 border border-indigo-200">4. {fichaNormativaSeleccionada.organoInstructorLey30512}</span>
-                              <span>→</span>
-                              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">5. Dirección General (Firma Digital / RD)</span>
+                              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">4. Emisión Oficial / Firma Digital y Notificación</span>
                             </div>
                           )}
                         </div>
                       </div>
                     )}
 
-                    {procedimientoSeleccionado?.categoria === 'BIEN_PRODUCTIVO' && (
+                    {['BIEN_PRODUCTIVO', 'SERVICIO_COMERCIAL', 'OTRO_NO_RADICABLE'].includes(
+                      procedimientoSeleccionado?.categoria || '',
+                    ) && (
                       <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
                         <div>
                           <p className="font-extrabold text-amber-950">
-                            📦 Cantidad del Bien Productivo Solicitado (TUPA Pág. 2-3)
+                            {procedimientoSeleccionado?.categoria === 'BIEN_PRODUCTIVO'
+                              ? '📦 Cantidad del Bien Productivo Solicitado (TUPA Pág. 2-3)'
+                              : procedimientoSeleccionado?.categoria === 'SERVICIO_COMERCIAL'
+                              ? '🏢 Cantidad de Jornadas / Horas / Periodos Solicitados'
+                              : '🧾 Cantidad de Unidades / Ejemplares o Días a Liquidar'}
                           </p>
                           <p className="text-[11px] text-amber-900">
-                            El importe de la Orden de Pago en Tesorería se calculará automáticamente según la cantidad solicitada.
+                            El importe de la Orden de Pago en Tesorería se calculará automáticamente según la cantidad indicada.
                           </p>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">

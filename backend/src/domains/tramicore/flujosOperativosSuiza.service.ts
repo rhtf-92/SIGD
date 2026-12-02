@@ -9,6 +9,7 @@ import { DocumentoStorageService } from '../../core/storage/documento-storage.se
 import { TesoreriaRepository } from '../tesoreria/tesoreria.repository.js';
 import { calcularVencimientoOrdenPago } from '../tesoreria/tesoreria.service.js';
 import { TupaVersionRepository } from './tupaVersion.repository.js';
+import { WorkflowService } from '../rutadoc/workflow.service.js';
 import { resolverOperadorBigInt } from '../rutadoc/derivaciones.service.js';
 import { obtenerLogoSuizaPngBuffer } from '../../shared/logoInstitucional.js';
 import { notificadorInstitucional, normalizarEnlaceParaMovil } from '../../core/email/notificador-institucional.service.js';
@@ -16,6 +17,10 @@ import { ConflictError, DomainError, NotFoundError, ValidationError } from '../.
 
 const AREA_ID_DIR = 'a0000000-0000-0000-0000-000000000002';
 const AREA_ID_SDA = 'a0000000-0000-0000-0000-000000000001';
+const AREA_ID_CI = 'a0000000-0000-0000-0000-000000000003';
+const AREA_ID_SA = 'a0000000-0000-0000-0000-000000000004';
+const AREA_ID_UFC = 'a0000000-0000-0000-0000-000000000006';
+const AREA_ID_UBE = 'a0000000-0000-0000-0000-000000000007';
 const AREA_ID_ADM = 'a0000000-0000-0000-0000-000000000009';
 const AREA_ID_BIB = 'a0000000-0000-0000-0000-000000000013';
 const AREA_ID_PROD = 'a0000000-0000-0000-0000-000000000014';
@@ -359,11 +364,13 @@ export class FlujosOperativosSuizaService {
   private readonly documentoStorageService = new DocumentoStorageService();
   private readonly tesoreriaRepository = new TesoreriaRepository();
   private readonly tupaVersionRepository: TupaVersionRepository;
+  private readonly workflowService: WorkflowService;
   private readonly obtenerFeriados: () => Promise<string[]>;
 
   constructor(private readonly pool: Pool) {
     this.cutService = new CutService(pool);
     this.tupaVersionRepository = new TupaVersionRepository(pool);
+    this.workflowService = new WorkflowService(pool);
     this.obtenerFeriados = crearProveedorFeriados(pool);
   }
 
@@ -419,15 +426,16 @@ export class FlujosOperativosSuizaService {
         categoria: string;
         monto: string | number;
         unidad_cobro: string | null;
+        unidad_responsable_id: string | null;
         activo: boolean | null;
       }>(
         esUuid
-          ? `SELECT id_procedimiento, registro_version_id, codigo_ref, denominacion, categoria, monto, unidad_cobro, activo
+          ? `SELECT id_procedimiento, registro_version_id, codigo_ref, denominacion, categoria, monto, unidad_cobro, unidad_responsable_id::text AS unidad_responsable_id, activo
                FROM sigd_doc.tupa_procedimiento
               WHERE registro_version_id = $1::uuid OR id_procedimiento = $1::uuid
               ORDER BY activo DESC NULLS LAST, orden ASC
               LIMIT 1`
-          : `SELECT id_procedimiento, registro_version_id, codigo_ref, denominacion, categoria, monto, unidad_cobro, activo
+          : `SELECT id_procedimiento, registro_version_id, codigo_ref, denominacion, categoria, monto, unidad_cobro, unidad_responsable_id::text AS unidad_responsable_id, activo
                FROM sigd_doc.tupa_procedimiento
               WHERE LOWER(codigo_ref) = LOWER($1) OR LOWER(codigo_externo) = LOWER($1)
               ORDER BY activo DESC NULLS LAST, orden ASC
@@ -452,22 +460,54 @@ export class FlujosOperativosSuizaService {
       const montoUnitario = Math.max(0, Number(proc.monto || 0));
       const montoTotal = Number((montoUnitario * cantidad).toFixed(2));
 
-      // Determinar área inicial según tupac.pdf:
-      // - BIEN_PRODUCTIVO (ej. Venta de Mangos p2-fila-09) -> Área de Administración (ADM) -> Proyectos Productivos (PROD) -> Abastecimiento (ABAST) -> Vigilancia (VIG)
-      // - SERVICIO_COMERCIAL -> Área de Administración (ADM) (o BIB si es carné de biblioteca)
-      // - SERVICIO_ACADEMICO -> Subdirección Académica (SDA)
-      let areaDestinoInicial = AREA_ID_ADM;
-      if (proc.categoria === 'SERVICIO_ACADEMICO') {
-        areaDestinoInicial = AREA_ID_SDA;
-      } else if (proc.codigo_ref === 'p2-fila-23') {
-        areaDestinoInicial = AREA_ID_BIB;
+      // Determinar área operativa real del IESTP "Suiza" según TUPA 2026:
+      // - BIEN_PRODUCTIVO -> Área de Administración (ADM) -> Proyectos Productivos (PROD) -> Abastecimiento (ABAST) -> Vigilancia (VIG)
+      // - p6-fila-01 (Demora Devolución Libro Biblioteca) -> Unidad de Biblioteca y Centro de Recursos (BIB)
+      // - p1-fila-07..09 (Centro de Idiomas / Examen de Suficiencia) -> Centro de Idiomas (CI)
+      // - p1-fila-01..04 (Prácticas y EFSRT) -> Unidad de Bienestar y Empleabilidad (UBE)
+      // - p1-fila-10 (CEPRETEC) -> Unidad de Formación Continua (UFC)
+      // - p4-fila-01, 11, 12, 14 (FUT, Medallas, Protectores) -> Unidad de Abastecimiento y Patrimonio (ABAST)
+      // - p4-fila-08, 09, p5-fila-01..04, p6-fila-07 (Caligrafiado, Formato Título, Matrícula, Admisión, Guías, Carnets) -> Secretaría Académica (SA)
+      // - Otros -> unidad_responsable_id configurada en sigd_doc.tupa_procedimiento (con fallback seguro a SDA/ADM/DIR)
+      const codLower = proc.codigo_ref.toLowerCase();
+      let candidataAreaId: string;
+      if (proc.categoria === 'BIEN_PRODUCTIVO') {
+        candidataAreaId = AREA_ID_ADM;
+      } else if (codLower === 'p6-fila-01') {
+        candidataAreaId = AREA_ID_BIB;
+      } else if (['p1-fila-07', 'p1-fila-08', 'p1-fila-09'].includes(codLower)) {
+        candidataAreaId = AREA_ID_CI;
+      } else if (['p1-fila-01', 'p1-fila-02', 'p1-fila-03', 'p1-fila-04'].includes(codLower)) {
+        candidataAreaId = AREA_ID_UBE;
+      } else if (codLower === 'p1-fila-10') {
+        candidataAreaId = AREA_ID_UFC;
+      } else if (['p4-fila-01', 'p4-fila-11', 'p4-fila-12', 'p4-fila-14'].includes(codLower)) {
+        candidataAreaId = AREA_ID_ABAST;
+      } else if (['p4-fila-08', 'p4-fila-09', 'p5-fila-01', 'p5-fila-02', 'p5-fila-03', 'p5-fila-04', 'p6-fila-07'].includes(codLower)) {
+        candidataAreaId = AREA_ID_SA;
+      } else if (proc.unidad_responsable_id) {
+        candidataAreaId = proc.unidad_responsable_id;
+      } else if (proc.categoria === 'SERVICIO_ACADEMICO') {
+        candidataAreaId = AREA_ID_SDA;
       } else {
-        // Verificar que ADM exista en sigd_org.area; fallback seguro a DIR
-        const admCheck = await cliente.query(`SELECT area_id::text FROM sigd_org.area WHERE area_id = $1::uuid AND vigente = true`, [AREA_ID_ADM]);
-        if (!admCheck.rows[0]) {
-          areaDestinoInicial = AREA_ID_DIR;
-        }
+        candidataAreaId = AREA_ID_ADM;
       }
+
+      const fallbackJerarquico = proc.categoria === 'SERVICIO_ACADEMICO' ? AREA_ID_SDA : AREA_ID_DIR;
+      const checkArea = await cliente.query<{ area_id: string }>(
+        `SELECT area_id::text AS area_id
+           FROM sigd_org.area
+          WHERE area_id IN ($1::uuid, $2::uuid, $3::uuid)
+            AND vigente = true
+          ORDER BY CASE
+            WHEN area_id = $1::uuid THEN 0
+            WHEN area_id = $2::uuid THEN 1
+            ELSE 2
+          END
+          LIMIT 1`,
+        [candidataAreaId, fallbackJerarquico, AREA_ID_DIR],
+      );
+      const areaDestinoInicial = checkArea.rows[0]?.area_id || AREA_ID_DIR;
 
       // Resolver o registrar persona solicitante
       let personaId: string;
@@ -532,7 +572,11 @@ export class FlujosOperativosSuizaService {
       const etiquetaFlujo =
         proc.categoria === 'BIEN_PRODUCTIVO'
           ? `[BIEN PRODUCTIVO · ${proc.codigo_ref.toUpperCase()}]`
-          : `[SERVICIO TUPA · ${proc.codigo_ref.toUpperCase()}]`;
+          : proc.categoria === 'SERVICIO_ACADEMICO'
+          ? `[SERVICIO ACADÉMICO · ${proc.codigo_ref.toUpperCase()}]`
+          : proc.categoria === 'SERVICIO_COMERCIAL'
+          ? `[ALQUILER / SERVICIO · ${proc.codigo_ref.toUpperCase()}]`
+          : `[DERECHO / ESPECIE TUPA · ${proc.codigo_ref.toUpperCase()}]`;
       const detalleCant = cantidad > 1 ? ` (Cantidad: ${cantidad})` : '';
       const asuntoEfectivo = `${etiquetaFlujo} ${proc.denominacion}${detalleCant} — ${datos.asunto || 'Solicitud TUPA 2026'}`.slice(0, 480);
 
@@ -579,6 +623,10 @@ export class FlujosOperativosSuizaService {
           },
           cliente,
         );
+
+        await this.workflowService
+          .vincularInstanciaExpediente(expedienteId, proc.registro_version_id, cliente)
+          .catch(() => undefined);
       }
 
       // Generar o adjuntar PDF de Solicitud de Adquisición / Servicio TUPA
@@ -783,7 +831,11 @@ export class FlujosOperativosSuizaService {
         mensajeLegal:
           proc.categoria === 'BIEN_PRODUCTIVO'
             ? 'Solicitud de Bien Productivo registrada según TUPA 2026: 1) Cancelación de Boleta en Tesorería -> 2) Papeleta de Autorización de Salida (Administración, Proyectos Productivos y Abastecimiento) -> 3) Entrega y Supervisión de Vigilancia.'
-            : 'Solicitud de Servicio TUPA 2026 registrada exitosamente con Código Único de Trámite (CUT).',
+            : proc.categoria === 'OTRO_NO_RADICABLE'
+            ? 'Solicitud de Derecho / Especie Valorada TUPA 2026 registrada con CUT: 1) Cancelación y emisión de Boleta Oficial en Tesorería -> 2) Entrega inmediata o levantamiento de observación en el área responsable (Almacén, Secretaría Académica o Biblioteca).'
+            : proc.categoria === 'SERVICIO_ACADEMICO'
+            ? 'Solicitud de Servicio Académico TUPA 2026 registrada con CUT: 1) Cancelación de derecho en Tesorería -> 2) Atención y registro en la unidad académica competente (Secretaría Académica, Centro de Idiomas, EFSRT o Formación Continua).'
+            : 'Solicitud de Servicio TUPA 2026 registrada exitosamente con Código Único de Trámite (CUT): 1) Pago en Tesorería -> 2) Autorización y ejecución por Administración / Centros de Producción.',
       };
     } catch (err) {
       await cliente.query('ROLLBACK').catch(() => undefined);

@@ -39,9 +39,22 @@ function mapearProcedimientoADto(p: FilaTupaProcedimiento) {
   const montoStr = montoNum > 0 ? `S/ ${montoNum.toFixed(2)}` : 'Gratuito';
   const reqs = Array.isArray(p.requisitos) ? p.requisitos : [];
   const regVersionId = p.registro_version_id || p.id_procedimiento;
-  const estadoVal = p.genera_expediente ? 'APROBADO' : 'PENDIENTE_VALIDACION';
+  const estadoVal = p.activo === false ? 'PENDIENTE_VALIDACION' : 'APROBADO';
   const codigoRef = p.codigo_ref;
   const codigoExt = p.codigo_externo || p.codigo_ref;
+  const plazoDiasNum = Number(p.plazo_dias) || 1;
+  const plazoTexto =
+    plazoDiasNum <= 1
+      ? 'Atención inmediata (1 día hábil)'
+      : `${plazoDiasNum} días hábiles`;
+
+  let autoridadCompetente: string | undefined;
+  if (p.unidad_responsable_nombre && p.unidad_resolutiva_nombre && p.unidad_responsable_nombre !== p.unidad_resolutiva_nombre) {
+    autoridadCompetente = `${p.unidad_responsable_nombre} → ${p.unidad_resolutiva_nombre}`;
+  } else if (p.unidad_responsable_nombre) {
+    autoridadCompetente = p.unidad_responsable_nombre;
+  }
+
   return {
     registroVersionId: regVersionId,
     id: regVersionId,
@@ -56,9 +69,11 @@ function mapearProcedimientoADto(p: FilaTupaProcedimiento) {
     montoNumero: montoNum,
     costoSoles: montoNum,
     unidadCobro: p.unidad_cobro,
-    plazo: `${p.plazo_dias} días hábiles`,
-    plazoDias: p.plazo_dias,
-    plazoDiasHabiles: p.plazo_dias,
+    plazo: plazoTexto,
+    plazoDias: plazoDiasNum,
+    plazoDiasHabiles: plazoDiasNum,
+    autoridadCompetente,
+    unidadResponsable: autoridadCompetente,
     requisitos: reqs,
     generaExpediente: p.genera_expediente,
     estadoGeneraExpediente: p.genera_expediente === true ? 'SI' : p.genera_expediente === false ? 'NO' : 'NO_DETERMINADO',
@@ -176,6 +191,7 @@ export function crearRouterTramites(
   const tupaRequisitosService = new TupaRequisitosService(pool);
   const mesaPartesDigitalService = new MesaPartesDigitalService(pool, obtenerFeriados);
   const vinculacionService = new VinculacionHistoricaService(pool);
+  void invalidateCache('tupa:catalogo:*').catch(() => undefined);
 
   async function exigirPermisoTupa(
     req: Request,

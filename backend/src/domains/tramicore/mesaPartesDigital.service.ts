@@ -552,7 +552,12 @@ export class MesaPartesDigitalService {
 
       // 9. Generar y almacenar Cargo Digital oficial en MinIO
       const frontendBase = normalizarEnlaceParaMovil(
-        (process.env.FRONTEND_URL || 'http://192.168.1.50:5173').replace(/\/+$/, ''),
+        (
+          process.env.PUBLIC_APP_URL ||
+          process.env.RENDER_EXTERNAL_URL ||
+          process.env.FRONTEND_URL ||
+          'http://localhost:5173'
+        ).replace(/\/+$/, ''),
       );
       const trackingUrl = `${frontendBase}/consulta/${encodeURIComponent(cut)}?documento=${encodeURIComponent(datos.numeroDocumento)}`;
       const s3KeyCargo = this.documentoStorageService.generarKeyCargo(expedienteId);

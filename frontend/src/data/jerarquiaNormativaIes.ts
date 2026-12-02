@@ -716,6 +716,7 @@ const MAPA_NORMATIVO_ESPECIFICO: Readonly<Record<string, FichaNormativaProcedimi
   },
   'p4-fila-16': {
     codigoMacroproceso: 'MPA-04-GRADOS_TITULOS',
+    macroprocesosRelacionados: ['MPA-04-GRADOS_TITULOS'],
     macroprocesoNombre: '4. Grados, Títulos y Certificados',
     instrumentoRector: 'MPA (RVM 103-2022 Anexo V num. 5.a: Duplicados)',
     baseLegalEspecifica: 'D.S. 010-2017-MINEDU Art. 46 y Art. 93.4',
@@ -723,7 +724,15 @@ const MAPA_NORMATIVO_ESPECIFICO: Readonly<Record<string, FichaNormativaProcedimi
     actoSalida: 'Resolución Directoral, Diploma Duplicado de Título y Comunicación al MINEDU en 15 días hábiles',
     requisitosNormativosDs010: [
       'Solicitud dirigida al IES (Art. 46.a D.S. 010-2017)',
-      'Declaración jurada de pérdida, robo y/o deterioro del título original (Art. 46.b D.S. 010-2017)',
+      'Declaración jurada o denuncia policial de pérdida, robo y/o deterioro del título original (Art. 46.b D.S. 010-2017)',
+    ],
+    requisitosDocumentalesPdf: [
+      {
+        codigo: 'REQ-DUPT-01',
+        nombre: 'Declaración jurada o denuncia policial por pérdida, robo o deterioro del diploma original',
+        descripcion: 'Sustento documental en PDF exigido por el Art. 46 inc. b) y Art. 93.4 del D.S. N.° 010-2017-MINEDU para expedición de duplicado de título.',
+        obligatorio: true,
+      },
     ],
     reglaEspecialNormativa: 'Art. 93.4 D.S. 010-2017: El IES está obligado a informar al MINEDU la emisión de grados y títulos duplicados remitiendo el sustento dentro de los 15 días hábiles siguientes.',
   },
@@ -1000,6 +1009,17 @@ const MAPA_NORMATIVO_ESPECIFICO: Readonly<Record<string, FichaNormativaProcedimi
     ],
     reglaEspecialNormativa: 'Art. 43.3 D.S. 010-2017: Corresponde al IES verificar que el estudiante concluyó un ciclo académico como mínimo y que existe vacante disponible en el programa de estudios.',
   },
+  'p6-fila-01': {
+    codigoMacroproceso: 'MPA-06-GESTION_ADMIN',
+    macroprocesoNombre: '6. Gestión Administrativa y Servicios',
+    instrumentoRector: 'RI + TUPA (RVM 103-2022 MV3 y MV8)',
+    baseLegalEspecifica: 'Ley 30512 Art. 42 • D.S. 010-2017-MINEDU Art. 48',
+    organoInstructorLey30512: 'Unidad de Biblioteca y Centro de Recursos (BIB)',
+    actoSalida: 'Constancia de Regularización y Levantamiento de Adeudo Bibliotecario',
+    requisitosNormativosDs010: [
+      'Devolución física del ejemplar prestado y pago de penalidad por día de retraso según TUPA vigente',
+    ],
+  },
   'p6-fila-02': {
     codigoMacroproceso: 'MPA-06-GESTION_ADMIN',
     macroprocesosRelacionados: ['MPA-06-GESTION_ADMIN'],
@@ -1011,6 +1031,20 @@ const MAPA_NORMATIVO_ESPECIFICO: Readonly<Record<string, FichaNormativaProcedimi
     requisitosNormativosDs010: [
       'Solicitud de Acceso a la Información Pública (sin necesidad de expresión de causa)',
     ],
+    requisitosDocumentalesPdf: [],
+  },
+  'p6-fila-03': {
+    codigoMacroproceso: 'MPA-04-GRADOS_TITULOS',
+    macroprocesosRelacionados: ['MPA-04-GRADOS_TITULOS', 'MPA-06-GESTION_ADMIN'],
+    macroprocesoNombre: '4. Grados, Títulos y Certificados',
+    instrumentoRector: 'MPA + TUPA (RVM 103-2022 MV5)',
+    baseLegalEspecifica: 'Ley 30512 Art. 42 • D.S. 010-2017-MINEDU Art. 48 y Art. 83.1',
+    organoInstructorLey30512: 'Secretaría Académica / Subdirección Académica (SDA)',
+    actoSalida: 'Duplicado Visado de Boleta de Notas, Sílabo Oficial o Documento Académico',
+    requisitosNormativosDs010: [
+      'Solicitud indicando ciclo académico, unidad didáctica o documento requerido para búsqueda en acervo oficial',
+    ],
+    requisitosDocumentalesPdf: [],
   },
   'p6-fila-04': {
     codigoMacroproceso: 'MPA-04-GRADOS_TITULOS',
