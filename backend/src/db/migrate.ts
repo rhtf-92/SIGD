@@ -86,6 +86,7 @@ export const MANIFIESTO_BASELINE = [
   '58_sigd_carreras_iestp_suiza_y_abastecimiento.sql',
   '59_sigd_catalogo_tipos_documento_y_firma_dnie.sql',
   '60_sigd_homologacion_integral_flujos_tupa_72.sql',
+  '61_sigd_simplificar_solicitud_fut_digital.sql',
 ] as const;
 
 interface ScriptMigracion { nombre: string; contenido: string; checksum: string }
