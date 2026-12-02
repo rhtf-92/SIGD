@@ -35,6 +35,7 @@ export default function HeaderInstitucional() {
   const [menuAbierto, setMenuAbierto] = useState(false);
   const { pathname } = useLocation();
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const isSessionValidated = useAuthStore((state) => state.isSessionValidated);
   const rol = useAuthStore((state) => state.usuario?.rol);
   const logout = useAuthStore((state) => state.logout);
   const permisosUsuario = useAuthStore((state) => state.usuario?.permisos) ?? [];
@@ -43,7 +44,7 @@ export default function HeaderInstitucional() {
     if (pathname === "/" && OCULTAR_EN_INICIO.has(elemento.ruta)) return false;
     // El perfil estudiantil solo necesita las rutas de consulta y atención al ciudadano.
     if (rol === "ESTUDIANTE" && ["/expedientes", "/reportes/dashboard", "/administracion"].includes(elemento.ruta)) return false;
-    return !("permiso" in elemento) || tienePermiso(permisosUsuario, elemento.permiso);
+    return !("permiso" in elemento) || (isSessionValidated && tienePermiso(permisosUsuario, elemento.permiso));
   });
 
   return (

@@ -1,4 +1,4 @@
-import { useAuthStore } from "../stores/authStore";
+import { useAuthStore, type UsuarioPerfil } from "../stores/authStore";
 import axios, { type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
 
 import { env } from "../config/env";
@@ -96,8 +96,14 @@ apiClient.interceptors.response.use(
 
         try {
           const refreshToken = useAuthStore.getState().refreshToken;
-          const { data } = await apiClient.post("/api/v1/auth/refresh", { refreshToken });
-          useAuthStore.getState().setToken(data.accessToken, data.refreshToken);
+          const { data } = await apiClient.post<{
+            accessToken: string;
+            refreshToken: string;
+            usuario?: UsuarioPerfil;
+          }>("/api/v1/auth/refresh", { refreshToken });
+          // El refresh ya contiene los permisos actuales consultados en PostgreSQL.
+          // Actualizar también el perfil evita mantener una matriz de permisos obsoleta.
+          useAuthStore.getState().setToken(data.accessToken, data.refreshToken, data.usuario);
           procesarCola(null, data.accessToken);
           originalRequest.headers.Authorization = `Bearer ${data.accessToken}`;
           isRefreshing = false;

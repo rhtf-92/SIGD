@@ -3,7 +3,7 @@ import { apiClient } from "../api/client";
 import { useAuthStore } from "./authStore";
 
 vi.mock("../api/client", () => ({
-  apiClient: { post: vi.fn(), defaults: { baseURL: "https://sigd.example/api" } },
+  apiClient: { get: vi.fn(), post: vi.fn(), defaults: { baseURL: "https://sigd.example/api" } },
 }));
 
 describe("authStore", () => {
@@ -11,6 +11,7 @@ describe("authStore", () => {
     localStorage.clear();
     vi.clearAllMocks();
     useAuthStore.setState({ accessToken: null, refreshToken: null, usuario: null, isAuthenticated: false,
+      isSessionValidated: true, sessionValidationError: null,
       selectionToken: null, rolesDisponibles: [], usuarioPendiente: null });
   });
 
@@ -26,6 +27,7 @@ describe("authStore", () => {
     expect(useAuthStore.getState().refreshToken).toBe("rtok-1");
     expect(useAuthStore.getState().usuario).toEqual(mockUsuario);
     expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    expect(useAuthStore.getState().isSessionValidated).toBe(true);
     expect(apiClient.post).toHaveBeenCalledWith("/api/v1/auth/login", { identificador: "juan", password: "pass" });
     expect(localStorage.getItem('sigd_rol')).toBeNull();
     expect(localStorage.getItem('sigd_permisos')).toBeNull();
@@ -94,5 +96,49 @@ describe("authStore", () => {
     expect(useAuthStore.getState().accessToken).toBe("new");
     expect(useAuthStore.getState().refreshToken).toBe("old-rt");
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
+  });
+
+  it("aplica el perfil vigente incluido en una renovación de token", () => {
+    const perfilCache = { id: "u1", nombreCompleto: "Admin", correo: "admin@suiza.edu.pe", rol: "SUPER_ADMIN" as const,
+      permisos: ["admin:acceso"] };
+    const perfilRenovado = { ...perfilCache, permisos: ["admin:acceso", "tesoreria:leer"] };
+    useAuthStore.setState({ accessToken: "old-access", refreshToken: "old-refresh", usuario: perfilCache,
+      isAuthenticated: true, isSessionValidated: false });
+
+    useAuthStore.getState().setToken("new-access", "new-refresh", perfilRenovado);
+
+    expect(useAuthStore.getState().accessToken).toBe("new-access");
+    expect(useAuthStore.getState().usuario?.permisos).toContain("tesoreria:leer");
+    expect(useAuthStore.getState().isSessionValidated).toBe(true);
+  });
+
+  it("revalida una sesión persistida y reemplaza los permisos en caché por los vigentes del servidor", async () => {
+    const perfilCache = { id: "u1", nombreCompleto: "Admin", correo: "admin@suiza.edu.pe", rol: "SUPER_ADMIN" as const,
+      permisos: ["admin:acceso"] };
+    const perfilVigente = { ...perfilCache, permisos: ["admin:acceso", "tesoreria:leer"] };
+    useAuthStore.setState({ accessToken: "access", refreshToken: "refresh", usuario: perfilCache,
+      isAuthenticated: true, isSessionValidated: false });
+    vi.mocked(apiClient.get).mockResolvedValueOnce({ data: perfilVigente });
+
+    await useAuthStore.getState().revalidarSesion();
+
+    expect(apiClient.get).toHaveBeenCalledWith("/api/v1/auth/me", {
+      headers: { Authorization: "Bearer access" },
+    });
+    expect(useAuthStore.getState().usuario?.permisos).toContain("tesoreria:leer");
+    expect(useAuthStore.getState().isSessionValidated).toBe(true);
+    expect(useAuthStore.getState().sessionValidationError).toBeNull();
+  });
+
+  it("falla cerrado si el servidor no puede confirmar los permisos vigentes", async () => {
+    useAuthStore.setState({ accessToken: "access", refreshToken: "refresh",
+      usuario: { id: "u1", nombreCompleto: "Admin", correo: "admin@suiza.edu.pe", rol: "SUPER_ADMIN", permisos: ["tesoreria:leer"] },
+      isAuthenticated: true, isSessionValidated: false });
+    vi.mocked(apiClient.get).mockRejectedValueOnce(new Error("API no disponible"));
+
+    await useAuthStore.getState().revalidarSesion();
+
+    expect(useAuthStore.getState().isSessionValidated).toBe(false);
+    expect(useAuthStore.getState().sessionValidationError).toMatch(/No se pudo verificar/);
   });
 });

@@ -47,20 +47,25 @@ export interface AuthState {
   refreshToken: string | null;
   usuario: UsuarioPerfil | null;
   isAuthenticated: boolean;
+  /** El perfil persistido solo se considera vigente después de revalidarlo con la API. */
+  isSessionValidated: boolean;
+  sessionValidationError: string | null;
   selectionToken: string | null;
   rolesDisponibles: RolInstitucional[];
   usuarioPendiente: UsuarioPendiente | null;
   login: (credentials: LoginCredentials) => Promise<LoginResult>;
   seleccionarPerfil: (rol: RolInstitucional) => Promise<void>;
   cambiarPerfil: (rol: RolInstitucional) => Promise<void>;
+  revalidarSesion: () => Promise<void>;
   logout: () => void;
-  setToken: (accessToken: string, refreshToken?: string | null) => void;
+  setToken: (accessToken: string, refreshToken?: string | null, usuario?: UsuarioPerfil) => void;
 }
 
 type SetStateFn = (updater: Partial<AuthState> | ((state: AuthState) => Partial<AuthState>)) => void;
 
 function createStore() {
   const STORAGE_KEY = 'sigd_auth';
+  let validacionEnCurso: Promise<void> | null = null;
 
   const loadInitialState = () => {
     try {
@@ -74,13 +79,22 @@ function createStore() {
             refreshToken: persisted.refreshToken ?? null,
             usuario: persisted.usuario ?? null,
             isAuthenticated: Boolean(persisted.accessToken && persisted.usuario),
+            isSessionValidated: !(persisted.accessToken && persisted.usuario),
+            sessionValidationError: null,
           };
         }
       }
     } catch {
       // Un almacenamiento corrupto no debe conceder acceso.
     }
-    return { accessToken: null, refreshToken: null, usuario: null, isAuthenticated: false };
+    return {
+      accessToken: null,
+      refreshToken: null,
+      usuario: null,
+      isAuthenticated: false,
+      isSessionValidated: true,
+      sessionValidationError: null,
+    };
   };
 
   const persistState = (current: AuthState) => {
@@ -122,6 +136,8 @@ function createStore() {
       refreshToken: data.refreshToken,
       usuario: data.usuario,
       isAuthenticated: true,
+      isSessionValidated: true,
+      sessionValidationError: null,
       selectionToken: null,
       rolesDisponibles: [],
       usuarioPendiente: null,
@@ -141,6 +157,8 @@ function createStore() {
           refreshToken: null,
           usuario: null,
           isAuthenticated: false,
+          isSessionValidated: true,
+          sessionValidationError: null,
           selectionToken: data.selectionToken,
           rolesDisponibles: data.rolesDisponibles,
           usuarioPendiente: data.usuario,
@@ -168,6 +186,40 @@ function createStore() {
       });
       aplicarSesion(data);
     },
+    revalidarSesion: () => {
+      if (validacionEnCurso) return validacionEnCurso;
+      const { accessToken, usuario } = state;
+      if (!accessToken || !usuario || !state.isAuthenticated) {
+        set({ isSessionValidated: true, sessionValidationError: null });
+        return Promise.resolve();
+      }
+
+      set({ isSessionValidated: false, sessionValidationError: null });
+      validacionEnCurso = (async () => {
+        try {
+          const { data } = await apiClient.get<UsuarioPerfil>('/api/v1/auth/me', {
+            headers: { Authorization: `Bearer ${accessToken}` },
+          });
+          if (!data?.id || !data.rol || !Array.isArray(data.permisos)) {
+            throw new Error('El servidor devolvió un perfil incompleto.');
+          }
+          set({
+            usuario: data,
+            isAuthenticated: true,
+            isSessionValidated: true,
+            sessionValidationError: null,
+          });
+        } catch {
+          // No se concede acceso con permisos en caché si no se pudo confirmar el perfil.
+          set((current) => current.isAuthenticated && current.accessToken
+            ? { isSessionValidated: false, sessionValidationError: 'No se pudo verificar la sesión con el servidor.' }
+            : { isSessionValidated: true, sessionValidationError: null });
+        } finally {
+          validacionEnCurso = null;
+        }
+      })();
+      return validacionEnCurso;
+    },
     logout: () => {
       const tokenARevocar = state.refreshToken;
       if (tokenARevocar && tokenARevocar.length >= 20) {
@@ -178,6 +230,8 @@ function createStore() {
         refreshToken: null,
         usuario: null,
         isAuthenticated: false,
+        isSessionValidated: true,
+        sessionValidationError: null,
         selectionToken: null,
         rolesDisponibles: [],
         usuarioPendiente: null,
@@ -189,11 +243,14 @@ function createStore() {
         // Entornos de prueba sin navegación real.
       }
     },
-    setToken: (accessToken, refreshToken = null) => {
+    setToken: (accessToken, refreshToken = null, usuario) => {
       set((current) => ({
         accessToken,
         refreshToken: refreshToken ?? current.refreshToken,
-        isAuthenticated: Boolean(current.usuario),
+        usuario: usuario ?? current.usuario,
+        isAuthenticated: Boolean(usuario ?? current.usuario),
+        isSessionValidated: usuario ? true : current.isSessionValidated,
+        sessionValidationError: usuario ? null : current.sessionValidationError,
       }));
     },
   };
