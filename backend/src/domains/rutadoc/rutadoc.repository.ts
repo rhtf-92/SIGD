@@ -1,6 +1,15 @@
 import type { Pool, PoolClient } from 'pg';
 import type { EstadoRutaDoc } from './rutadoc.fsm.js';
 import type { ContadoresRutaDoc, ExpedienteDetalle, ExpedienteResumen, FiltrosRutaDoc, PosicionCursor, UltimoMovimiento } from './rutadoc.types.js';
+import {
+  COLUMNAS_CONTEO_EXPEDIENTES,
+  ConteoExpedientesService,
+  ESTADO_ACTUAL_EXPEDIENTE_SQL,
+  UNIDAD_ACTUAL_EXPEDIENTE_SQL,
+  construirSqlContadoresExpedientes,
+  fechaIngresoExpedienteSql,
+  normalizarFiltroUnidad,
+} from '../../shared/expedientes/conteoExpedientes.service.js';
 
 interface FilaBandeja {
   id_expediente: string;
@@ -34,9 +43,8 @@ export interface RepositorioRutaDoc {
 
 /**
  * Contrato de lectura externo: sigd_tra.expediente y tramite del DDL canónico
- * (expediente_id UUID). fecha_radicacion es la columna real. El área sólo está
- * disponible si el escritor del último movimiento aporta datos.areaId.
- * Solicitante legible y SLA no están disponibles en los contratos actuales.
+ * (expediente_id UUID). fecha_radicacion / asiento_registro.fecha_ingreso es la
+ * fecha de ingreso canónica en America/Lima (-05:00).
  */
 const BASE = `
   FROM sigd_tra.expediente e
@@ -47,55 +55,48 @@ const BASE = `
   LEFT JOIN sigd_rut.estado_actual_expediente ultimo
     ON ultimo.expediente_id = e.expediente_id`;
 
-const FILTROS = `
+function filtrosSql(conAsientoRegistro: boolean): string {
+  const fechaIngreso = fechaIngresoExpedienteSql(conAsientoRegistro);
+  return `
   WHERE ($1::text IS NULL OR position(lower($1::text) in lower(e.codigo_expediente || ' ' || t.asunto || ' ' || COALESCE(pn.nombre_completo, pj.razon_social, ''))) > 0)
-    AND ($2::uuid IS NULL OR COALESCE(ultimo.area_actual_id, e.area_destino_id) = $2::uuid)
-    AND ($3::date IS NULL OR e.fecha_radicacion >= ($3::date::timestamp AT TIME ZONE 'UTC'))
-    AND ($4::date IS NULL OR e.fecha_radicacion < (($4::date + 1)::timestamp AT TIME ZONE 'UTC'))
+    AND ($2::text IS NULL OR ${UNIDAD_ACTUAL_EXPEDIENTE_SQL} = $2::text)
+    AND ($3::date IS NULL OR ${fechaIngreso} >= ($3::date::timestamp AT TIME ZONE INTERVAL '-05:00' HOUR TO MINUTE))
+    AND ($4::date IS NULL OR ${fechaIngreso} < (($4::date + 1)::timestamp AT TIME ZONE INTERVAL '-05:00' HOUR TO MINUTE))
     AND ($5::text IS NULL OR ccd.codigo_serie = $5::text)`;
+}
 
-export const SQL_LISTAR_RUTADOC = `
+function construirSqlListar(conAsientoRegistro: boolean): string {
+  const fechaIngreso = fechaIngresoExpedienteSql(conAsientoRegistro);
+  return `
     SELECT e.expediente_id::text AS id_expediente, e.codigo_expediente AS cut, t.asunto,
-         e.fecha_radicacion AS fecha_radicacion,
-         COALESCE(ultimo.estado_nuevo, 'REGISTRADO') AS estado_actual,
+         ${fechaIngreso} AS fecha_radicacion,
+         ${ESTADO_ACTUAL_EXPEDIENTE_SQL} AS estado_actual,
       COALESCE(ultimo.area_actual_id, e.area_destino_id)::text AS area_actual_id,
       COALESCE(pn.nombre_completo, pj.razon_social) AS solicitante_nombre,
       COALESCE((SELECT sum(f.folio_fin - f.folio_inicio + 1)::integer
         FROM sigd_tra.expediente_documento_folio f
             WHERE f.expediente_id = e.expediente_id), 0)::integer AS total_folios,
       ccd.codigo_serie, ccd.nombre_serie
-  ${BASE} ${FILTROS}
-    AND COALESCE(ultimo.estado_nuevo, 'REGISTRADO') = ANY($6::text[])
+  ${BASE} ${filtrosSql(conAsientoRegistro)}
+    AND ${ESTADO_ACTUAL_EXPEDIENTE_SQL} = ANY($6::text[])
     AND ($7::timestamptz IS NULL OR
-         (e.fecha_radicacion, e.expediente_id) < ($7::timestamptz, $8::uuid))
-  ORDER BY e.fecha_radicacion DESC, e.expediente_id DESC
+         (${fechaIngreso}, e.expediente_id) < ($7::timestamptz, $8::uuid))
+  ORDER BY ${fechaIngreso} DESC, e.expediente_id DESC
   LIMIT $9`;
+}
 
-const COLUMNAS_CONTEO = `
-  count(*) FILTER (WHERE ultimo.estado_nuevo IS NULL OR ultimo.estado_nuevo = 'REGISTRADO')::integer AS "REGISTRADO",
-  count(*) FILTER (WHERE ultimo.estado_nuevo = 'RECEPCIONADO')::integer AS "RECEPCIONADO",
-  count(*) FILTER (WHERE ultimo.estado_nuevo = 'EN_CALIFICACION')::integer AS "EN_CALIFICACION",
-  count(*) FILTER (WHERE ultimo.estado_nuevo = 'DERIVADO')::integer AS "DERIVADO",
-  count(*) FILTER (WHERE ultimo.estado_nuevo = 'EN_REVISION')::integer AS "EN_REVISION",
-  count(*) FILTER (WHERE ultimo.estado_nuevo = 'OBSERVADO')::integer AS "OBSERVADO",
-  count(*) FILTER (WHERE ultimo.estado_nuevo = 'SUBSANADO')::integer AS "SUBSANADO",
-  count(*) FILTER (WHERE ultimo.estado_nuevo = 'EN_FIRMA')::integer AS "EN_FIRMA",
-  count(*) FILTER (WHERE ultimo.estado_nuevo = 'RESUELTO')::integer AS "RESUELTO",
-  count(*) FILTER (WHERE ultimo.estado_nuevo = 'ARCHIVADO')::integer AS "ARCHIVADO"`;
+export const SQL_LISTAR_RUTADOC = construirSqlListar(false);
 
-export const SQL_CONTADORES_RUTADOC = `SELECT ${COLUMNAS_CONTEO} ${BASE} ${FILTROS}`;
+export const SQL_CONTADORES_RUTADOC = construirSqlContadoresExpedientes({
+  conTerminoBusqueda: true,
+  conAsientoRegistro: false,
+});
 
 // Sin término no se necesita unir 50 000 filas de trámite sólo para contar.
-export const SQL_CONTADORES_SIN_TERMINO_RUTADOC = `
-  SELECT ${COLUMNAS_CONTEO}
-  FROM sigd_tra.expediente e
-  LEFT JOIN sigd_rut.expediente_clasificacion_ccd ccd ON ccd.expediente_id = e.expediente_id
-  LEFT JOIN sigd_rut.estado_actual_expediente ultimo ON ultimo.expediente_id = e.expediente_id
-  WHERE $1::text IS NULL
-    AND ($2::uuid IS NULL OR COALESCE(ultimo.area_actual_id, e.area_destino_id) = $2::uuid)
-    AND ($3::date IS NULL OR e.fecha_radicacion >= ($3::date::timestamp AT TIME ZONE 'UTC'))
-    AND ($4::date IS NULL OR e.fecha_radicacion < (($4::date + 1)::timestamp AT TIME ZONE 'UTC'))
-    AND ($5::text IS NULL OR ccd.codigo_serie = $5::text)`;
+export const SQL_CONTADORES_SIN_TERMINO_RUTADOC = construirSqlContadoresExpedientes({
+  conTerminoBusqueda: false,
+  conAsientoRegistro: false,
+});
 
 export const SQL_CONTADORES_LOCALES_RUTADOC = `
   SELECT pestana, cantidad::integer AS total
@@ -129,23 +130,38 @@ function mapearResumen(fila: FilaBandeja): ExpedienteResumen {
 }
 
 export class RepositorioPostgresRutaDoc implements RepositorioRutaDoc {
-  constructor(private readonly pool: Pool) {}
+  private readonly conteoService: ConteoExpedientesService;
+
+  constructor(private readonly pool: Pool, conteoService?: ConteoExpedientesService) {
+    this.conteoService = conteoService ?? new ConteoExpedientesService(pool);
+  }
 
   async listar(filtros: FiltrosRutaDoc, estados: readonly EstadoRutaDoc[], posicion: PosicionCursor | null) {
-    const comunes = [filtros.terminoBusqueda ?? null, filtros.areaId ?? null,
+    const unidad = normalizarFiltroUnidad(filtros.areaId);
+    const comunes = [filtros.terminoBusqueda ?? null, unidad,
       filtros.fechaDesde ?? null, filtros.fechaHasta ?? null, filtros.codigoSerie ?? null];
     const parametros = [...comunes, [...estados], posicion?.fechaRadicacion ?? null,
       posicion?.idExpediente ?? null, filtros.limite + 1];
     const cliente = await this.pool.connect();
     try {
       await cliente.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      const listado = await cliente.query<FilaBandeja>(SQL_LISTAR_RUTADOC, parametros);
-      const conteos = await cliente.query<Partial<Record<EstadoRutaDoc, number>>>(
-        filtros.terminoBusqueda ? SQL_CONTADORES_RUTADOC : SQL_CONTADORES_SIN_TERMINO_RUTADOC, comunes);
+      const conAsientoRegistro = await this.conteoService.soportaAsientoRegistro(cliente);
+      const listado = await cliente.query<FilaBandeja>(construirSqlListar(conAsientoRegistro), parametros);
+      const conteo = await this.conteoService.contar(
+        {
+          terminoBusqueda: filtros.terminoBusqueda ?? null,
+          areaId: unidad,
+          fechaDesde: filtros.fechaDesde ?? null,
+          fechaHasta: filtros.fechaHasta ?? null,
+          codigoSerie: filtros.codigoSerie ?? null,
+        },
+        cliente,
+      );
       await cliente.query('COMMIT');
       return {
         elementos: listado.rows.map(mapearResumen),
-        porEstado: conteos.rows[0] ?? {},
+        porEstado: conteo.porEstado,
+        porPestana: conteo.porPestana,
       };
     } catch (error) {
       await cliente.query('ROLLBACK');

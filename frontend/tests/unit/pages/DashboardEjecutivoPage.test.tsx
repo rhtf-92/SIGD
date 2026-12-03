@@ -118,6 +118,48 @@ describe("DashboardEjecutivoPage filtros reactivos", () => {
     expect(screen.queryByText("Bienvenido al Sistema Integral de Gestión Documentaria")).not.toBeInTheDocument();
   });
 
+  it.each(["SUPER_ADMIN", "ADMINISTRADOR"])(
+    "permite acceder a /reportes/dashboard con rol %s",
+    async (rol) => {
+      window.localStorage.setItem("sigd_token", "token-de-prueba");
+      window.localStorage.setItem("sigd_rol", rol);
+      respondWithDashboard();
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false, gcTime: 0 } },
+      });
+
+      render(
+        <MemoryRouter initialEntries={["/reportes/dashboard"]}>
+          <QueryClientProvider client={queryClient}>
+            <AppRouter />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      );
+
+      expect(
+        await screen.findByRole("heading", { name: "Tablero Directivo Ejecutivo" }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("deniega /reportes/dashboard en el enrutador para roles sin permiso como ESTUDIANTE", async () => {
+    window.localStorage.setItem("sigd_token", "token-de-prueba");
+    window.localStorage.setItem("sigd_rol", "ESTUDIANTE");
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/reportes/dashboard"]}>
+        <QueryClientProvider client={queryClient}>
+          <AppRouter />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Acceso denegado" })).toBeInTheDocument();
+  });
+
   it("adapta los indicadores oficiales MGD y el resumen de la API", async () => {
     respondWithDashboard();
     renderDashboard();

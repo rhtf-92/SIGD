@@ -156,14 +156,7 @@ export default function AppRouter() {
           </ProtectedRoute>
         }
       />
-      <Route
-        path="/validador-cvd"
-        element={
-          <ProtectedRoute requiredRoles={[...ROLES_DIRECCION]}>
-            <ValidadorPublicoCvdPage />
-          </ProtectedRoute>
-        }
-      />
+      <Route path="/validador-cvd" element={<ValidadorPublicoCvdPage />} />
 
 
       <Route
@@ -203,7 +196,7 @@ export default function AppRouter() {
       <Route
         path="/reportes"
         element={
-          <ProtectedRoute requiredRoles={[...ROLES_DIRECCION]}>
+          <ProtectedRoute requiredRoles={[...ROLES_DIRECCION, ...ROLES_ADMINISTRACION]}>
             <DashboardEjecutivoPage />
           </ProtectedRoute>
         }
@@ -211,7 +204,7 @@ export default function AppRouter() {
       <Route
         path="/reportes/dashboard"
         element={
-          <ProtectedRoute requiredRoles={[...ROLES_DIRECCION]}>
+          <ProtectedRoute requiredRoles={[...ROLES_DIRECCION, ...ROLES_ADMINISTRACION]}>
             <DashboardEjecutivoPage />
           </ProtectedRoute>
         }

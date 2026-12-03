@@ -5,9 +5,10 @@
  * carga de PDF y dictamen formal CvdIntegrityReport (D.S. N° 070-2013-PCM).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import CvdIntegrityReport from "../../components/cvd/CvdIntegrityReport";
+import { env } from "../../config/env";
 import {
   CVD_ALTERADO,
   CVD_VALIDO,
@@ -19,20 +20,25 @@ import {
   extraerCvdDeTexto,
   validarCvd,
 } from "../../utils/cvdValidator";
+import { extraerCvdDeArchivoPdf } from "../../utils/pdfCvdExtractor";
 
 const PATRON_CVD = /CVD-\d{2,4}-(?:[A-Z]{2,6}-\d{4,6}-[A-Z0-9]{4}|[A-Z0-9]{16})/;
 
 export default function ValidadorPublicoCvdPage() {
+  const [searchParams] = useSearchParams();
   const [codigo, setCodigo] = useState("");
   const [mensaje, setMensaje] = useState<string | null>(null);
+  const [archivoPdfNombre, setArchivoPdfNombre] = useState<string | null>(null);
   const [camaraActiva, setCamaraActiva] = useState(false);
   const [camaraError, setCamaraError] = useState<string | null>(null);
   const { resultado, error, isValidando, verificar, limpiar } =
     useCvdPublicVerification();
+  const codigoInputRef = useRef<HTMLInputElement | null>(null);
   const entradaArchivoRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const escaneoRef = useRef<number | null>(null);
+  const cvdInicialProcesadoRef = useRef(false);
 
   const detenerCamara = useCallback(() => {
     if (escaneoRef.current) cancelAnimationFrame(escaneoRef.current);
@@ -43,6 +49,19 @@ export default function ValidadorPublicoCvdPage() {
   }, []);
 
   useEffect(() => () => detenerCamara(), [detenerCamara]);
+
+  useEffect(() => {
+    if (cvdInicialProcesadoRef.current) return;
+    const cvdParam = searchParams.get("cvd");
+    if (!cvdParam) return;
+    const chequeo = validarCvd(cvdParam);
+    if (chequeo.valido) {
+      cvdInicialProcesadoRef.current = true;
+      setCodigo(chequeo.normalizado);
+      setMensaje(null);
+      verificar(chequeo.normalizado);
+    }
+  }, [searchParams, verificar]);
 
   const verificarCodigo = (valor?: string) => {
     const crudo = (valor ?? codigo).trim().toUpperCase();
@@ -66,23 +85,59 @@ export default function ValidadorPublicoCvdPage() {
     verificarCodigo(enmascarado);
   };
 
-  const manejarArchivoPdf = (archivo: File) => {
-    const lector = new FileReader();
-    lector.onload = () => {
-      const texto = String(lector.result ?? "").toUpperCase();
-      const coincidencias = texto.match(PATRON_CVD) ?? extraerCvdDeTexto(texto);
-      const encontrado = Array.isArray(coincidencias) ? coincidencias[0] : coincidencias;
-      if (encontrado) {
-        setCodigo(encontrado);
-        setMensaje(null);
-        verificar(encontrado);
-      } else {
-        setMensaje(
-          "No se identificó un código CVD en el archivo y/o su texto está comprimido (PDF firmado). Pegue o escriba el código manualmente.",
-        );
+  const manejarArchivoPdf = async (archivo: File) => {
+    setMensaje(null);
+    setArchivoPdfNombre(archivo.name);
+
+    try {
+      const extraccion = await extraerCvdDeArchivoPdf(archivo);
+      let encontrado = extraccion.cvd;
+
+      if (!encontrado && extraccion.sha256 && !env.enableMocks && typeof fetch === "function") {
+        try {
+          const resp = await fetch(
+            `${env.apiBaseUrl}/api/v1/public/validar/identificar-pdf`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                sha256: extraccion.sha256,
+                nombreArchivo: archivo.name,
+              }),
+            },
+          );
+          if (resp.ok) {
+            const payload = (await resp.json()) as { cvd?: string | null };
+            if (payload?.cvd) {
+              encontrado = payload.cvd;
+            }
+          }
+        } catch {
+          /* fallback silencioso al campo manual */
+        }
       }
-    };
-    lector.readAsText(archivo);
+
+      if (encontrado) {
+        const normalizado = aplicarMascaraCvd(encontrado);
+        setCodigo(normalizado);
+        setMensaje(null);
+        verificar(normalizado);
+        return;
+      }
+    } catch {
+      /* fallback silencioso al campo manual */
+    }
+
+    const manual = validarCvd(codigo);
+    if (manual.valido) {
+      setCodigo(manual.normalizado);
+      setMensaje(null);
+      verificar(manual.normalizado);
+      return;
+    }
+
+    setMensaje(null);
+    codigoInputRef.current?.focus();
   };
 
   /** Escaneo QR con cámara: BarcodeDetector nativo (Chromium/Edge). */
@@ -183,6 +238,7 @@ export default function ValidadorPublicoCvdPage() {
           </p>
           <div className="mt-3 flex flex-col gap-3 sm:flex-row">
             <input
+              ref={codigoInputRef}
               id="codigo-cvd"
               type="text"
               value={codigo}
@@ -262,6 +318,14 @@ export default function ValidadorPublicoCvdPage() {
             <label
               role="button"
               tabIndex={0}
+              onDragOver={(e) => {
+                e.preventDefault();
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const archivo = e.dataTransfer.files?.[0];
+                if (archivo) void manejarArchivoPdf(archivo);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
@@ -282,11 +346,17 @@ export default function ValidadorPublicoCvdPage() {
                 className="sr-only"
                 onChange={(e) => {
                   const archivo = e.target.files?.[0];
-                  if (archivo) manejarArchivoPdf(archivo);
+                  if (archivo) void manejarArchivoPdf(archivo);
                   e.target.value = "";
                 }}
               />
             </label>
+            {archivoPdfNombre && (
+              <p className="mt-2 text-xs text-slate-500">
+                Archivo cargado: <span className="font-mono font-medium text-slate-700">{archivoPdfNombre}</span>
+                {!codigo && " — ingrese el código CVD en el campo superior si aún no se completó."}
+              </p>
+            )}
           </div>
 
           {mensaje && (

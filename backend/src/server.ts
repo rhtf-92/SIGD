@@ -10,6 +10,7 @@ import { ejecutarMigraciones } from './db/migrate.js';
 import { OutboxWorker } from './audit/outbox-worker.js';
 import { crearDespachadorPorDefecto } from './audit/despachador-notificaciones.js';
 import { BridgeNotificacion } from './core/realtime/bridge-notificacion.js';
+import { RepositorioMgdAnalytics } from './domains/corelink/mgdAnalytics.repository.js';
 
 const databaseUrl =
   process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/sigd_prueba';
@@ -20,6 +21,9 @@ const busSse = new BusSse();
 
 if (process.env.MIGRATE_ON_BOOT !== 'false') {
   await ejecutarMigraciones(pool);
+  void new RepositorioMgdAnalytics(pool).refrescarVistasMgd().catch((error: unknown) => {
+    console.warn('[REPORTES] No se pudieron refrescar las vistas MGD al iniciar:', error);
+  });
 }
 
 const app = construirApp(pool, busSse);

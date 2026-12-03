@@ -142,7 +142,17 @@ async function consultarApi(codigoCvd: string): Promise<ValidacionCVDResult> {
     data.selloTiempoTsa ??
     (data.fecha_sello_tsa ? new Date(data.fecha_sello_tsa).toISOString() : null);
 
+  const cvdFinal = data.cvd ?? normalizado;
+  const urlPublicaDocumento = `/api/v1/public/validar/${encodeURIComponent(cvdFinal)}/documento`;
+
   let documento = data.documento ?? null;
+  if (documento && (!documento.urlDescargaAutentica || documento.urlDescargaAutentica.startsWith("/api/v1/storage/download/"))) {
+    documento = {
+      ...documento,
+      urlDescargaAutentica: urlPublicaDocumento,
+    };
+  }
+
   if (!documento && esValido) {
     documento = {
       numeroDocumento: `RD N.° ${normalizado.slice(-6)}-2026-DG-IESTP-SUIZA`,
@@ -158,13 +168,13 @@ async function consultarApi(codigoCvd: string): Promise<ValidacionCVDResult> {
         },
       ],
       hashIntegridadSha256: data.sha256_firmado || "",
-      urlDescargaAutentica: data.descarga_copia_certificada || "",
+      urlDescargaAutentica: urlPublicaDocumento,
     };
   }
 
   return {
     esValido,
-    cvd: data.cvd ?? normalizado,
+    cvd: cvdFinal,
     documento,
     selloTiempoTsa,
     mensajeSeguridad:

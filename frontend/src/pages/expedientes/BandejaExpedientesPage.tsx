@@ -67,6 +67,9 @@ export default function BandejaExpedientesPage() {
   );
 
   const volumenActivo = indicadores?.volumenActivo ?? 0;
+  const totalRegistrados = datosBandeja
+    ? ORDEN_PESTANAS_BANDEJA.reduce((total, estado) => total + (conteos[estado] ?? 0), 0)
+    : volumenActivo;
   const seccionesPorCodigo = (ccdQuery.data ?? []).reduce<Record<string, SerieDocumental[]>>(
     (secciones, nodo) => {
       if (nodo.tipo !== "SERIE" || !nodo.seccion) return secciones;
@@ -120,7 +123,7 @@ export default function BandejaExpedientesPage() {
         {/* Panel de KPIs */}
         <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-5">
-            <p className="text-3xl font-bold tabular-nums text-slate-900">{volumenActivo}</p>
+            <p className="text-3xl font-bold tabular-nums text-slate-900">{totalRegistrados}</p>
             <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-slate-600">
               Expedientes registrados
             </p>

@@ -17,6 +17,9 @@ export class CvdStampService {
       ignoreEncryption: false,
     });
 
+    pdf.setKeywords([cvd, 'SIGD', 'IESTP Suiza', 'PAdES-BES']);
+    pdf.setSubject(`Documento firmado digitalmente - ${cvd}`);
+
     const fuente = await pdf.embedFont(StandardFonts.Helvetica);
 
     const urlPortal = this.portalPublico.replace(/\/$/, '');

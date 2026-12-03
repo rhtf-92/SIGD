@@ -48,11 +48,12 @@ const filtrosPeriodoShape = z.object({
   periodo: periodo.optional(),
   periodoDesde: periodo.optional(),
   periodoHasta: periodo.optional(),
+  anio: anio.optional(),
   unidadOrganicaId: unidadOrganicaId.optional(),
 });
 
 function validarRangoPeriodo(
-  filtros: { periodo?: string; periodoDesde?: string; periodoHasta?: string },
+  filtros: { periodo?: string; periodoDesde?: string; periodoHasta?: string; anio?: number },
   contexto: z.RefinementCtx,
 ): void {
   if (Boolean(filtros.periodoDesde) !== Boolean(filtros.periodoHasta)) {
@@ -68,6 +69,14 @@ function validarRangoPeriodo(
       code: 'custom',
       message: 'Use un período puntual o un rango, no ambos.',
       path: ['periodo'],
+    });
+  }
+
+  if (filtros.anio !== undefined && (filtros.periodo || filtros.periodoDesde || filtros.periodoHasta)) {
+    contexto.addIssue({
+      code: 'custom',
+      message: 'Use anio o un filtro de período, no ambos.',
+      path: ['anio'],
     });
   }
 

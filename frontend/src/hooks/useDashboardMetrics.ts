@@ -119,10 +119,13 @@ function normalizeDashboard(value: DashboardResponses, params: DashboardMetricsQ
   const procesados = atendidos + archivados;
   const resueltos = asNumber(contadores.nResueltos);
   const dentroPlazo = asNumber(contadores.nResueltosDentroPlazo);
+  const pendientes = contadores.nPendientes !== undefined
+    ? asNumber(contadores.nPendientes)
+    : Math.max(total - procesados - enTramite, 0);
   const otros = Math.max(total - procesados - enTramite - observados, 0);
   const counters: DashboardCounters = {
     total,
-    pendientes: Math.max(total - procesados - enTramite, 0),
+    pendientes,
     atendidos: procesados,
     enTramite,
     vencidos: Math.max(resueltos - dentroPlazo, 0),

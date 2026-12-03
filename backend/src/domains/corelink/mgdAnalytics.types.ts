@@ -43,10 +43,13 @@ export type RiesgoCuelloBotella = 'bajo' | 'medio' | 'alto';
  */
 export interface ContadoresMgd {
   nRadicados: number;
+  nPendientes?: number;
   nAtendidos: number;
   nArchivados: number;
   nResueltos: number;
   nEnTramite: number;
+  nDerivados?: number;
+  nPorFirmar?: number;
   nObservados: number;
   nResueltosDentroPlazo: number;
   /** Suma de horas hábiles de atención de los expedientes resueltos. */

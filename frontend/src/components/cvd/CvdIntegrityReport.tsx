@@ -4,6 +4,8 @@
  * escudo institucional, firma PAdES-BES, titular del certificado RENIEC,
  * fecha/hora de sellado TSA (RFC 3161) y descarga del documento cotejado.
  */
+import { useState } from "react";
+import { env } from "../../config/env";
 import type { ValidacionCVDResult } from "../../types/validadorCvd";
 
 interface CvdIntegrityReportProps {
@@ -25,41 +27,27 @@ function formatoFechaHora(valor: string | null): string {
   }).format(d);
 }
 
-function descargarDocumentoOriginal(resultado: ValidacionCVDResult) {
-  const doc = resultado.documento;
-  const lineas = [
-    "CERTIFICADO DE AUTENTICIDAD CVD — IESTP SUIZA (PUCALLPA)",
-    "D.S. N° 070-2013-PCM · Ley N° 27269 (Firmas y Certificados Digitales)",
-    "=".repeat(60),
-    "",
-    `CVD verificado            : ${resultado.cvd}`,
-    `Dictamen                  : ${resultado.esValido ? "AUTÉNTICO Y VIGENTE" : "NO RECONOCIDO / ADULTERADO"}`,
-    `Estándar de firma         : PAdES-BES`,
-    `Sellado de tiempo TSA     : ${formatoFechaHora(resultado.selloTiempoTsa)} (RFC 3161, America/Lima)`,
-  ];
-  if (doc) {
-    lineas.push(
-      "",
-      `Documento                 : ${doc.numeroDocumento} (${doc.tipo})`,
-      `Asunto                    : ${doc.asunto}`,
-      `Fecha de emisión          : ${formatoFechaHora(doc.fechaEmision)}`,
-      "",
-      "Titulares del certificado digital (RENIEC / IOFE INDECOPI):",
-      ...doc.firmantes.map(
-        (f) => `  • ${f.nombre} — ${f.cargo} — firma: ${formatoFechaHora(f.fechaFirma)} [${f.entidadCertificadora}]`,
-      ),
-      "",
-      `Hash SHA-256 de integridad : ${doc.hashIntegridadSha256}`,
-      `Descarga del original       : ${doc.urlDescargaAutentica}`,
-    );
+async function descargarDictamenPdf(resultado: ValidacionCVDResult): Promise<void> {
+  const ruta = `/api/v1/public/validar/${encodeURIComponent(resultado.cvd)}/dictamen`;
+  const urlEndpoint = ruta.startsWith("http") ? ruta : `${env.apiBaseUrl}${ruta}`;
+
+  const respuesta = await fetch(urlEndpoint, { method: "GET" });
+  if (!respuesta.ok) {
+    throw new Error(`No se pudo generar el dictamen PDF (HTTP ${respuesta.status}).`);
   }
-  lineas.push("", resultado.mensajeSeguridad);
-  const blob = new Blob([lineas.join("\n")], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
+
+  const blob = await respuesta.blob();
+  const pdfBlob =
+    blob.type === "application/pdf"
+      ? blob
+      : new Blob([blob], { type: "application/pdf" });
+  const url = URL.createObjectURL(pdfBlob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `dictamen-cvd-${resultado.cvd}.txt`;
+  a.download = `dictamen-cvd-${resultado.cvd}.pdf`;
+  document.body.appendChild(a);
   a.click();
+  a.remove();
   URL.revokeObjectURL(url);
 }
 
@@ -77,6 +65,24 @@ function EscudoSuiza() {
 
 export default function CvdIntegrityReport({ resultado }: CvdIntegrityReportProps) {
   const { documento } = resultado;
+  const [descargandoDictamen, setDescargandoDictamen] = useState(false);
+  const [errorDictamen, setErrorDictamen] = useState<string | null>(null);
+
+  const manejarDescargaDictamen = async () => {
+    setErrorDictamen(null);
+    setDescargandoDictamen(true);
+    try {
+      await descargarDictamenPdf(resultado);
+    } catch (err) {
+      setErrorDictamen(
+        err instanceof Error
+          ? err.message
+          : "No se pudo descargar el dictamen PDF.",
+      );
+    } finally {
+      setDescargandoDictamen(false);
+    }
+  };
 
   if (!resultado.esValido || !documento) {
     return (
@@ -183,12 +189,20 @@ export default function CvdIntegrityReport({ resultado }: CvdIntegrityReportProp
             ))}
           </ul>
           {(() => {
-            const href = documento.urlDescargaAutentica;
-            const esInterna = href.startsWith("/");
+            const rutaCruda = documento.urlDescargaAutentica;
+            const rutaPublica =
+              !rutaCruda || rutaCruda.startsWith("/api/v1/storage/download/")
+                ? `/api/v1/public/validar/${encodeURIComponent(resultado.cvd)}/documento`
+                : rutaCruda;
+            const href =
+              rutaPublica.startsWith("/api/") && env.apiBaseUrl
+                ? `${env.apiBaseUrl}${rutaPublica}`
+                : rutaPublica;
+            const esSpaInterna = rutaPublica.startsWith("/") && !rutaPublica.startsWith("/api/");
             return (
               <a
                 href={href}
-                {...(esInterna
+                {...(esSpaInterna
                   ? {}
                   : { target: "_blank", rel: "noreferrer" })}
                 className="mt-3 inline-block text-sm font-bold text-blue-700 underline"
@@ -201,13 +215,21 @@ export default function CvdIntegrityReport({ resultado }: CvdIntegrityReportProp
       </div>
 
       <footer className="flex flex-wrap items-center gap-3 border-t border-emerald-100 bg-emerald-50 px-6 py-4">
-        <p className="mr-auto text-sm text-emerald-800">{resultado.mensajeSeguridad}</p>
+        <div className="mr-auto">
+          <p className="text-sm text-emerald-800">{resultado.mensajeSeguridad}</p>
+          {errorDictamen && (
+            <p role="alert" className="mt-1 text-xs font-medium text-red-700">
+              {errorDictamen}
+            </p>
+          )}
+        </div>
         <button
           type="button"
-          onClick={() => descargarDocumentoOriginal(resultado)}
-          className="rounded-lg bg-emerald-700 px-5 py-2 text-sm font-semibold text-white transition hover:bg-emerald-800 focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none"
+          onClick={() => void manejarDescargaDictamen()}
+          disabled={descargandoDictamen}
+          className="rounded-lg bg-emerald-700 px-5 py-2 text-sm font-semibold text-white transition hover:bg-emerald-800 focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
         >
-          Descargar dictamen cotejado
+          {descargandoDictamen ? "Generando dictamen PDF..." : "Descargar dictamen cotejado"}
         </button>
       </footer>
     </section>

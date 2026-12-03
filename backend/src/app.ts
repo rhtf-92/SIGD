@@ -47,6 +47,7 @@ import { verificarTokenAcceso } from './core/auth/jwt.service.js';
 import { resolverIdentidad } from './core/auth/auth.guard.js';
 import { AppError } from './shared/domain/errors/index.js';
 import { createApiRoutes } from './routes/index.js';
+import { ConteoExpedientesService } from './shared/expedientes/conteoExpedientes.service.js';
 
 export interface AppOptions {
   busSse?: BusSse;
@@ -234,6 +235,7 @@ export function construirApp(
     (opts.obtenerActorRutaDoc ? { obtenerActor: opts.obtenerActorRutaDoc } : jwtActorProvider);
   const actorProviderReportesEfectivo =
     opts.actorProviderReportes ?? opts.actorProviderRutaDoc ?? jwtActorProvider;
+  const conteoExpedientesService = new ConteoExpedientesService(pool);
 
   app.use('/api', crearRouterReferencia(pool));
   app.use('/api/v1', crearRouterIdenticore(pool, opts.ubigeoCache));
@@ -255,10 +257,14 @@ export function construirApp(
         clasificadorCcd: opts.clasificadorCcdRutaDoc,
         documentoMetadata: opts.documentoMetadataRutaDoc,
         porcentajeAmarilloSlaDesde: opts.porcentajeAmarilloSlaRutaDocDesde,
+        conteoService: conteoExpedientesService,
       },
     ),
   );
-  app.use('/api/v1', crearRouterReportes(pool, actorProviderReportesEfectivo, opts.mgdCache));
+  app.use(
+    '/api/v1',
+    crearRouterReportes(pool, actorProviderReportesEfectivo, opts.mgdCache, conteoExpedientesService),
+  );
   app.use('/api/v1/resoluciones', crearRouterResoluciones(pool));
   app.use('/api/v1/firma', crearFirmaRouter(servicio));
 

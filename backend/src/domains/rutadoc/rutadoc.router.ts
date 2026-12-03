@@ -24,6 +24,7 @@ import type { DocumentoMetadataPort } from './foliacion.types.js';
 import { idSchema } from './rutadoc.schemas.js';
 import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
 import { generarUrlPresigned } from '../../core/storage/s3-storage.service.js';
+import type { ConteoExpedientesService } from '../../shared/expedientes/conteoExpedientes.service.js';
 
 /** Montar en /api/v1. Sin IdentiCore, la resolución predeterminada deniega acceso. */
 export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDoc,
@@ -31,9 +32,10 @@ export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDo
   actorProvider: ActorProviderRutaDoc = actorProviderNoConfigurado,
   folioPort?: FolioCompensationPort,
   lecturas: { calendarioLaboral?: CalendarioLaboralPort; clasificadorCcd?: ClasificadorCcdPort;
-    documentoMetadata?: DocumentoMetadataPort; porcentajeAmarilloSlaDesde?: number } = {}): Router {
+    documentoMetadata?: DocumentoMetadataPort; porcentajeAmarilloSlaDesde?: number;
+    conteoService?: ConteoExpedientesService } = {}): Router {
   const router = Router();
-  const servicio = new ServicioRutaDoc(new RepositorioPostgresRutaDoc(pool));
+  const servicio = new ServicioRutaDoc(new RepositorioPostgresRutaDoc(pool, lecturas.conteoService));
   const reversion = new ServicioReversionRutaDoc(
     new RepositorioReversionRutaDoc(pool), politicaReversion, prepararFolios, folioPort);
   const proveedorActor = obtenerActor ? { obtenerActor } : actorProvider;

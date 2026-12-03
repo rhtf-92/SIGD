@@ -46,6 +46,10 @@ import {
 import type { CacheDistribuida } from '../identicore/ubigeo.service.js';
 import type { RepositorioMgdAnalytics } from './mgdAnalytics.repository.js';
 import {
+  normalizarFiltroUnidad,
+  type ConteoExpedientesService,
+} from '../../shared/expedientes/conteoExpedientes.service.js';
+import {
   MINUTOS_APERTURA,
   MINUTOS_CORTE,
   esDiaHabil,
@@ -418,6 +422,8 @@ const TRAMOS = Object.freeze([
 export interface OpcionesMgdAnalytics {
   /** Caché de la analítica. Opcional: sin ella el servicio lee siempre la vista. */
   cache?: CacheDistribuida;
+  /** Servicio compartido de conteo live unificado con Bandeja Operativa. */
+  conteoService?: ConteoExpedientesService;
   /** Reloj inyectable para no depender del reloj de pared en las pruebas. */
   ahora?: () => number;
 }
@@ -464,10 +470,40 @@ export class ServicioMgdAnalytics {
     periodoHasta: string | null = null,
     unidadOrganicaId: string | null = null,
   ): Promise<ResumenKpisMgd> {
+    const unidadNormalizada = normalizarFiltroUnidad(unidadOrganicaId);
     const periodoConsulta = periodo ?? (periodoDesde && periodoHasta ? `${periodoDesde}:${periodoHasta}` : null);
-    return this.deCache(CACHE_RESUMEN(periodoConsulta, unidadOrganicaId), async () => {
+    return this.deCache(CACHE_RESUMEN(periodoConsulta, unidadNormalizada), async () => {
+      if (this.opciones.conteoService) {
+        const conteo = await this.opciones.conteoService.contarConMetricasMgd({
+          periodo,
+          periodoDesde,
+          periodoHasta,
+          unidadOrganicaId: unidadNormalizada,
+        });
+        const contadores: ContadoresMgd = {
+          nRadicados: conteo.total,
+          nPendientes: conteo.pendientes,
+          nAtendidos: conteo.atendidos,
+          nArchivados: conteo.archivados,
+          nResueltos: conteo.resueltos,
+          nEnTramite: conteo.enTramite,
+          nDerivados: conteo.derivados,
+          nPorFirmar: conteo.porFirmar,
+          nObservados: conteo.observados,
+          nResueltosDentroPlazo: conteo.nResueltosDentroPlazo,
+          horasHabilesSuma: conteo.horasHabilesSuma,
+        };
+        const base = calcularIndicadoresMgd(contadores);
+        return {
+          ...base,
+          periodo: periodo ?? (periodoDesde && periodoHasta ? `${periodoDesde} — ${periodoHasta}` : null),
+          actualizadoEn: conteo.actualizadoEn,
+          unidadOrganicaId: unidadNormalizada,
+        };
+      }
+
       const filas = await this.repositorio.obtenerContadores(
-        periodo, periodoDesde, periodoHasta, unidadOrganicaId,
+        periodo, periodoDesde, periodoHasta, unidadNormalizada,
       );
       const contadores = sumarContadores(...filas.map((fila) => fila.contadores));
       const base = calcularIndicadoresMgd(contadores);
@@ -481,7 +517,7 @@ export class ServicioMgdAnalytics {
         actualizadoEn: actualizaciones.length > 0
           ? actualizaciones.reduce((max, valor) => (valor > max ? valor : max))
           : null,
-        unidadOrganicaId,
+        unidadOrganicaId: unidadNormalizada,
       };
     });
   }
@@ -494,11 +530,24 @@ export class ServicioMgdAnalytics {
    * intermedios como cero, cuando en realidad son "sin datos".
    */
   async tendencias(anio: number, unidadOrganicaId: string | null = null): Promise<PuntoTendencia[]> {
-    return this.deCache(CACHE_TENDENCIAS(anio, unidadOrganicaId), async () => {
+    const unidadNormalizada = normalizarFiltroUnidad(unidadOrganicaId);
+    return this.deCache(CACHE_TENDENCIAS(anio, unidadNormalizada), async () => {
       const porPeriodo = new Map<string, ContadoresMgd>();
-      for (const fila of await this.repositorio.obtenerTendencias(anio, unidadOrganicaId)) {
-        const acumulados = porPeriodo.get(fila.periodo) ?? CONTADORES_VACIOS;
-        porPeriodo.set(fila.periodo, sumarContadores(acumulados, fila.contadores));
+      if (this.opciones.conteoService) {
+        for (const fila of await this.opciones.conteoService.contarPorMes(anio, unidadNormalizada)) {
+          porPeriodo.set(fila.periodo, {
+            ...CONTADORES_VACIOS,
+            nRadicados: fila.nRadicados,
+            nAtendidos: fila.nAtendidos,
+            nArchivados: fila.nArchivados,
+            nObservados: fila.nObservados,
+          });
+        }
+      } else {
+        for (const fila of await this.repositorio.obtenerTendencias(anio, unidadNormalizada)) {
+          const acumulados = porPeriodo.get(fila.periodo) ?? CONTADORES_VACIOS;
+          porPeriodo.set(fila.periodo, sumarContadores(acumulados, fila.contadores));
+        }
       }
       return Array.from({ length: 12 }, (_, indice) => {
         const clave = `${anio}-${String(indice + 1).padStart(2, '0')}`;
@@ -532,12 +581,29 @@ export class ServicioMgdAnalytics {
     unidadOrganicaId: string | null = null,
   ): Promise<CuelloBotellaArea[]> {
     const limiteAplicado = alinearUmboloATramo(diasLimite);
+    const unidadNormalizada = normalizarFiltroUnidad(unidadOrganicaId);
     const periodoConsulta = periodo ?? (periodoDesde && periodoHasta ? `${periodoDesde}:${periodoHasta}` : null);
-    return this.deCache(CACHE_CUELLOS(periodoConsulta, diasLimite, unidadOrganicaId), async () => {
+    return this.deCache(CACHE_CUELLOS(periodoConsulta, diasLimite, unidadNormalizada), async () => {
+      let tramos = await this.repositorio.obtenerRetencion(
+        periodo, periodoDesde, periodoHasta, unidadNormalizada,
+      );
+      if (this.opciones.conteoService) {
+        const conteo = await this.opciones.conteoService.contar({
+          periodo,
+          periodoDesde,
+          periodoHasta,
+          unidadOrganicaId: unidadNormalizada,
+        });
+        const totalTramos = tramos.reduce((acc, item) => acc + item.nExpedientes, 0);
+        if (totalTramos !== conteo.total) {
+          await this.repositorio.refrescarVistasMgd().catch(() => undefined);
+          tramos = await this.repositorio.obtenerRetencion(
+            periodo, periodoDesde, periodoHasta, unidadNormalizada,
+          );
+        }
+      }
       const porArea = new Map<string, TramoAcumulado>();
-      for (const tramo of await this.repositorio.obtenerRetencion(
-        periodo, periodoDesde, periodoHasta, unidadOrganicaId,
-      )) {
+      for (const tramo of tramos) {
         const id = tramo.unidadOrganicaId;
         const acumulado = porArea.get(id) ?? {
           nExpedientes: 0,

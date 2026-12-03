@@ -22,15 +22,17 @@ import type { CacheDistribuida } from '../identicore/ubigeo.service.js';
 import { RepositorioMgdAnalytics } from './mgdAnalytics.repository.js';
 import { ServicioMgdAnalytics } from './mgdAnalytics.service.js';
 import { crearControladorReportes } from './reportes.controller.js';
+import { ConteoExpedientesService } from '../../shared/expedientes/conteoExpedientes.service.js';
 
 export function crearRouterReportes(
   pool: Pool,
   actorProvider: ActorProviderRutaDoc = actorProviderNoConfigurado,
   cache?: CacheDistribuida,
+  conteoService: ConteoExpedientesService = new ConteoExpedientesService(pool),
 ): Router {
   const router = Router();
   const repositorio = new RepositorioMgdAnalytics(pool);
-  const servicio = new ServicioMgdAnalytics(repositorio, { cache });
+  const servicio = new ServicioMgdAnalytics(repositorio, { cache, conteoService });
   const controlador = crearControladorReportes(actorProvider, servicio, repositorio);
 
   // Canónicas de §4.7.
