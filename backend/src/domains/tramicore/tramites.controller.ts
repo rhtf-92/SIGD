@@ -125,6 +125,8 @@ export function crearRouterTramites(
              plazo_dias,
              silencio_administrativo,
              base_legal,
+             monto_soles,
+             derecho_pago_texto,
              vigente
       FROM sigd_doc.tipo_tramite_tupa
       WHERE vigente = TRUE

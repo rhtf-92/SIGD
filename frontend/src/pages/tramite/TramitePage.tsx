@@ -30,6 +30,8 @@ interface TramiteTupaPublico {
   denominacion: string;
   unidad_organica: string;
   plazo_dias: number;
+  monto_soles?: string | number | null;
+  derecho_pago_texto?: string | null;
 }
 
 function MesaPartesPublica() {
@@ -138,6 +140,7 @@ function MesaPartesPublica() {
                     </p>
                   </div>
                   <span className="sigd-public-tupa-days">
+                    {item.derecho_pago_texto ? `${item.derecho_pago_texto} · ` : ''}
                     {item.plazo_dias} días hábiles
                   </span>
                 </article>
