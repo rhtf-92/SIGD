@@ -105,6 +105,7 @@ export default function MesaPartesVirtualPage() {
   const [fechaLimite, setFechaLimite] = useState("---");
   const [cargoGenerado, setCargoGenerado] = useState<CargoOficialTramite | null>(null);
   const [modalAbierto, setModalAbierto] = useState(false);
+  const [confirmacionAbierta, setConfirmacionAbierta] = useState(false);
   const [registrando, setRegistrando] = useState(false);
   const [estadoCasilla, setEstadoCasilla] = useState<"VINCULADA" | "PENDIENTE_VINCULACION" | null>(null);
 
@@ -204,12 +205,12 @@ export default function MesaPartesVirtualPage() {
       return;
     }
 
-    if (!window.confirm("¿Estás seguro de que quieres registrar este trámite?")) return;
-    void handleConfirmarRegistro();
+    setConfirmacionAbierta(true);
   }
 
   async function handleConfirmarRegistro() {
     if (registrando) return;
+    setConfirmacionAbierta(false);
     setError(null);
     setCargoGenerado(null);
     setModalAbierto(false);
@@ -669,6 +670,54 @@ export default function MesaPartesVirtualPage() {
           onClose={() => setModalAbierto(false)}
           cargo={cargoGenerado}
         />
+      )}
+
+      {confirmacionAbierta && (
+        <section
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirmacion-registro-titulo"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 w-[92vw] max-w-md rounded-2xl border border-blue-400/30 bg-slate-950 p-4 text-slate-100 shadow-[0_20px_60px_rgba(2,6,23,0.6)]"
+        >
+          <h2 id="confirmacion-registro-titulo" className="text-base font-bold text-white">
+            Confirmar registro de trámite
+          </h2>
+          <p className="mt-2 text-sm text-slate-300">
+            Revisa el procedimiento TUPA y el PDF seleccionado antes de continuar.
+          </p>
+          <dl className="mt-3 space-y-2 rounded-xl border border-slate-700 bg-slate-900/80 p-3 text-sm">
+            <div>
+              <dt className="font-semibold text-slate-400">Procedimiento TUPA</dt>
+              <dd className="break-words text-slate-100">
+                {tramiteSeleccionado
+                  ? `${tramiteSeleccionado.codigo} — ${tramiteSeleccionado.denominacion}`
+                  : "No seleccionado"}
+              </dd>
+            </div>
+            {archivo && (
+              <div>
+                <dt className="font-semibold text-slate-400">Archivo PDF</dt>
+                <dd className="break-all text-slate-100">{archivo.name}</dd>
+              </div>
+            )}
+          </dl>
+          <div className="mt-4 flex justify-end gap-3">
+            <button
+              type="button"
+              onClick={() => setConfirmacionAbierta(false)}
+              className="rounded-lg border border-slate-600 bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-400 focus:ring-offset-2 focus:ring-offset-slate-950"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleConfirmarRegistro()}
+              className="rounded-lg border border-blue-400/40 bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-2 focus:ring-offset-slate-950"
+            >
+              Registrar
+            </button>
+          </div>
+        </section>
       )}
 
     </main>

@@ -10,6 +10,7 @@
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
+    "dev:docker": "nodemon --legacy-watch --watch src --ext ts,json --exec \"tsx src/server.ts\"",
     "start": "node dist/src/server.js",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
@@ -57,6 +58,7 @@
     "@types/qrcode": "^1.5.6",
     "@types/supertest": "^6.0.2",
     "@vitest/coverage-v8": "^3.2.7",
+    "nodemon": "^3.1.14",
     "supertest": "^7.1.1",
     "testcontainers": "^10.21.1",
     "tsx": "^4.19.4",

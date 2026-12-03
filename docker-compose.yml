@@ -52,7 +52,7 @@ services:
     volumes:
       - ./backend:/app
       - /app/node_modules
-    command: sh -c "npm install && npm run dev"
+    command: sh -c "npm install && npm run dev:docker"
     environment:
       PORT: 3000
       NODE_ENV: development
@@ -84,6 +84,7 @@ services:
     environment:
       VITE_API_BASE_URL: http://localhost:3000/api/v1
       VITE_ENABLE_MOCKS: "false"
+      VITE_USE_POLLING: "true"
     ports:
       - "5173:5173"
     depends_on:

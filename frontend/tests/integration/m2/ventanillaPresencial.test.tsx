@@ -113,14 +113,12 @@ describe("Suite de Pruebas de Ventanilla Presencial y Ticket Cargo CUT (ENT-M02-
   it("muestra una alerta roja clara si faltan campos requeridos", async () => {
     const user = userEvent.setup();
     renderConProveedor(<VentanillaPresencialPage />);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
 
     await user.click(screen.getByRole("button", { name: /Registrar y Emitir Cargo CUT/i }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Ingrese el número de documento del administrado.",
     );
-    expect(confirm).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(apiClient.post).not.toHaveBeenCalled();
   });
@@ -128,7 +126,6 @@ describe("Suite de Pruebas de Ventanilla Presencial y Ticket Cargo CUT (ENT-M02-
   it("muestra una alerta roja con el motivo si falla el backend", async () => {
     const user = userEvent.setup();
     renderConProveedor(<VentanillaPresencialPage />);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
 
     await user.type(screen.getByLabelText(/Número de Documento \*/i), "74561238");
     await user.type(screen.getByLabelText(/Apellidos y Nombres \*/i), "Sergio Serruche");
@@ -139,9 +136,10 @@ describe("Suite de Pruebas de Ventanilla Presencial y Ticket Cargo CUT (ENT-M02-
     vi.mocked(apiClient.post).mockRejectedValueOnce(new Error("Servidor SIGD no disponible."));
 
     await user.click(screen.getByRole("button", { name: /Registrar y Emitir Cargo CUT/i }));
-    expect(confirm).toHaveBeenCalledWith(
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
       "¿Estás seguro de que quieres registrar este trámite?",
     );
+    await user.click(screen.getByRole("button", { name: "Aceptar" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Servidor SIGD no disponible.",
@@ -178,17 +176,21 @@ describe("Suite de Pruebas de Ventanilla Presencial y Ticket Cargo CUT (ENT-M02-
     await user.type(screen.getByLabelText(/Asunto \/ Petitorio Concreto \*/i), "Solicitud de convalidación académica");
 
     const botonRegistrar = screen.getByRole("button", { name: /✓ Registrar y Emitir Cargo CUT/i });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     await user.click(botonRegistrar);
-    expect(confirm).toHaveBeenCalledWith(
+    const confirmacion = await screen.findByRole("dialog");
+    expect(confirmacion).toHaveTextContent(
       "¿Estás seguro de que quieres registrar este trámite?",
     );
+    expect(confirmacion).toHaveClass("fixed", "bottom-6", "left-1/2", "-translate-x-1/2");
+    expect(confirmacion).toHaveTextContent("Sergio Serruche");
+    expect(confirmacion).toHaveTextContent("Solicitud de convalidación académica");
     expect(apiClient.post).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Cancelar" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByLabelText(/Número de Documento \*/i)).toHaveValue("74561238");
 
-    confirm.mockReturnValue(true);
     await user.click(botonRegistrar);
+    await user.click(screen.getByRole("button", { name: "Aceptar" }));
 
     // Debe abrir el modal de cargo con el CUT generado
     const dialogo = await screen.findByRole("dialog");

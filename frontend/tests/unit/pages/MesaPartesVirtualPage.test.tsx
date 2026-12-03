@@ -141,7 +141,6 @@ describe("MesaPartesVirtualPage — radicación real", () => {
   it("muestra una alerta roja y detalla el campo faltante sin llamar al backend", async () => {
     renderPage();
     const user = userEvent.setup();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
 
     await waitFor(() =>
       expect(screen.getByRole("option", { name: /TUPA-01/ })).toBeInTheDocument()
@@ -153,7 +152,6 @@ describe("MesaPartesVirtualPage — radicación real", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Ingrese el nombre del solicitante",
     );
-    expect(confirm).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(post).not.toHaveBeenCalled();
     expect(put).not.toHaveBeenCalled();
@@ -193,7 +191,6 @@ describe("MesaPartesVirtualPage — radicación real", () => {
   it("muestra una alerta roja con el motivo si falla el servicio de registro", async () => {
     renderPage();
     const user = userEvent.setup();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
 
     await waitFor(() =>
       expect(screen.getByRole("option", { name: /TUPA-01/ })).toBeInTheDocument()
@@ -223,9 +220,10 @@ describe("MesaPartesVirtualPage — radicación real", () => {
     await user.click(
       screen.getByRole("button", { name: /Iniciar Carga Segura y Registrar Trámite/i }),
     );
-    expect(confirm).toHaveBeenCalledWith(
-      "¿Estás seguro de que quieres registrar este trámite?",
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "Confirmar registro de trámite",
     );
+    await user.click(screen.getByRole("button", { name: "Registrar" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "El servicio de almacenamiento no responde.",
@@ -233,7 +231,7 @@ describe("MesaPartesVirtualPage — radicación real", () => {
     expect(put).not.toHaveBeenCalled();
   });
 
-  it("calcula el hash real, transmite el PDF y radica con CUT del servidor", async () => {
+  it("confirma el resumen y luego transmite el PDF y radica con CUT del servidor", async () => {
     renderPage();
     const user = userEvent.setup();
 
@@ -263,24 +261,34 @@ describe("MesaPartesVirtualPage — radicación real", () => {
     await waitFor(() =>
       expect(screen.getByText(/^Archivo listo: solicitud.pdf$/)).toBeInTheDocument()
     );
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     await user.click(
       screen.getByRole("button", { name: /Iniciar Carga Segura y Registrar Trámite/i }),
     );
-    expect(confirm).toHaveBeenCalledWith(
-      "¿Estás seguro de que quieres registrar este trámite?",
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Confirmar registro de trámite");
+    expect(dialog).toHaveClass(
+      "fixed",
+      "bottom-6",
+      "left-1/2",
+      "-translate-x-1/2",
+      "z-50",
+      "w-[92vw]",
+      "max-w-md",
     );
+    expect(dialog).toHaveTextContent("TUPA-01 — Constancia de estudios");
+    expect(dialog).toHaveTextContent("solicitud.pdf");
     expect(post).not.toHaveBeenCalled();
     expect(put).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Cancelar" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByPlaceholderText("Nombres y Apellidos del administrado")).toHaveValue(
       "Ana Pérez",
     );
 
-    confirm.mockReturnValue(true);
     await user.click(
       screen.getByRole("button", { name: /Iniciar Carga Segura y Registrar Trámite/i }),
     );
+    await user.click(screen.getByRole("button", { name: "Registrar" }));
 
     await waitFor(() => {
       expect(put).toHaveBeenCalledWith(

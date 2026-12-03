@@ -5,6 +5,7 @@ export interface RequestContext {
   correlation_id: string;
   usuario_id: string | null;
   unidad_organica_id?: string | null;
+  roles?: readonly string[];
   ip_origen: string;
   user_agent: string;
 }

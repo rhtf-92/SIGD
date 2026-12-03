@@ -11,6 +11,7 @@ import { useExpedienteTimeline } from "../../hooks/useExpedienteTimeline";
 import { useExpedienteActions } from "../../hooks/useExpedienteActions";
 import { crearServicioExpedienteActions } from "../../api/expedienteActions";
 import { apiClient } from "../../api/client";
+import { formatearErrorApi } from "../../utils/formatearErrorApi";
 import type { EstadoRecurso } from "../../types/ccdArchivistica";
 import type { UnidadDestino } from "../../types/expedienteActions";
 
@@ -361,7 +362,7 @@ export default function ExpedienteDetallePage() {
               onClose={acciones.limpiarNotificacion}
             />
             {mensajeOperacion && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">{mensajeOperacion}</p>}
-            {recepcionar.isError && <p role="alert" className="text-sm text-red-700">No se pudo recepcionar el expediente.</p>}
+            {recepcionar.isError && <p role="alert" className="text-sm text-red-700">{formatearErrorApi(recepcionar.error, "No se pudo recepcionar el expediente.")}</p>}
             {atender.isError && <p role="alert" className="text-sm text-red-700">No se pudo registrar la respuesta.</p>}
             {archivar.isError && <p role="alert" className="text-sm text-red-700">No se pudo archivar el expediente.</p>}
 

@@ -10,6 +10,11 @@ const backendProxyTarget =
   process.env.VITE_PROXY_TARGET ??
   "http://localhost:3000";
 
+// El bind mount de Windows hacia Docker no propaga eventos inotify; con polling
+// Vite sí detecta los cambios hechos desde el host.
+const usePolling =
+  process.env.VITE_USE_POLLING === "true" || process.env.CHOKIDAR_USEPOLLING === "true";
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
@@ -20,6 +25,7 @@ export default defineConfig({
   server: {
     host: true,
     allowedHosts: [".trycloudflare.com"],
+    watch: usePolling ? { usePolling: true, interval: 300 } : undefined,
     proxy: {
       "/api": {
         target: backendProxyTarget,

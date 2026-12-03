@@ -150,7 +150,12 @@ export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDo
     const actor = await proveedorActor.obtenerActor(req);
     if (!actor) throw new UnauthorizedError();
     const base = getRequestContext() ?? crearContexto();
-    runWithContext({ ...base, usuario_id: actor.id, unidad_organica_id: actor.unidadOrganicaId ?? null }, () => next());
+    runWithContext({
+      ...base,
+      usuario_id: actor.id,
+      unidad_organica_id: actor.unidadOrganicaId ?? null,
+      roles: actor.roles,
+    }, () => next());
   });
   derivaciones.use(crearRouterDerivaciones(pool));
   router.use('/expedientes', derivaciones);

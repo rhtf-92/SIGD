@@ -23,6 +23,8 @@ interface RegistroMovimiento {
   datos: Record<string, unknown>;
 }
 
+const ROLES_RECEPCION_GLOBAL = new Set(['DIRECTOR', 'ADMINISTRADOR', 'SUPER_ADMIN']);
+
 async function obtenerEstado(
   cliente: PoolClient,
   expedienteId: string,
@@ -59,7 +61,7 @@ function exigirAreaActual(
 }
 
 function obtenerActorId(contexto = getRequestContext()): string {
-  const actorId = contexto?.usuario_id; console.log('DEBUG_SVC', JSON.stringify(contexto));
+  const actorId = contexto?.usuario_id;
   if (typeof actorId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(actorId)) {
     throw new UnauthorizedError({ detail: 'El operador no tiene un identificador UUID válido.' });
   }
@@ -149,7 +151,9 @@ export async function recepcionarExpediente(
   const contexto = getRequestContext();
   const actorId = obtenerActorId(contexto);
   const expediente = await obtenerEstado(cliente, expedienteId);
-  exigirAreaActual(expediente, contexto);
+  const recepcionGlobal = expediente.estado === 'REGISTRADO' &&
+    contexto?.roles?.some((rol) => ROLES_RECEPCION_GLOBAL.has(rol));
+  if (!recepcionGlobal) exigirAreaActual(expediente, contexto);
   const movimiento = await registrarMovimiento({
     cliente,
     expedienteId,
