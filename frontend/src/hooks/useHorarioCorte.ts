@@ -131,14 +131,22 @@ export function formatFechaJuridicaRecepcion(timestamp: string): string {
 }
 
 async function fetchServerTime(): Promise<Date | null> {
-  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL;
+  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
   if (!apiBaseUrl || typeof fetch === "undefined") return null;
 
-  const response = await fetch(apiBaseUrl, { method: "HEAD", cache: "no-store" });
-  const dateHeader = response.headers.get("Date");
-  if (!dateHeader) return null;
+  const apiOrigin = apiBaseUrl
+    .replace(/\/api(?:\/v\d+)?\/?$/i, "")
+    .replace(/\/+$/, "");
+  if (!/^https?:\/\//i.test(apiOrigin)) return null;
 
-  const serverTime = new Date(dateHeader);
+  const response = await fetch(`${apiOrigin}/health`, { cache: "no-store" });
+  if (!response.ok) return null;
+  const body = await response.json() as { timestamp?: unknown };
+  const timestamp =
+    typeof body.timestamp === "string" ? body.timestamp : response.headers.get("Date");
+  if (!timestamp) return null;
+
+  const serverTime = new Date(timestamp);
   return Number.isNaN(serverTime.getTime()) ? null : serverTime;
 }
 

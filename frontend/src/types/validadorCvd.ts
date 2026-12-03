@@ -19,6 +19,7 @@ export interface DocumentoValidacionCvd {
 
 export interface ValidacionCVDResult {
   esValido: boolean;
+  esDemo?: boolean;
   cvd: string;
   documento: DocumentoValidacionCvd | null;
   selloTiempoTsa: string | null;

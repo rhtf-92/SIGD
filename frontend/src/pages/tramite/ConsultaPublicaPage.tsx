@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { apiClient } from '../../api/client';
+import { env } from '../../config/env';
 
 export interface DtoDocumentoPublico {
   nombreArchivo: string;
@@ -19,6 +20,9 @@ export interface DtoConsultaPublica {
   anioFiscal: number;
   estadoTramite: string;
   tipoTramite: string | null;
+  areaResponsable: string | null;
+  plazoDias: number | null;
+  fechaLimite: string | null;
   asunto: string;
   fechaEnvioReal: string;
   fechaRadicacionLegal: string;
@@ -38,53 +42,80 @@ export default function ConsultaPublicaPage() {
   const { cut } = useParams<{ cut: string }>();
   const navigate = useNavigate();
   const claveConsulta = cut?.trim().toUpperCase() ?? '';
-  const [cutInput, setCutInput] = useState(cut ?? '');
-  const [claveSincronizada, setClaveSincronizada] = useState(cut ?? null);
+  const [cutInputState, setCutInputState] = useState(() => ({
+    routeCut: cut ?? '',
+    value: cut ?? '',
+  }));
+  const cutInput =
+    cutInputState.routeCut === (cut ?? '') ? cutInputState.value : cut ?? '';
   const [consulta, setConsulta] = useState<{
     clave: string;
     datos: DtoConsultaPublica | null;
     error: string | null;
+    cargando: boolean;
   } | null>(null);
 
-  if (cut !== claveSincronizada) {
-    setClaveSincronizada(cut ?? null);
-    setCutInput(cut ?? '');
-  }
-
-  const cargando = claveConsulta.length > 0 && consulta?.clave !== claveConsulta;
+  const cargando =
+    claveConsulta.length > 0 &&
+    (consulta?.clave !== claveConsulta || consulta.cargando);
   const error = consulta?.clave === claveConsulta ? consulta.error : null;
   const resultado = consulta?.clave === claveConsulta ? consulta.datos : null;
 
-  useEffect(() => {
-    if (!claveConsulta) return;
-    const control = new AbortController();
-    apiClient
-      .get<DtoConsultaPublica>(
-        `/api/v1/tramites/consulta-publica/${encodeURIComponent(claveConsulta)}`,
-        { signal: control.signal },
-      )
-      .then((res) => {
-        if (!control.signal.aborted) {
-          setConsulta({ clave: claveConsulta, datos: res.data, error: null });
-        }
-      })
-      .catch(() => {
-        if (!control.signal.aborted) {
-          setConsulta({
-            clave: claveConsulta,
-            datos: null,
-            error:
-              'No se encontró ningún expediente con el código CUT ingresado o ocurrió un error en la consulta.',
-          });
-        }
+  const consultar = useCallback(async (codigoCut: string, signal: AbortSignal) => {
+    const trimmed = codigoCut.trim().toUpperCase();
+    if (!trimmed) {
+      setConsulta({
+        clave: '',
+        datos: null,
+        error: 'Por favor, ingrese un código CUT válido.',
+        cargando: false,
       });
-    return () => control.abort();
-  }, [claveConsulta]);
+      return;
+    }
+
+    setConsulta({ clave: trimmed, datos: null, error: null, cargando: true });
+
+    try {
+      const res = await apiClient.get<DtoConsultaPublica>(
+        `/api/v1/tramites/consulta-publica/${encodeURIComponent(trimmed)}`,
+        { signal },
+      );
+      if (!signal.aborted) {
+        setConsulta({ clave: trimmed, datos: res.data, error: null, cargando: false });
+      }
+    } catch {
+      if (!signal.aborted) {
+        setConsulta({
+          clave: trimmed,
+          datos: null,
+          error: 'No se encontró ningún expediente con el código CUT ingresado o ocurrió un error en la consulta.',
+          cargando: false,
+        });
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!cut) return;
+
+    const controller = new AbortController();
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) void consultar(cut, controller.signal);
+    });
+    return () => controller.abort();
+  }, [cut, consultar]);
 
   const handleBuscar = (e: React.FormEvent) => {
     e.preventDefault();
     if (cutInput.trim()) {
       navigate(`/consulta/${encodeURIComponent(cutInput.trim().toUpperCase())}`);
+    } else {
+      setConsulta({
+        clave: '',
+        datos: null,
+        error: 'Por favor, ingrese un código CUT válido.',
+        cargando: false,
+      });
     }
   };
 
@@ -121,7 +152,9 @@ export default function ConsultaPublicaPage() {
                 type="text"
                 placeholder="Ejemplo: EXP-2026-000104"
                 value={cutInput}
-                onChange={(e) => setCutInput(e.target.value)}
+                onChange={(e) =>
+                  setCutInputState({ routeCut: cut ?? '', value: e.target.value })
+                }
                 className="w-full px-4 py-3 rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-slate-800 placeholder-slate-400 font-mono text-base uppercase"
               />
             </div>
@@ -151,9 +184,19 @@ export default function ConsultaPublicaPage() {
                 </span>
                 <h2 className="text-2xl font-mono font-bold">{resultado.cut}</h2>
               </div>
-              <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                {resultado.estadoTramite}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                  {resultado.estadoTramite}
+                </span>
+                <a
+                  href={`${env.apiBaseUrl}${env.apiPrefix}/tramites/cargo/${encodeURIComponent(resultado.cut)}/pdf`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center rounded-lg border border-emerald-400/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/20"
+                >
+                  Descargar Cargo PDF
+                </a>
+              </div>
             </div>
 
             <div className="p-6 sm:p-8 space-y-6">
@@ -170,6 +213,25 @@ export default function ConsultaPublicaPage() {
                   </h3>
                   <p className="mt-1 text-slate-800 font-medium">
                     {resultado.tipoTramite ?? 'Trámite General'}
+                  </p>
+                </div>
+                <div>
+                  <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                    Área Responsable
+                  </h3>
+                  <p className="mt-1 text-slate-800 font-medium">
+                    {resultado.areaResponsable ?? 'Mesa de Partes'}
+                  </p>
+                </div>
+                <div>
+                  <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                    Plazo / Fecha Límite
+                  </h3>
+                  <p className="mt-1 text-slate-700">
+                    {resultado.plazoDias ? `${resultado.plazoDias} días hábiles` : 'Según TUPA'}
+                    {resultado.fechaLimite
+                      ? ` · ${new Date(resultado.fechaLimite).toLocaleDateString('es-PE')}`
+                      : ''}
                   </p>
                 </div>
                 <div>

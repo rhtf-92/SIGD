@@ -10,8 +10,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import CvdIntegrityReport from "../../components/cvd/CvdIntegrityReport";
 import { env } from "../../config/env";
 import {
-  CVD_ALTERADO,
-  CVD_VALIDO,
+  CVD_EJEMPLOS,
   useCvdPublicVerification,
 } from "../../hooks/useCvdPublicVerification";
 import {
@@ -26,7 +25,10 @@ const PATRON_CVD = /CVD-\d{2,4}-(?:[A-Z]{2,6}-\d{4,6}-[A-Z0-9]{4}|[A-Z0-9]{16})/
 
 export default function ValidadorPublicoCvdPage() {
   const [searchParams] = useSearchParams();
-  const [codigo, setCodigo] = useState("");
+  const [codigo, setCodigo] = useState(() => {
+    const cvdParam = searchParams.get("cvd");
+    return cvdParam ? aplicarMascaraCvd(cvdParam) : "";
+  });
   const [mensaje, setMensaje] = useState<string | null>(null);
   const [archivoPdfNombre, setArchivoPdfNombre] = useState<string | null>(null);
   const [camaraActiva, setCamaraActiva] = useState(false);
@@ -57,8 +59,6 @@ export default function ValidadorPublicoCvdPage() {
     const chequeo = validarCvd(cvdParam);
     if (chequeo.valido) {
       cvdInicialProcesadoRef.current = true;
-      setCodigo(chequeo.normalizado);
-      setMensaje(null);
       verificar(chequeo.normalizado);
     }
   }, [searchParams, verificar]);
@@ -88,6 +88,7 @@ export default function ValidadorPublicoCvdPage() {
   const manejarArchivoPdf = async (archivo: File) => {
     setMensaje(null);
     setArchivoPdfNombre(archivo.name);
+    let errorExtraccion: string | null = null;
 
     try {
       const extraccion = await extraerCvdDeArchivoPdf(archivo);
@@ -106,14 +107,17 @@ export default function ValidadorPublicoCvdPage() {
               }),
             },
           );
-          if (resp.ok) {
-            const payload = (await resp.json()) as { cvd?: string | null };
-            if (payload?.cvd) {
-              encontrado = payload.cvd;
-            }
+          if (!resp.ok) {
+            throw new Error(`El servicio de identificación respondió HTTP ${resp.status}.`);
           }
-        } catch {
-          /* fallback silencioso al campo manual */
+          const payload = (await resp.json()) as { cvd?: string | null };
+          if (payload?.cvd) {
+            encontrado = payload.cvd;
+          }
+        } catch (error) {
+          errorExtraccion = error instanceof Error
+            ? error.message
+            : "No se pudo consultar la identificación del PDF.";
         }
       }
 
@@ -124,8 +128,10 @@ export default function ValidadorPublicoCvdPage() {
         verificar(normalizado);
         return;
       }
-    } catch {
-      /* fallback silencioso al campo manual */
+    } catch (error) {
+      errorExtraccion = error instanceof Error
+        ? error.message
+        : "No se pudo leer el PDF seleccionado.";
     }
 
     const manual = validarCvd(codigo);
@@ -136,7 +142,11 @@ export default function ValidadorPublicoCvdPage() {
       return;
     }
 
-    setMensaje(null);
+    setMensaje(
+      errorExtraccion
+        ? `${errorExtraccion} Ingrese el código CVD manualmente.`
+        : "No se encontró un CVD en el PDF. Ingrese el código manualmente.",
+    );
     codigoInputRef.current?.focus();
   };
 
@@ -225,6 +235,12 @@ export default function ValidadorPublicoCvdPage() {
             Empleadores y entidades externas pueden contrastar la autenticidad de resoluciones
             impresas sin apersonarse a Pucallpa · D.S. N° 070-2013-PCM.
           </p>
+          {env.enableCvdDemo && (
+            <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-medium text-amber-900">
+              Aviso institucional IESTP Suiza: el modo de demostración está habilitado. Los registros
+              simulados no tienen validez legal ni acreditan una firma digital.
+            </p>
+          )}
         </div>
       </header>
 
@@ -274,7 +290,7 @@ export default function ValidadorPublicoCvdPage() {
             <span className="text-xs font-bold uppercase tracking-wide text-slate-400">
               Ejemplos:
             </span>
-            {[CVD_VALIDO, CVD_ALTERADO].map((ejemplo) => (
+            {CVD_EJEMPLOS.map((ejemplo) => (
               <button
                 key={ejemplo}
                 type="button"

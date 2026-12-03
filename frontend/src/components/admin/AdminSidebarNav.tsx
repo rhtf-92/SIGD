@@ -54,8 +54,13 @@ export default function AdminSidebarNav() {
   const navigate = useNavigate();
   const location = useLocation();
   const [colapsado, setColapsado] = useState(() => {
-    if (typeof window === "undefined") return false;
-    return window.localStorage.getItem("adminSidebarColapsado") === "true";
+    if (typeof window !== "undefined") {
+      const guardado = window.localStorage.getItem("adminSidebarColapsado");
+      if (guardado) {
+        return guardado === "true";
+      }
+    }
+    return false;
   });
 
   const toggleColapsado = () => {

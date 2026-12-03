@@ -122,7 +122,8 @@ function normalizeDashboard(value: DashboardResponses, params: DashboardMetricsQ
   const pendientes = contadores.nPendientes !== undefined
     ? asNumber(contadores.nPendientes)
     : Math.max(total - procesados - enTramite, 0);
-  const otros = Math.max(total - procesados - enTramite - observados, 0);
+  const observadosEnTramite = Math.min(observados, enTramite);
+  const otros = Math.max(total - procesados - enTramite - pendientes, 0);
   const counters: DashboardCounters = {
     total,
     pendientes,
@@ -215,8 +216,13 @@ function normalizeDashboard(value: DashboardResponses, params: DashboardMetricsQ
   const estados: DashboardEstadoItem[] = total > 0
     ? [
       { label: "Procesados", value: (procesados / total) * 100, color: "#059669" },
-      { label: "En trámite", value: (enTramite / total) * 100, color: "#2563eb" },
-      { label: "Observados", value: (observados / total) * 100, color: "#d97706" },
+      {
+        label: "En trámite",
+        value: ((enTramite - observadosEnTramite) / total) * 100,
+        color: "#2563eb",
+      },
+      { label: "Observados", value: (observadosEnTramite / total) * 100, color: "#d97706" },
+      { label: "Pendientes", value: (pendientes / total) * 100, color: "#7c3aed" },
       ...(otros > 0 ? [{ label: "Otros", value: (otros / total) * 100, color: "#64748b" }] : []),
     ].filter((state) => state.value > 0)
     : [];

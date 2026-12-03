@@ -42,6 +42,9 @@ export interface DtoConsultaPublica {
   anioFiscal: number;
   estadoTramite: string;
   tipoTramite: string | null;
+  areaResponsable: string | null;
+  plazoDias: number | null;
+  fechaLimite: string | null;
   asunto: string;
   fechaEnvioReal: string;
   fechaRadicacionLegal: string;
@@ -62,6 +65,9 @@ interface FilaConsulta {
   cut: string;
   estado_tramite: string;
   tipo_tramite: string | null;
+  area_responsable: string | null;
+  plazo_dias: number | null;
+  fecha_limite: Date | null;
   asunto: string;
   fecha_envio_real: Date;
   fecha_radicacion_legal: Date;
@@ -76,6 +82,13 @@ interface FilaDocumento {
   nombre_archivo: string;
   content_type: string;
   hash_sha256: string;
+}
+
+interface FilaAsientoPublico {
+  numero_registro: number | null;
+  fecha_ingreso: Date;
+  asunto: string | null;
+  canal_ingreso: string | null;
 }
 
 /** Ancho de la ventana visible al_redondear. */
@@ -110,6 +123,12 @@ export class ConsultaPublicaService {
         anioFiscal: Number(expediente.cut.slice(4, 8)),
         estadoTramite: expediente.estado_tramite,
         tipoTramite: expediente.tipo_tramite,
+        areaResponsable: expediente.area_responsable,
+        plazoDias:
+          expediente.plazo_dias === null || expediente.plazo_dias === undefined
+            ? null
+            : Number(expediente.plazo_dias),
+        fechaLimite: expediente.fecha_limite ? expediente.fecha_limite.toISOString() : null,
         asunto: expediente.asunto,
         fechaEnvioReal: fechaEnvioReal.toISOString(),
         fechaRadicacionLegal: expediente.fecha_radicacion_legal.toISOString(),
@@ -139,7 +158,17 @@ export class ConsultaPublicaService {
     const resultado = await cliente.query<FilaConsulta>(
       `SELECT COALESCE(t.codigo_expediente, d.codigo_expediente) AS cut,
               COALESCE(t.estado, d.estado, 'REGISTRADO') AS estado_tramite,
-              COALESCE(tt.denominacion, ttv.denominacion) AS tipo_tramite,
+              COALESCE(
+                tt.denominacion,
+                ttv.denominacion,
+                CASE
+                  WHEN tr.codigo_tramite ~ '^TUPA-(0[1-9]|[1-3][0-9]|4[0-8])$'
+                  THEN tr.codigo_tramite
+                END
+              ) AS tipo_tramite,
+              COALESCE(tt.unidad_organica, ttv.unidad_organica) AS area_responsable,
+              COALESCE(tt.plazo_dias, ttv.plazo_dias) AS plazo_dias,
+              COALESCE(t.fecha_limite, d.fecha_limite) AS fecha_limite,
               COALESCE(a.asunto, tr.asunto, d.asunto) AS asunto,
               COALESCE(a.fecha_ingreso, d.fecha_registro, t.fecha_radicacion) AS fecha_envio_real,
               COALESCE(t.fecha_radicacion, d.fecha_registro, a.fecha_ingreso) AS fecha_radicacion_legal,
@@ -201,10 +230,33 @@ export class ConsultaPublicaService {
   }
 
   private async leerProveidosPublicos(
-    _cliente: PoolClient,
-    _cut: string,
+    cliente: PoolClient,
+    cut: string,
   ): Promise<DtoProveidoPublico[]> {
-    return [];
+    const resultado = await cliente.query<FilaAsientoPublico>(
+      `SELECT a.numero_registro,
+              a.fecha_ingreso,
+              a.asunto,
+              a.canal_ingreso
+         FROM sigd_tra.asiento_registro a
+         JOIN sigd_tra.expediente e ON e.expediente_id = a.expediente_id
+        WHERE e.codigo_expediente = $1
+          AND COALESCE(a.anulado, FALSE) = FALSE
+        ORDER BY a.fecha_ingreso ASC`,
+      [cut],
+    );
+
+    return (resultado?.rows ?? []).map((fila, indice) => {
+      const canal =
+        fila.canal_ingreso === 'MESA_VIRTUAL'
+          ? 'Mesa de Partes Virtual'
+          : 'Ventanilla Presencial';
+      return {
+        numero: `REG-${String(fila.numero_registro ?? indice + 1).padStart(5, '0')}`,
+        fechaEmision: fila.fecha_ingreso.toISOString(),
+        resumen: `Recepcion del expediente por ${canal}. ${fila.asunto ?? ''}`.trim(),
+      };
+    });
   }
 }
 

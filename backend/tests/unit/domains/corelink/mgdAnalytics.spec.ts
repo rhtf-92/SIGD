@@ -487,6 +487,7 @@ describe('Validación de la query de reportes', () => {
 describe('Servicio: agregación y degradación sin caché', () => {
   const contadoresDeSeptiembre = {
     nRadicados: 100,
+    nPendientes: 0,
     nAtendidos: 90,
     nArchivados: 5,
     nResueltos: 95,
@@ -537,6 +538,18 @@ describe('Servicio: agregación y degradación sin caché', () => {
     expect(resumen.totalExpedientesAtendidos).toBe(95);
   });
 
+  it('30a devuelve contadores en cero cuando el filtro no encuentra expedientes', async () => {
+    const servicio = new ServicioMgdAnalytics({
+      obtenerContadores: async () => [],
+    } as never);
+
+    const resumen = await servicio.resumen(null, '2026-01', '2026-12', 'unidad-sin-registros');
+
+    expect(resumen.contadores).toEqual(CONTADORES_VACIOS);
+    expect(resumen.vtep.valor).toBe(0);
+    expect(resumen.totalExpedientesEnTramite).toBe(0);
+  });
+
   it('31 las tendencias devuelven los doce meses del año', async () => {
     const servicio = new ServicioMgdAnalytics(repositorioFalso as never);
     const serie = await servicio.tendencias(2026);
@@ -567,16 +580,16 @@ describe('Servicio: agregación y degradación sin caché', () => {
     expect(areas[0].sigla).toBeNull();
   });
 
-  it('34 una caché caída no tumba el tablero', async () => {
+  it('34 una caché caída no tumba la consulta de cuellos de botella', async () => {
     const cache = {
       get: async () => { throw new Error('Redis no disponible'); },
       set: async () => { throw new Error('Redis no disponible'); },
     };
     const servicio = new ServicioMgdAnalytics(repositorioFalso as never, { cache });
-    await expect(servicio.resumen(null)).resolves.toBeDefined();
+    await expect(servicio.cuellosBotella(null, 5, new Map())).resolves.toBeDefined();
   });
 
-  it('35 propaga la unidad orgánica al repositorio y la separa en la caché', async () => {
+  it('35 consulta el repositorio en cada resumen para reflejar los datos actuales', async () => {
     const obtenerContadores = vi.fn(async () => [{
       periodo: '2026-09',
       actualizadoEn: null,
@@ -593,11 +606,12 @@ describe('Servicio: agregación y degradación sin caché', () => {
 
     await servicio.resumen(null, null, null, 'unidad-1');
     expect(obtenerContadores).toHaveBeenCalledWith(null, null, null, 'unidad-1');
-    expect(cache.get).toHaveBeenCalledWith('cache:mgd:resumen:todo:unidad-1');
 
     await servicio.resumen(null);
     expect(obtenerContadores).toHaveBeenCalledWith(null, null, null, null);
-    expect(cache.get).toHaveBeenCalledWith('cache:mgd:resumen:todo:todas');
+    expect(obtenerContadores).toHaveBeenCalledTimes(2);
+    expect(cache.get).not.toHaveBeenCalled();
+    expect(cache.set).not.toHaveBeenCalled();
   });
 
   it('36 consolida todas las unidades del mismo mes en la tendencia', async () => {
@@ -628,7 +642,7 @@ describe('Servicio: agregación y degradación sin caché', () => {
     expect(obtenerRetencion).toHaveBeenCalledWith(null, '2026-03', '2026-06', 'unidad-1');
   });
 
-  it('38 consulta las tendencias con límites de fecha explícitos y sin make_date', async () => {
+  it('38 consulta tendencias actuales con límites explícitos y sin make_date', async () => {
     const query = vi.fn(async (_sql: string, _valores: unknown[]) => ({ rows: [] }));
     const repositorio = new RepositorioMgdAnalytics({ query } as never);
 
@@ -639,7 +653,48 @@ describe('Servicio: agregación y degradación sin caché', () => {
     expect(sql).toContain('periodo >= $1::date');
     expect(sql).toContain('periodo < $2::date');
     expect(sql).toContain('$3::text IS NULL OR unidad_organica_id = $3::text');
+    expect(sql).toContain('FROM sigd_tra.vw_mgd_expediente_base');
+    expect(sql).not.toContain('mv_kpis_mgd_mensual');
+    expect(sql).toContain("pestana = 'PENDIENTES'");
     expect(sql).not.toContain('make_date');
     expect(valores).toEqual(['2026-01-01', '2027-01-01', 'unidad-1']);
+  });
+
+  it('39 cuenta los expedientes reales del resumen y expone pendientes desde la vista viva', async () => {
+    const query = vi.fn(async (_sql: string, _valores: unknown[]) => ({
+      rows: [{
+        periodo: '2026-01',
+        actualizado_en: new Date('2026-10-16T12:00:00.000Z'),
+        n_radicados: '7',
+        n_pendientes: '2',
+        n_atendidos: '3',
+        n_archivados: '1',
+        n_resueltos: '4',
+        n_en_tramite: '1',
+        n_observados: '0',
+        n_resueltos_dentro_plazo: '4',
+        horas_habiles_suma: '32.5',
+      }],
+    }));
+    const repositorio = new RepositorioMgdAnalytics({ query } as never);
+
+    const [resumen] = await repositorio.obtenerContadores(null, '2026-01', '2026-12', 'unidad-1');
+
+    expect(query).toHaveBeenCalledTimes(1);
+    const [sql, valores] = query.mock.calls[0];
+    expect(sql).toContain('FROM sigd_tra.vw_mgd_expediente_base');
+    expect(sql).not.toContain('mv_kpis_mgd_mensual');
+    expect(valores).toEqual([null, '2026-01-01', '2026-12-01', 'unidad-1']);
+    expect(resumen.contadores).toEqual({
+      nRadicados: 7,
+      nPendientes: 2,
+      nAtendidos: 3,
+      nArchivados: 1,
+      nResueltos: 4,
+      nEnTramite: 1,
+      nObservados: 0,
+      nResueltosDentroPlazo: 4,
+      horasHabilesSuma: 32.5,
+    });
   });
 });

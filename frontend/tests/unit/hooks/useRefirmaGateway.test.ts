@@ -6,11 +6,19 @@ import "@testing-library/jest-dom/vitest";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("../../../src/api/client", () => ({
+  apiClient: { post: vi.fn() },
+}));
+
+vi.mock("../../../src/config/env", () => ({
+  env: { isDevelopment: true, enableCvdDemo: true },
+}));
+
+import { apiClient } from "../../../src/api/client";
 import {
   TIMEOUT_AGENTE_MS,
   construirUriRefirma,
   dispararProtocoloViaIframe,
-  generarCvdDocumento,
   useRefirmaGateway,
 } from "@/hooks/useRefirmaGateway";
 import type { DocumentoOficial } from "@/types/firmaDigital";
@@ -27,9 +35,20 @@ const DOCUMENTO: DocumentoOficial = {
   estadoFirma: "PENDIENTE",
   fechaGeneracion: "2026-09-05T11:42:15-05:00",
 };
+const post = vi.mocked(apiClient.post);
 
 beforeEach(() => {
   vi.useFakeTimers();
+  post.mockResolvedValue({
+    data: {
+      cvd: "CVD-2026-RD-000412-9B73",
+      sha256_firmado: "f".repeat(64),
+      timestamp: "2026-09-05T16:42:16.000Z",
+      estado: "DEMO_SIN_VALIDEZ_LEGAL",
+      esDemo: true,
+      urlFirmado: "",
+    },
+  } as never);
 });
 
 afterEach(() => {
@@ -55,11 +74,7 @@ describe("Pasarela Refirma RENIEC — ENT-M04-03 (F_MAYRA)", () => {
     expect(params.get("callback")).toContain("/firma/callback");
   });
 
-  it("2. genera el CVD con formato CVD-YYYY-TIPO-XXXXXX-HEX4", () => {
-    expect(generarCvdDocumento(DOCUMENTO)).toBe("CVD-2026-RD-000412-9B73");
-  });
-
-  it("3. dispara el protocolo con iframe oculto sin navegar la SPA", () => {
+  it("2. dispara el protocolo con iframe oculto sin navegar la SPA", () => {
     const hrefOriginal = window.location.href;
     dispararProtocoloViaIframe("refirma://sign?token=abc&hash=dead&callback=x&documento=412");
     // El iframe existe de forma efímera y oculto.
@@ -75,7 +90,7 @@ describe("Pasarela Refirma RENIEC — ENT-M04-03 (F_MAYRA)", () => {
     expect(document.querySelector("iframe")).toBeNull();
   });
 
-  it("4. iniciarFirma entra en CONECTANDO con cuenta regresiva de 5 minutos", () => {
+  it("3. iniciarFirma entra en CONECTANDO con cuenta regresiva de 5 minutos", () => {
     const { result } = renderHook(() => useRefirmaGateway());
     expect(result.current.estado).toBe("INACTIVO");
 
@@ -92,7 +107,7 @@ describe("Pasarela Refirma RENIEC — ENT-M04-03 (F_MAYRA)", () => {
     expect(TIMEOUT_AGENTE_MS).toBe(5 * 60 * 1000);
   });
 
-  it("5. cancelar limpia timers y vuelve a INACTIVO", () => {
+  it("4. cancelar limpia timers y vuelve a INACTIVO", () => {
     const { result } = renderHook(() => useRefirmaGateway());
     act(() => {
       result.current.iniciarFirma(DOCUMENTO, "40601034");
@@ -109,7 +124,7 @@ describe("Pasarela Refirma RENIEC — ENT-M04-03 (F_MAYRA)", () => {
     expect(result.current.segundosRestantes).toBeNull();
   });
 
-  it("6. completa la secuencia PAdES-BES y emite el CVD con callback", () => {
+  it("6. persiste en backend el CVD demo antes de completar la secuencia", async () => {
     const onCompletado = vi.fn();
     const { result } = renderHook(() => useRefirmaGateway(onCompletado));
 
@@ -117,17 +132,46 @@ describe("Pasarela Refirma RENIEC — ENT-M04-03 (F_MAYRA)", () => {
       result.current.iniciarFirma(DOCUMENTO, "40601034");
     });
 
-    act(() => {
-      vi.advanceTimersByTime(4 * 2400 + 1000);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4 * 2400 + 1000);
     });
 
     expect(result.current.estado).toBe("COMPLETADO");
-    expect(result.current.resultado?.cvd).toBe("CVD-2026-RD-000412-9B73");
+    expect(post).toHaveBeenCalledWith(
+      "/api/v1/firma/mock-completion",
+      expect.objectContaining({
+        documentoId: "412",
+        anio: 2026,
+        tipoActo: "RD",
+        hashSha256: DOCUMENTO.hashSha256,
+      }),
+    );
+    expect(result.current.resultado).toMatchObject({
+      cvd: "CVD-2026-RD-000412-9B73",
+      esDemo: true,
+    });
     expect(onCompletado).toHaveBeenCalledTimes(1);
     expect(onCompletado.mock.calls[0][0].cvd).toContain("CVD-2026");
   });
 
-  it("7. reintentar relanza la firma tras cancelar (reusa documento en memoria)", () => {
+  it("no marca la firma como completada si falla la persistencia del CVD", async () => {
+    post.mockRejectedValue(new Error("base de datos no disponible"));
+    const { result } = renderHook(() => useRefirmaGateway());
+
+    act(() => {
+      result.current.iniciarFirma(DOCUMENTO, "40601034");
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4 * 2400 + 1000);
+    });
+
+    expect(result.current.estado).toBe("ERROR");
+    expect(result.current.resultado).toBeNull();
+    expect(result.current.mensajeError).toBe("base de datos no disponible");
+  });
+
+  it("6. reintentar relanza la simulación tras cancelar (reusa documento en memoria)", () => {
     const { result } = renderHook(() => useRefirmaGateway());
     act(() => {
       result.current.iniciarFirma(DOCUMENTO, "40601034");

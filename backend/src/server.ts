@@ -93,6 +93,9 @@ if (process.env.NODE_ENV !== 'production') {
           ...process.env,
           VITE_API_BASE_URL: `http://localhost:${port}${API_PREFIX}`,
           VITE_ENABLE_MOCKS: process.env.VITE_ENABLE_MOCKS ?? 'false',
+          VITE_ENABLE_CVD_DEMO:
+            process.env.VITE_ENABLE_CVD_DEMO ??
+            (process.env.ENABLE_CVD_DEMO === 'true' ? 'true' : 'false'),
         },
       });
 

@@ -18,12 +18,13 @@ interface DocumentoFirmado {
   cvd: string;
   sha256_firmado: string;
   firmante: string;
-  fecha_sello_tsa: Date;
+  fecha_sello_tsa: Date | string;
   estado: string;
-  s3_bucket: string;
-  s3_key: string;
+  s3_bucket: string | null;
+  s3_key: string | null;
   numero_documento: string | null;
   asunto: string | null;
+  es_demo: boolean;
 }
 
 const REGEX_CVD = /^CVD-[A-Z0-9-]{6,36}$/;
@@ -69,7 +70,8 @@ async function buscarDocumentoPorCvd(
          s3_bucket,
          s3_key,
          NULL::text AS numero_documento,
-         NULL::text AS asunto
+         NULL::text AS asunto,
+         FALSE AS es_demo
        FROM sigd_doc.firma_digital_documento
        WHERE cvd = $1
      ), notificado AS (
@@ -82,16 +84,35 @@ async function buscarDocumentoPorCvd(
          'sigd-docs'::text AS s3_bucket,
          ('notificaciones/' || cvd || '.pdf')::text AS s3_key,
          numero_documento::text,
-         asunto::text
+         asunto::text,
+         FALSE AS es_demo
        FROM sigd_auth.notificacion_casilla
        WHERE cvd = $1
+     ), demo AS (
+       SELECT
+         cvd,
+         sha256_firmado,
+         firmante,
+         fecha_sello_tsa,
+         estado,
+         NULL::text AS s3_bucket,
+         NULL::text AS s3_key,
+         numero_documento::text,
+         asunto::text,
+         TRUE AS es_demo
+       FROM sigd_doc.firma_digital_demo
+       WHERE cvd = $1 AND $2::boolean
      )
      SELECT * FROM firmado
      UNION ALL
      SELECT * FROM notificado
      WHERE NOT EXISTS (SELECT 1 FROM firmado)
+     UNION ALL
+     SELECT * FROM demo
+     WHERE NOT EXISTS (SELECT 1 FROM firmado)
+       AND NOT EXISTS (SELECT 1 FROM notificado)
      LIMIT 1`,
-    [cvd],
+    [cvd, process.env.NODE_ENV !== 'production' && process.env.ENABLE_CVD_DEMO === 'true'],
   );
 
   if (resultado.rowCount !== 1) {
@@ -106,7 +127,10 @@ async function buscarDocumentoPorCvd(
 function construirMetadatosDocumento(documento: DocumentoFirmado, cvd: string) {
   const cvdStr = documento?.cvd ?? cvd;
   const numeroDocSuffix = cvdStr.match(/-(\d{6})-/)?.[1] ?? '000001';
-  const esValido = documento?.estado === 'FIRMADO_DIGITALMENTE';
+  const esDemo = documento?.es_demo === true;
+  const hashSha256 = (documento?.sha256_firmado || '').trim().toLowerCase();
+  const hashValido = /^[a-f0-9]{64}$/.test(hashSha256);
+  const esValido = !esDemo && documento?.estado === 'FIRMADO_DIGITALMENTE' && hashValido;
   const fechaEmision = documento?.fecha_sello_tsa
     ? typeof documento.fecha_sello_tsa === 'string'
       ? documento.fecha_sello_tsa
@@ -135,12 +159,15 @@ function construirMetadatosDocumento(documento: DocumentoFirmado, cvd: string) {
           entidadCertificadora: 'RENIEC / PKI Estado Peruano',
         },
       ],
-      hashIntegridadSha256: (documento?.sha256_firmado || '').trim(),
-      urlDescargaAutentica: urlPublica,
+      hashIntegridadSha256: hashSha256,
+      urlDescargaAutentica: esDemo ? '' : urlPublica,
     },
-    mensajeSeguridad: esValido
-      ? 'Documento íntegro y verificado conforme al marco legal D.S. N° 070-2013-PCM.'
-      : 'El documento no cuenta con certificación digital vigente.',
+    esDemo,
+    mensajeSeguridad: esDemo
+      ? 'IESTP Suiza: registro de demostración institucional. No tiene validez legal ni acredita una firma digital.'
+      : esValido
+        ? 'Documento íntegro y verificado conforme al marco legal D.S. N° 070-2013-PCM.'
+        : 'El documento no cuenta con certificación digital vigente.',
   };
 }
 
@@ -199,27 +226,29 @@ export function crearVerificadorCvd(
       fechaEmision,
       urlPublica,
       docMetadata,
+      esDemo,
       mensajeSeguridad,
     } = construirMetadatosDocumento(documento, cvd);
 
     const s3Bucket = documento?.s3_bucket || 'sigd-docs';
     const s3Key = documento?.s3_key || `resoluciones/${cvdStr}.pdf`;
 
-    let descarga_copia_certificada: string;
-    if (storage) {
+    let descarga_copia_certificada = '';
+    if (!esDemo && storage) {
       try {
         descarga_copia_certificada = await storage.generarUrlDescarga(s3Bucket, s3Key);
       } catch {
         descarga_copia_certificada =
           await defaultStorage.generarUrlDescarga(s3Bucket, s3Key);
       }
-    } else {
+    } else if (!esDemo) {
       descarga_copia_certificada = urlPublica;
     }
 
     res.status(200).json({
       valido: esValido,
       esValido,
+      esDemo,
       cvd: documento.cvd,
       sha256_firmado: documento.sha256_firmado,
       firmante: documento.firmante,
@@ -227,7 +256,7 @@ export function crearVerificadorCvd(
       selloTiempoTsa: fechaEmision,
       estado: documento.estado,
       descarga_copia_certificada,
-      documento: esValido ? docMetadata : null,
+      documento: esValido || esDemo ? docMetadata : null,
       mensajeSeguridad,
     });
   };
@@ -238,7 +267,7 @@ export function crearDescargadorDocumentoPublicoCvd(pool: Pool) {
     const cvd = validarFormatoCvd(req.params.cvd);
     const documento = await buscarDocumentoPorCvd(pool, cvd);
 
-    if (documento.estado !== 'FIRMADO_DIGITALMENTE') {
+    if (documento.es_demo || documento.estado !== 'FIRMADO_DIGITALMENTE') {
       throw new NotFoundError({
         detail: 'El documento asociado al CVD no cuenta con firma digital vigente.',
       });
@@ -314,8 +343,11 @@ export function crearIdentificadorPdfPublicoCvd(pool: Pool) {
       `SELECT cvd FROM sigd_doc.firma_digital_documento WHERE LOWER(sha256_firmado) = $1
        UNION ALL
        SELECT cvd FROM sigd_auth.notificacion_casilla WHERE LOWER(hash_sha256) = $1
+       UNION ALL
+       SELECT cvd FROM sigd_doc.firma_digital_demo
+        WHERE LOWER(sha256_firmado) = $1 AND $2::boolean
        LIMIT 1`,
-      [sha256],
+      [sha256, process.env.NODE_ENV !== 'production' && process.env.ENABLE_CVD_DEMO === 'true'],
     );
 
     if (resultado.rowCount === 1 && resultado.rows[0]?.cvd) {

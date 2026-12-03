@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+﻿import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { ValidationError } from '../../shared/domain/errors/index.js';
 import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
@@ -28,13 +28,21 @@ export interface ResultadoRadicacion {
   anio: number;
   fechaEnvioReal: string;
   fechaRadicacionLegal: string;
+  fechaLimite: string;
   fueraDeHorario: boolean;
   mensajeLegal: string;
   totalFolios: number;
+  tipoTramite: {
+    codigo: string;
+    denominacion: string;
+    unidadOrganica: string;
+    plazoDias: number;
+  };
   cargoDigital: {
     codigo: string;
     hashSha256: string;
     qrContenido: string;
+    emitidoEn: string;
   };
 }
 
@@ -42,8 +50,17 @@ interface FilaExpediente {
   expediente_id: string;
 }
 
+interface ExpedienteInsertado {
+  documentoId: string;
+  tramiteId: string;
+}
+
 interface FilaTramiteTupa {
   tipo_tramite_id: string;
+  codigo: string;
+  denominacion: string;
+  unidad_organica: string;
+  plazo_dias: number;
   vigente: boolean;
 }
 
@@ -67,15 +84,18 @@ export class RadicacionVirtualService {
     this.obtenerFeriados = obtenerFeriados ?? crearProveedorFeriados(pool);
   }
 
-  async radicar(datos: RadicacionVirtualInput, now: Date = new Date()): Promise<ResultadoRadicacion> {
-    const cliente = await this.pool.connect();
-    let transaccionAbierta = false;
+  async radicar(
+    datos: RadicacionVirtualInput,
+    now: Date = new Date(),
+    clienteTransaccional?: PoolClient,
+  ): Promise<ResultadoRadicacion> {
+    const cliente = clienteTransaccional ?? (await this.pool.connect());
+    const debeManejarTx = !clienteTransaccional;
 
     try {
-      await cliente.query('BEGIN');
-      transaccionAbierta = true;
+      if (debeManejarTx) await cliente.query('BEGIN');
 
-      await this.verificarTipoTramite(cliente, datos.idTipoTramiteTupa);
+      const tipoTramite = await this.verificarTipoTramite(cliente, datos.idTipoTramiteTupa);
       await this.verificarAdministrado(cliente, datos.idPersona);
 
       const [{ cut, anio }, horario] = await Promise.all([
@@ -83,32 +103,59 @@ export class RadicacionVirtualService {
         this.evaluarHorario(now),
       ]);
 
-      const expediente = await this.insertarExpediente(cliente, datos, cut, horario);
-      await this.insertarAdjuntos(cliente, expediente.expediente_id, datos);
-      const cargo = this.emitirCargoDigital(expediente.expediente_id, datos, now);
+      const fechaLimite = calcularFechaLimite(horario.radicacionLegal, tipoTramite.plazo_dias);
+      const expediente = await this.insertarExpediente(
+        cliente,
+        datos,
+        cut,
+        horario,
+        tipoTramite,
+        fechaLimite,
+      );
+      const primerAdjuntoId = await this.insertarAdjuntos(cliente, expediente.documentoId, datos);
+      await this.insertarAsiento(cliente, expediente.tramiteId, datos, horario);
+      await this.insertarFoliacion(
+        cliente,
+        expediente.tramiteId,
+        primerAdjuntoId,
+        datos.totalFolios,
+      );
+      const cargo = await this.emitirCargoDigital(
+        cliente,
+        expediente.tramiteId,
+        cut,
+        datos,
+        now,
+      );
 
-      await cliente.query('COMMIT');
-      transaccionAbierta = false;
+      if (debeManejarTx) await cliente.query('COMMIT');
 
       return {
-        expedienteId: expediente.expediente_id,
+        expedienteId: expediente.tramiteId,
         cut,
         anio,
         fechaEnvioReal: horario.envioReal.toISOString(),
         fechaRadicacionLegal: horario.radicacionLegal.toISOString(),
+        fechaLimite: fechaLimite.toISOString(),
         fueraDeHorario: horario.requiereProyeccion,
         mensajeLegal: redactarMensajeLegal(horario),
         totalFolios: datos.totalFolios,
+        tipoTramite: {
+          codigo: tipoTramite.codigo,
+          denominacion: tipoTramite.denominacion,
+          unidadOrganica: tipoTramite.unidad_organica,
+          plazoDias: tipoTramite.plazo_dias,
+        },
         cargoDigital: cargo,
       };
     } catch (error) {
-      if (transaccionAbierta) await cliente.query('ROLLBACK');
+      if (debeManejarTx) await cliente.query('ROLLBACK');
       // La traduccion de SQLSTATE a respuesta HTTP la hace el middleware de
       // errores de la plataforma (23505 -> 409, 23503 -> 400, P0001 -> 422),
       // de modo que aqui solo se garantiza que la transaccion no queda abierta.
       throw error;
     } finally {
-      cliente.release();
+      if (debeManejarTx) cliente.release();
     }
   }
 
@@ -117,9 +164,12 @@ export class RadicacionVirtualService {
     return calcularHorarioCorte(now, feriados);
   }
 
-  private async verificarTipoTramite(cliente: PoolClient, idTipoTramiteTupa: string): Promise<void> {
+  private async verificarTipoTramite(
+    cliente: PoolClient,
+    idTipoTramiteTupa: string,
+  ): Promise<FilaTramiteTupa> {
     const resultado = await cliente.query<FilaTramiteTupa>(
-      `SELECT tipo_tramite_id, vigente
+      `SELECT tipo_tramite_id, codigo, denominacion, unidad_organica, plazo_dias, vigente
          FROM sigd_doc.tipo_tramite_tupa
         WHERE tipo_tramite_id = $1`,
       [idTipoTramiteTupa],
@@ -139,6 +189,7 @@ export class RadicacionVirtualService {
         ],
       });
     }
+    return tipo;
   }
 
   private async verificarAdministrado(cliente: PoolClient, idPersona: string): Promise<void> {
@@ -178,13 +229,27 @@ export class RadicacionVirtualService {
     datos: RadicacionVirtualInput,
     cut: string,
     horario: ResultadoHorarioCorte,
-  ): Promise<FilaExpediente> {
+    tipoTramite: FilaTramiteTupa,
+    fechaLimite: Date,
+  ): Promise<ExpedienteInsertado> {
     const documento = await cliente.query<FilaExpediente>(
       `INSERT INTO sigd_doc.expediente
-         (tipo_tramite_id, codigo_expediente, asunto, solicitante_id, estado, fecha_registro, fecha_limite)
-       VALUES ($1, $2, $3, $4, 'REGISTRADO', $5, NULL)
+         (tipo_tramite_id, codigo_expediente, asunto, area_actual_id, solicitante_id,
+          estado, fecha_registro, fecha_limite)
+       VALUES (
+         $1, $2, $3,
+         (SELECT area_id FROM sigd_org.area WHERE codigo = 'MESA_PARTES' AND vigente = TRUE LIMIT 1),
+         $4, 'REGISTRADO', $5, $6
+       )
        RETURNING expediente_id::text AS expediente_id`,
-      [datos.idTipoTramiteTupa, cut, datos.asunto, datos.idPersona, horario.envioReal],
+      [
+        datos.idTipoTramiteTupa,
+        cut,
+        datos.asunto,
+        datos.idPersona,
+        horario.envioReal,
+        fechaLimite,
+      ],
     );
     const expediente = documento.rows[0];
     if (!expediente) {
@@ -194,10 +259,21 @@ export class RadicacionVirtualService {
     const tipoDocumentalId = await this.obtenerTipoDocumental(cliente);
     const registro = await cliente.query<FilaExpediente>(
       `INSERT INTO sigd_tra.expediente
-         (codigo_expediente, numero, dni_solicitante, tipo_documental_id, solicitante_id, estado, fecha_radicacion, area_destino_id)
-       VALUES ($1, $1, NULL, $2, $3, 'REGISTRADO', $4, (SELECT area_id FROM sigd_org.area WHERE nombre = 'Mesa de Partes' LIMIT 1))
+         (codigo_expediente, numero, dni_solicitante, tipo_documental_id, solicitante_id,
+          area_destino_id, estado, fecha_radicacion, fecha_limite)
+       VALUES (
+         $1, $1, NULL, $2, $3,
+         (SELECT area_id FROM sigd_org.area WHERE codigo = 'MESA_PARTES' AND vigente = TRUE LIMIT 1),
+         'REGISTRADO', $4, $5
+       )
        RETURNING expediente_id::text AS expediente_id`,
-      [cut, tipoDocumentalId, datos.idPersona, horario.radicacionLegal],
+      [
+        cut,
+        tipoDocumentalId,
+        datos.idPersona,
+        horario.radicacionLegal,
+        fechaLimite,
+      ],
     );
     const expedienteTramiteId = registro.rows[0]?.expediente_id;
     if (!expedienteTramiteId) {
@@ -206,21 +282,23 @@ export class RadicacionVirtualService {
 
     await cliente.query(
       `INSERT INTO sigd_tra.tramite
-         (expediente_id, codigo_tramite, asunto, estado)
-       VALUES ($1, $2, $3, 'REGISTRADO')`,
-      [expedienteTramiteId, cut, datos.asunto],
+         (expediente_id, codigo_tramite, asunto, estado, creado_en, actualizado_en)
+       VALUES ($1, $2, $3, 'REGISTRADO', NOW(), NOW())`,
+      [expedienteTramiteId, tipoTramite.codigo, datos.asunto],
     );
 
-    return expediente;
+    return { documentoId: expediente.expediente_id, tramiteId: expedienteTramiteId };
   }
 
   private async insertarAdjuntos(
     cliente: PoolClient,
     expedienteId: string,
     datos: RadicacionVirtualInput,
-  ): Promise<void> {
+  ): Promise<string | null> {
     const tipoDocumentalId = await this.obtenerTipoDocumental(cliente);
     const bucket = obtenerConfiguracionS3().bucket;
+    let primerAdjuntoId: string | null = null;
+
     for (const documento of datos.documentos) {
       if (!documento.storagePath) {
         throw new ValidationError({
@@ -229,10 +307,11 @@ export class RadicacionVirtualService {
           ],
         });
       }
-      await cliente.query(
+      const adjunto = await cliente.query<{ documento_adjunto_id: string }>(
         `INSERT INTO sigd_doc.documento_adjunto
            (expediente_id, tipo_documental_id, nombre_archivo, s3_bucket, s3_key, sha256, tamano_bytes, mime_type)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING documento_adjunto_id::text AS documento_adjunto_id`,
         [
           expedienteId,
           tipoDocumentalId,
@@ -244,25 +323,69 @@ export class RadicacionVirtualService {
           documento.contentType,
         ],
       );
+      primerAdjuntoId ??= adjunto.rows[0]?.documento_adjunto_id ?? null;
     }
+
+    return primerAdjuntoId;
   }
 
-  private emitirCargoDigital(
+  private async insertarAsiento(
+    cliente: PoolClient,
     expedienteId: string,
     datos: RadicacionVirtualInput,
+    horario: ResultadoHorarioCorte,
+  ): Promise<void> {
+    await cliente.query(
+      `INSERT INTO sigd_tra.asiento_registro
+         (expediente_id, canal_ingreso, asunto, remitente_id, fecha_ingreso)
+       VALUES ($1, 'MESA_VIRTUAL', $2, $3, $4)`,
+      [expedienteId, datos.asunto, datos.idPersona, horario.envioReal],
+    );
+  }
+
+  private async insertarFoliacion(
+    cliente: PoolClient,
+    expedienteId: string,
+    idDocumento: string | null,
+    totalFolios: number,
+  ): Promise<void> {
+    if (totalFolios <= 0) return;
+    await cliente.query(
+      `INSERT INTO sigd_tra.expediente_documento_folio
+         (expediente_id, id_documento, folio_inicio, folio_fin)
+       VALUES ($1, $2, 1, $3)`,
+      [expedienteId, idDocumento ?? randomUUID(), totalFolios],
+    );
+  }
+
+  private async emitirCargoDigital(
+    cliente: PoolClient,
+    expedienteId: string,
+    cut: string,
+    datos: RadicacionVirtualInput,
     now: Date,
-  ): ResultadoRadicacion['cargoDigital'] {
-    const codigo = `CARGO-${randomUUID().slice(0, 8).toUpperCase()}`;
-    const contenido = JSON.stringify({
+  ): Promise<ResultadoRadicacion['cargoDigital']> {
+    const codigo = `CARGO-${randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`;
+    const emitidoEn = now.toISOString();
+    const payload = {
       codigo,
+      cut,
       expedienteId,
+      asunto: datos.asunto,
       totalFolios: datos.totalFolios,
-      emitidoEn: now.toISOString(),
-    });
-    const hashSha256 = createHash('sha256').update(contenido).digest('hex');
+      emitidoEn,
+    };
+    const hashSha256 = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
     const qrContenido = `SIGD://cargo/${codigo}?h=${hashSha256.slice(0, 16)}`;
 
-    return { codigo, hashSha256, qrContenido };
+    await cliente.query(
+      `INSERT INTO sigd_tra.cargo_digital
+         (expediente_id, codigo, canal_ingreso, payload, hash_sha256, qr_contenido, emitido_en)
+       VALUES ($1, $2, 'MESA_VIRTUAL', $3::jsonb, $4, $5, $6)`,
+      [expedienteId, codigo, JSON.stringify(payload), hashSha256, qrContenido, now],
+    );
+
+    return { codigo, hashSha256, qrContenido, emitidoEn };
   }
 }
 
@@ -274,6 +397,19 @@ export class RadicacionVirtualService {
  */
 function anioDeRecepcion(now: Date): number {
   return CutService.anioFiscalCorriente(now);
+}
+
+function calcularFechaLimite(fechaBase: Date, plazoDias: number): Date {
+  const fecha = new Date(fechaBase.getTime());
+  let diasRestantes = Math.max(0, plazoDias);
+  while (diasRestantes > 0) {
+    fecha.setUTCDate(fecha.getUTCDate() + 1);
+    const diaSemana = fecha.getUTCDay();
+    if (diaSemana !== 0 && diaSemana !== 6) {
+      diasRestantes -= 1;
+    }
+  }
+  return fecha;
 }
 
 function redactarMensajeLegal(horario: ResultadoHorarioCorte): string {

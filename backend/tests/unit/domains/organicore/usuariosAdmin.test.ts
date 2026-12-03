@@ -22,17 +22,24 @@ const PUESTO_ID = '11111111-1111-4111-8111-111111111111';
 const AREA_ID = '22222222-2222-4222-8222-222222222222';
 const SEDE_ID = '33333333-3333-4333-8333-333333333333';
 const ROL_ID = '44444444-4444-4444-8444-444444444444';
+const USUARIO_ID = '55555555-5555-4555-8555-555555555555';
 
 const usuarioMock: UsuarioDirectorio = {
-  id: 1,
+  id: USUARIO_ID,
+  usuario: 'leonardo',
   nombre: 'Leonardo Rodriguez Rodriguez',
   dni: '74851201',
   correo: 'leonardo@iestpsuiza.edu.pe',
   sede: 'Sede Principal',
   area: 'Administración',
+  areaId: AREA_ID,
   cargo: 'Administrador',
+  cargoId: PUESTO_ID,
   rol: 'Administrador',
+  rolCodigo: 'ADMINISTRADOR',
+  rolId: ROL_ID,
   estado: 'ACTIVO',
+  activo: true,
   ultimoAcceso: null,
 };
 
@@ -777,7 +784,7 @@ describe('crearUsuariosAdminService', () => {
       crearUsuariosAdminService(mockPool);
 
     const total =
-      await service.revocarSesionesUsuario(15);
+      await service.revocarSesionesUsuario(USUARIO_ID);
 
     expect(
       mockQuery,
@@ -785,7 +792,7 @@ describe('crearUsuariosAdminService', () => {
       expect.stringContaining(
         'DELETE FROM sigd_auth.sesion_usuario',
       ),
-      [15],
+      [USUARIO_ID],
     );
 
     expect(total).toBe(2);
@@ -801,7 +808,7 @@ describe('crearUsuariosAdminService', () => {
       crearUsuariosAdminService(mockPool);
 
     const total =
-      await service.revocarSesionesUsuario(15);
+      await service.revocarSesionesUsuario(USUARIO_ID);
 
     expect(total).toBe(0);
   });

@@ -52,6 +52,7 @@ describe("MesaPartesVirtualPage — radicación real", () => {
           data: {
             idPersona: "00000000-0000-0000-0000-000000000011",
             correo: "admin.demo@iestpsuiza.edu.pe",
+            nombreCompleto: "Director Demo",
           },
         } as never;
       }
@@ -84,6 +85,21 @@ describe("MesaPartesVirtualPage — radicación real", () => {
             cut: "EXP-2026-000001",
             fechaEnvioReal: "2026-11-24T18:00:00.000Z",
             fechaRadicacionLegal: "2026-11-24T13:00:00.000Z",
+            fechaLimite: "2026-12-05T13:00:00.000Z",
+            diferidoPorCorte: true,
+            totalFolios: 1,
+            tipoTramite: {
+              codigo: "TUPA-01",
+              denominacion: "Constancia de estudios",
+              unidadOrganica: "Secretaría Académica",
+              plazoDias: 7,
+            },
+            cargoDigital: {
+              codigo: "CARGO-TEST0001",
+              hashSha256: "a".repeat(64),
+              qrContenido: "SIGD://cargo/CARGO-TEST0001",
+            },
+            mensajeLegal: "Recibido dentro del horario de atención.",
           },
         } as never;
       }
@@ -91,15 +107,130 @@ describe("MesaPartesVirtualPage — radicación real", () => {
     });
   });
 
-  it("carga la identidad del backend y el catálogo TUPA real", async () => {
+  it("carga la identidad y el catálogo sin autocompletar los datos editables", async () => {
     renderPage();
 
     await waitFor(() => {
       expect(get).toHaveBeenCalledWith("/api/v1/auth/me");
       expect(get).toHaveBeenCalledWith("/api/v1/tramites/tipos");
-      expect(screen.getByDisplayValue("admin.demo@iestpsuiza.edu.pe")).toBeInTheDocument();
       expect(screen.getByRole("option", { name: /TUPA-01/ })).toBeInTheDocument();
     });
+    expect(screen.getByLabelText("Solicitante *")).toHaveValue("");
+    const correo = screen.getByLabelText("Correo para notificaciones *");
+    expect(correo).toHaveValue("");
+    expect(correo).toHaveAttribute("placeholder", "correo@ejemplo.com");
+    expect(correo).not.toHaveAttribute("readonly");
+  });
+
+  it("muestra la hora oficial y la regla de corte en una nota de solo lectura", async () => {
+    renderPage();
+
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: /TUPA-01/ })).toBeInTheDocument()
+    );
+
+    const nota = screen.getByRole("note", {
+      name: "Hora oficial de registro y regla de corte",
+    });
+    expect(nota).toHaveTextContent("Hora oficial de registro:");
+    expect(nota).toHaveTextContent("America/Lima");
+    expect(nota).toHaveTextContent("después de las 16:30");
+    expect(nota).toHaveTextContent("08:00 del siguiente día hábil");
+  });
+
+  it("muestra una alerta roja y detalla el campo faltante sin llamar al backend", async () => {
+    renderPage();
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: /TUPA-01/ })).toBeInTheDocument()
+    );
+    await user.click(
+      screen.getByRole("button", { name: /Iniciar Carga Segura y Registrar Trámite/i }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Ingrese el nombre del solicitante",
+    );
+    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("explica cuando falta adjuntar el PDF antes de registrar", async () => {
+    renderPage();
+    const user = userEvent.setup();
+
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: /TUPA-01/ })).toBeInTheDocument()
+    );
+    await user.type(
+      screen.getByPlaceholderText("Nombres y Apellidos del administrado"),
+      "Ana Pérez",
+    );
+    await user.type(
+      screen.getByPlaceholderText("correo@ejemplo.com"),
+      "ana@example.com",
+    );
+    await user.type(
+      screen.getByPlaceholderText("Descripción detallada del trámite"),
+      "Solicitud de constancia",
+    );
+    await user.click(
+      screen.getByRole("button", { name: /Iniciar Carga Segura y Registrar Trámite/i }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Adjunte el documento principal en formato PDF",
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("muestra una alerta roja con el motivo si falla el servicio de registro", async () => {
+    renderPage();
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: /TUPA-01/ })).toBeInTheDocument()
+    );
+    await user.type(
+      screen.getByPlaceholderText("Nombres y Apellidos del administrado"),
+      "Ana Pérez",
+    );
+    await user.type(
+      screen.getByPlaceholderText("correo@ejemplo.com"),
+      "ana@example.com",
+    );
+    await user.type(
+      screen.getByPlaceholderText("Descripción detallada del trámite"),
+      "Solicitud de constancia",
+    );
+    post.mockRejectedValueOnce(new Error("El servicio de almacenamiento no responde."));
+
+    const inputArchivo = document.querySelector('input[type="file"]');
+    expect(inputArchivo).not.toBeNull();
+    fireEvent.change(inputArchivo as HTMLInputElement, {
+      target: { files: [pdfFile()] },
+    });
+    await waitFor(() =>
+      expect(screen.getByText(/^Archivo listo: solicitud.pdf$/)).toBeInTheDocument()
+    );
+    await user.click(
+      screen.getByRole("button", { name: /Iniciar Carga Segura y Registrar Trámite/i }),
+    );
+    expect(confirm).toHaveBeenCalledWith(
+      "¿Estás seguro de que quieres registrar este trámite?",
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "El servicio de almacenamiento no responde.",
+    );
+    expect(put).not.toHaveBeenCalled();
   });
 
   it("calcula el hash real, transmite el PDF y radica con CUT del servidor", async () => {
@@ -115,6 +246,10 @@ describe("MesaPartesVirtualPage — radicación real", () => {
       "Ana Pérez",
     );
     await user.type(
+      screen.getByPlaceholderText("correo@ejemplo.com"),
+      "ana@example.com",
+    );
+    await user.type(
       screen.getByPlaceholderText("Descripción detallada del trámite"),
       "Solicitud de constancia",
     );
@@ -128,7 +263,21 @@ describe("MesaPartesVirtualPage — radicación real", () => {
     await waitFor(() =>
       expect(screen.getByText(/^Archivo listo: solicitud.pdf$/)).toBeInTheDocument()
     );
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await user.click(
+      screen.getByRole("button", { name: /Iniciar Carga Segura y Registrar Trámite/i }),
+    );
+    expect(confirm).toHaveBeenCalledWith(
+      "¿Estás seguro de que quieres registrar este trámite?",
+    );
+    expect(post).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Nombres y Apellidos del administrado")).toHaveValue(
+      "Ana Pérez",
+    );
 
+    confirm.mockReturnValue(true);
     await user.click(
       screen.getByRole("button", { name: /Iniciar Carga Segura y Registrar Trámite/i }),
     );
@@ -150,6 +299,8 @@ describe("MesaPartesVirtualPage — radicación real", () => {
         expect.objectContaining({
           idPersona: "00000000-0000-0000-0000-000000000011",
           idTipoTramiteTupa: "00000000-0000-0000-0000-000000000001",
+          nombreSolicitante: "Ana Pérez",
+          correo: "ana@example.com",
           documentos: [
             expect.objectContaining({
               storagePath: "expedientes/2026/solicitud.pdf",
@@ -158,7 +309,12 @@ describe("MesaPartesVirtualPage — radicación real", () => {
           ],
         }),
       );
-      expect(screen.getByText(/EXP-2026-000001/)).toBeInTheDocument();
+      expect(screen.getAllByText(/EXP-2026-000001/).length).toBeGreaterThan(0);
+      expect(screen.getAllByText("Trámite registrado correctamente").length).toBeGreaterThan(0);
+      expect(screen.getByRole("link", { name: "Consultar CUT" })).toHaveAttribute(
+        "href",
+        "/consulta/EXP-2026-000001",
+      );
     });
   });
 

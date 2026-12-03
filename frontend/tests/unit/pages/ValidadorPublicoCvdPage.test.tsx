@@ -35,29 +35,58 @@ describe("ValidadorPublicoCvdPage — botones de ejemplo", () => {
     vi.clearAllMocks();
     get.mockResolvedValue({
       data: {
-        esValido: true,
+        esValido: false,
+        esDemo: true,
         cvd: CVD_VALIDO,
-        documento: null,
+        documento: {
+          numeroDocumento: "RD N.° 0412-2026-DG-IESTP-SUIZA",
+          tipo: "RD",
+          asunto: "Confiere título profesional técnico.",
+          fechaEmision: "2026-01-01T17:00:00.000Z",
+          firmantes: [
+            {
+              nombre: "Firma simulada (solo desarrollo)",
+              cargo: "Modo demo",
+              fechaFirma: "2026-01-01T17:00:00.000Z",
+              entidadCertificadora: "Modo demostración (sin certificado digital)",
+            },
+          ],
+          hashIntegridadSha256:
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          urlDescargaAutentica: "",
+        },
         selloTiempoTsa: "2026-09-05T16:42:16.000Z",
-        mensajeSeguridad: "Documento íntegro y verificado.",
+        mensajeSeguridad:
+          "Documento verificado en entorno de demostración institucional — IESTP Suiza. Registro demo sin validez legal.",
       },
-    });
+    } as never);
   });
 
-  it.each([CVD_VALIDO, CVD_ALTERADO])(
-    "completa el campo y verifica el ejemplo %s",
-    async (ejemplo) => {
-      render(<ValidadorPublicoCvdPage />, { wrapper });
+  it("muestra y verifica el CVD existente en los datos de demostración", async () => {
+    render(<ValidadorPublicoCvdPage />, { wrapper });
 
-      fireEvent.click(screen.getByRole("button", { name: ejemplo }));
+    fireEvent.click(screen.getByRole("button", { name: CVD_VALIDO }));
 
-      await waitFor(() => {
-        expect(get).toHaveBeenCalledWith(`/api/v1/validador/cvd/${ejemplo}`);
-      });
-      expect(screen.getByLabelText("Código CVD del documento")).toHaveValue(ejemplo);
-      expect(screen.queryByText(/Formato inválido/)).not.toBeInTheDocument();
-    },
-  );
+    await waitFor(() => {
+      expect(get).toHaveBeenCalledWith(`/api/v1/validador-cvd/verificar/${CVD_VALIDO}`);
+    });
+    expect(screen.getByLabelText("Código CVD del documento")).toHaveValue(CVD_VALIDO);
+    expect(screen.queryByRole("button", { name: CVD_ALTERADO })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Formato inválido/)).not.toBeInTheDocument();
+    expect(
+      await screen.findByText("Código localizado · MODO DEMO"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Hash SHA-256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Documento verificado en entorno de demostración institucional — IESTP Suiza. Registro demo sin validez legal.",
+      ),
+    ).toBeInTheDocument();
+  });
 
   it("enmascara un CVD escrito en minúsculas y lo verifica con Enter", async () => {
     render(<ValidadorPublicoCvdPage />, { wrapper });
@@ -69,7 +98,7 @@ describe("ValidadorPublicoCvdPage — botones de ejemplo", () => {
     fireEvent.keyDown(campo, { key: "Enter" });
 
     await waitFor(() => {
-      expect(get).toHaveBeenCalledWith(`/api/v1/validador/cvd/${CVD_ALTERADO}`);
+      expect(get).toHaveBeenCalledWith(`/api/v1/validador-cvd/verificar/${CVD_ALTERADO}`);
     });
     expect(screen.queryByText(/Formato inválido/)).not.toBeInTheDocument();
   });

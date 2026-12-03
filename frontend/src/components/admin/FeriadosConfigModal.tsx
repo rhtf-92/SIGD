@@ -5,7 +5,7 @@ type TipoFeriado = 'NACIONAL' | 'REGIONAL_UCAYALI' | 'INSTITUCIONAL';
 interface ModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (data: { fecha: string; descripcion: string; tipo: 'NACIONAL' | 'REGIONAL_UCAYALI' | 'INSTITUCIONAL'; impactaSla: boolean }) => void;
+  onSave: (data: { fecha: string; descripcion: string; tipo: TipoFeriado; impactaSla: boolean }) => void;
 }
 
 export default function FeriadosConfigModal({ isOpen, onClose, onSave }: ModalProps) {

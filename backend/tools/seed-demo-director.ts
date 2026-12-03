@@ -18,7 +18,10 @@ if (!databaseUrl) {
 }
 
 const host = new URL(databaseUrl).hostname;
-if (!['localhost', '127.0.0.1', '::1', 'postgres', 'sigd_postgres'].includes(host)) {
+const hostLoopback = ['localhost', '127.0.0.1', '::1'].includes(host);
+const hostComposeDevelopment =
+  ['postgres', 'sigd_postgres'].includes(host) && process.env.NODE_ENV === 'development';
+if (!hostLoopback && !hostComposeDevelopment) {
   throw new Error(`El seeder demo sólo opera sobre BD local; host resuelto: ${host}.`);
 }
 
@@ -60,7 +63,7 @@ try {
   await client.query(
     `INSERT INTO sigd_org.usuario_rol (id_usuario, rol_id, area_id, vigente_desde)
      SELECT $1, r.rol_id,
-            (SELECT area_id FROM sigd_org.area WHERE codigo = 'DIRECCION' LIMIT 1),
+            (SELECT area_id FROM sigd_org.area WHERE codigo = 'DIRECCION' AND vigente = TRUE LIMIT 1),
             now()
        FROM sigd_org.rol_sistema r
       WHERE r.codigo = 'DIRECTOR'
@@ -72,7 +75,7 @@ try {
     `INSERT INTO sigd_auth.perfil_usuario (id_usuario, area_id, actualizado_en)
      SELECT $1, a.area_id, now()
        FROM sigd_org.area a
-      WHERE a.codigo = 'DIRECCION'
+      WHERE a.codigo = 'DIRECCION' AND a.vigente = TRUE
      ON CONFLICT (id_usuario) DO UPDATE
        SET area_id = COALESCE(sigd_auth.perfil_usuario.area_id, EXCLUDED.area_id),
            actualizado_en = now()`,
@@ -80,7 +83,7 @@ try {
   );
 
   await client.query('COMMIT');
-  console.log(`Seeder demo listo: ${USUARIO} / ${PASSWORD} (DIRECTOR)`);
+  console.log(`Seeder demo listo para ${USUARIO} (DIRECTOR).`);
 } catch (error) {
   await client.query('ROLLBACK').catch(() => undefined);
   throw error;

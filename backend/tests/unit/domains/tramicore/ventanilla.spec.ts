@@ -30,17 +30,58 @@ describe('Módulo TramiCore - Ventanilla Presencial y Ticket', () => {
     // CUT canónico EXP-YYYY-XXXXXX y referencia del expediente insertado
     expect(resultado.cut).toBe('EXP-2026-123456');
     expect(resultado.expedienteId).toBe('e-expediente-1');
+    expect(resultado.cargo.codigo).toMatch(/^CARGO-[A-F0-9]{12}$/);
     expect(resultado.cargo.cut).toBe('EXP-2026-123456');
     expect(resultado.ticketImpresion).toContain('EXP-2026-123456');
+    expect(resultado.ticketImpresion).toContain(resultado.cargo.codigo);
 
     // El INSERT de expediente usa el contrato canónico (codigo_expediente), no el legado (cut/id_expediente)
     const sqlExpediente = mockDbClient.query.mock.calls[3][0] as string;
     expect(sqlExpediente).toContain('codigo_expediente');
     expect(sqlExpediente).not.toContain('id_expediente');
     expect(sqlExpediente).not.toContain('00000000-0000-0000-0000-000000000001');
-    expect(mockDbClient.query).toHaveBeenCalledTimes(6);
+    expect(mockDbClient.query).toHaveBeenCalledTimes(7);
     const sqlTramite = mockDbClient.query.mock.calls[5][0] as string;
     expect(sqlTramite).toContain('INSERT INTO sigd_tra.tramite');
+    expect(mockDbClient.query.mock.calls[6][0]).toContain('INSERT INTO sigd_tra.cargo_digital');
+  });
+
+  it('Acepta y conserva los 48 códigos del selector TUPA aunque falten en el catálogo', async () => {
+    const servicio = new VentanillaPresencialService({} as Pool);
+    const datos = {
+      dniSolicitante: '12345678',
+      datosRemitente: 'Juan Perez',
+      asunto: 'Solicitud de Certificado Estudiantil',
+      foliosTotales: 5,
+    };
+
+    for (let numero = 1; numero <= 48; numero += 1) {
+      const codigo = `TUPA-${String(numero).padStart(2, '0')}`;
+      const mockDbClient = {
+        query: vi.fn()
+          .mockResolvedValueOnce({ rows: [{ cut: 'EXP-2026-123456' }] })
+          .mockResolvedValueOnce({ rows: [{ id_persona: 'p-persona-1' }] })
+          .mockResolvedValueOnce({ rows: [{ tipo_documental_id: 'tipo-doc-1' }] })
+          .mockResolvedValueOnce({ rows: [] })
+          .mockResolvedValueOnce({ rows: [{ expediente_id: 'e-expediente-1' }] })
+          .mockResolvedValueOnce({})
+          .mockResolvedValueOnce({})
+          .mockResolvedValueOnce({}),
+      };
+
+      const resultado = await servicio.registrarExpedienteVentanilla(
+        { ...datos, codigoTramiteTupa: codigo },
+        mockDbClient as unknown as PoolClient,
+      );
+
+      expect(resultado.cut).toBe('EXP-2026-123456');
+      expect(resultado.tipoTramite).toBeNull();
+      expect(mockDbClient.query.mock.calls[6][1]).toEqual([
+        'e-expediente-1',
+        codigo,
+        datos.asunto,
+      ]);
+    }
   });
 
   it('Debe generar el ticket térmico cumpliendo el Criterio de Aceptación (Hash SHA-256)', () => {

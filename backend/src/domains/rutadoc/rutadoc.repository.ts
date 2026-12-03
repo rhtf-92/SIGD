@@ -1,8 +1,7 @@
-import type { Pool, PoolClient } from 'pg';
+import type { Pool } from 'pg';
 import type { EstadoRutaDoc } from './rutadoc.fsm.js';
 import type { ContadoresRutaDoc, ExpedienteDetalle, ExpedienteResumen, FiltrosRutaDoc, PosicionCursor, UltimoMovimiento } from './rutadoc.types.js';
 import {
-  COLUMNAS_CONTEO_EXPEDIENTES,
   ConteoExpedientesService,
   ESTADO_ACTUAL_EXPEDIENTE_SQL,
   UNIDAD_ACTUAL_EXPEDIENTE_SQL,

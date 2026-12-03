@@ -121,10 +121,12 @@ describe("useHorarioCorte", () => {
     expect(result.serverTime.toISOString()).toBe("2026-09-07T21:15:00.000Z");
   });
 
-  it("sincroniza el reloj con la cabecera Date de la API", async () => {
+  it("sincroniza el reloj con el health check del backend", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-07T13:00:00.000Z"));
     const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ timestamp: "2026-09-07T21:35:00.000Z" }),
       headers: { get: (name: string) => name.toLowerCase() === "date"
         ? "Mon, 07 Sep 2026 21:35:00 GMT"
         : null },
@@ -135,11 +137,12 @@ describe("useHorarioCorte", () => {
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
+      await Promise.resolve();
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({ method: "HEAD", cache: "no-store" }),
+      expect.stringMatching(/\/health$/),
+      { cache: "no-store" },
     );
     expect(result.current.serverTime.toISOString()).toBe("2026-09-07T21:35:00.000Z");
     expect(result.current.isExtemporaneo).toBe(true);

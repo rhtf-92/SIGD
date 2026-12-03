@@ -5,6 +5,11 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
+const backendProxyTarget =
+  process.env.SIGD_BACKEND_PROXY_TARGET ??
+  process.env.VITE_PROXY_TARGET ??
+  "http://localhost:3000";
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
@@ -13,9 +18,11 @@ export default defineConfig({
     },
   },
   server: {
+    host: true,
+    allowedHosts: [".trycloudflare.com"],
     proxy: {
       "/api": {
-        target: process.env.VITE_PROXY_TARGET || "http://backend:3000",
+        target: backendProxyTarget,
         changeOrigin: true,
         secure: false,
       },

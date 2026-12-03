@@ -43,7 +43,7 @@ export type RiesgoCuelloBotella = 'bajo' | 'medio' | 'alto';
  */
 export interface ContadoresMgd {
   nRadicados: number;
-  nPendientes?: number;
+  nPendientes: number;
   nAtendidos: number;
   nArchivados: number;
   nResueltos: number;
@@ -58,10 +58,13 @@ export interface ContadoresMgd {
 
 export const CONTADORES_VACIOS: Readonly<ContadoresMgd> = Object.freeze({
   nRadicados: 0,
+  nPendientes: 0,
   nAtendidos: 0,
   nArchivados: 0,
   nResueltos: 0,
   nEnTramite: 0,
+  nDerivados: 0,
+  nPorFirmar: 0,
   nObservados: 0,
   nResueltosDentroPlazo: 0,
   horasHabilesSuma: 0,

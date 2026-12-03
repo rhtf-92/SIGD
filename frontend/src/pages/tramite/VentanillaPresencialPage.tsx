@@ -1,11 +1,40 @@
 import { useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { AlertCircle, CheckCircle2, Download, FolderOpen, SearchCheck } from "lucide-react";
 import CargoDigitalModal from "../../components/tramite/CargoDigitalModal";
 import { PROCEDIMIENTOS_TUPA_2026 } from "../../data/tupaPasco2026";
 import { useHorarioCorte } from "../../hooks/useHorarioCorte";
 import type { CargoOficialTramite } from "../../types/cargoOficial";
 import { apiClient } from "@/api/client";
+import { formatearErrorApi } from "../../utils/formatearErrorApi";
+
+interface RespuestaVentanilla {
+  expedienteId: string;
+  solicitanteId: string;
+  cut: string;
+  fechaRadicacion: string;
+  fechaLimite: string;
+  tipoTramite: {
+    codigo: string;
+    denominacion: string;
+    unidadOrganica: string;
+    plazoDias: number;
+  } | null;
+  cargo: {
+    codigo: string;
+    cut: string;
+    remitente: string;
+    dni: string;
+    asunto: string;
+    folios: number;
+    fechaRecepcion: string;
+    fechaLimite: string;
+    hashSha256: string;
+    qrSeguimientoUrl: string;
+  };
+  casilla?: { estado: "VINCULADA" | "PENDIENTE_VINCULACION" };
+}
 
 export default function VentanillaPresencialPage() {
   const queryClient = useQueryClient();
@@ -26,39 +55,86 @@ export default function VentanillaPresencialPage() {
   const [cargoGenerado, setCargoGenerado] = useState<CargoOficialTramite | null>(null);
   const [modalAbierto, setModalAbierto] = useState(false);
   const [error, setError] = useState("");
+  const [registrando, setRegistrando] = useState(false);
+  const [estadoCasilla, setEstadoCasilla] = useState<"VINCULADA" | "PENDIENTE_VINCULACION" | null>(null);
 
   const procedimientoSeleccionado = PROCEDIMIENTOS_TUPA_2026.find(
     (procedimiento) => procedimiento.codigo === procedimientoTupa,
   );
 
-  async function handleSubmit(e: FormEvent) {
+  function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (registrando) return;
     setError("");
 
-    const asuntoFinal = procedimientoSeleccionado
-      ? `TUPA ${procedimientoSeleccionado.codigo}: ${procedimientoSeleccionado.nombre}\n${asunto}`
-      : asunto;
+    const asuntoFinal = asunto.trim();
+
+    if (!numeroDoc.trim()) {
+      setError("Ingrese el número de documento del administrado.");
+      return;
+    }
+    if (tipoDoc === "DNI" && !/^\d{8}$/.test(numeroDoc.trim())) {
+      setError("El DNI debe tener exactamente 8 dígitos.");
+      return;
+    }
+    if (tipoDoc === "RUC" && !/^\d{11}$/.test(numeroDoc.trim())) {
+      setError("El RUC debe tener exactamente 11 dígitos.");
+      return;
+    }
+    if (nombre.trim().length < 3) {
+      setError("Ingrese el nombre o razón social (al menos 3 caracteres).");
+      return;
+    }
+    if (!correo.trim()) {
+      setError("Ingrese un correo electrónico para las notificaciones.");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo.trim())) {
+      setError("Ingrese un correo electrónico válido.");
+      return;
+    }
+    if (!telefono.trim()) {
+      setError("Ingrese un teléfono o celular de contacto.");
+      return;
+    }
+    if (!procedimientoTupa) {
+      setError("Seleccione un procedimiento TUPA o documentación general.");
+      return;
+    }
+    if (!Number.isInteger(cantidadFolios) || cantidadFolios < 1) {
+      setError("La cantidad de folios debe ser un número entero mayor que cero.");
+      return;
+    }
+    if (asuntoFinal.length < 5) {
+      setError("El asunto debe tener al menos 5 caracteres.");
+      return;
+    }
+
+    if (!window.confirm("¿Estás seguro de que quieres registrar este trámite?")) return;
+    void handleConfirmarRegistro();
+  }
+
+  async function handleConfirmarRegistro() {
+    if (registrando) return;
+    const asuntoFinal = asunto.trim();
 
     try {
-      const res = await apiClient.post(
+      setRegistrando(true);
+      setCargoGenerado(null);
+      const res = await apiClient.post<RespuestaVentanilla>(
         "/api/v1/tramites/ventanilla-presencial",
         {
           dniSolicitante: numeroDoc,
           datosRemitente: nombre,
           asunto: asuntoFinal,
           foliosTotales: Number(cantidadFolios),
+          codigoTramiteTupa: /^\d+$/.test(procedimientoTupa)
+            ? `TUPA-${procedimientoTupa.padStart(2, "0")}`
+            : undefined,
+          correoNotificacion: correo || undefined,
         },
       );
-      const datos = res.data as {
-        cut: string;
-        fechaRadicacion: string;
-        cargo: {
-          cut: string;
-          fechaRecepcion: string;
-          hashSha256: string;
-          qrSeguimientoUrl: string;
-        };
-      };
+      const datos = res.data;
       const cargoServer = datos.cargo;
       if (!cargoServer?.cut) {
         throw new Error("El servidor no devolvió un CUT válido.");
@@ -67,8 +143,12 @@ export default function VentanillaPresencialPage() {
       const fechaRecepcion = cargoServer.fechaRecepcion || datos.fechaRadicacion;
       const nuevoCargo: CargoOficialTramite = {
         codigoExpediente: cargoServer.cut,
+        codigoCargo: cargoServer.codigo,
         fechaRecepcionIso: fechaRecepcion,
         fechaIngresoFormalIso: esCorteSuperado ? proximoDiaHabil : fechaRecepcion,
+        fechaLimiteIso: cargoServer.fechaLimite || datos.fechaLimite,
+        tipoTramite: datos.tipoTramite?.denominacion ?? procedimientoSeleccionado?.nombre,
+        areaResponsable: datos.tipoTramite?.unidadOrganica ?? procedimientoSeleccionado?.dependencia,
         horaRecepcion: new Date(fechaRecepcion).toLocaleTimeString("es-PE", {
           hour: "2-digit",
           minute: "2-digit",
@@ -94,14 +174,14 @@ export default function VentanillaPresencialPage() {
       };
 
       setCargoGenerado(nuevoCargo);
+      setEstadoCasilla(datos.casilla?.estado ?? "PENDIENTE_VINCULACION");
       setModalAbierto(true);
       void queryClient.invalidateQueries({ queryKey: ["expedientes"] });
+      void queryClient.invalidateQueries({ queryKey: ["casilla"] });
     } catch (error) {
-      setError(
-        error instanceof Error
-          ? error.message
-          : "No se pudo completar la radicación en ventanilla.",
-      );
+      setError(formatearErrorApi(error, "No se pudo completar la radicación en ventanilla."));
+    } finally {
+      setRegistrando(false);
     }
   }
 
@@ -146,7 +226,18 @@ export default function VentanillaPresencialPage() {
       </header>
 
       <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+        {error && (
+          <div role="alert" aria-live="assertive" className="mb-4 flex items-start gap-3 whitespace-pre-line rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900 shadow-sm">
+            <AlertCircle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-red-700" />
+            <div>
+              <p className="font-bold">No se pudo validar o registrar el trámite</p>
+              <p className="mt-1 font-medium">{error}</p>
+            </div>
+          </div>
+        )}
+
         <form
+          noValidate
           onSubmit={handleSubmit}
           className="space-y-6 rounded-2xl border border-sky-300 bg-sky-100/70 p-6 shadow-xl backdrop-blur-md sm:p-8"
         >
@@ -213,6 +304,9 @@ export default function VentanillaPresencialPage() {
                 id="vp-numero-doc"
                 type="text"
                 required
+                maxLength={tipoDoc === "DNI" ? 8 : tipoDoc === "RUC" ? 11 : 20}
+                inputMode={tipoDoc === "CE" ? "text" : "numeric"}
+                pattern={tipoDoc === "DNI" ? "[0-9]{8}" : tipoDoc === "RUC" ? "[0-9]{11}" : undefined}
                 value={numeroDoc}
                 onChange={(e) => setNumeroDoc(e.target.value)}
                 placeholder="45678910"
@@ -228,6 +322,8 @@ export default function VentanillaPresencialPage() {
                 id="vp-nombre"
                 type="text"
                 required
+                minLength={3}
+                maxLength={120}
                 value={nombre}
                 onChange={(e) => setNombre(e.target.value)}
                 placeholder="JUAN RAMIRO PÉREZ GARCÍA"
@@ -245,6 +341,7 @@ export default function VentanillaPresencialPage() {
                 id="vp-correo"
                 type="email"
                 required
+                maxLength={150}
                 value={correo}
                 onChange={(e) => setCorreo(e.target.value)}
                 placeholder="ejemplo@correo.com"
@@ -346,12 +443,6 @@ export default function VentanillaPresencialPage() {
             </section>
           )}
 
-          {error && (
-            <div role="alert" className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">
-              {error}
-            </div>
-          )}
-
           <div>
             <label htmlFor="vp-asunto" className="block text-xs font-semibold text-slate-700 mb-1">
               ASUNTO / PETITORIO CONCRETO *
@@ -360,6 +451,8 @@ export default function VentanillaPresencialPage() {
               id="vp-asunto"
               rows={3}
               required
+              minLength={5}
+              maxLength={500}
               value={asunto}
               onChange={(e) => setAsunto(e.target.value)}
               placeholder="Describa brevemente el petitorio del administrado..."
@@ -377,13 +470,44 @@ export default function VentanillaPresencialPage() {
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-2 rounded-lg bg-red-700 px-5 py-2.5 text-xs font-bold text-white shadow-md hover:bg-red-800 transition"
+              disabled={registrando}
+              className="inline-flex items-center gap-2 rounded-lg bg-blue-800 px-5 py-2.5 text-xs font-bold text-white shadow-md transition hover:bg-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
             >
-              ✓ Registrar y Emitir Cargo CUT
+              {registrando ? "Registrando trámite..." : "✓ Registrar y Emitir Cargo CUT"}
             </button>
           </div>
         </form>
       </div>
+
+      {cargoGenerado && (
+        <div className="mx-auto max-w-5xl px-4 pb-8 sm:px-6">
+          <section role="status" className="space-y-4 rounded-2xl border border-emerald-200 bg-gradient-to-br from-white to-emerald-50 p-5 shadow-lg shadow-emerald-950/5">
+            <div className="flex items-start gap-3">
+              <CheckCircle2 aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-bold text-emerald-950">Trámite registrado correctamente</p>
+                <p className="mt-1 font-mono text-sm font-bold text-slate-800">{cargoGenerado.codigoExpediente}</p>
+                {cargoGenerado.codigoCargo && <p className="mt-0.5 text-xs font-medium text-slate-600">Cargo digital: {cargoGenerado.codigoCargo}</p>}
+                {estadoCasilla === "PENDIENTE_VINCULACION" && (
+                  <p className="mt-2 text-xs text-amber-800">El cargo quedó en Casilla pendiente de vinculación. Inicie sesión con la cuenta del mismo administrado para verlo.</p>
+                )}
+                {estadoCasilla === "VINCULADA" && <p className="mt-2 text-xs text-emerald-800">Notificación depositada en Casilla Electrónica.</p>}
+              </div>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <button type="button" onClick={() => setModalAbierto(true)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-3 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-800 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:ring-offset-2">
+                <Download aria-hidden="true" className="h-4 w-4" /> Descargar/Imprimir Cargo
+              </button>
+              <Link to={`/expedientes?buscar=${encodeURIComponent(cargoGenerado.codigoExpediente)}`} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-center text-xs font-semibold text-slate-800 shadow-sm transition hover:border-blue-400 hover:bg-blue-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2">
+                <FolderOpen aria-hidden="true" className="h-4 w-4 text-blue-700" /> Ver en Bandeja de Expedientes
+              </Link>
+              <Link to={`/consulta/${encodeURIComponent(cargoGenerado.codigoExpediente)}`} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-center text-xs font-semibold text-slate-800 shadow-sm transition hover:border-indigo-400 hover:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2">
+                <SearchCheck aria-hidden="true" className="h-4 w-4 text-indigo-700" /> Rastrear en Consulta Pública (CUT)
+              </Link>
+            </div>
+          </section>
+        </div>
+      )}
 
       {cargoGenerado && (
         <CargoDigitalModal

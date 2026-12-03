@@ -10,7 +10,11 @@ export class ServicioTrazabilidadRutaDoc {
     expedienteId: string; actuaciones: readonly ActuacionTrazabilidad[];
   }> {
     if (!await this.repositorio.existeExpediente(idExpediente)) throw new NotFoundError({ detail: 'El expediente no existe.' });
-    if (!actor.puedeVerExpediente || !await actor.puedeVerExpediente(idExpediente)) throw new ForbiddenError();
+    const puedeVerTodasLasAreas = actor.roles.includes('DIRECTOR');
+    if (!puedeVerTodasLasAreas &&
+        (!actor.puedeVerExpediente || !await actor.puedeVerExpediente(idExpediente))) {
+      throw new ForbiddenError();
+    }
     const historial = await this.repositorio.listar(idExpediente);
     const actuaciones = historial.map((actuacion, indice) => {
       const siguiente = historial[indice + 1];

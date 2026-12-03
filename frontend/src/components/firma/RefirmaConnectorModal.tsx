@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { env } from "../../config/env";
 import { useRefirmaGateway } from "../../hooks/useRefirmaGateway";
 import type {
   DocumentoOficial,
@@ -14,7 +15,7 @@ const MECANISMOS: ReadonlyArray<{ clave: MecanismoFirma; etiqueta: string }> = [
   { clave: "CERTIFICADO_SOFTWARE", etiqueta: "Certificado en Software (IOFE)" },
 ];
 
-const PASOS: ReadonlyArray<{ clave: PasoProcesoFirma; etiqueta: string }> = [
+const PASOS_REALES: ReadonlyArray<{ clave: PasoProcesoFirma; etiqueta: string }> = [
   {
     clave: "CONECTANDO_AGENTE",
     etiqueta: "Conectando con el servicio local Refirma...",
@@ -32,6 +33,14 @@ const PASOS: ReadonlyArray<{ clave: PasoProcesoFirma; etiqueta: string }> = [
     etiqueta: "Sellando Código de Verificación Digital (CVD)...",
   },
 ];
+
+const PASOS_DEMO: ReadonlyArray<{ clave: PasoProcesoFirma; etiqueta: string }> = [
+  { clave: "CONECTANDO_AGENTE", etiqueta: "Preparando simulación de desarrollo..." },
+  { clave: "ESPERANDO_PIN", etiqueta: "Simulando confirmación del firmante..." },
+  { clave: "SOLICITANDO_TSA", etiqueta: "Preparando registro CVD demo..." },
+  { clave: "SELLANDO_CVD", etiqueta: "Guardando registro en el backend..." },
+];
+const PASOS = env.enableCvdDemo ? PASOS_DEMO : PASOS_REALES;
 
 interface RefirmaConnectorModalProps {
   abierto: boolean;
@@ -152,13 +161,14 @@ export default function RefirmaConnectorModal({
               id="refirma-modal-titulo"
               className="text-lg font-bold text-slate-900"
             >
-              Firma Digital con Refirma RENIEC
+              {env.enableCvdDemo
+                ? "Simulación de firma (desarrollo)"
+                : "Firma Digital con Refirma RENIEC"}
             </h2>
             <p className="mt-1 text-xs leading-5 text-slate-500">
-              La suscripción digital ostenta plena validez conforme a la Ley N°
-              27269 (Firmas y Certificados Digitales) y su Reglamento D.S. N°
-              052-2008-PCM. Las claves privadas nunca abandonan el dispositivo
-              seguro.
+              {env.enableCvdDemo
+                ? "MODO DEMO: los pasos y el CVD son simulados, quedan marcados en el verificador y no tienen validez legal."
+                : "La simulación está deshabilitada. Esta interfaz no confirma una firma real ni sustituye el callback autenticado de Refirma."}
             </p>
           </div>
         </header>
@@ -174,7 +184,13 @@ export default function RefirmaConnectorModal({
             <p className="text-xs text-slate-500">{documento.asunto}</p>
           </div>
 
-          {estado === "INACTIVO" && (
+          {env.enableCvdDemo && (
+            <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900">
+              MODO DEMO · Sin firma criptográfica ni validez legal.
+            </p>
+          )}
+
+          {!env.enableCvdDemo && estado === "INACTIVO" && (
             <fieldset>
               <legend className="mb-2 text-sm font-bold text-slate-700">
                 Mecanismo de firma
@@ -225,15 +241,18 @@ export default function RefirmaConnectorModal({
                 </div>
               ))}
               <p className="pt-1 text-xs text-slate-400" role="status">
-                Firma PAdES-BES · Sellado de tiempo criptográfico TSA (RFC 3161)
+                {env.enableCvdDemo
+                  ? "Simulación de desarrollo · No se genera una firma criptográfica."
+                  : "Firma PAdES-BES · Sellado de tiempo criptográfico TSA (RFC 3161)"}
               </p>
               {/* T-FE-DOC-11: barra de espera de 5 minutos con cuenta regresiva */}
               {segundosRestantes !== null && (
                 <div className="pt-1" aria-live="polite">
                   <div className="flex items-center justify-between text-xs text-slate-500">
                     <span>
-                      1. Agente Refirma invocado → 2. Ingrese su PIN en su
-                      computadora → 3. Esperando confirmación de RENIEC…
+                      {env.enableCvdDemo
+                        ? "Simulación de desarrollo → Guardando el registro CVD demo…"
+                        : "1. Agente Refirma invocado → 2. Ingrese su PIN en su computadora → 3. Esperando confirmación de RENIEC…"}
                     </span>
                     <span className="font-mono font-bold text-slate-700">
                       {Math.floor(segundosRestantes / 60)}:
@@ -271,14 +290,14 @@ export default function RefirmaConnectorModal({
           {estado === "COMPLETADO" && resultado && (
             <div
               role="status"
-              className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800"
+              className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"
             >
-              <p className="font-bold">Documento firmado exitosamente</p>
+              <p className="font-bold">Registro de demostración guardado</p>
               <p className="mt-1">
                 CVD: <code className="font-bold">{resultado.cvd}</code>
               </p>
               <p className="text-xs">
-                Sello de tiempo: {new Date(resultado.timestamp).toLocaleString("es-PE")}
+                Registro: {new Date(resultado.timestamp).toLocaleString("es-PE")} · sin validez legal
               </p>
             </div>
           )}
@@ -297,9 +316,10 @@ export default function RefirmaConnectorModal({
               <button
                 type="button"
                 onClick={() => iniciarFirma(documento, firmanteDni)}
+                disabled={!env.enableCvdDemo}
                 className="rounded-lg bg-blue-700 px-5 py-2 text-sm font-semibold text-white transition hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none"
               >
-                Conectar con Refirma
+                {env.enableCvdDemo ? "Simular firma (desarrollo)" : "Firma no disponible"}
               </button>
             </>
           )}

@@ -18,6 +18,7 @@ export interface DocumentoOficial {
   urlPdfFirmado?: string;
   hashSha256: string;
   cvd?: string;
+  esDemo?: boolean;
   estadoFirma: EstadoFirmaDocumento;
   fechaGeneracion: string;
 }
@@ -57,6 +58,7 @@ export interface RefirmaRespuestaDTO {
   cvd: string;
   urlFirmado: string;
   timestamp: string;
+  esDemo?: boolean;
 }
 
 export type EstadoGatewayRefirma =

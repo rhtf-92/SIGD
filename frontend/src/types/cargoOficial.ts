@@ -4,8 +4,12 @@
 
 export interface CargoOficialTramite {
   codigoExpediente: string; // EXP-YYYY-XXXXXX
+  codigoCargo?: string; // CARGO-XXXXXXXX
   fechaRecepcionIso: string;
   fechaIngresoFormalIso: string;
+  fechaLimiteIso?: string;
+  tipoTramite?: string;
+  areaResponsable?: string;
   horaRecepcion: string;
   operadorVentanillaNombre: string;
   sedeInstitucional: string; // "Sede Central - Jr. Tarapacá N° 645, Pucallpa"

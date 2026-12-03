@@ -32,19 +32,16 @@
 
 import type { Request, RequestHandler } from 'express';
 import { ForbiddenError, UnauthorizedError } from '../../shared/domain/errors/index.js';
-import { getRequestContext } from '../../shared/request-context/request-context.js';
 import type { ActorProviderRutaDoc } from '../rutadoc/rutadoc.actor-provider.js';
 import type { ActorRutaDoc } from '../rutadoc/rutadoc.types.js';
 import type { RepositorioMgdAnalytics } from './mgdAnalytics.repository.js';
-import { calcularIndicadoresMgd, ServicioMgdAnalytics } from './mgdAnalytics.service.js';
-import { CONTADORES_VACIOS } from './mgdAnalytics.types.js';
+import { ServicioMgdAnalytics } from './mgdAnalytics.service.js';
 import {
   anioEnLima,
   filtrosCuellosBotellaSchema,
   filtrosResumenSchema,
   filtrosTendenciasSchema,
 } from './reportes.schemas.js';
-import type { CacheDistribuida } from '../identicore/ubigeo.service.js';
 
 /** Roles autorizados por §4.7 para la analítica ejecutiva (incluye el código canónico BD `ADMINISTRADOR`). */
 const ROLES_ANALITICA = new Set(['DIRECTOR', 'SUPER_ADMIN', 'ADMINISTRADOR']);
@@ -90,24 +87,11 @@ export function crearControladorReportes(
         filtrosResumenSchema.parse(req.query ?? {});
       const desdeEfectivo = periodoDesde ?? (anio !== undefined ? `${anio}-01` : null);
       const hastaEfectivo = periodoHasta ?? (anio !== undefined ? `${anio}-12` : null);
-      try {
-        const resumen = await servicio.resumen(
-          periodo ?? null, desdeEfectivo, hastaEfectivo, unidadOrganicaId ?? null,
-        );
-        // `periodo` y `actualizadoEn` son metadatos de la lectura; el contrato de
-        // §4.7 define los seis campos de primer nivel, pero sin ellos el frontend no
-        // puede distinguir "0 %" de "sin datos" ni saber de cuándo es el dato.
-        res.json({ ...resumen });
-      } catch (error) {
-        const correlationId = getRequestContext()?.correlation_id ?? 'sin-correlacion';
-        console.error(`[REPORTES] Fallo al calcular resumen correlation_id=${correlationId}`, error);
-        res.json({
-          ...calcularIndicadoresMgd(CONTADORES_VACIOS),
-          periodo: periodo ?? (desdeEfectivo && hastaEfectivo ? `${desdeEfectivo} — ${hastaEfectivo}` : null),
-          actualizadoEn: null,
-          unidadOrganicaId: unidadOrganicaId ?? null,
-        });
-      }
+      const resumen = await servicio.resumen(
+        periodo ?? null, desdeEfectivo, hastaEfectivo, unidadOrganicaId ?? null,
+      );
+      // `periodo` y `actualizadoEn` permiten distinguir "0 %" de "sin datos".
+      res.json({ ...resumen });
     },
 
     cuellosBotella: async (req, res) => {

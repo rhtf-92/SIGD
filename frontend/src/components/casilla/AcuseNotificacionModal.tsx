@@ -52,7 +52,7 @@ function leerAcuseServidor(value: unknown): AcuseEmitidoServidor | null {
   return { idAcuse, hashSha256, selladoTiempo };
 }
 
-export default function AcuseNotificacionModal({
+function AcuseNotificacionModalContent({
   isOpen,
   notificacion,
   onClose,
@@ -232,5 +232,18 @@ function AcuseModalContent({
         </footer>
       </section>
     </div>
+  );
+}
+
+export default function AcuseNotificacionModal(
+  props: AcuseNotificacionModalProps,
+) {
+  if (!props.isOpen || !props.notificacion) return null;
+  return (
+    <AcuseNotificacionModalContent
+      key={props.notificacion.id}
+      {...props}
+      notificacion={props.notificacion}
+    />
   );
 }

@@ -94,10 +94,13 @@ export function sumarContadores(
 ): ContadoresMgd {
   return grupos.reduce<ContadoresMgd>((total, grupo) => ({
     nRadicados: total.nRadicados + grupo.nRadicados,
+    nPendientes: total.nPendientes + (grupo.nPendientes ?? 0),
     nAtendidos: total.nAtendidos + grupo.nAtendidos,
     nArchivados: total.nArchivados + grupo.nArchivados,
     nResueltos: total.nResueltos + grupo.nResueltos,
     nEnTramite: total.nEnTramite + grupo.nEnTramite,
+    nDerivados: (total.nDerivados ?? 0) + (grupo.nDerivados ?? 0),
+    nPorFirmar: (total.nPorFirmar ?? 0) + (grupo.nPorFirmar ?? 0),
     nObservados: total.nObservados + grupo.nObservados,
     nResueltosDentroPlazo: total.nResueltosDentroPlazo + grupo.nResueltosDentroPlazo,
     horasHabilesSuma: total.horasHabilesSuma + grupo.horasHabilesSuma,
@@ -525,9 +528,8 @@ export class ServicioMgdAnalytics {
   /**
    * Series mensual de radicados vs. atendidos (#52).
    *
-   * Se devuelven los doce meses del año, incluidos los que no tienen
-   *idimensionalidad: una serie con huecos hace que el frontend dibuje meses
-   * intermedios como cero, cuando en realidad son "sin datos".
+   * Se devuelven los doce meses del año. Los meses sin expedientes se completan
+   * con cero para que la serie mantenga una posición estable para cada mes.
    */
   async tendencias(anio: number, unidadOrganicaId: string | null = null): Promise<PuntoTendencia[]> {
     const unidadNormalizada = normalizarFiltroUnidad(unidadOrganicaId);
@@ -596,7 +598,7 @@ export class ServicioMgdAnalytics {
         });
         const totalTramos = tramos.reduce((acc, item) => acc + item.nExpedientes, 0);
         if (totalTramos !== conteo.total) {
-          await this.repositorio.refrescarVistasMgd().catch(() => undefined);
+          await this.repositorio.refrescarVistasMgd();
           tramos = await this.repositorio.obtenerRetencion(
             periodo, periodoDesde, periodoHasta, unidadNormalizada,
           );

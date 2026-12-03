@@ -39,10 +39,15 @@ export interface ExpedienteResumen {
   estadoActual: EstadoRutaDoc;
   /** Procede de datos.areaId del último movimiento, si el escritor lo aporta. */
   areaActualId: string | null;
-  solicitanteNombre: string | null;
-  totalFolios: number;
-  codigoSerie: string | null;
-  nombreSerie: string | null;
+  /** Plazo legal calculado por TramiCore al radicar, si está disponible. */
+  fechaLimite?: string | null;
+  /** Nombre del ciudadano o razón social registrado en IdentiCore. */
+  solicitanteNombre?: string | null;
+  /** Serie documental clasificada en el CCD, si ya fue asignada. */
+  codigoSerie?: string | null;
+  nombreSerie?: string | null;
+  /** Total de folios declarados en la foliación del expediente. */
+  totalFolios?: number;
 }
 
 export interface UltimoMovimiento {

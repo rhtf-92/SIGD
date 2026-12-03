@@ -1,12 +1,12 @@
-import { crearRouterFirmaDemo } from './domains/docucore/firmaDemo.router.js';
 import express, { Express } from 'express';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { contextMiddleware } from './middleware/context-middleware.js';
 import { errorMiddleware } from './middleware/error-middleware.js';
 import { crearRouterReferencia } from './referencia/expediente.router.js';
 import { crearRouterResoluciones } from './domains/docucore/resoluciones.controller.js';
 import { crearUsuariosAdminRouter } from './domains/organicore/usuariosAdmin.routes.js';
 import { crearFirmaRouter } from './domains/docucore/firma.controller.js';
+import { crearRouterFirmaDemo } from './domains/docucore/firmaDemo.controller.js';
 import {
   InMemoryFirmaSessionStore,
   RedisFirmaSessionStore,
@@ -47,6 +47,7 @@ import { verificarTokenAcceso } from './core/auth/jwt.service.js';
 import { resolverIdentidad } from './core/auth/auth.guard.js';
 import { AppError } from './shared/domain/errors/index.js';
 import { createApiRoutes } from './routes/index.js';
+import { z } from 'zod';
 import { ConteoExpedientesService } from './shared/expedientes/conteoExpedientes.service.js';
 
 export interface AppOptions {
@@ -184,47 +185,54 @@ export function construirApp(
         const token = auth.slice(7).trim();
         const actorDemo = actorDesdeTokenDemo(token);
         if (actorDemo) return actorDemo;
-        try {
-          const claims = verificarTokenAcceso(token);
-          const roles = claims.roles ?? [];
-          let unidadOrganicaId = claims.areaId ?? null;
-          if (!unidadOrganicaId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(claims.sub)) {
-            const areaResuelta = await pool.query<{ area_id: string | null }>(`
-              SELECT COALESCE(ap.area_id, p.area_id, ur.area_id)::text AS area_id
-                FROM sigd_auth.cuenta_usuario c
-                LEFT JOIN sigd_auth.perfil_usuario p ON p.id_usuario = c.id_usuario
-                LEFT JOIN sigd_org.asignacion_personal ap
-                  ON ap.id_usuario = c.id_usuario AND (ap.vigente_hasta IS NULL OR ap.vigente_hasta > now())
-                LEFT JOIN sigd_org.usuario_rol ur
-                  ON ur.id_usuario = c.id_usuario AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
-               WHERE c.id_usuario = $1::uuid
-               ORDER BY ur.vigente_desde DESC NULLS LAST, ap.vigente_desde DESC NULLS LAST
-               LIMIT 1`, [claims.sub]).catch(() => null);
-            unidadOrganicaId = areaResuelta?.rows[0]?.area_id ?? null;
+        const claims = (() => {
+          try {
+            return verificarTokenAcceso(token);
+          } catch {
+            return null;
           }
-          const esAccesoGlobal = roles.some((rol) => ['SUPER_ADMIN', 'ADMINISTRADOR', 'DIRECTOR'].includes(rol));
-          return {
-            id: claims.sub,
-            roles,
-            unidadOrganicaId,
-            puedeVerExpediente: async (expedienteId) => {
-              if (esAccesoGlobal) return true;
-              if (!unidadOrganicaId) return false;
-              const visibilidad = await pool.query<{ permitido: boolean }>(`
-                SELECT EXISTS (
-                  SELECT 1
-                    FROM sigd_tra.expediente e
-                    LEFT JOIN sigd_rut.estado_actual_expediente actual
-                      ON actual.expediente_id = e.expediente_id
-                   WHERE e.expediente_id = $1::uuid
-                     AND COALESCE(actual.area_actual_id, e.area_destino_id) = $2::uuid
-                ) AS permitido`, [expedienteId, unidadOrganicaId]);
-              return visibilidad.rows[0]?.permitido === true;
-            },
-          };
-        } catch {
-          return null;
+        })();
+        if (!claims) return null;
+
+        let unidadOrganicaId = claims.areaId ?? null;
+        if (!unidadOrganicaId) {
+          const area = await pool.query<{ area_id: string | null }>(`
+            SELECT COALESCE(ap.area_id, p.area_id, ur.area_id)::text AS area_id
+              FROM sigd_auth.cuenta_usuario c
+              LEFT JOIN sigd_org.usuario_rol ur
+                ON ur.id_usuario = c.id_usuario
+               AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+              LEFT JOIN sigd_auth.perfil_usuario p ON p.id_usuario = c.id_usuario
+              LEFT JOIN sigd_org.asignacion_personal ap
+                ON ap.id_usuario = c.id_usuario
+               AND (ap.vigente_hasta IS NULL OR ap.vigente_hasta > now())
+             WHERE c.id_usuario = $1
+             ORDER BY ur.vigente_desde DESC NULLS LAST,
+                      ap.vigente_desde DESC NULLS LAST
+             LIMIT 1`, [claims.sub]);
+          unidadOrganicaId = area.rows[0]?.area_id ?? null;
         }
+        const accesoInstitucional = (claims.roles ?? []).some((rol) =>
+          ['SUPER_ADMIN', 'ADMINISTRADOR', 'DIRECTOR'].includes(rol));
+        return {
+          id: claims.sub,
+          roles: claims.roles ?? [],
+          unidadOrganicaId,
+          puedeVerExpediente: async (expedienteId) => {
+            if (accesoInstitucional) return true;
+            if (!unidadOrganicaId) return false;
+            const visibilidad = await pool.query<{ permitido: boolean }>(`
+              SELECT EXISTS (
+                SELECT 1
+                  FROM sigd_tra.expediente e
+                  LEFT JOIN sigd_rut.estado_actual_expediente actual
+                    ON actual.expediente_id = e.expediente_id
+                 WHERE e.expediente_id = $1::uuid
+                   AND COALESCE(actual.area_actual_id, e.area_destino_id) = $2::uuid
+              ) AS permitido`, [expedienteId, unidadOrganicaId]);
+            return visibilidad.rows[0]?.permitido === true;
+          },
+        };
       }
       return null;
     },
@@ -267,6 +275,7 @@ export function construirApp(
   );
   app.use('/api/v1/resoluciones', crearRouterResoluciones(pool));
   app.use('/api/v1/firma', crearFirmaRouter(servicio));
+  app.use('/api/v1/firma', crearRouterFirmaDemo(pool));
 
   /*
    * OrganiCore - Administración de usuarios
@@ -302,7 +311,6 @@ export function construirApp(
    * DocuCore - Foliación continua AGN, Callback Refirma y Validador CVD/QR (#31, #35, #36)
    */
   app.use('/api', crearRouterDocuCore(pool));
-app.use('/api/v1/firma', crearRouterFirmaDemo(pool));
   const verificadorCvd = crearVerificadorCvd(pool);
   app.get('/api/v1/validador/cvd/:codigo', (req, res, next) => {
     (req.params as Record<string, string>).cvd = req.params.codigo;
@@ -334,9 +342,7 @@ app.use('/api/v1/firma', crearRouterFirmaDemo(pool));
       const limite = Math.min(Number(req.query.limite ?? 50), 100);
       const offset = Number(req.query.offset ?? 0);
       const { rows } = await pool.query(
-        `SELECT id_auditoria, correlation_id, usuario_id, ip_origen, user_agent,
-                esquema, tabla, operacion, datos_antes, datos_despues,
-                fecha_hora, fecha_hora AS creado_en
+        `SELECT id_auditoria, correlation_id, usuario_id, ip_origen, esquema, tabla, operacion, fecha_hora
          FROM sigd_audit.bitacora_auditoria
          ORDER BY fecha_hora DESC
          LIMIT $1 OFFSET $2`,
@@ -352,74 +358,74 @@ app.use('/api/v1/firma', crearRouterFirmaDemo(pool));
     try {
       exigirAdmin(req);
       const { rows: roles } = await pool.query(
-        `SELECT r.rol_id AS id, r.codigo, r.nombre, r.descripcion, r.vigente,
+        `SELECT r.rol_id AS id, r.codigo, r.nombre, r.descripcion,
                 COALESCE(
-                  json_agg(
-                    json_build_object('id', p.permiso_id, 'codigo', p.codigo, 'nombre', p.nombre, 'ambito', p.ambito)
-                  ) FILTER (WHERE p.permiso_id IS NOT NULL),
+                  json_agg(json_build_object(
+                    'id', p.permiso_id, 'codigo', p.codigo, 'nombre', p.nombre
+                  )) FILTER (WHERE p.permiso_id IS NOT NULL),
                   '[]'
                 ) AS permisos
          FROM sigd_org.rol_sistema r
          LEFT JOIN sigd_org.rol_permiso rp ON rp.rol_id = r.rol_id
          LEFT JOIN sigd_org.permiso_sistema p ON p.permiso_id = rp.permiso_id
-         WHERE r.vigente = TRUE
-         GROUP BY r.rol_id, r.codigo, r.nombre, r.descripcion, r.vigente
-         ORDER BY r.codigo ASC`,
+         GROUP BY r.rol_id, r.codigo, r.nombre, r.descripcion`,
       );
-      const { rows: permisos } = await pool.query(
-        `SELECT permiso_id AS id, codigo, nombre, ambito
-         FROM sigd_org.permiso_sistema
-         ORDER BY codigo ASC`,
-      );
-      res.json({ roles, permisos });
+      res.json({ roles });
     } catch (error) {
       next(error);
     }
   });
 
   app.put('/api/v1/admin/roles-permisos', async (req, res, next) => {
+    const bodySchema = z.object({
+      rolId: z.string().uuid(),
+      permisoIds: z.array(z.string().uuid()),
+    }).strict();
+    let cliente: PoolClient | null = null;
+    let transaccionIniciada = false;
     try {
       exigirAdmin(req);
-      const { rolId, permisoIds } = (req.body ?? {}) as {
-        rolId?: string;
-        permisoIds?: string[];
-      };
-      if (rolId && Array.isArray(permisoIds)) {
-        const client = await pool.connect();
-        try {
-          await client.query('BEGIN');
-          await client.query('DELETE FROM sigd_org.rol_permiso WHERE rol_id = $1::uuid', [rolId]);
-          for (const permisoId of permisoIds) {
-            await client.query(
-              `INSERT INTO sigd_org.rol_permiso (rol_id, permiso_id)
-               VALUES ($1::uuid, $2::uuid)
-               ON CONFLICT DO NOTHING`,
-              [rolId, permisoId],
-            );
-          }
-          await client.query('COMMIT');
-        } catch (err) {
-          await client.query('ROLLBACK').catch(() => undefined);
-          throw err;
-        } finally {
-          client.release();
-        }
+      const { rolId, permisoIds } = bodySchema.parse(req.body);
+      cliente = await pool.connect();
+      await cliente.query('BEGIN');
+      transaccionIniciada = true;
+      await cliente.query('DELETE FROM sigd_org.rol_permiso WHERE rol_id = $1::uuid', [rolId]);
+      if (permisoIds.length > 0) {
+        await cliente.query(
+          `INSERT INTO sigd_org.rol_permiso (rol_id, permiso_id)
+           SELECT $1::uuid, permiso_id
+             FROM unnest($2::uuid[]) AS permisos(permiso_id)
+           ON CONFLICT DO NOTHING`,
+          [rolId, permisoIds],
+        );
       }
+      await cliente.query('COMMIT');
+      transaccionIniciada = false;
       res.json({ ok: true, mensaje: 'Matriz de permisos RBAC actualizada correctamente.' });
     } catch (error) {
+      if (cliente && transaccionIniciada) {
+        try {
+          await cliente.query('ROLLBACK');
+        } catch (rollbackError) {
+          next(rollbackError);
+          return;
+        }
+      }
       next(error);
+    } finally {
+      cliente?.release();
     }
   });
 
   app.get('/api/v1/admin/maestras/sede', (req, res, next) => {
     try {
       exigirAdmin(req);
-      res.json({
-        sedes: [
-          { id: '1', codigo: 'SEDE_CENTRAL', nombre: 'Sede Central Pucallpa - Av. Túpac Amaru Km. 4.5' },
-          { id: '2', codigo: 'SEDE_FILIAL', nombre: 'Filial Yarinacocha' },
-        ],
-      });
+    res.json({
+      sedes: [
+        { id: '1', codigo: 'SEDE_CENTRAL', nombre: 'Sede Central Pucallpa - Av. Túpac Amaru Km. 4.5' },
+        { id: '2', codigo: 'SEDE_FILIAL', nombre: 'Filial Yarinacocha' },
+      ],
+    });
     } catch (error) {
       next(error);
     }
@@ -429,7 +435,8 @@ app.use('/api/v1/firma', crearRouterFirmaDemo(pool));
     try {
       exigirAdmin(req);
       const { rows } = await pool.query(
-        `SELECT tipo_documental_id AS id, codigo, nombre, extension, mime_type, tamano_maximo_mb, exige_firma, vigente
+        `SELECT tipo_documental_id AS id, codigo, nombre, extension, mime_type,
+                tamano_maximo_mb, exige_firma, vigente
          FROM sigd_doc.tipo_documento
          WHERE vigente = TRUE
          ORDER BY nombre ASC`,

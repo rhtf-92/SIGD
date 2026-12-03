@@ -171,7 +171,9 @@ function useAudioEffects() {
       gain.connect(ctx.destination);
       src.start();
       src.stop(ctx.currentTime + 0.1);
-    } catch {}
+    } catch (error) {
+      console.warn("No se pudo reproducir el sonido de la interfaz.", error);
+    }
   }, [soundOn, getCtx]);
 
   const playHum = useCallback((themeId: TemaId) => {
@@ -190,7 +192,9 @@ function useAudioEffects() {
       gain.connect(ctx.destination);
       osc.start();
       osc.stop(ctx.currentTime + 0.5);
-    } catch {}
+    } catch (error) {
+      console.warn("No se pudo reproducir el sonido de la interfaz.", error);
+    }
   }, [soundOn, getCtx]);
 
   return { soundOn, setSoundOn, playClick, playHum };

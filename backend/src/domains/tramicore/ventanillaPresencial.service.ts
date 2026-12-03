@@ -1,7 +1,10 @@
 import crypto from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { TicketTermicoUtil } from './ticketTermico.util.js';
+import { calcularHorarioCorte } from './horarioCorte.util.js';
 import { AppError, ValidationError } from '../../shared/domain/errors/index.js';
+
+const CODIGO_TUPA_2026_VISIBLE = /^TUPA-(?:0[1-9]|[1-3][0-9]|4[0-8])$/;
 
 export interface DatosRecepcionFisica {
   dniSolicitante: string;
@@ -11,24 +14,43 @@ export interface DatosRecepcionFisica {
   idOperadorVentanilla?: string;
   areaDestinoId?: string;
   tipoDocumentalId?: string;
+  codigoTramiteTupa?: string;
 }
 
 export interface ResultadoVentanilla {
   expedienteId: string;
+  solicitanteId: string;
   cut: string;
   anioFiscal: number;
   fechaRadicacion: string;
+  fechaLimite: string;
   ticketImpresion: string;
+  tipoTramite: {
+    codigo: string;
+    denominacion: string;
+    unidadOrganica: string;
+    plazoDias: number;
+  } | null;
   cargo: {
+    codigo: string;
     cut: string;
     remitente: string;
     dni: string;
     asunto: string;
     folios: number;
     fechaRecepcion: string;
+    fechaLimite: string;
     hashSha256: string;
     qrSeguimientoUrl: string;
   };
+}
+
+interface FilaTipoTramite {
+  tipo_tramite_id: string;
+  codigo: string;
+  denominacion: string;
+  unidad_organica: string;
+  plazo_dias: number;
 }
 
 export class VentanillaPresencialService {
@@ -108,8 +130,12 @@ export class VentanillaPresencialService {
       }
 
       const tipoDocumentalId = await this.obtenerTipoDocumental(cliente, datos.tipoDocumentalId);
+      const tipoTramite = await this.obtenerTipoTramite(cliente, datos.codigoTramiteTupa);
+      const plazoDias = tipoTramite?.plazo_dias ?? 30;
 
       const ahora = new Date();
+      const horario = calcularHorarioCorte(ahora);
+      const fechaLimite = calcularFechaLimite(horario.radicacionLegal, plazoDias);
       const expRes = await cliente.query<{ expediente_id: string }>(
         `INSERT INTO sigd_tra.expediente (
            codigo_expediente,
@@ -119,16 +145,21 @@ export class VentanillaPresencialService {
            solicitante_id,
            area_destino_id,
            estado,
-           fecha_radicacion
+           fecha_radicacion,
+           fecha_limite
          ) VALUES (
            $1,
            $1,
            $2,
             $3,
             $4,
-            COALESCE($5::uuid, (SELECT area_id FROM sigd_org.area WHERE nombre = 'Mesa de Partes' LIMIT 1)),
+            COALESCE(
+              $5::uuid,
+              (SELECT area_id FROM sigd_org.area WHERE codigo = 'MESA_PARTES' AND vigente = TRUE LIMIT 1)
+            ),
            'RECEPCIONADO',
-           $6
+           $6,
+           $7
          ) RETURNING expediente_id;`,
         [
           cut,
@@ -136,10 +167,36 @@ export class VentanillaPresencialService {
           tipoDocumentalId,
           solicitanteId,
           datos.areaDestinoId ?? null,
-          ahora,
+          horario.radicacionLegal,
+          fechaLimite,
         ],
       );
       const expedienteId = expRes.rows[0].expediente_id;
+
+      if (tipoTramite) {
+        await cliente.query(
+          `INSERT INTO sigd_doc.expediente
+             (tipo_tramite_id, codigo_expediente, asunto, area_actual_id, solicitante_id,
+              estado, fecha_registro, fecha_limite)
+           VALUES (
+             $1, $2, $3,
+             COALESCE(
+               $4::uuid,
+               (SELECT area_id FROM sigd_org.area WHERE codigo = 'MESA_PARTES' AND vigente = TRUE LIMIT 1)
+             ),
+             $5, 'REGISTRADO', $6, $7
+           )`,
+          [
+            tipoTramite.tipo_tramite_id,
+            cut,
+            datos.asunto,
+            datos.areaDestinoId ?? null,
+            solicitanteId,
+            ahora,
+            fechaLimite,
+          ],
+        );
+      }
 
       await cliente.query(
         `INSERT INTO sigd_tra.asiento_registro
@@ -150,41 +207,93 @@ export class VentanillaPresencialService {
 
       await cliente.query(
         `INSERT INTO sigd_tra.tramite
-           (expediente_id, codigo_tramite, asunto, estado)
-          VALUES ($1, $2, $3, 'REGISTRADO')`,
-        [expedienteId, cut, datos.asunto],
+           (expediente_id, codigo_tramite, asunto, estado, creado_en, actualizado_en)
+          VALUES ($1, $2, $3, 'REGISTRADO', NOW(), NOW())`,
+        [
+          expedienteId,
+          tipoTramite?.codigo ?? datos.codigoTramiteTupa?.trim().toUpperCase() ?? cut,
+          datos.asunto,
+        ],
       );
 
-      if (debeManejarTx) await cliente.query('COMMIT');
+      if (tipoTramite) {
+        await cliente.query(
+          `INSERT INTO sigd_tra.expediente_documento_folio
+             (expediente_id, id_documento, folio_inicio, folio_fin)
+           VALUES ($1, $2, 1, $3)`,
+          [expedienteId, crypto.randomUUID(), datos.foliosTotales],
+        );
+      }
 
+      const codigoCargo = `CARGO-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`;
+      const fechaRecepcion = ahora.toISOString();
+      const payloadCargo = {
+        codigo: codigoCargo,
+        cut,
+        expedienteId,
+        asunto: datos.asunto,
+        remitente: datos.datosRemitente,
+        dni: datos.dniSolicitante,
+        folios: datos.foliosTotales,
+        fechaRecepcion,
+        fechaLimite: fechaLimite.toISOString(),
+      };
       const hashSeguridad = crypto
         .createHash('sha256')
-        .update(`${cut}:${ahora.toISOString()}:${datos.dniSolicitante}`)
+        .update(JSON.stringify(payloadCargo))
         .digest('hex');
-
       const qrUrlSeguimiento = `https://sigd.iestp-suiza.edu.pe/consulta/${encodeURIComponent(cut)}`;
+
+      await cliente.query(
+        `INSERT INTO sigd_tra.cargo_digital
+           (expediente_id, codigo, canal_ingreso, payload, hash_sha256, qr_contenido, emitido_en)
+         VALUES ($1, $2, 'MESA_PRESENCIAL', $3::jsonb, $4, $5, $6)`,
+        [
+          expedienteId,
+          codigoCargo,
+          JSON.stringify(payloadCargo),
+          hashSeguridad,
+          qrUrlSeguimiento,
+          ahora,
+        ],
+      );
 
       const ticketImpresion = TicketTermicoUtil.generarTicketVentanilla({
         cut,
+        codigoCargo,
         timestamp: ahora,
         folios: datos.foliosTotales,
         hashSha256: hashSeguridad,
         qrUrlSeguimiento,
       });
 
+      if (debeManejarTx) await cliente.query('COMMIT');
+
       return {
         expedienteId,
+        solicitanteId,
         cut,
         anioFiscal: anioActual,
         fechaRadicacion: ahora.toISOString(),
+        fechaLimite: fechaLimite.toISOString(),
         ticketImpresion,
+        tipoTramite: tipoTramite
+          ? {
+              codigo: tipoTramite.codigo,
+              denominacion: tipoTramite.denominacion,
+              unidadOrganica: tipoTramite.unidad_organica,
+              plazoDias: tipoTramite.plazo_dias,
+            }
+          : null,
         cargo: {
+          codigo: codigoCargo,
           cut,
           remitente: datos.datosRemitente,
           dni: datos.dniSolicitante,
           asunto: datos.asunto,
           folios: datos.foliosTotales,
           fechaRecepcion: ahora.toISOString(),
+          fechaLimite: fechaLimite.toISOString(),
           hashSha256: hashSeguridad,
           qrSeguimientoUrl: qrUrlSeguimiento,
         },
@@ -195,6 +304,36 @@ export class VentanillaPresencialService {
     } finally {
       if (debeManejarTx) cliente.release();
     }
+  }
+
+  private async obtenerTipoTramite(
+    cliente: PoolClient,
+    codigoTramiteTupa?: string,
+  ): Promise<FilaTipoTramite | null> {
+    if (!codigoTramiteTupa) return null;
+    const codigo = codigoTramiteTupa.trim().toUpperCase();
+
+    const resultado = await cliente.query<FilaTipoTramite>(
+      `SELECT tipo_tramite_id::text AS tipo_tramite_id,
+              codigo,
+              denominacion,
+              unidad_organica,
+              plazo_dias
+         FROM sigd_doc.tipo_tramite_tupa
+        WHERE codigo = $1 AND vigente = TRUE
+        LIMIT 1`,
+      [codigo],
+    );
+    const tipo = resultado.rows[0];
+    if (!tipo) {
+      if (CODIGO_TUPA_2026_VISIBLE.test(codigo)) return null;
+      throw new ValidationError({
+        invalidParams: [
+          { name: 'codigoTramiteTupa', reason: 'TIPO_TRAMITE_DESCONOCIDO: el codigo TUPA no existe o esta inactivo.' },
+        ],
+      });
+    }
+    return tipo;
   }
 
   private async obtenerTipoDocumental(
@@ -226,6 +365,19 @@ export class VentanillaPresencialService {
     }
     return id;
   }
+}
+
+function calcularFechaLimite(fechaBase: Date, plazoDias: number): Date {
+  const fecha = new Date(fechaBase.getTime());
+  let diasRestantes = Math.max(0, plazoDias);
+  while (diasRestantes > 0) {
+    fecha.setUTCDate(fecha.getUTCDate() + 1);
+    const diaSemana = fecha.getUTCDay();
+    if (diaSemana !== 0 && diaSemana !== 6) {
+      diasRestantes -= 1;
+    }
+  }
+  return fecha;
 }
 
 export default VentanillaPresencialService;

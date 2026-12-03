@@ -22,14 +22,11 @@ interface ConsentimientoLey29733ModalProps {
   onSubmit: (payload: { consentimiento_ley_29733: true }) => void | Promise<void>;
 }
 
-export function ConsentimientoLey29733Modal({
-  isOpen,
-  isSubmitting,
+function ConsentimientoLey29733ModalContent({
+  isSubmitting = false,
   onClose,
   onSubmit,
 }: ConsentimientoLey29733ModalProps) {
-  if (!isOpen) return null;
-
   return (
     <ConsentimientoModalContent
       isSubmitting={isSubmitting}
@@ -168,4 +165,11 @@ function ConsentimientoModalContent({
       </section>
     </div>
   );
+}
+
+export function ConsentimientoLey29733Modal(
+  props: ConsentimientoLey29733ModalProps,
+) {
+  if (!props.isOpen) return null;
+  return <ConsentimientoLey29733ModalContent {...props} />;
 }

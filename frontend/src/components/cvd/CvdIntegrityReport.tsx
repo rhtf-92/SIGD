@@ -84,6 +84,48 @@ export default function CvdIntegrityReport({ resultado }: CvdIntegrityReportProp
     }
   };
 
+  if (resultado.esDemo && documento) {
+    return (
+      <section
+        role="status"
+        aria-label={`Registro CVD de demostración ${resultado.cvd}`}
+        className="overflow-hidden rounded-xl border-2 border-amber-500 bg-white shadow-sm"
+      >
+        <header className="flex items-center gap-4 bg-amber-700 p-5 text-white">
+          <EscudoSuiza />
+          <div>
+            <p className="text-xs font-bold uppercase tracking-widest opacity-80">
+              IESTP Suiza · Registro CVD de demostración
+            </p>
+            <h2 className="text-xl font-black">Código localizado · MODO DEMO</h2>
+            <p className="font-mono text-sm">CVD {resultado.cvd}</p>
+          </div>
+        </header>
+        <div className="grid gap-4 p-6 text-sm md:grid-cols-2">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wide text-slate-400">
+              Documento de prueba
+            </p>
+            <p className="mt-1 font-bold text-slate-800">{documento.numeroDocumento}</p>
+            <p className="mt-2 text-slate-600">{documento.asunto}</p>
+          </div>
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wide text-slate-400">
+              Registro simulado
+            </p>
+            <p className="mt-1 text-slate-700">{documento.firmantes[0]?.nombre}</p>
+            <p className="mt-2 break-all font-mono text-xs text-slate-500">
+              Hash SHA-256: {documento.hashIntegridadSha256}
+            </p>
+          </div>
+          <p className="rounded-lg border border-amber-300 bg-amber-50 p-4 font-semibold text-amber-900 md:col-span-2">
+            {resultado.mensajeSeguridad}
+          </p>
+        </div>
+      </section>
+    );
+  }
+
   if (!resultado.esValido || !documento) {
     return (
       <section

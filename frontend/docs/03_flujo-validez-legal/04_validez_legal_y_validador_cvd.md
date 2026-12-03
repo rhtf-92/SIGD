@@ -51,6 +51,8 @@ Ejemplo: CVD-2026-RD-000412-892F
 * `000412`: Número correlativo oficial a seis dígitos.
 * `892F`: Suma de comprobación (checksum) derivada de los primeros 4 caracteres del hash SHA-256 del documento final firmado.
 
+En este repositorio, `CVD-2026-RD-000412-892F` es un registro de **demostración** para pruebas del portal: la verificación lo identifica expresamente como demo y no como firma auténtica ni documento con validez legal. Las firmas simuladas requieren `ENABLE_CVD_DEMO=true` en desarrollo; el servidor rechaza ese flujo en producción.
+
 ### URL Pública y Código QR Institucional
 Cada documento firmado incluye en su pie de página:
 * **URL de Verificación:** `https://tramite.institutosuiza.edu.pe/verificar`
