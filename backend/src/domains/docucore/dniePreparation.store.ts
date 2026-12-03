@@ -173,10 +173,11 @@ let almacenActivo: DniePreparationStore | null = null;
 export function obtenerDniePreparationStore(): DniePreparationStore {
   if (almacenActivo) return almacenActivo;
   const isProduction = process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production';
+  const permitirMemoriaProd = process.env.ALLOW_INMEMORY_SESSION_IN_PROD === 'true';
   const redisUrl = process.env.REDIS_URL;
 
-  // En producción: salvaguarda fail-closed estricta. Jamás fallback silencioso a memoria
-  if (isProduction) {
+  // En producción: salvaguarda fail-closed estricta (salvo instancia unificada con ALLOW_INMEMORY_SESSION_IN_PROD=true)
+  if (isProduction && !permitirMemoriaProd) {
     if (!redisUrl || redisUrl.trim().length === 0) {
       throw new AppError({
         status: 503,
