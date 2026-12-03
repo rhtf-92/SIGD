@@ -24,13 +24,13 @@ const CHECKSUMS_MIGRACIONES_COMPATIBLES: Readonly<
 > = {
   '02_sigd_auth.sql': {
     checksumRegistrado: '8e04a8582283f135f50903c1778613d63802ac1d678ebbb41e94d266b34a2dba',
-    checksumFuente: '19fe7d5e69fc5d0a71ec0c12973f97fe776a274fc19d4b71b1faf14eef9c18a8',
+    checksumFuente: 'e76e3da919c957ecf467bad5200d5af0ea34ed1a794527ff8b391f5c09fe507f',
   },
   '03_sigd_org.sql': {
     checksumRegistrado: 'affa2f349edcfe27d40c82344df551feff614d91d61632fe028910806540ccef',
     checksumFuente: 'ba9d9742b4b472267a9d4c47586c0d3666610d0edf94844e2ec42c8e98418cb4',
     migracionCorrectiva: '07a_sigd_reconciliar_cluster.sql',
-    checksumCorrectivo: 'd24569d3d440ed00c4d8f66da34b2faec188b5161fb74f56a43faf15b09cc174',
+    checksumCorrectivo: 'e17a6d6f88a50731c406302c999dbaa6e208547abb5b77ad081358cf641b03ea',
   },
   '04_sigd_doc.sql': {
     checksumRegistrado: '1501bb7699bb0ab42a35ea6d68fbb0d216222e352a441ad30489b8ceab502c6d',
@@ -40,19 +40,19 @@ const CHECKSUMS_MIGRACIONES_COMPATIBLES: Readonly<
     checksumRegistrado: '7605846267dfda2b1b013051f57ff026d9132988bd4eb299c325ff175e186168',
     checksumFuente: '11998ccb6be2f3244955d3d98ae2945620d55ed540e9b0c9c8150f4da0082e92',
     migracionCorrectiva: '07a_sigd_reconciliar_cluster.sql',
-    checksumCorrectivo: 'd24569d3d440ed00c4d8f66da34b2faec188b5161fb74f56a43faf15b09cc174',
+    checksumCorrectivo: 'e17a6d6f88a50731c406302c999dbaa6e208547abb5b77ad081358cf641b03ea',
   },
   '06_sigd_rut.sql': {
     checksumRegistrado: '19d2e81b4c32426099a1fb0b5f8435a6413a76c5997ac7a6cf0917a4457541e9',
     checksumFuente: 'df85aca4540925ba6a01d65d0bd891d032d9badde16ca05e9c84fdceaaa207e9',
     migracionCorrectiva: '07a_sigd_reconciliar_cluster.sql',
-    checksumCorrectivo: 'd24569d3d440ed00c4d8f66da34b2faec188b5161fb74f56a43faf15b09cc174',
+    checksumCorrectivo: 'e17a6d6f88a50731c406302c999dbaa6e208547abb5b77ad081358cf641b03ea',
   },
   '07_sigd_reportes.sql': {
     checksumRegistrado: '7e4ec190638599937a321f4c07ef0e466930eb3fd64165ea43431b5f686e06a3',
-    checksumFuente: '70a66f6b16c65a1e6406458b1c6db3a9aab154caa3a7c4c146445a60fcd27009',
+    checksumFuente: '64d6e9e0f2e816bdee370571047de7f1b616346d3ce45009190095ae35618e98',
     migracionCorrectiva: '07a_sigd_reconciliar_cluster.sql',
-    checksumCorrectivo: 'd24569d3d440ed00c4d8f66da34b2faec188b5161fb74f56a43faf15b09cc174',
+    checksumCorrectivo: 'e17a6d6f88a50731c406302c999dbaa6e208547abb5b77ad081358cf641b03ea',
   },
   '12_sigd_radicacion_registro_ciudadano.sql': {
     checksumRegistrado: '3907262f6e80a5122ecbd07285056360c93782360bc535e57fd33aefeb5987ae',
@@ -129,6 +129,45 @@ function normalizarSaltosDeLinea(contenido: string): string {
   return contenido.replace(/\r\n/g, '\n');
 }
 
+function contieneSqlEjecutable(contenido: string): boolean {
+  let indice = 0;
+
+  while (indice < contenido.length) {
+    if (/\s/.test(contenido[indice])) {
+      indice += 1;
+      continue;
+    }
+
+    if (contenido.startsWith('--', indice)) {
+      const finLinea = contenido.indexOf('\n', indice + 2);
+      indice = finLinea === -1 ? contenido.length : finLinea + 1;
+      continue;
+    }
+
+    if (contenido.startsWith('/*', indice)) {
+      let profundidad = 1;
+      indice += 2;
+      while (indice < contenido.length && profundidad > 0) {
+        if (contenido.startsWith('/*', indice)) {
+          profundidad += 1;
+          indice += 2;
+        } else if (contenido.startsWith('*/', indice)) {
+          profundidad -= 1;
+          indice += 2;
+        } else {
+          indice += 1;
+        }
+      }
+      if (profundidad > 0) return true;
+      continue;
+    }
+
+    return true;
+  }
+
+  return false;
+}
+
 async function esperarCandado(cliente: PoolClient, lockId: number, timeoutMs: number): Promise<void> {
   const limite = Date.now() + timeoutMs;
   let intentos = 0;
@@ -156,6 +195,8 @@ export async function ejecutarMigraciones(pool: Pool, opciones: { timeoutLockMs?
   const timeoutLockMs = opciones.timeoutLockMs ?? 60_000;
   const cliente = await pool.connect();
   const aplicadas: string[] = [];
+  let archivoFallido: string | null = null;
+  let sqlFallido: string | null = null;
 
   try {
     await esperarCandado(cliente, lockId, timeoutLockMs);
@@ -234,19 +275,31 @@ export async function ejecutarMigraciones(pool: Pool, opciones: { timeoutLockMs?
         continue;
       }
 
+      if (!contieneSqlEjecutable(contenido)) {
+        console.warn(`[MIGRATE] Se omite migración vacía o con solo comentarios: ${archivo}`);
+        continue;
+      }
+
       console.log(`[MIGRATE] Aplicando migración: ${archivo}`);
-      await cliente.query(contenido);
-      await cliente.query('INSERT INTO public.sigd_migraciones (nombre_script, checksum_sha256) VALUES ($1, $2)', [
-        archivo,
-        checksum,
-      ]);
+      archivoFallido = archivo;
+      sqlFallido = contenido;
+      await cliente.query(sqlFallido);
+      sqlFallido = 'INSERT INTO public.sigd_migraciones (nombre_script, checksum_sha256) VALUES ($1, $2)';
+      await cliente.query(sqlFallido, [archivo, checksum]);
       aplicadas.push(archivo);
+      archivoFallido = null;
+      sqlFallido = null;
     }
 
     await cliente.query('COMMIT');
     console.log(`[MIGRATE] Pipeline DDL completado. Migraciones aplicadas en esta ejecución: ${aplicadas.length}`);
     return aplicadas;
   } catch (error) {
+    if (archivoFallido && sqlFallido) {
+      console.error(
+        `[MIGRATE] Falló la consulta de ${archivoFallido}. SQL enviado a PostgreSQL:\n${sqlFallido}`,
+      );
+    }
     await cliente.query('ROLLBACK').catch(() => undefined);
     console.error('[MIGRATE] Falla crítica durante la ejecución de migraciones DDL:', error);
     throw error;

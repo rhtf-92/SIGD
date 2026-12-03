@@ -232,7 +232,7 @@ BEGIN
                     WHERE c.id_usuario = n.usuario_id
                )';
     END IF;
-END
+END;
 $migration$;
 
 ALTER TABLE sigd_auth.notificacion_casilla

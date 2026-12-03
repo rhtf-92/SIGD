@@ -113,7 +113,7 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sigd_worker') THEN
         CREATE ROLE sigd_worker;
     END IF;
-END
+END;
 $$;
 
 GRANT USAGE ON SCHEMA sigd_audit TO sigd_app;

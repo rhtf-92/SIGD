@@ -100,5 +100,5 @@ BEGIN
                 v_nombre, v_tipo;
         END IF;
     END LOOP;
-END
+END;
 $validar_reportes$;

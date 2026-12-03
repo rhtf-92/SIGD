@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { checksumMigracionCompatible } from '../../../src/db/migrate.js';
+import type { Pool } from 'pg';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { checksumMigracionCompatible, ejecutarMigraciones } from '../../../src/db/migrate.js';
 
 describe('compatibilidad de checksum de migraciones', () => {
   it('acepta únicamente el checksum histórico conocido de sigd_auth', () => {
@@ -10,7 +12,7 @@ describe('compatibilidad de checksum de migraciones', () => {
       checksumMigracionCompatible(
         '02_sigd_auth.sql',
         '8e04a8582283f135f50903c1778613d63802ac1d678ebbb41e94d266b34a2dba',
-        '19fe7d5e69fc5d0a71ec0c12973f97fe776a274fc19d4b71b1faf14eef9c18a8',
+        'e76e3da919c957ecf467bad5200d5af0ea34ed1a794527ff8b391f5c09fe507f',
       ),
     ).toBe(true);
   });
@@ -40,7 +42,7 @@ describe('compatibilidad de checksum de migraciones', () => {
       [
         '07_sigd_reportes.sql',
         '7e4ec190638599937a321f4c07ef0e466930eb3fd64165ea43431b5f686e06a3',
-        '70a66f6b16c65a1e6406458b1c6db3a9aab154caa3a7c4c146445a60fcd27009',
+        '64d6e9e0f2e816bdee370571047de7f1b616346d3ce45009190095ae35618e98',
       ],
     ] as const;
 
@@ -66,6 +68,16 @@ describe('compatibilidad de checksum de migraciones', () => {
     ).toBe(false);
   });
 
+  it('reconoce el checksum histórico corregido de las migraciones 02 y 07', () => {
+    expect(
+      checksumMigracionCompatible(
+        '07_sigd_reportes.sql',
+        '7e4ec190638599937a321f4c07ef0e466930eb3fd64165ea43431b5f686e06a3',
+        '64d6e9e0f2e816bdee370571047de7f1b616346d3ce45009190095ae35618e98',
+      ),
+    ).toBe(true);
+  });
+
   it('sigue rechazando cambios no reconocidos en migraciones aplicadas', () => {
     expect(
       checksumMigracionCompatible(
@@ -86,7 +98,7 @@ describe('compatibilidad de checksum de migraciones', () => {
       '15_sigd_reportes_mgd_reaplicar.sql':
         'dcaa2b2fa9263982143f5c66e54aadd073b6bc4cc4276ad429909bb98d7687c9',
       '07a_sigd_reconciliar_cluster.sql':
-        'd24569d3d440ed00c4d8f66da34b2faec188b5161fb74f56a43faf15b09cc174',
+        'e17a6d6f88a50731c406302c999dbaa6e208547abb5b77ad081358cf641b03ea',
     };
 
     for (const [archivo, esperado] of Object.entries(checksums)) {
@@ -95,5 +107,102 @@ describe('compatibilidad de checksum de migraciones', () => {
         .replace(/\r\n/g, '\n');
       expect(crypto.createHash('sha256').update(contenido).digest('hex')).toBe(esperado);
     }
+  });
+
+  it('cierra correctamente los bloques DO de las migraciones', () => {
+    const bloques = [
+      ['01_sigd_audit.sql', /\bEND;\s*\$\$;/],
+      ['02_sigd_auth.sql', /\bEND;\s*\$migration\$;/],
+      ['07_sigd_reportes.sql', /\bEND;\s*\$reconcilia\$;/],
+      ['07a_sigd_reconciliar_cluster.sql', /\bEND;\s*\$validar_reportes\$;/],
+    ] as const;
+
+    for (const [archivo, cierre] of bloques) {
+      const contenido = fs.readFileSync(path.resolve('migraciones', archivo), 'utf8');
+      expect(contenido).toMatch(cierre);
+    }
+  });
+});
+
+describe('ejecutarMigraciones', () => {
+  let directorioTemporal: string | null = null;
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    if (directorioTemporal) {
+      fs.rmSync(directorioTemporal, { recursive: true, force: true });
+      directorioTemporal = null;
+    }
+  });
+
+  it('omite archivos vacíos y de solo comentarios antes de enviar SQL al cliente', async () => {
+    directorioTemporal = fs.mkdtempSync(path.join(os.tmpdir(), 'sigd-migrations-'));
+    fs.writeFileSync(path.join(directorioTemporal, '01_vacio.sql'), ' \r\n\t');
+    fs.writeFileSync(
+      path.join(directorioTemporal, '02_comentarios.sql'),
+      '-- comentario de línea\n/* comentario /* anidado */ final */\n',
+    );
+    fs.writeFileSync(
+      path.join(directorioTemporal, '03_ejecutable.sql'),
+      "SELECT '/* no es comentario */ -- texto';\n",
+    );
+    vi.stubEnv('MIGRATIONS_DIR', directorioTemporal);
+
+    const consulta = vi.fn(async (sql: string) => {
+      if (sql.includes('pg_try_advisory_lock')) {
+        return { rows: [{ adquirido: true }], rowCount: 1 };
+      }
+      if (sql.includes('SELECT checksum_sha256')) {
+        return { rows: [], rowCount: 0 };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    const cliente = { query: consulta, release: vi.fn() };
+    const pool = {
+      connect: vi.fn().mockResolvedValue(cliente),
+    } as unknown as Pool;
+
+    const aplicadas = await ejecutarMigraciones(pool, { timeoutLockMs: 100 });
+
+    expect(aplicadas).toEqual(['03_ejecutable.sql']);
+    expect(consulta).toHaveBeenCalledWith("SELECT '/* no es comentario */ -- texto';\n");
+    expect(consulta).not.toHaveBeenCalledWith(' \r\n\t');
+    expect(consulta).not.toHaveBeenCalledWith(
+      '-- comentario de línea\n/* comentario /* anidado */ final */\n',
+    );
+  });
+
+  it('registra el archivo y el SQL cuando falla una consulta de migración', async () => {
+    directorioTemporal = fs.mkdtempSync(path.join(os.tmpdir(), 'sigd-migrations-'));
+    const archivo = '01_incompleta.sql';
+    const sql = 'SELECT (';
+    fs.writeFileSync(path.join(directorioTemporal, archivo), sql);
+    vi.stubEnv('MIGRATIONS_DIR', directorioTemporal);
+
+    const errorConsulta = new Error('syntax error at end of input');
+    const consulta = vi.fn(async (consultaSql: string) => {
+      if (consultaSql.includes('pg_try_advisory_lock')) {
+        return { rows: [{ adquirido: true }], rowCount: 1 };
+      }
+      if (consultaSql.includes('SELECT checksum_sha256')) {
+        return { rows: [], rowCount: 0 };
+      }
+      if (consultaSql === sql) throw errorConsulta;
+      return { rows: [], rowCount: 0 };
+    });
+    const cliente = { query: consulta, release: vi.fn() };
+    const pool = {
+      connect: vi.fn().mockResolvedValue(cliente),
+    } as unknown as Pool;
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await expect(ejecutarMigraciones(pool, { timeoutLockMs: 100 })).rejects.toBe(errorConsulta);
+
+    const registro = errorLog.mock.calls.find(([mensaje]) =>
+      String(mensaje).includes('SQL enviado a PostgreSQL'),
+    );
+    expect(registro?.[0]).toContain(archivo);
+    expect(registro?.[0]).toContain(sql);
   });
 });

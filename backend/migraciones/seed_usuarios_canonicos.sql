@@ -1,3 +1,2 @@
-INSERT INTO sigd_auth.persona (id_persona, tipo, id_documento, id_tipo_documento)
-VALUES
-    (
+-- Este seed se agregó incompleto y no contiene filas canónicas verificables.
+-- El runner omite archivos SQL vacíos o compuestos solo por comentarios.
