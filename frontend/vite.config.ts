@@ -30,6 +30,7 @@ export default defineConfig({
       "/api": {
         target: backendProxyTarget,
         changeOrigin: true,
+        xfwd: true,
         secure: false,
       },
     },

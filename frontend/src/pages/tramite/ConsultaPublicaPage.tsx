@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { apiClient } from '../../api/client';
-import { env } from '../../config/env';
+import { construirUrlCargoPdf } from '../../utils/urlPublica';
 
 export interface DtoDocumentoPublico {
   nombreArchivo: string;
@@ -189,7 +189,7 @@ export default function ConsultaPublicaPage() {
                   {resultado.estadoTramite}
                 </span>
                 <a
-                  href={`${env.apiBaseUrl}${env.apiPrefix}/tramites/cargo/${encodeURIComponent(resultado.cut)}/pdf`}
+                  href={construirUrlCargoPdf(resultado.cut)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center rounded-lg border border-emerald-400/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/20"

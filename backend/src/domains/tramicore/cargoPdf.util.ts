@@ -31,13 +31,20 @@ function limpiar(texto: string): string {
     .replace(/[^\x20-\x7E\u00c0-\u00ff]/g, '');
 }
 
-function fechaLarga(valor: Date): string {
+function fechaCorta(valor: Date): string {
   return new Intl.DateTimeFormat('es-PE', {
     day: '2-digit',
-    month: 'long',
+    month: '2-digit',
     year: 'numeric',
+    timeZone: 'America/Lima',
+  }).format(valor);
+}
+
+function horaCorta(valor: Date): string {
+  return new Intl.DateTimeFormat('es-PE', {
     hour: '2-digit',
     minute: '2-digit',
+    hourCycle: 'h23',
     timeZone: 'America/Lima',
   }).format(valor);
 }
@@ -216,31 +223,76 @@ export async function generarCargoPdf(datos: DatosCargoPdf): Promise<Buffer> {
   });
   y -= 12;
 
+  const totalFolios = Number.isFinite(datos.folios)
+    ? Math.max(0, Math.trunc(datos.folios))
+    : 0;
   const columnas = [
-    { etiqueta: 'Fecha de recepcion', valor: fechaLarga(datos.fechaRecepcion) },
-    { etiqueta: 'Fecha limite de atencion', valor: fechaLarga(datos.fechaLimite) },
-    { etiqueta: 'Numero de folios', valor: String(datos.folios) },
+    {
+      etiqueta: 'FECHA DE RECEPCION',
+      valor: fechaCorta(datos.fechaRecepcion),
+      detalle: `Hora: ${horaCorta(datos.fechaRecepcion)}`,
+    },
+    {
+      etiqueta: 'FECHA LIMITE DE ATENCION',
+      valor: fechaCorta(datos.fechaLimite),
+      detalle: `Hora: ${horaCorta(datos.fechaLimite)}`,
+    },
+    {
+      etiqueta: 'NUMERO DE FOLIOS',
+      valor: String(totalFolios),
+      detalle: totalFolios === 1 ? 'foja' : 'fojas',
+    },
   ];
 
   const anchoColumna = (width - 104) / 3;
-  columnas.forEach((columna, indice) => {
+  const paddingColumna = 10;
+  const bordeColumnas = rgb(0.82, 0.86, 0.92);
+  const columnTop = y + 6;
+  const columnBottom = y - 40;
+
+  pagina.drawRectangle({
+    x: 52,
+    y: columnBottom,
+    width: width - 104,
+    height: columnTop - columnBottom,
+    color: rgb(0.97, 0.98, 1),
+    borderColor: bordeColumnas,
+    borderWidth: 0.8,
+  });
+  for (let indice = 1; indice < columnas.length; indice += 1) {
     const x = 52 + indice * anchoColumna;
-    pagina.drawText(limpiar(columna.etiqueta.toUpperCase()), {
+    pagina.drawLine({
+      start: { x, y: columnBottom },
+      end: { x, y: columnTop },
+      thickness: 0.6,
+      color: bordeColumnas,
+    });
+  }
+  columnas.forEach((columna, indice) => {
+    const x = 52 + indice * anchoColumna + paddingColumna;
+    pagina.drawText(limpiar(columna.etiqueta), {
       x,
       y,
-      size: 8,
+      size: 7,
       font: negrita,
       color: GRIS,
     });
     pagina.drawText(limpiar(columna.valor), {
       x,
-      y: y - 15,
-      size: 10,
-      font: normal,
+      y: y - 16,
+      size: 10.5,
+      font: negrita,
       color: NEGRO,
     });
+    pagina.drawText(limpiar(columna.detalle), {
+      x,
+      y: y - 29,
+      size: 7.5,
+      font: normal,
+      color: GRIS,
+    });
   });
-  y -= 52;
+  y = columnBottom - 16;
 
   const qrPng = await QRCode.toBuffer(datos.qrUrlSeguimiento, {
     type: 'png',

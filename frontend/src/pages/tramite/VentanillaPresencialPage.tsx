@@ -8,6 +8,7 @@ import { useHorarioCorte } from "../../hooks/useHorarioCorte";
 import type { CargoOficialTramite } from "../../types/cargoOficial";
 import { apiClient } from "@/api/client";
 import { formatearErrorApi } from "../../utils/formatearErrorApi";
+import { resolverUrlConsulta } from "../../utils/urlPublica";
 
 interface RespuestaVentanilla {
   expedienteId: string;
@@ -171,7 +172,7 @@ export default function VentanillaPresencialPage() {
         hashSha256Recepcion: cargoServer.hashSha256,
         horaCorteAplicada: "16:30",
         radicadoDiaSiguiente: esCorteSuperado,
-        urlSeguimiento: cargoServer.qrSeguimientoUrl,
+        urlSeguimiento: resolverUrlConsulta(cargoServer.cut),
       };
 
       setCargoGenerado(nuevoCargo);

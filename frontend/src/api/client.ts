@@ -43,6 +43,14 @@ apiClient.interceptors.request.use(
       config.headers["X-Correlation-ID"] = correlationId;
     }
 
+    if (
+      typeof window !== "undefined" &&
+      window.location?.origin &&
+      !config.headers["X-Public-Base-URL"]
+    ) {
+      config.headers["X-Public-Base-URL"] = window.location.origin;
+    }
+
     // Inyección de token JWT si existe en almacenamiento local o de sesión
     const token =
       (typeof localStorage !== "undefined" &&

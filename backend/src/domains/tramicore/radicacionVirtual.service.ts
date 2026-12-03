@@ -5,6 +5,7 @@ import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
 import { CutService } from './cut.service.js';
 import { calcularHorarioCorte, type ResultadoHorarioCorte } from './horarioCorte.util.js';
 import type { RadicacionVirtualInput } from './tramites.schemas.js';
+import { construirUrlConsulta, normalizarBaseUrl } from './urlPublica.util.js';
 
 /**
  * T-BE-TC-02 y T-BE-TC-03 Â· Logica de negocio de la radicacion virtual
@@ -88,6 +89,7 @@ export class RadicacionVirtualService {
     datos: RadicacionVirtualInput,
     now: Date = new Date(),
     clienteTransaccional?: PoolClient,
+    urlBasePublica?: string,
   ): Promise<ResultadoRadicacion> {
     const cliente = clienteTransaccional ?? (await this.pool.connect());
     const debeManejarTx = !clienteTransaccional;
@@ -126,6 +128,7 @@ export class RadicacionVirtualService {
         cut,
         datos,
         now,
+        urlBasePublica,
       );
 
       if (debeManejarTx) await cliente.query('COMMIT');
@@ -364,6 +367,7 @@ export class RadicacionVirtualService {
     cut: string,
     datos: RadicacionVirtualInput,
     now: Date,
+    urlBasePublica?: string,
   ): Promise<ResultadoRadicacion['cargoDigital']> {
     const codigo = `CARGO-${randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`;
     const emitidoEn = now.toISOString();
@@ -376,7 +380,11 @@ export class RadicacionVirtualService {
       emitidoEn,
     };
     const hashSha256 = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
-    const qrContenido = `SIGD://cargo/${codigo}?h=${hashSha256.slice(0, 16)}`;
+    const baseUrlPublica =
+      normalizarBaseUrl(urlBasePublica) ??
+      normalizarBaseUrl(process.env.HOST_PUBLICO) ??
+      'http://localhost:5173';
+    const qrContenido = construirUrlConsulta(baseUrlPublica, cut);
 
     await cliente.query(
       `INSERT INTO sigd_tra.cargo_digital

@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { TicketTermicoUtil } from './ticketTermico.util.js';
 import { calcularHorarioCorte } from './horarioCorte.util.js';
 import { AppError, ValidationError } from '../../shared/domain/errors/index.js';
+import { construirUrlConsulta, normalizarBaseUrl } from './urlPublica.util.js';
 
 const CODIGO_TUPA_2026_VISIBLE = /^TUPA-(?:0[1-9]|[1-3][0-9]|4[0-8])$/;
 
@@ -59,6 +60,7 @@ export class VentanillaPresencialService {
   public async registrarExpedienteVentanilla(
     datos: DatosRecepcionFisica,
     clienteTransaccional?: PoolClient,
+    urlBasePublica?: string,
   ): Promise<ResultadoVentanilla> {
     if (!/^[0-9]{8}$/.test(datos.dniSolicitante)) {
       throw new ValidationError({
@@ -242,7 +244,11 @@ export class VentanillaPresencialService {
         .createHash('sha256')
         .update(JSON.stringify(payloadCargo))
         .digest('hex');
-      const qrUrlSeguimiento = `https://sigd.iestp-suiza.edu.pe/consulta/${encodeURIComponent(cut)}`;
+      const baseUrlPublica =
+        normalizarBaseUrl(urlBasePublica) ??
+        normalizarBaseUrl(process.env.HOST_PUBLICO) ??
+        'http://localhost:5173';
+      const qrUrlSeguimiento = construirUrlConsulta(baseUrlPublica, cut);
 
       await cliente.query(
         `INSERT INTO sigd_tra.cargo_digital

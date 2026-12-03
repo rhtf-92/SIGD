@@ -27,6 +27,7 @@ import type {
 } from '../../../types/tramiteWizardState';
 import QrCodeView from '../../common/QrCodeView';
 import { apiClient } from '../../../api/client';
+import { resolverUrlConsulta } from '../../../utils/urlPublica';
 
 interface RadicacionVirtualResponse {
   expedienteId: string;
@@ -206,7 +207,7 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
         remitente: nombreCompleto,
         hashTransaccion:
           serverData.cargoDigital?.hashSha256 || 'a'.repeat(64),
-        qrValidationUrl: serverData.qrSeguimientoUrl,
+        qrValidationUrl: resolverUrlConsulta(serverData.cut),
       };
 
       dispatch({ type: 'SET_CARGO', payload: cargoEmitido });

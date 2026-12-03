@@ -7,7 +7,7 @@ const ORIGENES_DEFAULT = [
 
 const METODOS_PERMITIDOS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD';
 const CABECERAS_PERMITIDAS =
-  'Authorization, Content-Type, X-Correlation-ID, x-correlation-id, X-Usuario-ID, x-usuario-id, X-SHA256, x-sha256, Accept';
+  'Authorization, Content-Type, X-Correlation-ID, x-correlation-id, X-Usuario-ID, x-usuario-id, X-SHA256, x-sha256, X-Public-Base-URL, x-public-base-url, Accept';
 const CABECERAS_EXPUESTAS = 'X-Correlation-ID, x-correlation-id, Date';
 
 function parsearOrigenesPermitidos(): string[] {
@@ -24,9 +24,13 @@ function esOrigenPermitido(origin: string | undefined, origenesValidos: string[]
   if (!origin) return true;
   if (origenesValidos.includes(origin)) return true;
 
-  // En desarrollo o entornos de prueba se admiten orígenes locales sobre cualquier puerto
+  // En desarrollo o entornos de prueba se admiten orígenes locales y de red privada.
   if (process.env.NODE_ENV !== 'production') {
-    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:[0-9]+)?$/.test(origin)) {
+    if (
+      /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})(?::[0-9]+)?$/.test(
+        origin,
+      )
+    ) {
       return true;
     }
   }

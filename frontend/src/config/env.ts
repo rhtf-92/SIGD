@@ -27,6 +27,7 @@ const apiBaseUrl = apiBaseUrlCrudo
 export const env = {
   apiBaseUrl,
   apiPrefix: API_PREFIX,
+  publicBaseUrl: (import.meta.env.VITE_PUBLIC_BASE_URL || "").trim(),
   isDevelopment: import.meta.env.DEV,
   enableMocks: import.meta.env.VITE_ENABLE_MOCKS === "true",
   enableCvdDemo:

@@ -8,6 +8,7 @@ import { useHorarioCorte } from "../../hooks/useHorarioCorte";
 import type { CargoOficialTramite } from "../../types/cargoOficial";
 import { apiClient } from "@/api/client";
 import { formatearErrorApi } from "../../utils/formatearErrorApi";
+import { resolverUrlConsulta } from "../../utils/urlPublica";
 
 const TAMANO_MAXIMO_PDF_BYTES = 20 * 1024 * 1024;
 const FORMATO_HORA_OFICIAL = new Intl.DateTimeFormat("es-PE", {
@@ -301,7 +302,7 @@ export default function MesaPartesVirtualPage() {
         hashSha256Recepcion: data.cargoDigital.hashSha256,
         horaCorteAplicada: "16:30",
         radicadoDiaSiguiente: data.diferidoPorCorte,
-        urlSeguimiento: `${window.location.origin}/consulta/${encodeURIComponent(data.cut)}`,
+        urlSeguimiento: resolverUrlConsulta(data.cut),
         tipoTramite: data.tipoTramite.denominacion,
         areaResponsable: data.areaResponsable,
       };

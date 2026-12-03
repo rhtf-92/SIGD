@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import QrCodeView from "../common/QrCodeView";
-import { env } from "../../config/env";
+import { construirUrlCargoPdf, resolverUrlConsulta } from "../../utils/urlPublica";
 import type { CargoOficialTramite } from "../../types/cargoOficial";
 import type { CargoDigitalResponse } from "../../types/tramiteWizardState";
 
@@ -77,9 +77,7 @@ export default function CargoDigitalModal({
   const operador = isDigitalResponse
     ? "Mesa de Partes Virtual"
     : cargo.operadorVentanillaNombre;
-  const urlSeguimiento = isDigitalResponse
-    ? cargo.qrValidationUrl
-    : cargo.urlSeguimiento;
+  const urlSeguimiento = resolverUrlConsulta(codigoCut);
   const hashSha256 = isDigitalResponse
     ? cargo.hashTransaccion
     : cargo.hashSha256Recepcion;
@@ -110,8 +108,7 @@ export default function CargoDigitalModal({
   }
 
   function handleDescargarPdf() {
-    const url = `${env.apiBaseUrl}${env.apiPrefix}/tramites/cargo/${encodeURIComponent(codigoCut)}/pdf`;
-    window.open(url, "_blank", "noopener,noreferrer");
+    window.open(construirUrlCargoPdf(codigoCut), "_blank", "noopener,noreferrer");
   }
 
   function handleAccederCasilla() {

@@ -147,7 +147,8 @@ describeE2e('TramiCore · Radicacion virtual (#14) y consulta publica (#16)', ()
     // envio real, que es lo que exige el Art. 138 LPAG.
     expect(typeof respuesta.body.diferidoPorCorte).toBe('boolean');
     expect(respuesta.body.cargoDigital.codigo).toMatch(/^CARGO-/);
-    expect(respuesta.body.qrSeguimientoUrl).toContain('SIGD://cargo/');
+    expect(respuesta.body.qrSeguimientoUrl).toContain('/consulta/');
+    expect(respuesta.body.qrSeguimientoUrl).toContain(respuesta.body.cut);
 
     const legal = new Date(respuesta.body.fechaRadicacionLegal).getTime();
     const envio = new Date(respuesta.body.fechaEnvioReal).getTime();

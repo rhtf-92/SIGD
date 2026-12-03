@@ -15,6 +15,7 @@ import {
 import { TicketTermicoUtil } from './ticketTermico.util.js';
 import { generarCargoPdf } from './cargoPdf.util.js';
 import { consultaPublicaParamsSchema, radicacionVirtualSchema } from './tramites.schemas.js';
+import { construirUrlConsulta, resolverBaseUrlPublica } from './urlPublica.util.js';
 import { AppError, NotFoundError } from '../../shared/domain/errors/index.js';
 import { resolverIdentidad } from '../../core/auth/auth.guard.js';
 
@@ -178,7 +179,12 @@ export function crearRouterTramites(
       }
 
       const ahora = new Date();
-      radicacion = await radicacionService.radicar(datos, ahora, cliente);
+      radicacion = await radicacionService.radicar(
+        datos,
+        ahora,
+        cliente,
+        resolverBaseUrlPublica(req),
+      );
       estadoCasilla = await registrarNotificacionCasilla(cliente, {
         idUsuario: identidad.idUsuario,
         idPersona: datos.idPersona,
@@ -246,7 +252,11 @@ export function crearRouterTramites(
       await cliente.query('BEGIN');
       transaccionAbierta = true;
 
-      resultado = await ventanillaService.registrarExpedienteVentanilla(datos, cliente);
+      resultado = await ventanillaService.registrarExpedienteVentanilla(
+        datos,
+        cliente,
+        resolverBaseUrlPublica(req),
+      );
       estadoCasilla = await registrarNotificacionCasilla(cliente, {
         idPersona: resultado.solicitanteId,
         documento: datos.dniSolicitante,
@@ -352,7 +362,7 @@ export function crearRouterTramites(
             LIMIT 1
          ) a ON TRUE
          LEFT JOIN LATERAL (
-           SELECT MAX(folio_fin) AS folios
+           SELECT SUM(folio_fin - folio_inicio + 1) AS folios
              FROM sigd_tra.expediente_documento_folio
             WHERE expediente_id = e.expediente_id
          ) f ON TRUE
@@ -375,7 +385,7 @@ export function crearRouterTramites(
             .createHash('sha256')
             .update(`${fila.cut}:${fechaRecepcion.toISOString()}:${fila.documento}`)
             .digest('hex');
-    const qrUrlSeguimiento = `https://sigd.iestp-suiza.edu.pe/consulta/${encodeURIComponent(fila.cut)}`;
+    const qrUrlSeguimiento = construirUrlConsulta(resolverBaseUrlPublica(req), fila.cut);
     const canal =
       fila.canal === 'MESA_VIRTUAL' ? 'Mesa de Partes Virtual' : 'Ventanilla Presencial';
 
@@ -419,7 +429,7 @@ export function crearRouterTramites(
         LEFT JOIN sigd_auth.persona p ON p.id_persona = a.remitente_id
         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = a.remitente_id
         LEFT JOIN (
-          SELECT expediente_id, MAX(folio_fin) AS folios
+          SELECT expediente_id, SUM(folio_fin - folio_inicio + 1) AS folios
             FROM sigd_tra.expediente_documento_folio
            GROUP BY expediente_id
         ) f ON f.expediente_id = a.expediente_id
@@ -447,7 +457,7 @@ export function crearRouterTramites(
         typeof asiento.cargo_hash === 'string' && asiento.cargo_hash.trim()
           ? asiento.cargo_hash.trim()
           : crypto.createHash('sha256').update(asiento.cut).digest('hex'),
-      qrUrlSeguimiento: `https://sigd.iestp-suiza.edu.pe/consulta/${encodeURIComponent(asiento.cut)}`,
+      qrUrlSeguimiento: construirUrlConsulta(resolverBaseUrlPublica(req), asiento.cut),
     });
 
     res.status(200).json({
