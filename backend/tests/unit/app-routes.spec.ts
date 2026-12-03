@@ -2,6 +2,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import request from 'supertest';
 import { Pool } from 'pg';
 import { construirApp } from '../../src/app.js';
+import { firmarTokenAcceso } from '../../src/core/auth/jwt.service.js';
 
 describe('App Routing & Health Verification', () => {
   const codigoCvdSembrado = 'CVD-2026-RD-000142-A4F2';
@@ -84,6 +85,12 @@ describe('App Routing & Health Verification', () => {
   } as unknown as Pool;
 
   const app = construirApp(fakePool);
+  const tokenAdministrador = firmarTokenAcceso({
+    sub: '00000000-0000-4000-8000-000000000001',
+    roles: ['ADMINISTRADOR'],
+  });
+  const conSesionAdministrador = (ruta: string) =>
+    request(app).get(ruta).set('Authorization', `Bearer ${tokenAdministrador}`);
 
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -212,26 +219,38 @@ describe('App Routing & Health Verification', () => {
   });
 
   it('GET /api/v1/admin/auditoria/bitacora responde con registros paginados', async () => {
-    const res = await request(app).get('/api/v1/admin/auditoria/bitacora');
+    const res = await conSesionAdministrador('/api/v1/admin/auditoria/bitacora');
     expect(res.status).toBe(200);
     expect(res.body).toHaveProperty('total');
     expect(res.body).toHaveProperty('registros');
   });
 
   it('GET /api/v1/admin/roles-permisos responde con roles y permisos', async () => {
-    const res = await request(app).get('/api/v1/admin/roles-permisos');
+    const res = await conSesionAdministrador('/api/v1/admin/roles-permisos');
     expect(res.status).toBe(200);
     expect(res.body).toHaveProperty('roles');
   });
 
+  it('PUT /api/v1/admin/roles-permisos exige sesión administrativa y acepta la matriz', async () => {
+    const res = await request(app)
+      .put('/api/v1/admin/roles-permisos')
+      .set('Authorization', `Bearer ${tokenAdministrador}`)
+      .send({
+        rolId: '00000000-0000-4000-8000-000000000001',
+        permisoIds: ['00000000-0000-4000-8000-000000000002'],
+      });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true });
+  });
+
   it('GET /api/v1/admin/maestras/sede responde con sedes institucionales', async () => {
-    const res = await request(app).get('/api/v1/admin/maestras/sede');
+    const res = await conSesionAdministrador('/api/v1/admin/maestras/sede');
     expect(res.status).toBe(200);
     expect(res.body).toHaveProperty('sedes');
   });
 
   it('GET /api/v1/admin/maestras/tipo-documento responde con tipos documentales', async () => {
-    const res = await request(app).get('/api/v1/admin/maestras/tipo-documento');
+    const res = await conSesionAdministrador('/api/v1/admin/maestras/tipo-documento');
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body)).toBe(true);
   });

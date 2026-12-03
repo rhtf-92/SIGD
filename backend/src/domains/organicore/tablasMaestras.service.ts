@@ -129,12 +129,16 @@ export const CATALOGOS: readonly DefinicionCatalogo[] = [
     soloActivos: true,
     sql: `
       SELECT t.codigo,
-             t.nombre,
+             t.descripcion AS nombre,
              NULL::text AS descripcion,
-             '{}'::jsonb AS extra
+             jsonb_build_object(
+               'id_tipo_documento', t.id_tipo_documento,
+               'requiere_ruc', t.requiere_ruc,
+               'largo', t.largo
+             ) AS extra
         FROM sigd_auth.tipos_documento AS t
-       WHERE ($1 = FALSE OR t.estado = TRUE)
-       ORDER BY t.nombre`,
+       WHERE ($1 = FALSE OR t.vigente = TRUE)
+       ORDER BY t.descripcion`,
   },
   {
     clave: 'tipos_documento_tramite',
@@ -143,12 +147,18 @@ export const CATALOGOS: readonly DefinicionCatalogo[] = [
     descripcion: 'Tipos documentales configurables exigidos por los trámites del TUPA.',
     soloActivos: true,
     sql: `
-      SELECT t.codigo_tipo AS codigo,
-             t.nombre      AS nombre,
-             t.descripcion AS descripcion,
-             jsonb_build_object('id_tipo_tramite_tupa', t.id_tipo_tramite_tupa) AS extra
+      SELECT t.codigo AS codigo,
+             t.nombre AS nombre,
+             NULL::text AS descripcion,
+             jsonb_build_object(
+               'tipo_documental_id', t.tipo_documental_id,
+               'extension', t.extension,
+               'mime_type', t.mime_type,
+               'tamano_maximo_mb', t.tamano_maximo_mb,
+               'exige_firma', t.exige_firma
+             ) AS extra
         FROM sigd_doc.tipo_documento AS t
-       WHERE ($1 = FALSE OR t.activo = TRUE)
+       WHERE ($1 = FALSE OR t.vigente = TRUE)
        ORDER BY t.nombre`,
   },
   {
@@ -158,18 +168,17 @@ export const CATALOGOS: readonly DefinicionCatalogo[] = [
     descripcion: 'Tipos de trámite del TUPA con su calificación y plazo legal en días hábiles.',
     soloActivos: true,
     sql: `
-      SELECT t.codigo_tupa     AS codigo,
+      SELECT t.codigo          AS codigo,
              t.denominacion    AS nombre,
              t.base_legal      AS descripcion,
              jsonb_build_object(
-                 'es_tupa', t.es_tupa,
-                 'calificacion_administrativa', t.calificacion_administrativa,
-                 'plazo_max_dias_habiles', t.plazo_max_dias_habiles,
-                 'costo', t.costo,
-                 'unidad_organica_responsable', t.unidad_organica_responsable
+                 'tipo_tramite_id', t.tipo_tramite_id,
+                 'unidad_organica', t.unidad_organica,
+                 'plazo_dias', t.plazo_dias,
+                 'silencio_administrativo', t.silencio_administrativo
              ) AS extra
         FROM sigd_doc.tipo_tramite_tupa AS t
-       WHERE ($1 = FALSE OR t.activo = TRUE)
+       WHERE ($1 = FALSE OR t.vigente = TRUE)
        ORDER BY t.denominacion`,
   },
   {
@@ -177,81 +186,50 @@ export const CATALOGOS: readonly DefinicionCatalogo[] = [
     esquema: 'sigd_rut',
     tabla: 'estado_tramite',
     descripcion: 'Estados de la máquina de estados finita de trámites (RutaDoc).',
-    soloActivos: true,
+    soloActivos: false,
     sql: `
-      SELECT e.codigo            AS codigo,
-             e.nombre            AS nombre,
-             e.descripcion       AS descripcion,
+      SELECT e.codigo      AS codigo,
+             e.codigo      AS nombre,
+             NULL::text    AS descripcion,
              jsonb_build_object('es_terminal', e.es_terminal) AS extra
         FROM sigd_rut.estado_tramite AS e
-       WHERE ($1 = FALSE OR e.activo = TRUE)
-       ORDER BY e.nombre`,
+       WHERE ($1::boolean IS NOT NULL)
+       ORDER BY e.codigo`,
   },
   {
     clave: 'acciones_tramite',
     esquema: 'sigd_rut',
     tabla: 'accion_tramite',
     descripcion: 'Acciones habilitadas sobre un trámite (RutaDoc).',
-    soloActivos: true,
+    soloActivos: false,
     sql: `
-      SELECT a.codigo      AS codigo,
-             a.nombre      AS nombre,
-             a.descripcion AS descripcion,
-             '{}'::jsonb   AS extra
+      SELECT a.codigo    AS codigo,
+             a.codigo    AS nombre,
+             NULL::text  AS descripcion,
+             '{}'::jsonb AS extra
         FROM sigd_rut.accion_tramite AS a
-       WHERE ($1 = FALSE OR a.activo = TRUE)
-       ORDER BY a.nombre`,
-  },
-  {
-    clave: 'tipos_relacion_movimiento',
-    esquema: 'sigd_rut',
-    tabla: 'tipo_relacion_movimiento',
-    descripcion: 'Relaciones semánticas entre movimientos de trámite.',
-    soloActivos: true,
-    sql: `
-      SELECT r.codigo      AS codigo,
-             r.nombre      AS nombre,
-             r.descripcion AS descripcion,
-             '{}'::jsonb   AS extra
-        FROM sigd_rut.tipo_relacion_movimiento AS r
-       WHERE ($1 = FALSE OR r.activo = TRUE)
-       ORDER BY r.nombre`,
+       WHERE ($1::boolean IS NOT NULL)
+       ORDER BY a.codigo`,
   },
   {
     clave: 'unidades_organicas',
     esquema: 'sigd_org',
     tabla: 'area',
-    descripcion: 'Unidades orgánicas del IESTP "Suiza" con su nivel jerárquico.',
+    descripcion: 'Unidades orgánicas del IESTP "Suiza" con su nivel jerárquico ltree.',
     soloActivos: true,
     sql: `
-      SELECT a.sigla        AS codigo,
-             a.nombre       AS nombre,
-             NULL::text     AS descripcion,
-             jsonb_build_object(
-                 'id_area', a.id_area,
-                 'nivel_organizacional', a.nivel_organizacional
-             ) AS extra
-        FROM sigd_org.area AS a
-       WHERE ($1 = FALSE OR a.activo = TRUE)
-       ORDER BY a.nivel_organizacional, a.nombre`,
-  },
-  {
-    clave: 'unidades_organicas_ltree',
-    esquema: 'sigd_org',
-    tabla: 'unidad_organica',
-    descripcion: 'Unidades orgánicas del esquema v6.3 con ruta jerárquica ltree.',
-    soloActivos: true,
-    sql: `
-      SELECT u.sigla  AS codigo,
-             u.nombre AS nombre,
+      SELECT a.codigo AS codigo,
+             a.nombre AS nombre,
              NULL::text AS descripcion,
              jsonb_build_object(
-                 'id', u.id,
-                 'path', u.path::text
+                 'area_id', a.area_id,
+                 'area_padre_id', a.area_padre_id,
+                 'nivel', a.nivel,
+                 'path', a.path::text
              ) AS extra
-        FROM sigd_org.unidad_organica AS u
-       WHERE ($1 = FALSE OR u.estado = TRUE)
-       ORDER BY u.path`,
+        FROM sigd_org.area AS a
+       WHERE ($1 = FALSE OR a.vigente = TRUE)
+       ORDER BY a.path, a.nombre`,
   },
   {
     clave: 'cargos',
@@ -260,12 +238,12 @@ export const CATALOGOS: readonly DefinicionCatalogo[] = [
     descripcion: 'Cargos de la estructura orgánica institucional.',
     soloActivos: true,
     sql: `
-      SELECT NULL::text AS codigo,
-             c.nombre    AS nombre,
+      SELECT c.codigo      AS codigo,
+             c.nombre      AS nombre,
              c.descripcion AS descripcion,
-             '{}'::jsonb AS extra
+             jsonb_build_object('cargo_id', c.cargo_id) AS extra
         FROM sigd_org.cargo AS c
-       WHERE ($1 = FALSE OR c.activo = TRUE)
+       WHERE ($1 = FALSE OR c.vigente = TRUE)
        ORDER BY c.nombre`,
   },
   {
@@ -278,24 +256,24 @@ export const CATALOGOS: readonly DefinicionCatalogo[] = [
       SELECT r.codigo      AS codigo,
              r.nombre      AS nombre,
              r.descripcion AS descripcion,
-             '{}'::jsonb   AS extra
+             jsonb_build_object('rol_id', r.rol_id) AS extra
         FROM sigd_org.rol_sistema AS r
-       WHERE ($1 = FALSE OR r.activo = TRUE)
+       WHERE ($1 = FALSE OR r.vigente = TRUE)
        ORDER BY r.codigo`,
   },
   {
     clave: 'permisos_sistema',
     esquema: 'sigd_org',
     tabla: 'permiso_sistema',
-    descripcion: 'Permisos del sistema con su alcance predeterminado (ABAC).',
-    soloActivos: true,
+    descripcion: 'Permisos del sistema con su ámbito (ABAC).',
+    soloActivos: false,
     sql: `
-      SELECT p.codigo      AS codigo,
-             p.codigo      AS nombre,
-             p.descripcion AS descripcion,
-             jsonb_build_object('alcance_predeterminado', p.alcance_predeterminado) AS extra
+      SELECT p.codigo    AS codigo,
+             p.nombre    AS nombre,
+             NULL::text  AS descripcion,
+             jsonb_build_object('permiso_id', p.permiso_id, 'ambito', p.ambito) AS extra
         FROM sigd_org.permiso_sistema AS p
-       WHERE ($1 = FALSE OR p.activo = TRUE)
+       WHERE ($1::boolean IS NOT NULL)
        ORDER BY p.codigo`,
   },
   {

@@ -129,6 +129,14 @@ describe('Consulta RutaDoc', () => {
     expect(repo.obtener).toHaveBeenCalledWith(fila.idExpediente);
   });
 
+  it('deniega a un operador sin área asignada', async () => {
+    const servicio = new ServicioRutaDoc(repositorioSimulado());
+    await expect(servicio.listar(filtros, {
+      id: 'operador-sin-area',
+      roles: ['MESA_PARTES'],
+    })).rejects.toMatchObject({ status: 403 });
+  });
+
   it('recorta limite + 1 y emite cursor desde el último elemento visible', async () => {
     const repo = repositorioSimulado();
     vi.mocked(repo.listar).mockResolvedValue({ elementos: [fila, { ...fila, idExpediente: 'e3401043-807f-41f3-9de8-a042e4b312d4' }], porEstado: {} });

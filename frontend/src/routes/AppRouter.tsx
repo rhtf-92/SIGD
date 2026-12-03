@@ -25,14 +25,18 @@ import ProyectorResolucionesPage from "../pages/flujos/ProyectorResolucionesPage
 import AdminRoutes from "./AdminRoutes";
 import ProtectedRoute from "./ProtectedRoute";
 
-const ROLES_ADMINISTRACION = ["SUPER_ADMIN"] as const;
+const ROLES_ADMINISTRACION = ["SUPER_ADMIN", "ADMINISTRADOR"] as const;
 const ROLES_DIRECCION = ["DIRECTOR"] as const;
-const ROLES_DOCENCIA = ["DOCENTE"] as const;
+const ROLES_DOCENCIA = ["DOCENTE", "SECRETARIO", "ESPECIALISTA"] as const;
 const ROLES_MESA_PARTES = ["MESA_PARTES"] as const;
-const ROLES_MESA_PARTES_Y_DIRECCION = [...ROLES_MESA_PARTES, ...ROLES_DIRECCION];
+const ROLES_MESA_PARTES_Y_DIRECCION = [
+  ...ROLES_MESA_PARTES,
+  ...ROLES_DIRECCION,
+  ...ROLES_ADMINISTRACION,
+];
 const ROLES_ESTUDIANTE = ["ESTUDIANTE", "CIUDADANO"] as const;
 const ROLES_TABLERO = [...ROLES_ADMINISTRACION, ...ROLES_DIRECCION];
-const ROLES_CASILLA = [...ROLES_ESTUDIANTE, ...ROLES_DIRECCION];
+const ROLES_CASILLA = [...ROLES_ESTUDIANTE, ...ROLES_DIRECCION, ...ROLES_ADMINISTRACION];
 
 function InicioPorRol() {
   const usuarioRol = useAuthStore((state) => state.usuario?.rol);

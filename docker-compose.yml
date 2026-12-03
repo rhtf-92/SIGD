@@ -15,12 +15,14 @@ services:
       test: ["CMD-SHELL", "pg_isready -U postgres -d sigd_prueba"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+      start_period: 40s
 
   # 2. Almacenamiento de Objetos S3
   minio:
     image: cgr.dev/chainguard/minio:latest
     container_name: sigd_minio
+    command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadminpassword
@@ -49,6 +51,7 @@ services:
     working_dir: /app
     volumes:
       - ./backend:/app
+      - /app/node_modules
     command: sh -c "npm install && npm run dev"
     environment:
       PORT: 3000
@@ -76,6 +79,7 @@ services:
     working_dir: /app
     volumes:
       - ./frontend:/app
+      - /app/node_modules
     command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
     environment:
       VITE_API_BASE_URL: http://localhost:3000/api/v1

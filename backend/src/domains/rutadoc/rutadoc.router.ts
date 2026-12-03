@@ -77,11 +77,14 @@ export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDo
   router.get('/expedientes/indicadores', async (req, res) => {
     const actor = await proveedorActor.obtenerActor(req);
     if (!actor) throw new UnauthorizedError();
-    const puedeVerTodasLasAreas = actor.roles.some((rol) => ['SUPER_ADMIN', 'DIRECTOR'].includes(rol));
+    const puedeVerTodasLasAreas = actor.roles.some((rol) =>
+      ['SUPER_ADMIN', 'ADMINISTRADOR', 'DIRECTOR'].includes(rol));
     if (!puedeVerTodasLasAreas && !actor.unidadOrganicaId) {
-      throw new ForbiddenError({ detail: 'El perfil del usuario no tiene un área asignada.' });
+      res.json({ volumenActivo: 0, urgentes: 0, proximosAVencer: 0 });
+      return;
     }
-    if (!actor.roles.some((rol) => ['DOCENTE', 'DIRECTOR', 'MESA_PARTES', 'SUPER_ADMIN'].includes(rol))) {
+    if (!actor.roles.some((rol) =>
+      ['DOCENTE', 'DIRECTOR', 'MESA_PARTES', 'SUPER_ADMIN', 'ADMINISTRADOR', 'SECRETARIO', 'ESPECIALISTA'].includes(rol))) {
       throw new ForbiddenError();
     }
     res.json(await servicioSla.obtenerIndicadores(puedeVerTodasLasAreas ? null : actor.unidadOrganicaId));
@@ -89,7 +92,8 @@ export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDo
   router.get('/areas', async (req, res) => {
     const actor = await proveedorActor.obtenerActor(req);
     if (!actor) throw new UnauthorizedError();
-    if (!actor.roles.some((rol) => ['DOCENTE', 'DIRECTOR', 'MESA_PARTES', 'SUPER_ADMIN'].includes(rol))) {
+    if (!actor.roles.some((rol) =>
+      ['DOCENTE', 'DIRECTOR', 'MESA_PARTES', 'SUPER_ADMIN', 'ADMINISTRADOR', 'SECRETARIO', 'ESPECIALISTA'].includes(rol))) {
       throw new ForbiddenError();
     }
     const resultado = await pool.query<{ id: string; nombre: string }>(`
@@ -102,7 +106,8 @@ export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDo
   router.put('/expedientes/:id/clasificacion-ccd', async (req, res) => {
     const actor = await proveedorActor.obtenerActor(req);
     if (!actor) throw new UnauthorizedError();
-    if (!actor.roles.some((rol) => ['DOCENTE', 'DIRECTOR', 'MESA_PARTES', 'SUPER_ADMIN'].includes(rol))) {
+    if (!actor.roles.some((rol) =>
+      ['DOCENTE', 'DIRECTOR', 'MESA_PARTES', 'SUPER_ADMIN', 'ADMINISTRADOR', 'SECRETARIO', 'ESPECIALISTA'].includes(rol))) {
       throw new ForbiddenError();
     }
     const expedienteId = idSchema.parse(req.params.id);

@@ -79,6 +79,13 @@ describe("Validador público CVD — ENT-M04-05 (F_ADRIANO)", () => {
     expect(extraerCvdDeTexto("sin código aquí")).toBeNull();
   });
 
+  it("acepta el CVD compacto hexadecimal y lo extrae desde texto", () => {
+    const codigo = "CVD-2026-C896E2332DD925E9";
+    expect(validarCvd(codigo).valido).toBe(true);
+    expect(aplicarMascaraCvd("cvd2026c896e2332dd925e9")).toBe(codigo);
+    expect(extraerCvdDeTexto(`Verificar ${codigo}`)).toBe(codigo);
+  });
+
   it("5. el cronómetro cuenta solo días hábiles (excluye sábado y domingo)", () => {
     // Lun 2026-09-07 → Lun 2026-09-14: 5 hábiles (lun–vie), fin de semana excluido
     expect(diasHabilesEntre("2026-09-07T08:00:00-05:00", "2026-09-14T08:00:00-05:00")).toBe(5);

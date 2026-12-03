@@ -1,0 +1,113 @@
+﻿=== SEED (lineas y contenido) ===
+3
+INSERT INTO sigd_auth.persona (id_persona, tipo, id_documento, id_tipo_documento)
+VALUES
+    (
+=== COLUMNAS cuenta_usuario ===
+                              Table "sigd_auth.cuenta_usuario"
+        Column         |           Type           | Collation | Nullable |      Default      
+-----------------------+--------------------------+-----------+----------+-------------------
+ id_usuario            | uuid                     |           | not null | gen_random_uuid()
+ id_persona            | uuid                     |           | not null | 
+ usuario               | character varying(60)    |           | not null | 
+ correo                | character varying(160)   |           | not null | 
+ password_hash         | character varying(255)   |           | not null | 
+ activo                | boolean                  |           | not null | true
+ ultimo_acceso         | timestamp with time zone |           |          | 
+ creado_en             | timestamp with time zone |           | not null | now()
+ debe_cambiar_password | boolean                  |           | not null | false
+Indexes:
+    "pk_cuenta_usuario" PRIMARY KEY, btree (id_usuario)
+    "cuenta_usuario_correo_key" UNIQUE CONSTRAINT, btree (correo)
+    "cuenta_usuario_usuario_key" UNIQUE CONSTRAINT, btree (usuario)
+    "idx_cuenta_usuario_persona" btree (id_persona)
+Check constraints:
+    "chk_cuenta_usuario_algoritmo" CHECK (password_hash::text ~~ '$argon2id$%'::text)
+Foreign-key constraints:
+    "cuenta_usuario_id_persona_fkey" FOREIGN KEY (id_persona) REFERENCES sigd_auth.persona(id_persona) ON DELETE RESTRICT
+Referenced by:
+    TABLE "sigd_org.asignacion_personal" CONSTRAINT "asignacion_personal_id_usuario_fkey" FOREIGN KEY (id_usuario) REFERENCES sigd_auth.cuenta_usuario(id_usuario) ON DELETE CASCADE
+    TABLE "sigd_org.encargatura_despacho" CONSTRAINT "encargatura_despacho_titular_usuario_id_fkey" FOREIGN KEY (titular_usuario_id) REFERENCES sigd_auth.cuenta_usuario(id_usuario) ON DELETE RESTRICT
+    TABLE "sigd_org.encargatura_despacho" CONSTRAINT "encargatura_despacho_usuario_id_fkey" FOREIGN KEY (usuario_id) REFERENCES sigd_auth.cuenta_usuario(id_usuario) ON DELETE CASCADE
+    TABLE "sigd_org.facultad_despacho" CONSTRAINT "facultad_despacho_usuario_id_fkey" FOREIGN KEY (usuario_id) REFERENCES sigd_auth.cuenta_usuario(id_usuario) ON DELETE CASCADE
+    TABLE "sigd_auth.notificacion_casilla" CONSTRAINT "notificacion_casilla_usuario_id_fkey" FOREIGN KEY (usuario_id) REFERENCES sigd_auth.cuenta_usuario(id_usuario) ON DELETE CASCADE
+    TABLE "sigd_auth.perfil_usuario" CONSTRAINT "perfil_usuario_id_usuario_fkey" FOREIGN KEY (id_usuario) REFERENCES sigd_auth.cuenta_usuario(id_usuario) ON DELETE CASCADE
+    TABLE "sigd_auth.sesion_usuario" CONSTRAINT "sesion_usuario_id_usuario_fkey" FOREIGN KEY (id_usuario) REFERENCES sigd_auth.cuenta_usuario(id_usuario) ON DELETE CASCADE
+    TABLE "sigd_org.usuario_rol" CONSTRAINT "usuario_rol_id_usuario_fkey" FOREIGN KEY (id_usuario) REFERENCES sigd_auth.cuenta_usuario(id_usuario) ON DELETE CASCADE
+Triggers:
+    tr_cuenta_radiar_registro_ciudadano AFTER INSERT ON sigd_auth.cuenta_usuario FOR EACH ROW EXECUTE FUNCTION sigd_auth.trg_radiar_registro_ciudadano()
+
+=== COLUMNAS persona ===
+                                 Table "sigd_auth.persona"
+        Column        |           Type           | Collation | Nullable |      Default      
+----------------------+--------------------------+-----------+----------+-------------------
+ id_persona           | uuid                     |           | not null | gen_random_uuid()
+ tipo                 | character varying(20)    |           | not null | 
+ id_documento         | character varying(20)    |           | not null | 
+ creado_en            | timestamp with time zone |           | not null | now()
+ id_tipo_documento    | smallint                 |           |          | 
+ direccion            | character varying(255)   |           |          | 
+ ubigeo_distrito      | character varying(6)     |           |          | 
+ referencia_domicilio | character varying(200)   |           |          | 
+Indexes:
+    "pk_persona" PRIMARY KEY, btree (id_persona)
+    "idx_persona_documento_tipo" btree (id_tipo_documento, id_documento)
+    "uq_persona_documento" UNIQUE CONSTRAINT, btree (tipo, id_documento)
+Check constraints:
+    "chk_persona_tipo" CHECK (tipo::text = ANY (ARRAY['NATURAL'::character varying, 'JURIDICA'::character varying]::text[]))
+Foreign-key constraints:
+    "persona_id_tipo_documento_fkey" FOREIGN KEY (id_tipo_documento) REFERENCES sigd_auth.tipos_documento(id_tipo_documento)
+Referenced by:
+    TABLE "sigd_auth.consentimiento_datos" CONSTRAINT "consentimiento_datos_id_persona_fkey" FOREIGN KEY (id_persona) REFERENCES sigd_auth.persona(id_persona) ON DELETE CASCADE
+    TABLE "sigd_auth.cuenta_usuario" CONSTRAINT "cuenta_usuario_id_persona_fkey" FOREIGN KEY (id_persona) REFERENCES sigd_auth.persona(id_persona) ON DELETE RESTRICT
+    TABLE "sigd_tra.expediente" CONSTRAINT "expediente_solicitante_id_fkey" FOREIGN KEY (solicitante_id) REFERENCES sigd_auth.persona(id_persona) ON DELETE RESTRICT
+    TABLE "sigd_doc.expediente" CONSTRAINT "expediente_solicitante_id_fkey" FOREIGN KEY (solicitante_id) REFERENCES sigd_auth.persona(id_persona) ON DELETE RESTRICT
+    TABLE "sigd_auth.persona_documento_historial" CONSTRAINT "persona_documento_historial_id_persona_fkey" FOREIGN KEY (id_persona) REFERENCES sigd_auth.persona(id_persona) ON DELETE CASCADE
+    TABLE "sigd_auth.persona_juridica" CONSTRAINT "persona_juridica_id_persona_fkey" FOREIGN KEY (id_persona) REFERENCES sigd_auth.persona(id_persona) ON DELETE CASCADE
+    TABLE "sigd_auth.persona_natural" CONSTRAINT "persona_natural_id_persona_fkey" FOREIGN KEY (id_persona) REFERENCES sigd_auth.persona(id_persona) ON DELETE CASCADE
+    TABLE "sigd_auth.representacion_legal" CONSTRAINT "representacion_legal_id_persona_juridica_fkey" FOREIGN KEY (id_persona_juridica) REFERENCES sigd_auth.persona(id_persona) ON DELETE CASCADE
+    TABLE "sigd_auth.representacion_legal" CONSTRAINT "representacion_legal_id_persona_natural_fkey" FOREIGN KEY (id_persona_natural) REFERENCES sigd_auth.persona(id_persona) ON DELETE CASCADE
+
+=== COLUMNAS perfil_usuario ===
+                             Table "sigd_auth.perfil_usuario"
+            Column            |           Type           | Collation | Nullable | Default 
+------------------------------+--------------------------+-----------+----------+---------
+ id_usuario                   | uuid                     |           | not null | 
+ cargo_id                     | uuid                     |           |          | 
+ area_id                      | uuid                     |           |          | 
+ telefono                     | character varying(20)    |           |          | 
+ firma_electronica_habilitada | boolean                  |           | not null | false
+ actualizado_en               | timestamp with time zone |           | not null | now()
+Indexes:
+    "pk_perfil_usuario" PRIMARY KEY, btree (id_usuario)
+Foreign-key constraints:
+    "perfil_usuario_id_usuario_fkey" FOREIGN KEY (id_usuario) REFERENCES sigd_auth.cuenta_usuario(id_usuario) ON DELETE CASCADE
+
+=== ALGORITMO HASH ===
+C:\Users\lopez\Desktop\Renato\SIGD\backend\src\domains\identicore\argon2.service.ts:3: export interface Argon2Options {
+C:\Users\lopez\Desktop\Renato\SIGD\backend\src\domains\identicore\argon2.service.ts:11: interface Argon2NativeModule {
+C:\Users\lopez\Desktop\Renato\SIGD\backend\src\domains\identicore\argon2.service.ts:14: default?: Argon2NativeModule;
+C:\Users\lopez\Desktop\Renato\SIGD\backend\src\domains\identicore\argon2.service.ts:17: const DEFAULT_OPTIONS: Required<Argon2Options> = {
+C:\Users\lopez\Desktop\Renato\SIGD\backend\src\domains\identicore\argon2.service.ts:18: type: 2, // 2 = argon2id conforme a RFC 9106 y especificación IESTP Suiza
+C:\Users\lopez\Desktop\Renato\SIGD\backend\src\domains\identicore\argon2.service.ts:22: hashLength: 64, // 64 bytes (128 hex chars) para scrypt fallback institucional
+C:\Users\lopez\Desktop\Renato\SIGD\backend\src\domains\identicore\argon2.service.ts:27: let argon2ModuleCache: Argon2NativeModule | null | undefined = undefined;
+C:\Users\lopez\Desktop\Renato\SIGD\backend\src\domains\identicore\argon2.service.ts:29: async function getArgon2Module(): Promise<Argon2NativeModule | null> {
+C:\Users\lopez\Desktop\Renato\SIGD\backend\src\domains\identicore\argon2.service.ts:30: if (argon2ModuleCache !== undefined) {
+C:\Users\lopez\Desktop\Renato\SIGD\backend\src\domains\identicore\argon2.service.ts:31: return argon2ModuleCache;
+=== DONDE APARECE director.demo ===
+=== TABLAS DE ROLES ===
+                   List of tables
+  Schema  |         Name         | Type  |  Owner   
+----------+----------------------+-------+----------
+ sigd_org | area                 | table | postgres
+ sigd_org | asignacion_personal  | table | postgres
+ sigd_org | calendario_laboral   | table | postgres
+ sigd_org | cargo                | table | postgres
+ sigd_org | encargatura_despacho | table | postgres
+ sigd_org | facultad_despacho    | table | postgres
+ sigd_org | permiso_sistema      | table | postgres
+ sigd_org | rol_permiso          | table | postgres
+ sigd_org | rol_sistema          | table | postgres
+ sigd_org | usuario_rol          | table | postgres
+(10 rows)
+

@@ -5,29 +5,8 @@
 
 CREATE SCHEMA IF NOT EXISTS sigd_auth;
 
-CREATE TABLE IF NOT EXISTS sigd_auth.cuenta_usuario (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid()
-);
-
 CREATE SCHEMA IF NOT EXISTS sigd_org;
-
-CREATE TABLE IF NOT EXISTS sigd_org.area (
-    area_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    nombre  TEXT NOT NULL,
-    vigente BOOLEAN NOT NULL DEFAULT true
-);
-
 CREATE SCHEMA IF NOT EXISTS sigd_tra;
-
-CREATE TABLE IF NOT EXISTS sigd_tra.expediente (
-    expediente_id      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    numero             TEXT NOT NULL UNIQUE,
-    dni_solicitante    CHAR(8),
-    tipo_documental_id UUID NOT NULL,
-    solicitante_id     UUID NOT NULL,
-    area_destino_id    UUID NOT NULL,
-    fecha_radicacion   TIMESTAMPTZ NOT NULL DEFAULT now()
-);
 
 CREATE SCHEMA IF NOT EXISTS sigd_rut;
 

@@ -234,8 +234,13 @@ export class RadicacionVirtualService {
   ): Promise<ExpedienteInsertado> {
     const documento = await cliente.query<FilaExpediente>(
       `INSERT INTO sigd_doc.expediente
-         (tipo_tramite_id, codigo_expediente, asunto, solicitante_id, estado, fecha_registro, fecha_limite)
-       VALUES ($1, $2, $3, $4, 'REGISTRADO', $5, $6)
+         (tipo_tramite_id, codigo_expediente, asunto, area_actual_id, solicitante_id,
+          estado, fecha_registro, fecha_limite)
+       VALUES (
+         $1, $2, $3,
+         (SELECT area_id FROM sigd_org.area WHERE codigo = 'MESA_PARTES' AND vigente = TRUE LIMIT 1),
+         $4, 'REGISTRADO', $5, $6
+       )
        RETURNING expediente_id::text AS expediente_id`,
       [
         datos.idTipoTramiteTupa,
@@ -256,7 +261,11 @@ export class RadicacionVirtualService {
       `INSERT INTO sigd_tra.expediente
          (codigo_expediente, numero, dni_solicitante, tipo_documental_id, solicitante_id,
           area_destino_id, estado, fecha_radicacion, fecha_limite)
-       VALUES ($1, $1, NULL, $2, $3, NULL, 'REGISTRADO', $4, $5)
+       VALUES (
+         $1, $1, NULL, $2, $3,
+         (SELECT area_id FROM sigd_org.area WHERE codigo = 'MESA_PARTES' AND vigente = TRUE LIMIT 1),
+         'REGISTRADO', $4, $5
+       )
        RETURNING expediente_id::text AS expediente_id`,
       [
         cut,

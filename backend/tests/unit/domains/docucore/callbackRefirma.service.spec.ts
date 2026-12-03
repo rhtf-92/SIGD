@@ -8,7 +8,7 @@ describe('registrarCallbackRefirma', () => {
     const cvd = 'CVD-2026-RD-000001-A3F2';
     const query = vi.fn()
       .mockResolvedValueOnce({
-        rows: [{ id_documento_adjunto: documentoId }],
+        rows: [{ documento_adjunto_id: documentoId }],
         rowCount: 1,
       })
       .mockResolvedValueOnce({
@@ -28,6 +28,7 @@ describe('registrarCallbackRefirma', () => {
 
     expect(resultado).toBe(cvd);
     expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls[0][0]).toContain('WHERE documento_adjunto_id = $1');
     expect(query.mock.calls[1][0]).toContain(
       "to_char($4::timestamptz, 'YYYY') || '-RD-'",
     );

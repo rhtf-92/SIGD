@@ -107,7 +107,14 @@ function createStore() {
           window.localStorage.setItem("sigd_token", data.accessToken);
           window.localStorage.setItem("token", data.accessToken);
           if (data.usuario?.rol) {
-            window.localStorage.setItem("sigd_rol", data.usuario.rol);
+            const aliasRol: Record<string, string> = {
+              ADMINISTRADOR: "SUPER_ADMIN",
+              SECRETARIO: "DOCENTE",
+              ESPECIALISTA: "DOCENTE",
+              CIUDADANO: "ESTUDIANTE",
+            };
+            const rolNormalizado = aliasRol[data.usuario.rol.toUpperCase()] ?? data.usuario.rol;
+            window.localStorage.setItem("sigd_rol", rolNormalizado);
           }
           if (!window.localStorage.getItem("sigd_permisos")) {
             window.localStorage.setItem("sigd_permisos", JSON.stringify(permisosIniciales));

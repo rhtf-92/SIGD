@@ -30,6 +30,9 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1143.0",
     "@aws-sdk/s3-request-presigner": "^3.1143.0",
+    "@signpdf/placeholder-pdf-lib": "^4.1.0",
+    "@signpdf/signer-p12": "^4.1.0",
+    "@signpdf/signpdf": "^4.1.0",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "argon2": "^0.45.1",
@@ -38,6 +41,7 @@
     "express": "^5.1.0",
     "ioredis": "^6.0.0",
     "jsonwebtoken": "^9.0.3",
+    "node-forge": "^1.4.4",
     "pdf-lib": "^1.17.1",
     "pg": "^8.14.1",
     "qrcode": "^1.5.4",

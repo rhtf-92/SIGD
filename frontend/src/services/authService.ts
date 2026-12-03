@@ -56,7 +56,7 @@ const MAPEO_ROLES_BACKEND: Record<string, RolCanonicoId> = {
   CIUDADANO: "ESTUDIANTE",
 };
 
-function normalizarRol(rol: string): RolCanonicoId {
+export function normalizarRol(rol: string): RolCanonicoId {
   const rolNormalizado = rol.trim().toUpperCase();
   if (ROLES_CONOCIDOS.includes(rolNormalizado as RolCanonicoId)) {
     return rolNormalizado as RolCanonicoId;

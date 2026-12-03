@@ -6,7 +6,9 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 const backendProxyTarget =
-  process.env.SIGD_BACKEND_PROXY_TARGET ?? "http://localhost:3000";
+  process.env.SIGD_BACKEND_PROXY_TARGET ??
+  process.env.VITE_PROXY_TARGET ??
+  "http://localhost:3000";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],

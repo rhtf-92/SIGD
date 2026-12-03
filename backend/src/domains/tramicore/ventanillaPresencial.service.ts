@@ -153,7 +153,10 @@ export class VentanillaPresencialService {
            $2,
             $3,
             $4,
-            $5::uuid,
+            COALESCE(
+              $5::uuid,
+              (SELECT area_id FROM sigd_org.area WHERE codigo = 'MESA_PARTES' AND vigente = TRUE LIMIT 1)
+            ),
            'RECEPCIONADO',
            $6,
            $7
@@ -175,7 +178,14 @@ export class VentanillaPresencialService {
           `INSERT INTO sigd_doc.expediente
              (tipo_tramite_id, codigo_expediente, asunto, area_actual_id, solicitante_id,
               estado, fecha_registro, fecha_limite)
-           VALUES ($1, $2, $3, $4::uuid, $5, 'REGISTRADO', $6, $7)`,
+           VALUES (
+             $1, $2, $3,
+             COALESCE(
+               $4::uuid,
+               (SELECT area_id FROM sigd_org.area WHERE codigo = 'MESA_PARTES' AND vigente = TRUE LIMIT 1)
+             ),
+             $5, 'REGISTRADO', $6, $7
+           )`,
           [
             tipoTramite.tipo_tramite_id,
             cut,
