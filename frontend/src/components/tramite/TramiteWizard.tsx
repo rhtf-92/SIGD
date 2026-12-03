@@ -88,7 +88,7 @@ export const TramiteWizard: React.FC<TramiteWizardProps> = ({
   return (
     <div className={`space-y-6 ${className}`}>
       {/* 1. RENDERIZADO MODULAR SEGÚN EL PASO ACTIVO */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-xs">
+      <div className={`rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-xs${state.cargoEmitido && modalAbierto ? ' print:hidden' : ''}`}>
         {state.currentStep === 1 && (
           <StepIdentificacion
             data={state.identificacion}

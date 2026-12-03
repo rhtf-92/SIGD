@@ -114,7 +114,7 @@ export default function CargoDigitalModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="titulo-cargo-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4 backdrop-blur-sm print:static print:inset-auto print:overflow-visible print:bg-white print:p-0"
     >
       <div
         ref={dialogRef}
