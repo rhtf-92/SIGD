@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import type { ReactNode } from "react";
 
@@ -7,20 +8,43 @@ interface Props {
   areas: OpcionCatalogo[];
   cargos: OpcionCatalogo[];
   roles: OpcionCatalogo[];
+  perfil?: "tesoreria";
   onClose: () => void;
   onSave: (datos: CrearUsuarioDTO) => Promise<unknown>;
 }
 
-export default function UserCreateModal({ areas, cargos, roles, onClose, onSave }: Props) {
-  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<CrearUsuarioDTO>({
-    defaultValues: { tipo: "NATURAL" },
+export default function UserCreateModal({ areas, cargos, roles, perfil, onClose, onSave }: Props) {
+  const areaTesoreria = areas.find((item) => /tesorer[ií]a/i.test(item.nombre));
+  const cargoTesoreria = cargos.find((item) => /tesorer[ií]a/i.test(item.nombre));
+  const rolTesoreria = roles.find((item) => /personal de tesorer[ií]a/i.test(item.nombre));
+  const { register, handleSubmit, getValues, setValue, formState: { errors, isSubmitting } } = useForm<CrearUsuarioDTO>({
+    defaultValues: {
+      tipo: "NATURAL",
+      ...(perfil === "tesoreria" ? {
+        areaId: areaTesoreria?.id,
+        cargoId: cargoTesoreria?.id,
+        rolId: rolTesoreria?.id,
+      } : {}),
+    },
   });
+
+  useEffect(() => {
+    if (perfil !== "tesoreria") return;
+    // Los catálogos llegan de forma asíncrona después de abrir el modal.
+    // Completar únicamente los campos vacíos evita sobrescribir lo que el admin ya editó.
+    const area = areas.find((item) => /tesorer[ií]a/i.test(item.nombre));
+    const cargo = cargos.find((item) => /tesorer[ií]a/i.test(item.nombre));
+    const rol = roles.find((item) => /personal de tesorer[ií]a/i.test(item.nombre));
+    if (area && !getValues("areaId")) setValue("areaId", area.id, { shouldValidate: true });
+    if (cargo && !getValues("cargoId")) setValue("cargoId", cargo.id, { shouldValidate: true });
+    if (rol && !getValues("rolId")) setValue("rolId", rol.id, { shouldValidate: true });
+  }, [perfil, areas, cargos, roles, getValues, setValue]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" role="dialog" aria-modal="true" aria-label="Registrar usuario">
       <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
         <div className="mb-5 flex items-start justify-between">
-          <div><h2 className="text-xl font-bold">Registrar usuario</h2><p className="text-sm text-slate-500">Alta institucional persistente con credenciales activas</p></div>
+          <div><h2 className="text-xl font-bold">{perfil === "tesoreria" ? "Registrar usuario de Tesorería" : "Registrar usuario"}</h2><p className="text-sm text-slate-500">Alta institucional persistente con credenciales activas</p></div>
           <button type="button" onClick={onClose} className="rounded-lg px-3 py-1 text-slate-500 hover:bg-slate-100">Cerrar</button>
         </div>
         <form onSubmit={handleSubmit(onSave)} className="grid gap-4 md:grid-cols-2 [&_.campo]:mt-1.5 [&_.campo]:w-full [&_.campo]:rounded-lg [&_.campo]:border [&_.campo]:border-slate-300 [&_.campo]:px-3 [&_.campo]:py-2.5 [&_.campo]:font-normal">

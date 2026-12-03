@@ -17,6 +17,7 @@ export default function UsuariosPage() {
   const [mensaje, setMensaje] = useState("");
   const [errorServidor, setErrorServidor] = useState("");
   const [creando, setCreando] = useState(false);
+  const [creandoTesoreria, setCreandoTesoreria] = useState(false);
 
   const {
     usuarios,
@@ -95,6 +96,7 @@ export default function UsuariosPage() {
             Búsqueda en tiempo real y filtro por estado operativo.
           </p>
           <button type="button" onClick={() => setCreando(true)} className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800">Registrar usuario</button>
+          <button type="button" onClick={() => setCreandoTesoreria(true)} className="rounded-lg border border-emerald-700 px-4 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50">Registrar usuario Tesorería</button>
           {isFetching && !isLoading && (
             <span
               role="status"
@@ -352,13 +354,14 @@ export default function UsuariosPage() {
           }}
         />
       )}
-      {creando && (
-        <UserCreateModal areas={catalogos.areas} cargos={catalogos.cargos} roles={catalogos.roles}
-          onClose={() => setCreando(false)} onSave={async (datos) => {
+      {(creando || creandoTesoreria) && (
+        <UserCreateModal perfil={creandoTesoreria ? "tesoreria" : undefined} areas={catalogos.areas} cargos={catalogos.cargos} roles={catalogos.roles}
+          onClose={() => { setCreando(false); setCreandoTesoreria(false); }} onSave={async (datos) => {
             setErrorServidor("");
             try {
               await crearUsuario(datos);
               setCreando(false);
+              setCreandoTesoreria(false);
               setMensaje("El usuario fue registrado correctamente y ya puede iniciar sesión.");
             } catch (error) {
               setMensaje("");
