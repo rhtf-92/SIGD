@@ -124,6 +124,7 @@ export function crearRouterTramites(
              tipo_tramite_id AS id_tipo_tramite,
              codigo,
              denominacion,
+             descripcion,
              unidad_organica,
              plazo_dias,
              silencio_administrativo,
