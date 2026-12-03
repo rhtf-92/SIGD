@@ -5,6 +5,7 @@ import { AtenderExpedienteSchema } from './dto/atenderExpediente.dto.js';
 import { ArchivarExpedienteSchema } from './dto/archivarExpediente.dto.js';
 import { derivarExpediente, atenderExpediente, archivarExpediente, registrarActuacion } from './derivaciones.service.js';
 import { NotFoundError, ValidationError } from '../../shared/domain/errors/index.js';
+import { despacharOutboxInmediato } from '../../audit/outbox-inmediato.js';
 
 export function crearRouterDerivaciones(pool: Pool): Router {
   const router = Router();
@@ -28,6 +29,7 @@ export function crearRouterDerivaciones(pool: Pool): Router {
 
         // 4. Confirmar transacción
         await cliente.query('COMMIT');
+        await despacharOutboxInmediato(pool);
 
         res.status(200).json({
           ok: true,
@@ -60,6 +62,7 @@ export function crearRouterDerivaciones(pool: Pool): Router {
         await cliente.query('BEGIN');
         await atenderExpediente(cliente, expedienteId, datos);
         await cliente.query('COMMIT');
+        await despacharOutboxInmediato(pool);
         res.status(200).json({
           ok: true,
           mensaje: 'Atención resolutiva registrada exitosamente.',
@@ -86,6 +89,7 @@ export function crearRouterDerivaciones(pool: Pool): Router {
         await cliente.query('BEGIN');
         await archivarExpediente(cliente, expedienteId, datos);
         await cliente.query('COMMIT');
+        await despacharOutboxInmediato(pool);
         res.status(200).json({
           ok: true,
           mensaje: 'Archivado fisico registrado exitosamente.',
@@ -163,6 +167,7 @@ export function crearRouterDerivaciones(pool: Pool): Router {
         await registrarActuacion(cliente, expedienteId, 'OBSERVACION', { motivo }, 'ExpedienteObservado');
 
         await cliente.query('COMMIT');
+        await despacharOutboxInmediato(pool);
 
         res.status(200).json({
           ok: true,
@@ -198,6 +203,7 @@ export function crearRouterDerivaciones(pool: Pool): Router {
         await registrarActuacion(cliente, expedienteId, 'CORRECCION', { motivo }, 'ExpedienteSubsanado');
 
         await cliente.query('COMMIT');
+        await despacharOutboxInmediato(pool);
 
         res.status(200).json({
           ok: true,

@@ -383,7 +383,14 @@ export default function ConsultaExpedientePublico({
               <div className="sigd-tracker-stepper-wrap sigd-tracker-reveal sigd-tracker-reveal--d1">
                 <p className="sigd-tracker-stepper-heading">
                   <span>Estado del Flujo Documentario</span>
-                  <span>Etapa {pasoActual + 1} de {ETAPAS_TRAMITE.length}</span>
+                  <span>
+                    Etapa {pasoActual + 1} de {ETAPAS_TRAMITE.length} ·{' '}
+                    {pasoActual >= 2
+                      ? '100% (Documentación realizada al 100%)'
+                      : pasoActual === 1
+                        ? '55% (En proceso / Pasó de área)'
+                        : '25% (Documentación en proceso)'}
+                  </span>
                 </p>
                 <div className="sigd-tracker-stepper-stage">
                   <div className="sigd-tracker-stepper-track" aria-hidden="true">

@@ -1,7 +1,8 @@
-import type { PoolClient } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { EVENTO_CASILLA, type BusSse } from '../modules/corelink/sseStream.service.js';
 import type { BridgeNotificacion } from '../core/realtime/bridge-notificacion.js';
+import { enviarCorreoNotificacionTramite } from '../core/notifications/email.service.js';
 import type { DespachadorEvento, EventoPendiente } from './outbox-worker.js';
 
 const EVENTOS_DIRECTOS = new Set([
@@ -11,12 +12,20 @@ const EVENTOS_DIRECTOS = new Set([
   'resolucion_emitida',
 ]);
 
+const EVENTOS_SEGUIMIENTO_RUTADOC = new Set([
+  'ExpedienteRadicado',
+  'ExpedienteDerivado',
+  'ExpedienteSubsanado',
+  'ExpedienteArchivado',
+]);
+
 const datosRutaDoc = z.object({
   destinatario_usuario_id: z.guid(),
   identidad: z.object({ expediente_id: z.guid(), movimiento_id: z.guid() }),
   datos_especificos: z.object({
     motivo: z.string().optional(),
     resultado_resumen: z.string().optional(),
+    areaId: z.string().optional(),
   }),
 });
 
@@ -51,7 +60,7 @@ interface DatosDeposito {
 }
 
 async function prepararRutaDoc(
-  cliente: PoolClient, evento: EventoPendiente, observado: boolean,
+  cliente: PoolClient, evento: EventoPendiente,
 ): Promise<DatosDeposito> {
   const payload = datosRutaDoc.safeParse(evento.payload);
   if (!payload.success) throw new Error('El evento RutaDoc no contiene un destinatario y una actuación válidos.');
@@ -66,12 +75,78 @@ async function prepararRutaDoc(
   const destinatario = rows[0];
   if (!destinatario) throw new Error('El destinatario de Casilla no es una cuenta activa del solicitante.');
 
+  if (evento.tipo_evento === 'ExpedienteObservado') {
+    return {
+      destinatario,
+      asunto: 'Expediente observado',
+      cut: destinatario.codigo_expediente,
+      tipoActo: 'NOTIFICACION DE OBSERVACION',
+      cuerpo: datos_especificos.motivo,
+      referencia: identidad.movimiento_id,
+    };
+  }
+
+  if (evento.tipo_evento === 'ExpedienteAtendido') {
+    return {
+      destinatario,
+      asunto: 'Documentación realizada al 100% — Expediente atendido',
+      cut: destinatario.codigo_expediente,
+      tipoActo: null,
+      cuerpo: datos_especificos.resultado_resumen,
+      referencia: identidad.movimiento_id,
+    };
+  }
+
+  if (evento.tipo_evento === 'ExpedienteRadicado') {
+    return {
+      destinatario,
+      asunto: 'Documentación en proceso — Expediente radicado',
+      cut: destinatario.codigo_expediente,
+      tipoActo: 'NOTIFICACION DE INICIO DE PROCESO',
+      cuerpo: 'Su documentación fue recibida y ya se encuentra en proceso de atención.',
+      referencia: identidad.movimiento_id,
+    };
+  }
+
+  if (evento.tipo_evento === 'ExpedienteDerivado') {
+    let areaNombre: string | null = null;
+    if (datos_especificos.areaId && /^[0-9a-f-]{36}$/i.test(datos_especificos.areaId)) {
+      const areaRes = await cliente.query<{ nombre: string }>(
+        'SELECT nombre FROM sigd_org.area WHERE area_id = $1::uuid',
+        [datos_especificos.areaId],
+      );
+      areaNombre = areaRes.rows[0]?.nombre ?? null;
+    }
+    const detalleMotivo = datos_especificos.motivo ? ` Proveído: ${datos_especificos.motivo}` : '';
+    return {
+      destinatario,
+      asunto: areaNombre ? `Tu trámite pasó al área: ${areaNombre}` : 'Tu trámite pasó de área',
+      cut: destinatario.codigo_expediente,
+      tipoActo: 'NOTIFICACION DE PASE DE AREA',
+      cuerpo: areaNombre
+        ? `Su documentación pasó al área de ${areaNombre}.${detalleMotivo}`
+        : `Su documentación pasó a una nueva área de atención.${detalleMotivo}`,
+      referencia: identidad.movimiento_id,
+    };
+  }
+
+  if (evento.tipo_evento === 'ExpedienteSubsanado') {
+    return {
+      destinatario,
+      asunto: 'Subsanación recibida — Documentación en proceso',
+      cut: destinatario.codigo_expediente,
+      tipoActo: 'NOTIFICACION DE SUBSANACION',
+      cuerpo: datos_especificos.motivo || 'La subsanación fue registrada y su documentación continúa en proceso.',
+      referencia: identidad.movimiento_id,
+    };
+  }
+
   return {
     destinatario,
-    asunto: observado ? 'Expediente observado' : 'Expediente atendido',
+    asunto: 'Documentación realizada al 100% — Expediente finalizado',
     cut: destinatario.codigo_expediente,
-    tipoActo: observado ? 'NOTIFICACION DE OBSERVACION' : null,
-    cuerpo: observado ? datos_especificos.motivo : datos_especificos.resultado_resumen,
+    tipoActo: 'NOTIFICACION DE FINALIZACION',
+    cuerpo: 'Tu documentación ya fue realizada al 100% y el expediente ha sido cerrado formalmente.',
     referencia: identidad.movimiento_id,
   };
 }
@@ -136,8 +211,14 @@ async function prepararDirecto(cliente: PoolClient, evento: EventoPendiente): Pr
 export class DestinoCasilla {
   async depositar(evento: EventoPendiente, cliente: PoolClient): Promise<Deposito | undefined> {
     const observado = evento.tipo_evento === 'ExpedienteObservado';
-    const rutaDoc = observado || evento.tipo_evento === 'ExpedienteAtendido';
+    const rutaDocClasico = observado || evento.tipo_evento === 'ExpedienteAtendido';
+    const rutaDocSeguimiento = EVENTOS_SEGUIMIENTO_RUTADOC.has(evento.tipo_evento);
+    const rutaDoc = rutaDocClasico || rutaDocSeguimiento;
     if (!rutaDoc && !EVENTOS_DIRECTOS.has(evento.tipo_evento)) return;
+
+    if (rutaDocSeguimiento && !evento.payload?.destinatario_usuario_id) {
+      return;
+    }
 
     // Una entrega previa sigue siendo válida aunque su cuenta se desactive después.
     const existente = await cliente.query(
@@ -147,7 +228,7 @@ export class DestinoCasilla {
     if (existente.rows.length > 0) return;
 
     const datos = rutaDoc
-      ? await prepararRutaDoc(cliente, evento, observado)
+      ? await prepararRutaDoc(cliente, evento)
       : await prepararDirecto(cliente, evento);
     const { rows } = await cliente.query<Deposito>(
       `INSERT INTO sigd_auth.notificacion_casilla
@@ -167,7 +248,134 @@ export class DestinoCasilla {
   }
 }
 
-export function crearDespachadorPorDefecto(bus: BusSse, bridge?: BridgeNotificacion | null): DespachadorEvento {
+const EVENTOS_CORREO_RUTADOC = new Set([
+  'ExpedienteRadicado',
+  'ExpedienteDerivado',
+  'ExpedienteObservado',
+  'ExpedienteSubsanado',
+  'ExpedienteAtendido',
+  'ExpedienteArchivado',
+]);
+
+async function notificarCorreoRutaDoc(pool: Pool, evento: EventoPendiente): Promise<void> {
+  if (!EVENTOS_CORREO_RUTADOC.has(evento.tipo_evento)) return;
+  const identidad = evento.payload?.identidad as { expediente_id?: string } | undefined;
+  const expedienteId = identidad?.expediente_id;
+  if (!expedienteId || !/^[0-9a-f-]{36}$/i.test(expedienteId)) return;
+
+  const datosEsp = (evento.payload?.datos_especificos ?? {}) as {
+    areaId?: string;
+    motivo?: string;
+    resultado_resumen?: string;
+  };
+
+  const { rows } = await pool.query<{
+    codigo_expediente: string;
+    correo_notificacion: string | null;
+    nombre_solicitante: string | null;
+    tipo_tramite: string | null;
+    area_destino_nombre: string | null;
+    correo_cuenta: string | null;
+  }>(
+    `SELECT e.codigo_expediente,
+            e.correo_notificacion,
+            e.nombre_solicitante,
+            t.nombre AS tipo_tramite,
+            a.nombre AS area_destino_nombre,
+            c.correo AS correo_cuenta
+       FROM sigd_tra.expediente e
+       LEFT JOIN sigd_doc.tipo_tramite_tupa t ON t.tipo_tramite_id = e.tipo_tramite_id
+       LEFT JOIN sigd_org.area a ON a.area_id = COALESCE($2::uuid, e.area_destino_id)
+       LEFT JOIN sigd_auth.cuenta_usuario c ON c.id_persona = e.solicitante_id AND c.activo = TRUE
+      WHERE e.expediente_id = $1::uuid
+      LIMIT 1`,
+    [expedienteId, datosEsp.areaId && /^[0-9a-f-]{36}$/i.test(datosEsp.areaId) ? datosEsp.areaId : null],
+  );
+  const info = rows[0];
+  if (!info) return;
+
+  const correoPrincipal = info.correo_notificacion || info.correo_cuenta;
+  if (!correoPrincipal) return;
+
+  const areaTexto = info.area_destino_nombre ?? 'Área correspondiente';
+
+  const configPorEvento: Record<string, {
+    asunto: string;
+    tituloEtapa: string;
+    mensajePrincipal: string;
+    porcentajeAvance: number;
+    detalle?: string | null;
+  }> = {
+    ExpedienteRadicado: {
+      asunto: 'Tu documentación ya está en proceso',
+      tituloEtapa: 'Documentación en proceso',
+      mensajePrincipal:
+        'Su expediente ha sido registrado correctamente y su documentación ya se encuentra en proceso de atención.',
+      porcentajeAvance: 25,
+      detalle: null,
+    },
+    ExpedienteDerivado: {
+      asunto: `Tu trámite pasó al área: ${areaTexto}`,
+      tituloEtapa: 'Pase de área registrado',
+      mensajePrincipal: `Su documentación pasó al área de ${areaTexto} para continuar con su trámite.`,
+      porcentajeAvance: 55,
+      detalle: datosEsp.motivo ?? null,
+    },
+    ExpedienteObservado: {
+      asunto: 'Expediente observado — Requiere subsanación',
+      tituloEtapa: 'Trámite observado',
+      mensajePrincipal: 'Su expediente presenta una observación que debe ser subsanada para continuar.',
+      porcentajeAvance: 45,
+      detalle: datosEsp.motivo ?? null,
+    },
+    ExpedienteSubsanado: {
+      asunto: 'Subsanación recibida — Documentación en proceso',
+      tituloEtapa: 'Subsanación registrada',
+      mensajePrincipal: 'Se recibió su subsanación y su documentación continúa en proceso de revisión.',
+      porcentajeAvance: 65,
+      detalle: datosEsp.motivo ?? null,
+    },
+    ExpedienteAtendido: {
+      asunto: '¡Tu documentación ya fue realizada al 100%!',
+      tituloEtapa: 'Documentación realizada al 100%',
+      mensajePrincipal:
+        'Le informamos que su documentación ya fue realizada al 100% y su expediente ha sido atendido.',
+      porcentajeAvance: 100,
+      detalle: datosEsp.resultado_resumen ?? null,
+    },
+    ExpedienteArchivado: {
+      asunto: '¡Tu documentación ya fue realizada al 100%! (Finalizado)',
+      tituloEtapa: 'Trámite finalizado al 100%',
+      mensajePrincipal:
+        'Tu documentación ya fue realizada al 100% y el expediente quedó concluido y archivado formalmente.',
+      porcentajeAvance: 100,
+      detalle: null,
+    },
+  };
+
+  const plantilla = configPorEvento[evento.tipo_evento];
+  if (!plantilla) return;
+
+  await enviarCorreoNotificacionTramite({
+    cut: info.codigo_expediente,
+    correoDestinatario: correoPrincipal,
+    correosAdicionales: [info.correo_cuenta],
+    asunto: plantilla.asunto,
+    tituloEtapa: plantilla.tituloEtapa,
+    mensajePrincipal: plantilla.mensajePrincipal,
+    porcentajeAvance: plantilla.porcentajeAvance,
+    nombreSolicitante: info.nombre_solicitante,
+    tipoTramite: info.tipo_tramite,
+    areaActual: areaTexto,
+    detalle: plantilla.detalle,
+  });
+}
+
+export function crearDespachadorPorDefecto(
+  bus: BusSse,
+  bridge?: BridgeNotificacion | null,
+  pool?: Pool | null,
+): DespachadorEvento {
   const casilla = new DestinoCasilla();
   const publicar = async (tipo: string, datos: Record<string, unknown>) => {
     bus.emitirEvento(tipo, datos);
@@ -179,7 +387,7 @@ export function crearDespachadorPorDefecto(bus: BusSse, bridge?: BridgeNotificac
       const deposito = await casilla.depositar(evento, cliente);
       const metadata = { idEvento: evento.id_evento, correlationId: evento.correlation_id };
       return async () => {
-        const avisos = [];
+        const avisos: Array<Promise<unknown>> = [];
         if (deposito) {
           avisos.push(publicar(EVENTO_CASILLA, { ...deposito, ...metadata, tipoEvento: EVENTO_CASILLA }));
         }
@@ -187,6 +395,13 @@ export function crearDespachadorPorDefecto(bus: BusSse, bridge?: BridgeNotificac
           avisos.push(publicar(evento.tipo_evento, {
             ...evento.payload, ...metadata, tipoEvento: evento.tipo_evento,
           }));
+        }
+        if (pool) {
+          avisos.push(
+            notificarCorreoRutaDoc(pool, evento).catch((err) => {
+              console.error('[OUTBOX][EMAIL] Error al enviar correo post-commit:', err);
+            }),
+          );
         }
         const resultados = await Promise.allSettled(avisos);
         for (const resultado of resultados) {

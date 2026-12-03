@@ -46,7 +46,7 @@ await bridge.iniciar();
 
 const outboxWorker = new OutboxWorker(
   outboxPool,
-  crearDespachadorPorDefecto(busSse, bridge),
+  crearDespachadorPorDefecto(busSse, bridge, outboxPool),
   {
     backoffBaseMs: Number(process.env.OUTBOX_BACKOFF_BASE_MS ?? 1000),
     backoffTechoMs: Number(process.env.OUTBOX_BACKOFF_TECHO_MS ?? 300_000),
