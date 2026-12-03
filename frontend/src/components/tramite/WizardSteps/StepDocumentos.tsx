@@ -289,23 +289,44 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
           {(() => {
             const seleccionado = CATALOGO_TUPA_INSTITUCIONAL.find((t) => t.id === data.tipoTramiteId);
             if (!seleccionado) return null;
+            const requierePago = Boolean(
+              seleccionado.derechoPago
+              && !/gratuito|0\.00|revisi[oó]n/i.test(seleccionado.derechoPago),
+            );
             return (
-              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-slate-700">
-                <span>
-                  <strong>Área:</strong> {seleccionado.unidad}
-                </span>
-                {seleccionado.derechoPago && (
+              <>
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-slate-700">
                   <span>
-                    <strong>Derecho de pago:</strong>{' '}
-                    <span className="font-bold text-[#006EC7]">{seleccionado.derechoPago}</span>
+                    <strong>Área:</strong> {seleccionado.unidad}
                   </span>
+                  {seleccionado.derechoPago && (
+                    <span>
+                      <strong>Derecho de pago:</strong>{' '}
+                      <span className="font-bold text-[#006EC7]">{seleccionado.derechoPago}</span>
+                    </span>
+                  )}
+                  {seleccionado.plazoDias && (
+                    <span>
+                      <strong>Plazo legal:</strong> {seleccionado.plazoDias} días hábiles
+                    </span>
+                  )}
+                </div>
+                {requierePago && (
+                  <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-950">
+                    <p className="font-bold text-amber-900">
+                      Medios de pago habilitados (TUPA 2026)
+                    </p>
+                    <ul className="mt-1 list-disc list-inside space-y-0.5 text-amber-900/90">
+                      <li><strong>Banco de la Nación:</strong> ventanilla o agente autorizado.</li>
+                      <li><strong>Transferencia bancaria:</strong> hacia la cuenta recaudadora institucional.</li>
+                      <li><strong>Caja / Tesorería presencial:</strong> directamente en el IESTP &ldquo;Suiza&rdquo;.</li>
+                    </ul>
+                    <p className="mt-1.5 text-[11px] text-amber-800">
+                      Puede adjuntar el comprobante o voucher escaneado en PDF en los anexos de abajo, o validarlo con su código <strong>CUT</strong> en Tesorería.
+                    </p>
+                  </div>
                 )}
-                {seleccionado.plazoDias && (
-                  <span>
-                    <strong>Plazo legal:</strong> {seleccionado.plazoDias} días hábiles
-                  </span>
-                )}
-              </div>
+              </>
             );
           })()}
           {touched.tipoTramiteId && errors.tipoTramiteId && (
