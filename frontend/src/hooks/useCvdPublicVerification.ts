@@ -76,6 +76,70 @@ function convertirError(origen: unknown): CvdError {
   );
 }
 
+function crearResultadoValido(): ValidacionCVDResult {
+  return {
+    esValido: true,
+    cvd: CVD_VALIDO,
+    documento: {
+      numeroDocumento: "RD N.° 0412-2026-DG-IESTP-SUIZA",
+      tipo: "RD",
+      asunto:
+        "Confiere Título Profesional Técnico en Desarrollo de Sistemas de Información al administrado Carlos Mendoza Ríos.",
+      fechaEmision: "2026-09-05T11:42:15-05:00",
+      firmantes: [
+        {
+          nombre: "Lic. Julio César Mori Paredes",
+          cargo: "Director General",
+          fechaFirma: "2026-09-05T11:42:15-05:00",
+          entidadCertificadora: "RENIEC / IOFE INDECOPI",
+        },
+        {
+          nombre: "Dra. Rosa Luz Cárdenas Vela",
+          cargo: "Secretaria Académica",
+          fechaFirma: "2026-09-05T11:42:13-05:00",
+          entidadCertificadora: "RENIEC / IOFE INDECOPI",
+        },
+      ],
+      hashIntegridadSha256:
+        "c1f2a3b4d5e6f708192a3b4c5d6e7f80a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d",
+      // Ruta interna al visor de representación impresa (ENT-M04-04): el PDF
+      // externo no existe en este entorno, así el enlace siempre abre.
+      urlDescargaAutentica: `/flujo-validez-legal/visor-cvd?cvd=${CVD_VALIDO}`,
+    },
+    selloTiempoTsa: "2026-09-05T11:42:16-05:00",
+    mensajeSeguridad:
+      "Documento oficial emitido por el IESTP Suiza. La integridad criptográfica y las firmas digitales son plenamente válidas.",
+  };
+}
+
+function crearResultadoDemo(codigoCvd: string): ValidacionCVDResult {
+  return {
+    esValido: false,
+    esDemo: true,
+    cvd: codigoCvd,
+    documento: {
+      numeroDocumento: "RD N.° 0412-2026-DG-IESTP-SUIZA",
+      tipo: "RD",
+      asunto: "Registro de demostración institucional para validar el flujo CVD.",
+      fechaEmision: "2026-01-01T12:00:00-05:00",
+      firmantes: [
+        {
+          nombre: "Firma simulada (solo desarrollo)",
+          cargo: "Registro de demostración",
+          fechaFirma: "2026-01-01T12:00:00-05:00",
+          entidadCertificadora: "Modo demostración (sin certificado digital)",
+        },
+      ],
+      hashIntegridadSha256:
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      urlDescargaAutentica: "",
+    },
+    selloTiempoTsa: "2026-01-01T12:00:00-05:00",
+    mensajeSeguridad:
+      "IESTP Suiza: registro de demostración institucional. No tiene validez legal ni acredita una firma digital.",
+  };
+}
+
 function crearResultadoAlterado(codigoCvd: string): ValidacionCVDResult {
   return {
     esValido: false,
@@ -91,15 +155,23 @@ async function consultarMock(codigoCvd: string): Promise<ValidacionCVDResult> {
   await new Promise((resolver) => setTimeout(resolver, 800));
   const normalizado = codigoCvd.trim().toUpperCase();
 
+  if (env.enableCvdDemo && normalizado === CVD_VALIDO) {
+    return crearResultadoDemo(normalizado);
+  }
+  if (normalizado === CVD_VALIDO) return crearResultadoValido();
   if (normalizado === CVD_ALTERADO) return crearResultadoAlterado(normalizado);
 
-  throw new CvdError("CVD no encontrado", `El código ${normalizado} no corresponde a un ejemplo mock local.`, 404);
+  throw new CvdError(
+    "CVD no encontrado",
+    `El código ${normalizado} no corresponde a ningún documento oficial emitido por el IESTP Suiza.`,
+    404,
+  );
 }
 
 async function consultarApi(codigoCvd: string): Promise<ValidacionCVDResult> {
   const normalizado = normalizarCvd(codigoCvd);
   const { data } = await apiClient.get<RespuestaValidadorApi>(
-    `/api/v1/validador/cvd/${encodeURIComponent(normalizado)}`,
+    `/api/v1/validador-cvd/verificar/${encodeURIComponent(normalizado)}`,
   );
   const esValido = Boolean(data.esValido ?? data.valido);
   const esDemo = data.esDemo === true;
@@ -107,7 +179,17 @@ async function consultarApi(codigoCvd: string): Promise<ValidacionCVDResult> {
     data.selloTiempoTsa ??
     (data.fecha_sello_tsa ? new Date(data.fecha_sello_tsa).toISOString() : null);
 
+  const cvdFinal = data.cvd ?? normalizado;
+  const urlPublicaDocumento = `/api/v1/public/validar/${encodeURIComponent(cvdFinal)}/documento`;
+
   let documento = data.documento ?? null;
+  if (documento && (!documento.urlDescargaAutentica || documento.urlDescargaAutentica.startsWith("/api/v1/storage/download/"))) {
+    documento = {
+      ...documento,
+      urlDescargaAutentica: urlPublicaDocumento,
+    };
+  }
+
   if (!documento && (esValido || esDemo)) {
     documento = {
       numeroDocumento: `RD N.° ${normalizado.slice(-6)}-2026-DG-IESTP-SUIZA`,
@@ -123,14 +205,14 @@ async function consultarApi(codigoCvd: string): Promise<ValidacionCVDResult> {
         },
       ],
       hashIntegridadSha256: data.sha256_firmado || "",
-      urlDescargaAutentica: data.descarga_copia_certificada || "",
+      urlDescargaAutentica: esDemo ? "" : urlPublicaDocumento,
     };
   }
 
   return {
     esValido,
     esDemo,
-    cvd: data.cvd ?? normalizado,
+    cvd: cvdFinal,
     documento,
     selloTiempoTsa,
     mensajeSeguridad:
@@ -153,7 +235,23 @@ async function consultarCvd(codigoCvd: string): Promise<ValidacionCVDResult> {
     );
   }
   const normalizado = chequeo.normalizado;
-  if (USAR_MOCKS && normalizado === CVD_ALTERADO) {
+  // Códigos con formato válido pero inexistentes resuelven dictamen "alterado"
+  // en modo mock para la alerta roja formal (no un 404 crudo).
+  if (USAR_MOCKS && env.enableCvdDemo && normalizado === CVD_VALIDO) {
+    return crearResultadoDemo(normalizado);
+  }
+  if (USAR_MOCKS) {
+    if (normalizado !== CVD_VALIDO && normalizado !== CVD_ALTERADO) {
+      await new Promise((r) => setTimeout(r, 800));
+      return {
+        esValido: false,
+        cvd: normalizado,
+        documento: null,
+        selloTiempoTsa: null,
+        mensajeSeguridad:
+          "El documento ingresado no coincide con ningún registro institucional legítimo o su contenido ha sido alterado tras la emisión.",
+      };
+    }
     return await consultarMock(normalizado);
   }
   try {

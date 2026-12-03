@@ -16,6 +16,9 @@ import {
 } from './callbackRefirma.service.js';
 
 import {
+  crearDescargadorDocumentoPublicoCvd,
+  crearGeneradorDictamenPdfCvd,
+  crearIdentificadorPdfPublicoCvd,
   crearVerificadorCvd,
 } from './validadorCvd.controller.js';
 
@@ -139,6 +142,21 @@ export function crearRouterDocuCore(pool: Pool): Router {
   router.get(
     '/v1/validador-cvd/verificar/:cvd',
     crearVerificadorCvd(pool),
+  );
+
+  router.get(
+    '/v1/public/validar/:cvd/documento',
+    crearDescargadorDocumentoPublicoCvd(pool),
+  );
+
+  router.get(
+    '/v1/public/validar/:cvd/dictamen',
+    crearGeneradorDictamenPdfCvd(pool),
+  );
+
+  router.post(
+    '/v1/public/validar/identificar-pdf',
+    crearIdentificadorPdfPublicoCvd(pool),
   );
 
   return router;

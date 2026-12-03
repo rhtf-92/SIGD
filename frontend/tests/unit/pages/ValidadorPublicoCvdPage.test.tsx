@@ -68,7 +68,7 @@ describe("ValidadorPublicoCvdPage — botones de ejemplo", () => {
     fireEvent.click(screen.getByRole("button", { name: CVD_VALIDO }));
 
     await waitFor(() => {
-      expect(get).toHaveBeenCalledWith(`/api/v1/validador/cvd/${CVD_VALIDO}`);
+      expect(get).toHaveBeenCalledWith(`/api/v1/validador-cvd/verificar/${CVD_VALIDO}`);
     });
     expect(screen.getByLabelText("Código CVD del documento")).toHaveValue(CVD_VALIDO);
     expect(screen.queryByRole("button", { name: CVD_ALTERADO })).not.toBeInTheDocument();
@@ -98,7 +98,7 @@ describe("ValidadorPublicoCvdPage — botones de ejemplo", () => {
     fireEvent.keyDown(campo, { key: "Enter" });
 
     await waitFor(() => {
-      expect(get).toHaveBeenCalledWith(`/api/v1/validador/cvd/${CVD_ALTERADO}`);
+      expect(get).toHaveBeenCalledWith(`/api/v1/validador-cvd/verificar/${CVD_ALTERADO}`);
     });
     expect(screen.queryByText(/Formato inválido/)).not.toBeInTheDocument();
   });

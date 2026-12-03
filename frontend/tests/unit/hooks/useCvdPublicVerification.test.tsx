@@ -39,7 +39,7 @@ describe("useCvdPublicVerification", () => {
         title: "Not Found",
         status: 404,
         detail: "No existe un documento para el CVD indicado.",
-        instance: `/api/v1/validador/cvd/${CVD_VALIDO}`,
+        instance: `/api/v1/validador-cvd/verificar/${CVD_VALIDO}`,
         code: "NOT_FOUND",
         category: "Business",
         correlationId: "corr-1",
@@ -98,7 +98,7 @@ describe("useCvdPublicVerification", () => {
       cvd: "CVD-2026-RD-000412-892F",
     });
     expect(get).toHaveBeenCalledWith(
-      `/api/v1/validador/cvd/${CVD_VALIDO}`,
+      `/api/v1/validador-cvd/verificar/${CVD_VALIDO}`,
     );
   });
 });

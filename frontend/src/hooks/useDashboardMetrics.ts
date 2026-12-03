@@ -116,10 +116,12 @@ function normalizeDashboard(value: DashboardResponses, params: DashboardMetricsQ
   const archivados = asNumber(contadores.nArchivados);
   const enTramite = asNumber(contadores.nEnTramite);
   const observados = asNumber(contadores.nObservados);
-  const pendientes = asNumber(contadores.nPendientes);
   const procesados = atendidos + archivados;
   const resueltos = asNumber(contadores.nResueltos);
   const dentroPlazo = asNumber(contadores.nResueltosDentroPlazo);
+  const pendientes = contadores.nPendientes !== undefined
+    ? asNumber(contadores.nPendientes)
+    : Math.max(total - procesados - enTramite, 0);
   const observadosEnTramite = Math.min(observados, enTramite);
   const otros = Math.max(total - procesados - enTramite - pendientes, 0);
   const counters: DashboardCounters = {
@@ -317,7 +319,7 @@ export function useDashboardMetrics(params: DashboardMetricsQuery) {
         opcionesUnidades,
       }, params);
     },
-    staleTime: 0,
+    staleTime: 60_000,
     placeholderData: (previousData) => previousData,
     retry: 1,
     refetchOnWindowFocus: false,

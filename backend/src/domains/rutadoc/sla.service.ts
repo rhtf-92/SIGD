@@ -84,14 +84,15 @@ export class RepositorioSlaRutaDoc {
   }
 
   async listarFechasActivas(areaId?: string | null): Promise<FechaExpedienteActivo[]> {
+    const unidad = areaId?.trim().toUpperCase() === 'SIN_CLASIFICAR' ? 'SIN_AREA' : (areaId ?? null);
     const resultado = await this.pool.query<FechaExpedienteActivo>(`
       SELECT (e.fecha_radicacion AT TIME ZONE 'America/Lima')::date::text AS fecha_inicio
         FROM sigd_tra.expediente e
         LEFT JOIN sigd_rut.estado_actual_expediente actual
           ON actual.expediente_id = e.expediente_id
-       WHERE ($1::uuid IS NULL OR COALESCE(actual.area_actual_id, e.area_destino_id) = $1::uuid)
-         AND COALESCE(actual.estado_nuevo, 'REGISTRADO') NOT IN ('RESUELTO', 'ARCHIVADO')`,
-    [areaId ?? null]);
+       WHERE ($1::text IS NULL OR COALESCE(NULLIF(actual.area_actual_id::text, ''), e.area_destino_id::text, 'SIN_AREA') = $1::text)
+         AND COALESCE(NULLIF(btrim(actual.estado_nuevo), ''), 'REGISTRADO') NOT IN ('RESUELTO', 'ARCHIVADO')`,
+    [unidad]);
     return resultado.rows;
   }
 }

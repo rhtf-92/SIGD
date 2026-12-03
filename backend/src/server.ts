@@ -10,6 +10,7 @@ import { ejecutarMigraciones } from './db/migrate.js';
 import { OutboxWorker } from './audit/outbox-worker.js';
 import { crearDespachadorPorDefecto } from './audit/despachador-notificaciones.js';
 import { BridgeNotificacion } from './core/realtime/bridge-notificacion.js';
+import { RepositorioMgdAnalytics } from './domains/corelink/mgdAnalytics.repository.js';
 
 const databaseUrl =
   process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/sigd_prueba';
@@ -20,6 +21,9 @@ const busSse = new BusSse();
 
 if (process.env.MIGRATE_ON_BOOT !== 'false') {
   await ejecutarMigraciones(pool);
+  void new RepositorioMgdAnalytics(pool).refrescarVistasMgd().catch((error: unknown) => {
+    console.warn('[REPORTES] No se pudieron refrescar las vistas MGD al iniciar:', error);
+  });
 }
 
 const app = construirApp(pool, busSse);
@@ -87,7 +91,7 @@ if (process.env.NODE_ENV !== 'production') {
         stdio: ['ignore', 'pipe', 'pipe'],
         env: {
           ...process.env,
-          SIGD_BACKEND_PROXY_TARGET: `http://localhost:${port}`,
+          VITE_API_BASE_URL: `http://localhost:${port}${API_PREFIX}`,
           VITE_ENABLE_MOCKS: process.env.VITE_ENABLE_MOCKS ?? 'false',
           VITE_ENABLE_CVD_DEMO:
             process.env.VITE_ENABLE_CVD_DEMO ??

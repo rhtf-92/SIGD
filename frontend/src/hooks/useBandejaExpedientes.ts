@@ -143,8 +143,8 @@ const PESTANA_API: Record<EstadoFlujoExpediente, string> = {
 };
 
 const ESTADOS_API: Record<EstadoFlujoExpediente, string[]> = {
-  PENDIENTE: ["REGISTRADO"],
-  EN_PROCESO: ["RECEPCIONADO", "EN_CALIFICACION", "EN_REVISION", "SUBSANADO", "EN_FIRMA"],
+  PENDIENTE: ["REGISTRADO", "RECEPCIONADO", "EN_CALIFICACION"],
+  EN_PROCESO: ["EN_REVISION", "SUBSANADO", "EN_FIRMA"],
   OBSERVADO: ["OBSERVADO"],
   DERIVADO: ["DERIVADO"],
   NOTIFICADO: ["RESUELTO"],
@@ -153,8 +153,8 @@ const ESTADOS_API: Record<EstadoFlujoExpediente, string[]> = {
 
 const ESTADO_FLUJO_API: Record<string, EstadoFlujoExpediente> = {
   REGISTRADO: "PENDIENTE",
-  RECEPCIONADO: "EN_PROCESO",
-  EN_CALIFICACION: "EN_PROCESO",
+  RECEPCIONADO: "PENDIENTE",
+  EN_CALIFICACION: "PENDIENTE",
   EN_REVISION: "EN_PROCESO",
   SUBSANADO: "EN_PROCESO",
   EN_FIRMA: "EN_PROCESO",
@@ -199,9 +199,14 @@ async function obtenerBandejaApi(filtros: FiltrosBandejaExpedientes, cursor: str
     },
   });
   const conteos = {
-    PENDIENTE: data.conteosEstado.REGISTRADO ?? 0,
-    EN_PROCESO: (data.conteosEstado.RECEPCIONADO ?? 0) + (data.conteosEstado.EN_CALIFICACION ?? 0) + (data.conteosEstado.EN_REVISION ?? 0) +
-      (data.conteosEstado.SUBSANADO ?? 0) + (data.conteosEstado.EN_FIRMA ?? 0),
+    PENDIENTE: data.contadores?.PENDIENTES ?? (
+      (data.conteosEstado.REGISTRADO ?? 0) +
+      (data.conteosEstado.RECEPCIONADO ?? 0) +
+      (data.conteosEstado.EN_CALIFICACION ?? 0)
+    ),
+    EN_PROCESO: (data.conteosEstado.EN_REVISION ?? 0) +
+      (data.conteosEstado.SUBSANADO ?? 0) +
+      (data.conteosEstado.EN_FIRMA ?? 0),
     OBSERVADO: data.conteosEstado.OBSERVADO ?? 0,
     DERIVADO: data.conteosEstado.DERIVADO ?? 0,
     NOTIFICADO: data.conteosEstado.RESUELTO ?? 0,

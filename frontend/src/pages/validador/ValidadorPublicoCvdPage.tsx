@@ -1,16 +1,16 @@
 /**
  * ValidadorPublicoCvdPage — F_ADRIANO / ENT-M04-05 / T-FE-DOC-03.
  * Portal 100% público y anónimo (/validador-cvd): sin login, sin JWT.
- * Formatos CVD institucionales, escaneo QR con cámara web,
+ * Máscara guiada CVD-YYYY-RD-XXXXXX-XXXX, escaneo QR con cámara web,
  * carga de PDF y dictamen formal CvdIntegrityReport (D.S. N° 070-2013-PCM).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import CvdIntegrityReport from "../../components/cvd/CvdIntegrityReport";
+import { env } from "../../config/env";
 import {
   CVD_EJEMPLOS,
-  CVD_VALIDO,
   useCvdPublicVerification,
 } from "../../hooks/useCvdPublicVerification";
 import {
@@ -19,21 +19,28 @@ import {
   extraerCvdDeTexto,
   validarCvd,
 } from "../../utils/cvdValidator";
+import { extraerCvdDeArchivoPdf } from "../../utils/pdfCvdExtractor";
 
-const PATRON_CVD =
-  /CVD-(?:(?:19|20)\d{2}-[A-Z]{2,6}-\d{6}-[A-Z0-9]{4}|(?:19|20)\d{2}-[A-F0-9]{16})/;
+const PATRON_CVD = /CVD-\d{2,4}-(?:[A-Z]{2,6}-\d{4,6}-[A-Z0-9]{4}|[A-Z0-9]{16})/;
 
 export default function ValidadorPublicoCvdPage() {
-  const [codigo, setCodigo] = useState("");
+  const [searchParams] = useSearchParams();
+  const [codigo, setCodigo] = useState(() => {
+    const cvdParam = searchParams.get("cvd");
+    return cvdParam ? aplicarMascaraCvd(cvdParam) : "";
+  });
   const [mensaje, setMensaje] = useState<string | null>(null);
+  const [archivoPdfNombre, setArchivoPdfNombre] = useState<string | null>(null);
   const [camaraActiva, setCamaraActiva] = useState(false);
   const [camaraError, setCamaraError] = useState<string | null>(null);
   const { resultado, error, isValidando, verificar, limpiar } =
     useCvdPublicVerification();
+  const codigoInputRef = useRef<HTMLInputElement | null>(null);
   const entradaArchivoRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const escaneoRef = useRef<number | null>(null);
+  const cvdInicialProcesadoRef = useRef(false);
 
   const detenerCamara = useCallback(() => {
     if (escaneoRef.current) cancelAnimationFrame(escaneoRef.current);
@@ -44,6 +51,17 @@ export default function ValidadorPublicoCvdPage() {
   }, []);
 
   useEffect(() => () => detenerCamara(), [detenerCamara]);
+
+  useEffect(() => {
+    if (cvdInicialProcesadoRef.current) return;
+    const cvdParam = searchParams.get("cvd");
+    if (!cvdParam) return;
+    const chequeo = validarCvd(cvdParam);
+    if (chequeo.valido) {
+      cvdInicialProcesadoRef.current = true;
+      verificar(chequeo.normalizado);
+    }
+  }, [searchParams, verificar]);
 
   const verificarCodigo = (valor?: string) => {
     const crudo = (valor ?? codigo).trim().toUpperCase();
@@ -67,23 +85,69 @@ export default function ValidadorPublicoCvdPage() {
     verificarCodigo(enmascarado);
   };
 
-  const manejarArchivoPdf = (archivo: File) => {
-    const lector = new FileReader();
-    lector.onload = () => {
-      const texto = String(lector.result ?? "").toUpperCase();
-      const coincidencias = texto.match(PATRON_CVD) ?? extraerCvdDeTexto(texto);
-      const encontrado = Array.isArray(coincidencias) ? coincidencias[0] : coincidencias;
-      if (encontrado) {
-        setCodigo(encontrado);
-        setMensaje(null);
-        verificar(encontrado);
-      } else {
-        setMensaje(
-          "No se identificó un código CVD en el archivo y/o su texto está comprimido (PDF firmado). Pegue o escriba el código manualmente.",
-        );
+  const manejarArchivoPdf = async (archivo: File) => {
+    setMensaje(null);
+    setArchivoPdfNombre(archivo.name);
+    let errorExtraccion: string | null = null;
+
+    try {
+      const extraccion = await extraerCvdDeArchivoPdf(archivo);
+      let encontrado = extraccion.cvd;
+
+      if (!encontrado && extraccion.sha256 && !env.enableMocks && typeof fetch === "function") {
+        try {
+          const resp = await fetch(
+            `${env.apiBaseUrl}/api/v1/public/validar/identificar-pdf`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                sha256: extraccion.sha256,
+                nombreArchivo: archivo.name,
+              }),
+            },
+          );
+          if (!resp.ok) {
+            throw new Error(`El servicio de identificación respondió HTTP ${resp.status}.`);
+          }
+          const payload = (await resp.json()) as { cvd?: string | null };
+          if (payload?.cvd) {
+            encontrado = payload.cvd;
+          }
+        } catch (error) {
+          errorExtraccion = error instanceof Error
+            ? error.message
+            : "No se pudo consultar la identificación del PDF.";
+        }
       }
-    };
-    lector.readAsText(archivo);
+
+      if (encontrado) {
+        const normalizado = aplicarMascaraCvd(encontrado);
+        setCodigo(normalizado);
+        setMensaje(null);
+        verificar(normalizado);
+        return;
+      }
+    } catch (error) {
+      errorExtraccion = error instanceof Error
+        ? error.message
+        : "No se pudo leer el PDF seleccionado.";
+    }
+
+    const manual = validarCvd(codigo);
+    if (manual.valido) {
+      setCodigo(manual.normalizado);
+      setMensaje(null);
+      verificar(manual.normalizado);
+      return;
+    }
+
+    setMensaje(
+      errorExtraccion
+        ? `${errorExtraccion} Ingrese el código CVD manualmente.`
+        : "No se encontró un CVD en el PDF. Ingrese el código manualmente.",
+    );
+    codigoInputRef.current?.focus();
   };
 
   /** Escaneo QR con cámara: BarcodeDetector nativo (Chromium/Edge). */
@@ -171,6 +235,12 @@ export default function ValidadorPublicoCvdPage() {
             Empleadores y entidades externas pueden contrastar la autenticidad de resoluciones
             impresas sin apersonarse a Pucallpa · D.S. N° 070-2013-PCM.
           </p>
+          {env.enableCvdDemo && (
+            <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-medium text-amber-900">
+              Aviso institucional IESTP Suiza: el modo de demostración está habilitado. Los registros
+              simulados no tienen validez legal ni acreditan una firma digital.
+            </p>
+          )}
         </div>
       </header>
 
@@ -184,6 +254,7 @@ export default function ValidadorPublicoCvdPage() {
           </p>
           <div className="mt-3 flex flex-col gap-3 sm:flex-row">
             <input
+              ref={codigoInputRef}
               id="codigo-cvd"
               type="text"
               value={codigo}
@@ -194,7 +265,7 @@ export default function ValidadorPublicoCvdPage() {
               onKeyDown={(e) => {
                 if (e.key === "Enter") verificarCodigo();
               }}
-              placeholder={CVD_VALIDO}
+              placeholder="CVD-2026-C896E2332DD925E9"
               spellCheck={false}
               autoComplete="off"
               maxLength={40}
@@ -263,6 +334,14 @@ export default function ValidadorPublicoCvdPage() {
             <label
               role="button"
               tabIndex={0}
+              onDragOver={(e) => {
+                e.preventDefault();
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const archivo = e.dataTransfer.files?.[0];
+                if (archivo) void manejarArchivoPdf(archivo);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
@@ -283,11 +362,17 @@ export default function ValidadorPublicoCvdPage() {
                 className="sr-only"
                 onChange={(e) => {
                   const archivo = e.target.files?.[0];
-                  if (archivo) manejarArchivoPdf(archivo);
+                  if (archivo) void manejarArchivoPdf(archivo);
                   e.target.value = "";
                 }}
               />
             </label>
+            {archivoPdfNombre && (
+              <p className="mt-2 text-xs text-slate-500">
+                Archivo cargado: <span className="font-mono font-medium text-slate-700">{archivoPdfNombre}</span>
+                {!codigo && " — ingrese el código CVD en el campo superior si aún no se completó."}
+              </p>
+            )}
           </div>
 
           {mensaje && (

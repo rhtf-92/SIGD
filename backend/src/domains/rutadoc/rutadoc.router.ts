@@ -16,7 +16,7 @@ import { ServicioTrazabilidadRutaDoc } from './trazabilidad.service.js';
 import { ServicioFoliacionRutaDoc } from './foliacion.service.js';
 import { crearRepositoriosLecturaRutaDoc } from './lecturas.repository.js';
 import { crearRouterDerivaciones } from './derivaciones.controller.js';
-import { setUnidadOrganicaId, setUsuarioId } from '../../shared/request-context/request-context.js';
+import { crearContexto, getRequestContext, runWithContext } from '../../shared/request-context/request-context.js';
 import { ForbiddenError, UnauthorizedError } from '../../shared/domain/errors/index.js';
 import type { CalendarioLaboralPort } from './sla.types.js';
 import type { ClasificadorCcdPort } from './ccd.types.js';
@@ -24,6 +24,7 @@ import type { DocumentoMetadataPort } from './foliacion.types.js';
 import { idSchema } from './rutadoc.schemas.js';
 import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
 import { generarUrlPresigned } from '../../core/storage/s3-storage.service.js';
+import type { ConteoExpedientesService } from '../../shared/expedientes/conteoExpedientes.service.js';
 
 /** Montar en /api/v1. Sin IdentiCore, la resolución predeterminada deniega acceso. */
 export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDoc,
@@ -31,9 +32,10 @@ export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDo
   actorProvider: ActorProviderRutaDoc = actorProviderNoConfigurado,
   folioPort?: FolioCompensationPort,
   lecturas: { calendarioLaboral?: CalendarioLaboralPort; clasificadorCcd?: ClasificadorCcdPort;
-    documentoMetadata?: DocumentoMetadataPort; porcentajeAmarilloSlaDesde?: number } = {}): Router {
+    documentoMetadata?: DocumentoMetadataPort; porcentajeAmarilloSlaDesde?: number;
+    conteoService?: ConteoExpedientesService } = {}): Router {
   const router = Router();
-  const servicio = new ServicioRutaDoc(new RepositorioPostgresRutaDoc(pool));
+  const servicio = new ServicioRutaDoc(new RepositorioPostgresRutaDoc(pool, lecturas.conteoService));
   const reversion = new ServicioReversionRutaDoc(
     new RepositorioReversionRutaDoc(pool), politicaReversion, prepararFolios, folioPort);
   const proveedorActor = obtenerActor ? { obtenerActor } : actorProvider;
@@ -77,23 +79,20 @@ export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDo
   router.get('/expedientes/indicadores', async (req, res) => {
     const actor = await proveedorActor.obtenerActor(req);
     if (!actor) throw new UnauthorizedError();
-    const puedeVerTodasLasAreas = actor.roles.some((rol) =>
-      ['SUPER_ADMIN', 'ADMINISTRADOR', 'DIRECTOR'].includes(rol));
-    if (!puedeVerTodasLasAreas && !actor.unidadOrganicaId) {
+    if (!actor.roles.some((rol) => ['DOCENTE', 'DIRECTOR', 'MESA_PARTES', 'SUPER_ADMIN', 'ADMINISTRADOR', 'SECRETARIO', 'ESPECIALISTA'].includes(rol))) {
+      throw new ForbiddenError();
+    }
+    const esAccesoGlobal = actor.roles.some((rol) => ['SUPER_ADMIN', 'ADMINISTRADOR', 'DIRECTOR'].includes(rol));
+    if (!esAccesoGlobal && !actor.unidadOrganicaId) {
       res.json({ volumenActivo: 0, urgentes: 0, proximosAVencer: 0 });
       return;
     }
-    if (!actor.roles.some((rol) =>
-      ['DOCENTE', 'DIRECTOR', 'MESA_PARTES', 'SUPER_ADMIN', 'ADMINISTRADOR', 'SECRETARIO', 'ESPECIALISTA'].includes(rol))) {
-      throw new ForbiddenError();
-    }
-    res.json(await servicioSla.obtenerIndicadores(puedeVerTodasLasAreas ? null : actor.unidadOrganicaId));
+    res.json(await servicioSla.obtenerIndicadores(esAccesoGlobal ? null : actor.unidadOrganicaId));
   });
   router.get('/areas', async (req, res) => {
     const actor = await proveedorActor.obtenerActor(req);
     if (!actor) throw new UnauthorizedError();
-    if (!actor.roles.some((rol) =>
-      ['DOCENTE', 'DIRECTOR', 'MESA_PARTES', 'SUPER_ADMIN', 'ADMINISTRADOR', 'SECRETARIO', 'ESPECIALISTA'].includes(rol))) {
+    if (!actor.roles.some((rol) => ['DOCENTE', 'DIRECTOR', 'MESA_PARTES', 'SUPER_ADMIN', 'ADMINISTRADOR', 'SECRETARIO', 'ESPECIALISTA'].includes(rol))) {
       throw new ForbiddenError();
     }
     const resultado = await pool.query<{ id: string; nombre: string }>(`
@@ -106,8 +105,7 @@ export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDo
   router.put('/expedientes/:id/clasificacion-ccd', async (req, res) => {
     const actor = await proveedorActor.obtenerActor(req);
     if (!actor) throw new UnauthorizedError();
-    if (!actor.roles.some((rol) =>
-      ['DOCENTE', 'DIRECTOR', 'MESA_PARTES', 'SUPER_ADMIN', 'ADMINISTRADOR', 'SECRETARIO', 'ESPECIALISTA'].includes(rol))) {
+    if (!actor.roles.some((rol) => ['DOCENTE', 'DIRECTOR', 'MESA_PARTES', 'SUPER_ADMIN', 'ADMINISTRADOR', 'SECRETARIO', 'ESPECIALISTA'].includes(rol))) {
       throw new ForbiddenError();
     }
     const expedienteId = idSchema.parse(req.params.id);
@@ -151,9 +149,8 @@ export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDo
   derivaciones.use(async (req, _res, next) => {
     const actor = await proveedorActor.obtenerActor(req);
     if (!actor) throw new UnauthorizedError();
-    setUsuarioId(actor.id);
-    setUnidadOrganicaId(actor.unidadOrganicaId ?? null);
-    next();
+    const base = getRequestContext() ?? crearContexto();
+    runWithContext({ ...base, usuario_id: actor.id, unidad_organica_id: actor.unidadOrganicaId ?? null }, () => next());
   });
   derivaciones.use(crearRouterDerivaciones(pool));
   router.use('/expedientes', derivaciones);

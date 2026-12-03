@@ -43,6 +43,9 @@ export interface ExpedienteResumen {
   fechaLimite?: string | null;
   /** Nombre del ciudadano o razón social registrado en IdentiCore. */
   solicitanteNombre?: string | null;
+  /** Serie documental clasificada en el CCD, si ya fue asignada. */
+  codigoSerie?: string | null;
+  nombreSerie?: string | null;
   /** Total de folios declarados en la foliación del expediente. */
   totalFolios?: number;
 }

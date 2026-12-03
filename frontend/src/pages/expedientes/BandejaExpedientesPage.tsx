@@ -1,6 +1,6 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowDown, FolderOpen, Search } from "lucide-react";
 
 import BandejaTabFilter from "../../components/expedientes/BandejaTabFilter";
@@ -31,14 +31,20 @@ interface NodoCcdApi {
   nombre: string;
   tipo: "SERIE" | "SUBSERIE";
   seccion?: string;
-  hijos: readonly NodoCcdApi[];
+  hijos: NodoCcdApi[];
 }
 
 export default function BandejaExpedientesPage() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const ccdQuery = useQuery({
+    queryKey: ["expedientes", "clasificador-ccd"],
+    queryFn: async () => (await apiClient.get<{ elementos: NodoCcdApi[] }>(
+      "/api/v1/expedientes/clasificador-ccd",
+    )).data.elementos,
+    staleTime: 5 * 60_000,
+  });
   const [estadoActivo, setEstadoActivo] = useState<EstadoFlujoExpediente>("PENDIENTE");
-  const [busqueda, setBusqueda] = useState(() => searchParams.get("buscar") ?? "");
+  const [busqueda, setBusqueda] = useState("");
   const [filtroCcd, setFiltroCcd] = useState<RutaCcdSeleccionada | null>(null);
   const [mostrarFiltroCcd, setMostrarFiltroCcd] = useState(false);
   const {
@@ -52,13 +58,6 @@ export default function BandejaExpedientesPage() {
     fetchNextPage,
   } =
     useBandejaExpedientes({ estado: estadoActivo, busqueda, codigoSerie: filtroCcd?.serie.codigo });
-  const ccdQuery = useQuery({
-    queryKey: ["expedientes", "clasificador-ccd"],
-    queryFn: async () => (await apiClient.get<{ elementos: NodoCcdApi[] }>(
-      "/api/v1/expedientes/clasificador-ccd",
-    )).data.elementos,
-    staleTime: 5 * 60_000,
-  });
 
   const expedientesVisibles = datosBandeja?.expedientes ?? [];
 
@@ -68,6 +67,9 @@ export default function BandejaExpedientesPage() {
   );
 
   const volumenActivo = indicadores?.volumenActivo ?? 0;
+  const totalRegistrados = datosBandeja
+    ? ORDEN_PESTANAS_BANDEJA.reduce((total, estado) => total + (conteos[estado] ?? 0), 0)
+    : volumenActivo;
   const seccionesPorCodigo = (ccdQuery.data ?? []).reduce<Record<string, SerieDocumental[]>>(
     (secciones, nodo) => {
       if (nodo.tipo !== "SERIE" || !nodo.seccion) return secciones;
@@ -121,7 +123,7 @@ export default function BandejaExpedientesPage() {
         {/* Panel de KPIs */}
         <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-5">
-            <p className="text-3xl font-bold tabular-nums text-slate-900">{volumenActivo}</p>
+            <p className="text-3xl font-bold tabular-nums text-slate-900">{totalRegistrados}</p>
             <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-slate-600">
               Expedientes registrados
             </p>

@@ -42,10 +42,15 @@ import {
   filtrosResumenSchema,
   filtrosTendenciasSchema,
 } from './reportes.schemas.js';
-import type { CacheDistribuida } from '../identicore/ubigeo.service.js';
 
-/** Roles autorizados por §4.7 para la analítica ejecutiva. */
-const ROLES_ANALITICA = new Set(['DIRECTOR', 'SUPER_ADMIN']);
+/** Roles autorizados por §4.7 para la analítica ejecutiva (incluye el código canónico BD `ADMINISTRADOR`). */
+const ROLES_ANALITICA = new Set(['DIRECTOR', 'SUPER_ADMIN', 'ADMINISTRADOR']);
+/** Roles administrativos autorizados para materializar vistas analíticas. */
+const ROLES_ADMIN_ANALITICA = new Set(['SUPER_ADMIN', 'ADMINISTRADOR']);
+
+function tieneAlgunRol(roles: readonly string[], permitidos: ReadonlySet<string>): boolean {
+  return roles.some((rol) => permitidos.has(rol.trim().toUpperCase()));
+}
 
 export interface ControladorReportes {
   resumen: RequestHandler;
@@ -71,34 +76,37 @@ export function crearControladorReportes(
   const autorizado = async (req: Request): Promise<ActorRutaDoc> => {
     const actor = await actorProvider.obtenerActor(req);
     if (!actor) throw new UnauthorizedError();
-    if (!actor.roles.some((rol) => ROLES_ANALITICA.has(rol))) throw new ForbiddenError();
+    if (!tieneAlgunRol(actor.roles, ROLES_ANALITICA)) throw new ForbiddenError();
     return actor;
   };
 
   return {
     resumen: async (req, res) => {
       await autorizado(req);
-      const { periodo, periodoDesde, periodoHasta, unidadOrganicaId } =
+      const { periodo, periodoDesde, periodoHasta, anio, unidadOrganicaId } =
         filtrosResumenSchema.parse(req.query ?? {});
+      const desdeEfectivo = periodoDesde ?? (anio !== undefined ? `${anio}-01` : null);
+      const hastaEfectivo = periodoHasta ?? (anio !== undefined ? `${anio}-12` : null);
       const resumen = await servicio.resumen(
-        periodo ?? null, periodoDesde ?? null, periodoHasta ?? null, unidadOrganicaId ?? null,
+        periodo ?? null, desdeEfectivo, hastaEfectivo, unidadOrganicaId ?? null,
       );
-      // `periodo` y `actualizadoEn` distinguen "0 %" de "sin datos" y muestran
-      // cuándo se consultó la fuente viva.
+      // `periodo` y `actualizadoEn` permiten distinguir "0 %" de "sin datos".
       res.json({ ...resumen });
     },
 
     cuellosBotella: async (req, res) => {
       await autorizado(req);
-      const { periodo, periodoDesde, periodoHasta, diasLimite, unidadOrganicaId } =
+      const { periodo, periodoDesde, periodoHasta, anio, diasLimite, unidadOrganicaId } =
         filtrosCuellosBotellaSchema.parse(req.query ?? {});
+      const desdeEfectivo = periodoDesde ?? (anio !== undefined ? `${anio}-01` : null);
+      const hastaEfectivo = periodoHasta ?? (anio !== undefined ? `${anio}-12` : null);
       const nombres = await repositorio.obtenerNombresUnidades();
       res.json(await servicio.cuellosBotella(
         periodo ?? null,
         diasLimite,
         nombres,
-        periodoDesde ?? null,
-        periodoHasta ?? null,
+        desdeEfectivo,
+        hastaEfectivo,
         unidadOrganicaId ?? null,
       ));
     },
@@ -146,7 +154,7 @@ export function crearControladorReportes(
     refrescar: async (req, res) => {
       const actor = await actorProvider.obtenerActor(req);
       if (!actor) throw new UnauthorizedError();
-      if (!actor.roles.includes('SUPER_ADMIN')) throw new ForbiddenError();
+      if (!tieneAlgunRol(actor.roles, ROLES_ADMIN_ANALITICA)) throw new ForbiddenError();
       const resultado = await servicio.refrescar();
       res.json({
         vistas: resultado.vistas,
