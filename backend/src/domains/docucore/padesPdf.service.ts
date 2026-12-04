@@ -22,9 +22,29 @@ export interface MetadatosSelloDnie {
   emisorCertificado?: string | null;
   serialCertificado?: string | null;
   tipoCertificado?: string | null;
+  codigoFirmaDigital?: string | null;
+  hashIdentidadDnieSha256?: string | null;
   motivoFirma?: string;
   ubicacion?: string;
   fechaIso: string;
+}
+
+export interface SelladoCriptograficoDnie {
+  codigoFirmaDigital: string;
+  hashIdentidadDnieSha256: string;
+  huellaCertificadoSha256: string;
+  datosDnieEncriptadosAes256: string;
+}
+
+export interface PayloadCifradoDnie {
+  dni: string;
+  titular: string;
+  tipoCertificado: string;
+  emisor: string;
+  serial: string;
+  cvd: string;
+  cut: string | null;
+  fecha: string;
 }
 
 export interface PdfPreparadoPades {
@@ -101,6 +121,101 @@ export function detectarTipoCertificadoDnie(commonName: string, subject: string)
   return 'Certificado Digital X.509';
 }
 
+export function esGuidHexadecimal(valor: string | null | undefined): boolean {
+  const limpio = (valor ?? '').trim();
+  if (!limpio) return false;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(limpio)) {
+    return true;
+  }
+  return /^[0-9a-f]{16,}$/i.test(limpio);
+}
+
+function obtenerClaveAesSelladoDnie(): Buffer {
+  const secreto =
+    process.env['DNIE_SEAL_SECRET']?.trim() ||
+    process.env['AUTH_JWT_SECRET']?.trim() ||
+    'sigd-iestp-suiza-dnie-seal-2026';
+  return crypto.createHash('sha256').update(secreto, 'utf8').digest();
+}
+
+export function generarSelladoCriptograficoDnie(params: {
+  dni: string;
+  titular: string;
+  tipoCertificado: string;
+  emisor: string;
+  serial: string;
+  fingerprint256?: string | null;
+  cvd: string;
+  codigoExpediente?: string | null;
+  fechaIso: string;
+}): SelladoCriptograficoDnie {
+  const cadenaCanonica = [
+    `DNI:${params.dni}`,
+    `TITULAR:${params.titular}`,
+    `EMISOR:${params.emisor}`,
+    `SERIE:${params.serial}`,
+    `CVD:${params.cvd}`,
+    `FECHA:${params.fechaIso}`,
+  ].join('|');
+
+  const hashIdentidadDnieSha256 = crypto
+    .createHash('sha256')
+    .update(cadenaCanonica, 'utf8')
+    .digest('hex')
+    .toLowerCase();
+
+  const huellaCertificadoSha256 = (
+    params.fingerprint256?.replace(/:/g, '') || hashIdentidadDnieSha256
+  )
+    .trim()
+    .toLowerCase();
+
+  const anio = new Date(params.fechaIso).getUTCFullYear() || new Date().getUTCFullYear();
+  const hUpper = hashIdentidadDnieSha256.toUpperCase();
+  const codigoFirmaDigital = `SIGD-DNIE-${anio}-${hUpper.slice(0, 4)}-${hUpper.slice(4, 8)}-${hUpper.slice(8, 12)}`;
+
+  const payload: PayloadCifradoDnie = {
+    dni: params.dni,
+    titular: params.titular,
+    tipoCertificado: params.tipoCertificado,
+    emisor: params.emisor,
+    serial: params.serial,
+    cvd: params.cvd,
+    cut: params.codigoExpediente ?? null,
+    fecha: params.fechaIso,
+  };
+
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', obtenerClaveAesSelladoDnie(), iv);
+  const encrypted = Buffer.concat([
+    cipher.update(JSON.stringify(payload), 'utf8'),
+    cipher.final(),
+  ]);
+  const authTag = cipher.getAuthTag();
+  const datosDnieEncriptadosAes256 = `AES256GCM:${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('base64url')}`;
+
+  return {
+    codigoFirmaDigital,
+    hashIdentidadDnieSha256,
+    huellaCertificadoSha256,
+    datosDnieEncriptadosAes256,
+  };
+}
+
+export function descifrarSelladoCriptograficoDnie(token: string): PayloadCifradoDnie {
+  const partes = token.trim().split(':');
+  if (partes.length !== 4 || partes[0] !== 'AES256GCM') {
+    throw new Error('Formato de token cifrado DNIe inválido.');
+  }
+  const iv = Buffer.from(partes[1] ?? '', 'hex');
+  const authTag = Buffer.from(partes[2] ?? '', 'hex');
+  const ciphertext = Buffer.from(partes[3] ?? '', 'base64url');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', obtenerClaveAesSelladoDnie(), iv);
+  decipher.setAuthTag(authTag);
+  const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  return JSON.parse(plain) as PayloadCifradoDnie;
+}
+
 function formatearFechaPdf(fechaIso: string): string {
   const fecha = new Date(fechaIso);
   const d = Number.isNaN(fecha.getTime()) ? new Date() : fecha;
@@ -162,10 +277,8 @@ export async function prepararPdfParaFirmaDnie(
     color: rgb(0.06, 0.16, 0.33),
   });
 
-  const titularEfectivo = meta.titularDnie?.trim();
-  const lineaTitular = titularEfectivo
-    ? `Titular DNIe: ${titularEfectivo}${meta.firmanteDni ? `  |  DNI N°: ${meta.firmanteDni}` : ''}`
-    : `Firmante: ${meta.firmanteNombre}${meta.firmanteDni ? `  |  DNI N°: ${meta.firmanteDni}` : ''}`;
+  const titularEfectivo = meta.titularDnie?.trim() || meta.firmanteNombre;
+  const lineaTitular = `Titular DNIe: ${titularEfectivo}${meta.firmanteDni ? `  |  DNI N°: ${meta.firmanteDni}` : ''}`;
 
   primeraPagina.drawText(sanitizarWinAnsi(lineaTitular).slice(0, 88), {
     x: selloX + 12,
@@ -175,8 +288,9 @@ export async function prepararPdfParaFirmaDnie(
     color: rgb(0.08, 0.11, 0.16),
   });
 
+  const emisorTexto = meta.emisorCertificado?.trim() || 'RENIEC / X.509';
   primeraPagina.drawText(
-    sanitizarWinAnsi(`Autoridad / Cargo: ${meta.firmanteNombre} - ${meta.firmanteCargo}`).slice(0, 84),
+    sanitizarWinAnsi(`Rol en ejercicio: ${meta.firmanteCargo}  |  Emisor: ${emisorTexto}`).slice(0, 88),
     {
       x: selloX + 12,
       y: selloY + 34,
@@ -186,16 +300,15 @@ export async function prepararPdfParaFirmaDnie(
     },
   );
 
-  const emisorTexto = meta.emisorCertificado?.trim() || 'Certificado Digital X.509';
-  const serialTexto = meta.serialCertificado?.trim()
-    ? `  |  Serie: ${meta.serialCertificado.trim().slice(0, 24)}`
-    : '';
+  const lineaCodigos = meta.codigoFirmaDigital
+    ? `Cod. Firma: ${meta.codigoFirmaDigital}${meta.hashIdentidadDnieSha256 ? `  |  SHA-256 DNIe: ${meta.hashIdentidadDnieSha256.slice(0, 18)}...` : ''}`
+    : `Emisor: ${emisorTexto}${meta.serialCertificado?.trim() ? `  |  Serie: ${meta.serialCertificado.trim().slice(0, 24)}` : ''}`;
   primeraPagina.drawText(
-    sanitizarWinAnsi(`Emisor: ${emisorTexto}${serialTexto}`).slice(0, 88),
+    sanitizarWinAnsi(lineaCodigos).slice(0, 90),
     {
       x: selloX + 12,
       y: selloY + 22,
-      size: 6.8,
+      size: 6.7,
       font: fontRegular,
       color: rgb(0.22, 0.28, 0.36),
     },

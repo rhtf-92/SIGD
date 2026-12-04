@@ -271,12 +271,20 @@ internal static class Program
                     isSmartCard ||
                     cert.Issuer.Contains("RENIEC", StringComparison.OrdinalIgnoreCase) ||
                     cert.Issuer.Contains("ECEREP", StringComparison.OrdinalIgnoreCase) ||
+                    cert.Issuer.Contains("ECERNEP", StringComparison.OrdinalIgnoreCase) ||
                     cert.Subject.Contains("RENIEC", StringComparison.OrdinalIgnoreCase);
+
+                var trimmedCn = string.IsNullOrWhiteSpace(commonName) ? cert.Subject : commonName.Trim();
+                var isGuidCn = Regex.IsMatch(trimmedCn, @"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", RegexOptions.IgnoreCase);
+                if (isGuidCn || (!isReniecDnie && !isSmartCard && string.IsNullOrWhiteSpace(dni)))
+                {
+                    continue;
+                }
 
                 list.Add(new CertificateInfoDto(
                     Thumbprint: cert.Thumbprint,
                     Subject: cert.Subject,
-                    CommonName: string.IsNullOrWhiteSpace(commonName) ? cert.Subject : commonName,
+                    CommonName: trimmedCn,
                     Dni: dni,
                     Issuer: cert.Issuer,
                     IssuerCn: string.IsNullOrWhiteSpace(issuerCn) ? cert.Issuer : issuerCn,

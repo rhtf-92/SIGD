@@ -21,13 +21,16 @@ import { registrarAuditoriaSistema } from '../organicore/seguridadAuditoria.rout
 import { TIPOS_DOCUMENTO_CVD } from './cvdRegistro.routes.js';
 import { CvdStampService } from './cvdStamp.service.js';
 import {
+  esGuidHexadecimal,
   extraerInfoCertificadoX509,
   formatearFechaHoraPeru,
+  generarSelladoCriptograficoDnie,
   inyectarFirmaCmsEnPdf,
   prepararPdfParaFirmaDnie,
   sanitizarWinAnsi,
   verificarCertificadoYFirmaDnie,
   type InfoCertificadoX509,
+  type SelladoCriptograficoDnie,
 } from './padesPdf.service.js';
 
 const MAX_PDF_BYTES = 8 * 1024 * 1024;
@@ -74,8 +77,9 @@ const esquemaPreparar = z.object({
   firmanteNombre: z
     .string()
     .trim()
-    .min(3, 'El nombre del firmante es obligatorio.')
-    .max(200),
+    .max(200)
+    .optional()
+    .default(''),
   firmanteCargo: z
     .string()
     .trim()
@@ -106,6 +110,7 @@ interface SesionFirmaDnie {
   codigoExpediente: string | null;
   nombreArchivo: string;
   fechaEmisionIso: string;
+  selladoDnie: SelladoCriptograficoDnie | null;
   pdfPreparado: Buffer;
   contentsStart: number;
   contentsEnd: number;
@@ -232,12 +237,15 @@ export async function construirPdfBaseDnie(datos: {
   solicitanteDni?: string | null;
   tramiteNombre?: string | null;
   certificadoInfo?: InfoCertificadoX509 | null;
+  selladoDnie?: SelladoCriptograficoDnie | null;
 }): Promise<Buffer> {
   const pdf = await PDFDocument.create();
   const pagina = pdf.addPage([595.28, 841.89]);
   const { width, height } = pagina.getSize();
   const fontRegular = await pdf.embedFont(StandardFonts.Helvetica);
   const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const fontMono = await pdf.embedFont(StandardFonts.Courier);
+  const fontMonoBold = await pdf.embedFont(StandardFonts.CourierBold);
 
   const navy = rgb(0.06, 0.16, 0.33);
   const azul = rgb(0.11, 0.30, 0.58);
@@ -519,122 +527,72 @@ export async function construirPdfBaseDnie(datos: {
     `${datos.solicitanteDni ? ` (DNI N° ${datos.solicitanteDni.trim()})` : ''}. ` +
     `Motivo de suscripcion: ${motivoTexto}. Validez legal garantizada conforme a la Ley N° 27269 y el D.S. N° 070-2013-PCM.`;
 
-  let yCuerpo = 491;
+  let yCuerpo = 493;
   for (const linea of envolverLineas(cuerpoFormal, 84).slice(0, 5)) {
     pagina.drawText(linea, {
       x: left,
       y: yCuerpo,
-      size: 8.8,
+      size: 8.6,
       font: fontRegular,
       color: textoOscuro,
     });
-    yCuerpo -= 13;
+    yCuerpo -= 11.5;
   }
 
-  // 7. Sección III: AUTORIDAD EMISORA
-  pagina.drawText('III. AUTORIDAD EMISORA', {
-    x: left,
-    y: 418,
-    size: 8.8,
-    font: fontBold,
-    color: navy,
-  });
-  pagina.drawLine({
-    start: { x: left, y: 413 },
-    end: { x: right, y: 413 },
-    thickness: 0.7,
-    color: navy,
-  });
-  pagina.drawRectangle({
-    x: left,
-    y: 374,
-    width: contentW,
-    height: 34,
-    color: rgb(0.975, 0.982, 0.992),
-    borderColor: rgb(0.84, 0.88, 0.93),
-    borderWidth: 0.6,
-  });
-  pagina.drawText(sanitizarWinAnsi(datos.firmanteNombre).slice(0, 68), {
-    x: left + 12,
-    y: 394,
-    size: 10,
-    font: fontBold,
-    color: navy,
-  });
-  pagina.drawText(
-    sanitizarWinAnsi(`${datos.firmanteCargo}  |  IESTP "Suiza" - Pucallpa`).slice(0, 82),
-    {
-      x: left + 12,
-      y: 381,
-      size: 8.3,
-      font: fontRegular,
-      color: textoGris,
-    },
-  );
-
-  // 8. Sección IV: DATOS DEL CERTIFICADO DIGITAL ESCANEADO (DNIe - RENIEC)
+  // 7. Sección III: FIRMANTE IDENTIFICADO DESDE EL DNI ELECTRÓNICO (chip DNIe - nunca desde BD)
   const cert = datos.certificadoInfo ?? null;
-  const esReniec = cert?.esReniec ?? false;
   const dniCert = cert?.dni ?? datos.firmanteDni ?? null;
-  const titularDnie = cert?.titularLimpio || datos.firmanteNombre;
-  const tipoCert = cert?.tipoCertificado || 'Certificado Digital X.509';
-  const emisorCert = cert?.issuerCn || 'Autoridad Certificadora X.509';
-  const serialCert = cert?.serialNumber || 'Incrustado en firma CMS';
-  const vigenciaCert = cert
-    ? `${formatearFechaCortaPeru(cert.validFrom)} al ${formatearFechaCortaPeru(cert.validTo)}`
-    : 'Certificado vigente al momento de firma';
-  const huellaCert = cert?.fingerprint256
-    ? `${cert.fingerprint256.replace(/:/g, '').slice(0, 32)}...`
-    : 'Validado en firma CMS PKCS#7';
+  const titularDnie = cert?.titularLimpio || datos.firmanteNombre || 'TITULAR DEL DNIe';
+  const tipoCert = cert?.tipoCertificado || 'Firma Digital (FIR)';
+  const emisorCert = cert?.issuerCn || 'RENIEC / ECEP';
+  const serialCert = cert?.serialNumber || 'Incrustado en CMS';
+  const vigenciaHasta = cert ? formatearFechaCortaPeru(cert.validTo) : 'Vigente';
 
-  const cardY = 216;
-  const cardH = 148;
+  const cardDnieY = 330;
+  const cardDnieH = 92;
   pagina.drawRectangle({
     x: left,
-    y: cardY,
+    y: cardDnieY,
     width: contentW,
-    height: cardH,
+    height: cardDnieH,
     color: rgb(0.945, 0.985, 0.973),
     borderColor: rgb(0.45, 0.74, 0.67),
     borderWidth: 0.9,
   });
   pagina.drawRectangle({
     x: left,
-    y: cardY,
+    y: cardDnieY,
     width: 4.5,
-    height: cardH,
+    height: cardDnieH,
     color: esmeralda,
   });
 
-  const tituloCard = esReniec
-    ? 'IV. DATOS DEL CERTIFICADO DIGITAL ESCANEADO (DNIe - RENIEC)'
-    : 'IV. DATOS DEL CERTIFICADO DIGITAL UTILIZADO (X.509)';
-  pagina.drawText(sanitizarWinAnsi(tituloCard), {
+  pagina.drawText('III. FIRMANTE IDENTIFICADO DESDE EL DNI ELECTRONICO (DNIe - RENIEC)', {
     x: left + 12,
-    y: 348,
-    size: 8.6,
+    y: 407,
+    size: 8.5,
     font: fontBold,
     color: rgb(0.04, 0.34, 0.31),
   });
   pagina.drawLine({
-    start: { x: left + 12, y: 341 },
-    end: { x: right - 10, y: 341 },
+    start: { x: left + 12, y: 400 },
+    end: { x: right - 10, y: 400 },
     thickness: 0.6,
     color: rgb(0.68, 0.85, 0.80),
   });
 
   const col1X = left + 12;
-  const col2X = left + 244;
+  const col2X = left + 236;
 
   dibujarCeldaTabla(
     pagina,
     fontBold,
     fontRegular,
     col1X,
-    336,
-    'TITULAR DEL CERTIFICADO / DNIe',
+    396,
+    'APELLIDOS Y NOMBRES (CHIP DNIe)',
     titularDnie,
-    36,
+    38,
     true,
   );
   dibujarCeldaTabla(
@@ -642,10 +600,10 @@ export async function construirPdfBaseDnie(datos: {
     fontBold,
     fontRegular,
     col2X,
-    336,
-    'N° DE DNI (CHIP DNIe)',
-    dniCert ?? 'No consignado en certificado',
-    32,
+    396,
+    'N° DE DNI (FORMATO DECIMAL)',
+    dniCert ?? 'No detectado',
+    20,
     true,
   );
   dibujarCeldaTabla(
@@ -653,83 +611,177 @@ export async function construirPdfBaseDnie(datos: {
     fontBold,
     fontRegular,
     col1X,
-    307,
-    'TIPO DE CERTIFICADO DIGITAL',
-    tipoCert,
-    36,
+    364,
+    'ROL / CARGO EN EJERCICIO',
+    `${datos.firmanteCargo}  |  IESTP "Suiza"`,
+    38,
   );
   dibujarCeldaTabla(
     pagina,
     fontBold,
     fontRegular,
     col2X,
-    307,
-    'ENTIDAD CERTIFICADORA (CA)',
-    emisorCert,
-    34,
+    364,
+    'ENTIDAD CERTIFICADORA Y VIGENCIA',
+    `${emisorCert} (Vig: ${vigenciaHasta})`,
+    46,
   );
-  dibujarCeldaTabla(
-    pagina,
-    fontBold,
-    fontRegular,
-    col1X,
-    278,
-    'N° DE SERIE X.509',
-    serialCert,
-    34,
-  );
-  dibujarCeldaTabla(
-    pagina,
-    fontBold,
-    fontRegular,
-    col2X,
-    278,
-    'VIGENCIA DEL CERTIFICADO',
-    vigenciaCert,
-    34,
-  );
-  dibujarCeldaTabla(
-    pagina,
-    fontBold,
-    fontRegular,
-    col1X,
-    249,
-    'HUELLA SHA-256 DEL CERTIFICADO',
-    huellaCert,
-    36,
-  );
-  dibujarCeldaTabla(
-    pagina,
-    fontBold,
-    fontRegular,
-    col2X,
-    249,
-    'ESTANDAR DE FIRMA CRIPTOGRAFICA',
-    'PAdES-BES (adbe.pkcs7.detached / SHA-256)',
-    45,
+
+  // 8. Sección IV: CÓDIGOS DE FIRMA DIGITAL, HASH SHA-256 Y DATOS DNIe CIFRADOS
+  const sellado =
+    datos.selladoDnie ??
+    generarSelladoCriptograficoDnie({
+      dni: dniCert ?? '00000000',
+      titular: titularDnie,
+      tipoCertificado: tipoCert,
+      emisor: emisorCert,
+      serial: serialCert,
+      fingerprint256: cert?.fingerprint256 ?? null,
+      cvd: datos.cvd,
+      codigoExpediente: datos.codigoExpediente,
+      fechaIso: datos.fechaEmisionIso,
+    });
+
+  const cardCriptoY = 142;
+  const cardCriptoH = 178;
+  pagina.drawRectangle({
+    x: left,
+    y: cardCriptoY,
+    width: contentW,
+    height: cardCriptoH,
+    color: rgb(0.955, 0.968, 0.992),
+    borderColor: rgb(0.62, 0.72, 0.86),
+    borderWidth: 0.9,
+  });
+  pagina.drawRectangle({
+    x: left,
+    y: cardCriptoY,
+    width: 4.5,
+    height: cardCriptoH,
+    color: navy,
+  });
+
+  pagina.drawText('IV. CODIGOS DE FIRMA DIGITAL, HASH SHA-256 Y DATOS DNIe ENCRIPTADOS', {
+    x: left + 12,
+    y: 305,
+    size: 8.4,
+    font: fontBold,
+    color: navy,
+  });
+  pagina.drawLine({
+    start: { x: left + 12, y: 298 },
+    end: { x: right - 10, y: 298 },
+    thickness: 0.6,
+    color: rgb(0.74, 0.81, 0.91),
+  });
+
+  pagina.drawText('CODIGO DE FIRMA DIGITAL', {
+    x: col1X,
+    y: 287,
+    size: 6.4,
+    font: fontBold,
+    color: textoGris,
+  });
+  pagina.drawText(sanitizarWinAnsi(sellado.codigoFirmaDigital).slice(0, 34), {
+    x: col1X,
+    y: 276,
+    size: 8.4,
+    font: fontMonoBold,
+    color: navy,
+  });
+
+  pagina.drawText('SERIE X.509 / TIPO CERTIFICADO', {
+    x: col2X,
+    y: 287,
+    size: 6.4,
+    font: fontBold,
+    color: textoGris,
+  });
+  pagina.drawText(sanitizarWinAnsi(`${serialCert.slice(0, 14)} | ${tipoCert}`).slice(0, 44), {
+    x: col2X,
+    y: 276,
+    size: 7.2,
+    font: fontRegular,
+    color: textoOscuro,
+  });
+
+  pagina.drawText('HASH SHA-256 DE IDENTIDAD DEL DNIe (DATOS HASHEADOS)', {
+    x: col1X,
+    y: 260,
+    size: 6.4,
+    font: fontBold,
+    color: textoGris,
+  });
+  pagina.drawText(sanitizarWinAnsi(sellado.hashIdentidadDnieSha256), {
+    x: col1X,
+    y: 249,
+    size: 7.4,
+    font: fontMono,
+    color: textoOscuro,
+  });
+
+  pagina.drawText('HUELLA SHA-256 DEL CERTIFICADO X.509 (RENIEC)', {
+    x: col1X,
+    y: 233,
+    size: 6.4,
+    font: fontBold,
+    color: textoGris,
+  });
+  pagina.drawText(sanitizarWinAnsi(sellado.huellaCertificadoSha256), {
+    x: col1X,
+    y: 222,
+    size: 7.4,
+    font: fontMono,
+    color: textoOscuro,
+  });
+
+  pagina.drawText('BLOQUE ENCRIPTADO DE DATOS DEL DNIe (AES-256-GCM AUTENTICADO)', {
+    x: col1X,
+    y: 206,
+    size: 6.4,
+    font: fontBold,
+    color: textoGris,
+  });
+
+  const cipherSanitizado = sanitizarWinAnsi(sellado.datosDnieEncriptadosAes256);
+  const cipherChunks: string[] = [];
+  for (let i = 0; i < cipherSanitizado.length && cipherChunks.length < 4; i += 96) {
+    cipherChunks.push(cipherSanitizado.slice(i, i + 96));
+  }
+  let yCipher = 196;
+  for (const chunk of cipherChunks) {
+    pagina.drawText(chunk, {
+      x: col1X,
+      y: yCipher,
+      size: 6.4,
+      font: fontMono,
+      color: rgb(0.12, 0.19, 0.30),
+    });
+    yCipher -= 8.5;
+  }
+
+  pagina.drawText(
+    sanitizarWinAnsi(
+      'Certificacion criptografica: identidad leida del chip DNIe, hasheada en SHA-256 y cifrada con AES-256-GCM.',
+    ),
+    {
+      x: col1X,
+      y: 151,
+      size: 6.6,
+      font: fontRegular,
+      color: textoGris,
+    },
   );
 
   // 9. Nota legal previa al sello PAdES-BES (zona y=42..116 reservada al sello)
   pagina.drawText(
     sanitizarWinAnsi(
-      'Nota: La clave privada del DNIe permanecio dentro del chip criptografico durante la suscripcion.',
+      'Nota: La clave privada permanecio dentro del chip criptografico del DNIe; integridad verificable en el sello y QR.',
     ),
     {
       x: left,
-      y: 194,
-      size: 7.5,
-      font: fontRegular,
-      color: textoGris,
-    },
-  );
-  pagina.drawText(
-    sanitizarWinAnsi(
-      'La integridad de este archivo PDF puede validarse mediante el sello digital inferior y el codigo QR lateral.',
-    ),
-    {
-      x: left,
-      y: 182,
-      size: 7.5,
+      y: 127,
+      size: 7.1,
       font: fontRegular,
       color: textoGris,
     },
@@ -803,6 +855,39 @@ export function crearRouterFirmaDnie(pool: Pool): Router {
             ],
           });
         }
+
+        if (
+          esGuidHexadecimal(infoCertPre.titularLimpio) ||
+          esGuidHexadecimal(infoCertPre.commonName) ||
+          !infoCertPre.dni ||
+          !/^\d{8}$/.test(infoCertPre.dni)
+        ) {
+          throw new ValidationError({
+            message:
+              'El certificado seleccionado no corresponde a un DNI electrónico (DNIe) válido con número de DNI decimal de 8 dígitos.',
+            invalidParams: [
+              {
+                name: 'certificatePem',
+                reason:
+                  'Inserta tu DNIe físico en el lector USB y selecciona el certificado RENIEC (FIR) con DNI de 8 dígitos.',
+              },
+            ],
+          });
+        }
+      } else {
+        const dniManual = (datos.firmanteDni ?? '').trim();
+        if (!/^\d{8}$/.test(dniManual) || esGuidHexadecimal(datos.firmanteNombre)) {
+          throw new ValidationError({
+            message:
+              'Para firmar con DNIe es obligatorio enviar un certificado X.509 válido emitido para un DNI de 8 dígitos.',
+            invalidParams: [
+              {
+                name: 'certificatePem',
+                reason: 'Se requiere certificado X.509 de DNIe para extraer la identidad real del firmante.',
+              },
+            ],
+          });
+        }
       }
 
       let metaExpediente: {
@@ -818,13 +903,15 @@ export function crearRouterFirmaDnie(pool: Pool): Router {
             solicitante_nombre: string | null;
             tramite_nombre: string | null;
           }>(
-            `SELECT e.dni_solicitante,
+            `SELECT COALESCE(NULLIF(TRIM(e.dni_solicitante), ''), NULLIF(TRIM(p.id_documento), '')) AS dni_solicitante,
                     COALESCE(
+                      NULLIF(TRIM(pn.nombre_completo), ''),
                       NULLIF(TRIM(CONCAT_WS(' ', pn.nombres, pn.apellidos)), ''),
                       pj.razon_social
                     ) AS solicitante_nombre,
-                    COALESCE(tv.nombre, td.nombre) AS tramite_nombre
+                    COALESCE(tv.denominacion, td.nombre) AS tramite_nombre
                FROM sigd_tra.expediente e
+               LEFT JOIN sigd_auth.persona p ON p.id_persona = e.solicitante_id
                LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = e.solicitante_id
                LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = e.solicitante_id
                LEFT JOIN sigd_tupa.tramite_version tv ON tv.tramite_version_id = e.tramite_version_id
@@ -846,9 +933,21 @@ export function crearRouterFirmaDnie(pool: Pool): Router {
         }
       }
 
-      const dniEfectivo = infoCertPre?.dni ?? datos.firmanteDni ?? null;
-      const titularDnie = infoCertPre?.titularLimpio ?? null;
+      const dniEfectivo = infoCertPre?.dni ?? datos.firmanteDni?.trim() ?? '';
+      const titularDnie = infoCertPre?.titularLimpio || datos.firmanteNombre.trim() || 'TITULAR DEL DNIe';
       const portalPublico = process.env['PORTAL_PUBLICO_URL'] ?? 'http://localhost:5173';
+
+      const selladoDnie = generarSelladoCriptograficoDnie({
+        dni: dniEfectivo,
+        titular: titularDnie,
+        tipoCertificado: infoCertPre?.tipoCertificado ?? 'Firma Digital (FIR)',
+        emisor: infoCertPre?.issuerCn ?? 'RENIEC / X.509',
+        serial: infoCertPre?.serialNumber ?? 'INCRUSTADO_EN_CMS',
+        fingerprint256: infoCertPre?.fingerprint256 ?? null,
+        cvd,
+        codigoExpediente,
+        fechaIso: fechaEmisionIso,
+      });
 
       const pdfBase = datos.pdfBase64
         ? decodificarPdfBase64(datos.pdfBase64)
@@ -858,7 +957,7 @@ export function crearRouterFirmaDnie(pool: Pool): Router {
             tipoDocumento: datos.tipoDocumento,
             asunto: datos.asunto,
             codigoExpediente,
-            firmanteNombre: datos.firmanteNombre,
+            firmanteNombre: titularDnie,
             firmanteCargo: datos.firmanteCargo,
             firmanteDni: dniEfectivo,
             motivoFirma: datos.motivoFirma ?? null,
@@ -868,18 +967,21 @@ export function crearRouterFirmaDnie(pool: Pool): Router {
             solicitanteDni: metaExpediente.solicitanteDni,
             tramiteNombre: metaExpediente.tramiteNombre,
             certificadoInfo: infoCertPre,
+            selladoDnie,
           });
 
       const pdfConCvd = await new CvdStampService(portalPublico).estampar(pdfBase, cvd);
       const preparado = await prepararPdfParaFirmaDnie(pdfConCvd, {
         cvd,
-        firmanteNombre: datos.firmanteNombre,
+        firmanteNombre: titularDnie,
         firmanteCargo: datos.firmanteCargo,
         firmanteDni: dniEfectivo,
         titularDnie,
         emisorCertificado: infoCertPre?.issuerCn ?? null,
         serialCertificado: infoCertPre?.serialNumber ?? null,
         tipoCertificado: infoCertPre?.tipoCertificado ?? null,
+        codigoFirmaDigital: selladoDnie.codigoFirmaDigital,
+        hashIdentidadDnieSha256: selladoDnie.hashIdentidadDnieSha256,
         motivoFirma: datos.motivoFirma ?? `Aprobación y suscripción de ${datos.numeroDocumento}`,
         fechaIso: fechaEmisionIso,
       });
@@ -895,6 +997,7 @@ export function crearRouterFirmaDnie(pool: Pool): Router {
         codigoExpediente,
         nombreArchivo,
         fechaEmisionIso,
+        selladoDnie,
         pdfPreparado: preparado.pdfPreparado,
         contentsStart: preparado.contentsStart,
         contentsEnd: preparado.contentsEnd,
@@ -987,13 +1090,28 @@ export function crearRouterFirmaDnie(pool: Pool): Router {
 
       sesiones.delete(datos.sessionId);
 
-      const firmanteFinal = sesion.datos.firmanteNombre || infoCert.titularLimpio || infoCert.commonName;
+      const firmanteFinal = infoCert.titularLimpio || infoCert.commonName;
+      const dniFinal = infoCert.dni ?? datos.signerDni ?? null;
       const entidadCertificadora =
-        infoCert.esReniec && (infoCert.dni ?? datos.signerDni)
-          ? `RENIEC (${infoCert.issuerCn}) - DNI ${infoCert.dni ?? datos.signerDni}`.slice(0, 160)
+        infoCert.esReniec && dniFinal
+          ? `RENIEC (${infoCert.issuerCn}) - DNI ${dniFinal}`.slice(0, 160)
           : infoCert.issuerCn
             ? `DNIe / ${infoCert.issuerCn}`.slice(0, 160)
             : 'DNIe RENIEC';
+
+      const selladoFinal =
+        sesion.selladoDnie ??
+        generarSelladoCriptograficoDnie({
+          dni: dniFinal ?? '00000000',
+          titular: firmanteFinal,
+          tipoCertificado: infoCert.tipoCertificado,
+          emisor: infoCert.issuerCn,
+          serial: infoCert.serialNumber,
+          fingerprint256: infoCert.fingerprint256,
+          cvd: sesion.cvd,
+          codigoExpediente: sesion.codigoExpediente,
+          fechaIso: sesion.fechaEmisionIso,
+        });
 
       const { rows } = await pool.query<{
         cvd_id: string;
@@ -1157,11 +1275,15 @@ export function crearRouterFirmaDnie(pool: Pool): Router {
         datosDespues: {
           cvd: sesion.cvd,
           tipoFirma: 'PADES_BES_DNIE',
+          codigoFirmaDigital: selladoFinal.codigoFirmaDigital,
+          hashIdentidadDnieSha256: selladoFinal.hashIdentidadDnieSha256,
+          datosDnieEncriptadosAes256: selladoFinal.datosDnieEncriptadosAes256,
           numeroDocumento: sesion.datos.numeroDocumento,
           sha256: inyectado.sha256PdfFirmado,
           certificadoSerial: infoCert.serialNumber,
           certificadoCommonName: infoCert.commonName,
-          dniCertificado: infoCert.dni ?? datos.signerDni ?? null,
+          titularDnie: firmanteFinal,
+          dniCertificado: dniFinal,
         },
       }).catch(() => undefined);
 
@@ -1192,11 +1314,14 @@ export function crearRouterFirmaDnie(pool: Pool): Router {
         },
         firmaDnie: {
           formato: 'PAdES-BES (adbe.pkcs7.detached)',
-          certificadoCommonName: infoCert.commonName,
+          certificadoCommonName: infoCert.titularLimpio || infoCert.commonName,
           certificadoEmisor: infoCert.issuerCn,
-          dniCertificado: infoCert.dni ?? datos.signerDni ?? null,
+          dniCertificado: dniFinal,
           numeroSerie: infoCert.serialNumber,
           huellaCertificadoSha256: infoCert.fingerprint256,
+          codigoFirmaDigital: selladoFinal.codigoFirmaDigital,
+          hashIdentidadDnieSha256: selladoFinal.hashIdentidadDnieSha256,
+          datosDnieEncriptadosAes256: selladoFinal.datosDnieEncriptadosAes256,
           thumbprint: datos.thumbprint ?? null,
           vigenteHasta: infoCert.validTo,
         },

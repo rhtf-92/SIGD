@@ -20,7 +20,6 @@ import {
   type DnieAgentStatus,
   type DnieCertificateInfo,
 } from "../../services/dnieAgentService";
-import { useAuthStore } from "../../stores/authStore";
 import type { ApiProblemDetails } from "../../types/api";
 import type { ExpedienteSGD } from "../../types/expediente";
 
@@ -94,7 +93,6 @@ function extraerMensajeError(err: unknown): string {
 }
 
 export default function FirmaDniePage() {
-  const { usuario } = useAuthStore();
   const [searchParams] = useSearchParams();
 
   const cutParam = (searchParams.get("cut") ?? "").trim().toUpperCase();
@@ -113,7 +111,7 @@ export default function FirmaDniePage() {
   );
   const [asunto, setAsunto] = useState(asuntoParam);
   const [codigoExpediente, setCodigoExpediente] = useState(cutParam);
-  const [firmanteNombre, setFirmanteNombre] = useState(usuario?.nombreCompleto ?? "");
+  const [firmanteNombre, setFirmanteNombre] = useState("");
   const [firmanteCargo, setFirmanteCargo] = useState("Director General");
   const [motivoFirma, setMotivoFirma] = useState("Aprobación y suscripción digital con DNIe");
   const [archivoPdf, setArchivoPdf] = useState<File | null>(null);
@@ -203,11 +201,22 @@ export default function FirmaDniePage() {
   const certificadoActivo =
     certificados.find((c) => c.thumbprint === thumbprintSeleccionado) ?? null;
 
+  const esCertificadoDnieValido = Boolean(
+    certificadoActivo &&
+      !certificadoActivo.isExpired &&
+      (certificadoActivo.isReniecDnie || certificadoActivo.isSmartCard) &&
+      certificadoActivo.dni &&
+      /^\d{8}$/.test(certificadoActivo.dni) &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(certificadoActivo.commonName),
+  );
+
   useEffect(() => {
-    if (certificadoActivo && !firmanteNombre.trim() && (certificadoActivo.isReniecDnie || certificadoActivo.isSmartCard)) {
+    if (certificadoActivo && (certificadoActivo.isReniecDnie || certificadoActivo.isSmartCard)) {
       setFirmanteNombre(limpiarNombreCertificado(certificadoActivo.commonName));
+    } else {
+      setFirmanteNombre("");
     }
-  }, [certificadoActivo, firmanteNombre]);
+  }, [certificadoActivo]);
 
   const handleFirmarConDnie = async (e: FormEvent) => {
     e.preventDefault();
@@ -218,8 +227,10 @@ export default function FirmaDniePage() {
       setErrorFirma("El Agente Local DNIe no está ejecutándose en esta PC.");
       return;
     }
-    if (!certificadoActivo) {
-      setErrorFirma("Selecciona un certificado digital válido (DNIe o almacén personal).");
+    if (!certificadoActivo || !esCertificadoDnieValido) {
+      setErrorFirma(
+        "Inserta tu DNI electrónico (DNIe) físico en el lector USB y selecciona un certificado RENIEC vigente con DNI de 8 dígitos.",
+      );
       return;
     }
     if (archivoPdf && archivoPdf.size > 8 * 1024 * 1024) {
@@ -234,12 +245,13 @@ export default function FirmaDniePage() {
         pdfBase64 = await leerArchivoABase64(archivoPdf);
       }
 
+      const titularDesdeChip = limpiarNombreCertificado(certificadoActivo.commonName);
       const preparado = await prepararFirmaDnie({
         tipoDocumento,
         numeroDocumento: numeroDocumento.trim(),
         asunto: asunto.trim(),
         codigoExpediente: codigoExpediente.trim() || undefined,
-        firmanteNombre: firmanteNombre.trim() || limpiarNombreCertificado(certificadoActivo.commonName),
+        firmanteNombre: titularDesdeChip,
         firmanteCargo: firmanteCargo.trim(),
         firmanteDni: certificadoActivo.dni,
         certificatePem: certificadoActivo.certificatePem,
@@ -466,12 +478,25 @@ export default function FirmaDniePage() {
                 )}
               </select>
 
+              {!certificadoActivo && agenteConectado && (
+                <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
+                  <p className="font-bold text-amber-900">
+                    No se detectó ningún DNI electrónico (DNIe) físico válido en el lector
+                  </p>
+                  <p className="mt-1 text-amber-900">
+                    Inserta tu DNIe en el lector USB, espera 3 segundos a que Windows cargue los certificados
+                    RENIEC y pulsa <strong>Actualizar lector y certificados</strong>. No se permiten certificados
+                    locales sin DNI decimal de 8 dígitos.
+                  </p>
+                </div>
+              )}
+
               {certificadoActivo && (
-                certificadoActivo.isReniecDnie || certificadoActivo.isSmartCard ? (
+                esCertificadoDnieValido ? (
                   <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs text-emerald-950">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="font-bold text-emerald-900">
-                        Datos del DNIe detectados (se incluirán en el PDF oficial)
+                        Datos del DNIe detectados — Identidad tomada directamente del chip (no de la sesión del usuario)
                       </p>
                       <span className="rounded-full border border-emerald-300 bg-white px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
                         {detectarUsoCertificado(certificadoActivo.commonName, certificadoActivo.subject)}
@@ -482,7 +507,7 @@ export default function FirmaDniePage() {
                         <strong>Titular DNIe:</strong> {limpiarNombreCertificado(certificadoActivo.commonName)}
                       </p>
                       <p>
-                        <strong>N° de DNI:</strong> {certificadoActivo.dni ?? "No especificado"}
+                        <strong>N° de DNI (decimal):</strong> {certificadoActivo.dni}
                       </p>
                       <p>
                         <strong>Emisor:</strong> {certificadoActivo.issuerCn}
@@ -500,12 +525,12 @@ export default function FirmaDniePage() {
                 ) : (
                   <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
                     <p className="font-bold text-amber-900">
-                      Advertencia: el certificado seleccionado no corresponde a un DNIe físico de RENIEC
+                      Advertencia: el certificado seleccionado no corresponde a un DNIe físico de RENIEC válido
                     </p>
                     <p className="mt-1 text-amber-900">
                       Este certificado proviene de <strong>{certificadoActivo.providerName}</strong> y no contiene
-                      datos de DNI. Inserta el DNIe en el lector USB, verifica que cargue en Windows y pulsa{" "}
-                      <strong>Actualizar lector y certificados</strong> antes de firmar.
+                      un DNI decimal de 8 dígitos válido. Inserta el DNIe en el lector USB, verifica que cargue en
+                      Windows y pulsa <strong>Actualizar lector y certificados</strong> antes de firmar.
                     </p>
                   </div>
                 )
@@ -549,23 +574,27 @@ export default function FirmaDniePage() {
 
             <div>
               <label htmlFor="firmanteNombreDnie" className="block text-xs font-bold uppercase text-slate-600">
-                Nombre completo en el sello visual
+                Titular del DNIe (extraído del chip — no editable)
               </label>
               <input
                 id="firmanteNombreDnie"
                 type="text"
-                required
-                minLength={3}
-                maxLength={200}
-                value={firmanteNombre}
-                onChange={(e) => setFirmanteNombre(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                readOnly
+                value={
+                  esCertificadoDnieValido && certificadoActivo
+                    ? `${firmanteNombre} (DNI ${certificadoActivo.dni})`
+                    : "Esperando detección de DNIe físico..."
+                }
+                className="mt-1 w-full rounded-lg border border-emerald-200 bg-emerald-50/50 px-3 py-2 text-sm font-semibold text-slate-800 focus:outline-none"
               />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Identidad tomada directamente del DNI electrónico (no de la sesión del usuario).
+              </p>
             </div>
 
             <div>
               <label htmlFor="firmanteCargoDnie" className="block text-xs font-bold uppercase text-slate-600">
-                Cargo del firmante
+                Rol / Cargo ejercido en la suscripción
               </label>
               <input
                 id="firmanteCargoDnie"
@@ -657,7 +686,7 @@ export default function FirmaDniePage() {
             <div className="md:col-span-2 flex justify-end">
               <button
                 type="submit"
-                disabled={firmando || !agenteConectado || !certificadoActivo}
+                disabled={firmando || !agenteConectado || !esCertificadoDnieValido}
                 className="rounded-xl bg-blue-700 px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {firmando ? "Firmando con DNIe..." : "Firmar digitalmente con DNIe y emitir CVD"}
@@ -677,15 +706,30 @@ export default function FirmaDniePage() {
               </div>
               <div className="grid gap-2 text-xs text-emerald-900 sm:grid-cols-2">
                 <p>
-                  <strong>Certificado:</strong> {resultadoFirma.firmaDnie.certificadoCommonName}
+                  <strong>Titular DNIe:</strong> {resultadoFirma.firmaDnie.certificadoCommonName}
                 </p>
                 <p>
-                  <strong>Emisor:</strong> {resultadoFirma.firmaDnie.certificadoEmisor}
+                  <strong>DNI certificado (decimal):</strong>{" "}
+                  {resultadoFirma.firmaDnie.dniCertificado ?? "No especificado"}
                 </p>
                 <p>
-                  <strong>DNI certificado:</strong> {resultadoFirma.firmaDnie.dniCertificado ?? "No especificado"}
+                  <strong>Emisor RENIEC:</strong> {resultadoFirma.firmaDnie.certificadoEmisor}
                 </p>
-                <p className="truncate font-mono">
+                <p className="font-mono">
+                  <strong>Código Firma Digital:</strong>{" "}
+                  {resultadoFirma.firmaDnie.codigoFirmaDigital ?? "Generado PAdES-BES"}
+                </p>
+                <p className="truncate font-mono sm:col-span-2">
+                  <strong>Hash SHA-256 Identidad DNIe:</strong>{" "}
+                  {resultadoFirma.firmaDnie.hashIdentidadDnieSha256 ?? resultadoFirma.registro.sha256Documento}
+                </p>
+                {resultadoFirma.firmaDnie.datosDnieEncriptadosAes256 && (
+                  <p className="truncate font-mono sm:col-span-2 text-emerald-800">
+                    <strong>Bloque Cifrado (AES-256-GCM):</strong>{" "}
+                    {resultadoFirma.firmaDnie.datosDnieEncriptadosAes256}
+                  </p>
+                )}
+                <p className="truncate font-mono sm:col-span-2">
                   <strong>SHA-256 PDF:</strong> {resultadoFirma.registro.sha256Documento}
                 </p>
               </div>

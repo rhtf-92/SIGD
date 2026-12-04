@@ -2,7 +2,10 @@ import crypto from 'node:crypto';
 import { PDFDocument } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import {
+  descifrarSelladoCriptograficoDnie,
+  esGuidHexadecimal,
   extraerInfoCertificadoX509,
+  generarSelladoCriptograficoDnie,
   inyectarFirmaCmsEnPdf,
   limpiarNombreTitularDnie,
   prepararPdfParaFirmaDnie,
@@ -146,12 +149,14 @@ describe('padesPdf.service', () => {
     const base = await crearPdfEjemplo();
     const preparado = await prepararPdfParaFirmaDnie(base, {
       cvd: 'CVD-2026-CONST-000003-99AA',
-      firmanteNombre: 'Renato Tarazona Flores',
+      firmanteNombre: 'SALAS ORMEÑO GERIC ALDAIR',
       firmanteCargo: 'Director General',
       firmanteDni: '61006146',
       titularDnie: 'SALAS ORMEÑO GERIC ALDAIR',
       emisorCertificado: 'ECEP-RENIEC CA Class 2 II',
       serialCertificado: '1234567890ABCDEF',
+      codigoFirmaDigital: 'SIGD-DNIE-2026-ABCD-1234-99AA',
+      hashIdentidadDnieSha256: 'a'.repeat(64),
       fechaIso: '2026-12-01T23:00:00.000Z',
     });
 
@@ -159,5 +164,32 @@ describe('padesPdf.service', () => {
     expect(texto).toContain('/Type /Sig');
     expect(texto).toContain('/T (FirmaDNIe_CVD-2026-CONST-000003-99AA)');
     expect(preparado.sha256ByteRange).toHaveLength(64);
+  });
+
+  it('detecta GUID hexadecimales y genera + descifra sellado criptográfico SHA-256 / AES-256-GCM del DNIe', () => {
+    expect(esGuidHexadecimal('72e741b6-9313-411c-a515-f1ab246cf285')).toBe(true);
+    expect(esGuidHexadecimal('SALAS ORMEÑO GERIC ALDAIR')).toBe(false);
+
+    const sellado = generarSelladoCriptograficoDnie({
+      dni: '61006146',
+      titular: 'SALAS ORMEÑO GERIC ALDAIR',
+      tipoCertificado: 'Firma Digital (FIR)',
+      emisor: 'ECEP-RENIEC CA Class 2 II',
+      serial: '3A91C7F400019B82E412',
+      fingerprint256: '4F:8C:12:D9:A1:7E:3B:90:55:21:8D:44:72:09:FE:AC:11:30:87:9B:66:4E:12:5A:99:C3:10:E4:77:88:11:22',
+      cvd: 'CVD-2026-CONST-000004-ABCD',
+      codigoExpediente: 'EXP-2026-000004',
+      fechaIso: '2026-12-04T21:00:00.000Z',
+    });
+
+    expect(sellado.codigoFirmaDigital).toMatch(/^SIGD-DNIE-2026-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/);
+    expect(sellado.hashIdentidadDnieSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(sellado.huellaCertificadoSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(sellado.datosDnieEncriptadosAes256.startsWith('AES256GCM:')).toBe(true);
+
+    const dec = descifrarSelladoCriptograficoDnie(sellado.datosDnieEncriptadosAes256);
+    expect(dec.dni).toBe('61006146');
+    expect(dec.titular).toBe('SALAS ORMEÑO GERIC ALDAIR');
+    expect(dec.cvd).toBe('CVD-2026-CONST-000004-ABCD');
   });
 });

@@ -59,7 +59,7 @@ export interface PrepararFirmaDniePayload {
   tipoDocumento: TipoDocumentoCvd;
   asunto: string;
   codigoExpediente?: string;
-  firmanteNombre: string;
+  firmanteNombre?: string;
   firmanteCargo: string;
   firmanteDni?: string | null;
   certificatePem?: string;
@@ -95,6 +95,9 @@ export interface CompletarFirmaDnieRespuesta {
     dniCertificado: string | null;
     numeroSerie: string;
     huellaCertificadoSha256: string;
+    codigoFirmaDigital?: string;
+    hashIdentidadDnieSha256?: string;
+    datosDnieEncriptadosAes256?: string;
     thumbprint: string | null;
     vigenteHasta: string;
   };
