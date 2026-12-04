@@ -103,7 +103,6 @@ const ventanillaPresencialSchema = z
       .int('La cantidad de folios debe ser un número entero.')
       .min(1, 'La cantidad de folios debe ser al menos 1.')
       .max(5000, 'La cantidad de folios no puede superar 5000.'),
-    areaDestinoId: z.string().uuid().optional(),
     tipoDocumentalId: z.string().uuid().optional(),
     codigoTramiteTupa: z
       .string()

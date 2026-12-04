@@ -4,6 +4,7 @@ import { ValidationError } from '../../shared/domain/errors/index.js';
 import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
 import { CutService } from './cut.service.js';
 import { calcularHorarioCorte, type ResultadoHorarioCorte } from './horarioCorte.util.js';
+import { obtenerAreaMesaPartes } from './areaRecepcion.service.js';
 import type { RadicacionVirtualInput } from './tramites.schemas.js';
 
 /**
@@ -60,6 +61,7 @@ interface FilaTramiteTupa {
   codigo: string;
   denominacion: string;
   unidad_organica: string;
+  area_responsable_id: string | null;
   plazo_dias: number;
   vigente: boolean;
 }
@@ -97,6 +99,7 @@ export class RadicacionVirtualService {
 
       const tipoTramite = await this.verificarTipoTramite(cliente, datos.idTipoTramiteTupa);
       await this.verificarAdministrado(cliente, datos.idPersona);
+      const areaMesaPartesId = await obtenerAreaMesaPartes(cliente);
 
       const [{ cut, anio }, horario] = await Promise.all([
         this.cutService.generar(anioDeRecepcion(now), cliente),
@@ -110,6 +113,7 @@ export class RadicacionVirtualService {
         cut,
         horario,
         tipoTramite,
+        areaMesaPartesId,
         fechaLimite,
       );
       const primerAdjuntoId = await this.insertarAdjuntos(cliente, expediente.documentoId, datos);
@@ -169,9 +173,18 @@ export class RadicacionVirtualService {
     idTipoTramiteTupa: string,
   ): Promise<FilaTramiteTupa> {
     const resultado = await cliente.query<FilaTramiteTupa>(
-      `SELECT tipo_tramite_id, codigo, denominacion, unidad_organica, plazo_dias, vigente
-         FROM sigd_doc.tipo_tramite_tupa
-        WHERE tipo_tramite_id = $1`,
+      `SELECT tipo.tipo_tramite_id,
+              tipo.codigo,
+              tipo.denominacion,
+              tipo.unidad_organica,
+              area.area_id::text AS area_responsable_id,
+              tipo.plazo_dias,
+              tipo.vigente
+         FROM sigd_doc.tipo_tramite_tupa tipo
+         LEFT JOIN sigd_org.area area
+           ON lower(btrim(area.nombre)) = lower(btrim(tipo.unidad_organica))
+          AND area.vigente = TRUE
+        WHERE tipo.tipo_tramite_id = $1`,
       [idTipoTramiteTupa],
     );
     const tipo = resultado.rows[0];
@@ -186,6 +199,16 @@ export class RadicacionVirtualService {
       throw new ValidationError({
         invalidParams: [
           { name: 'idTipoTramiteTupa', reason: 'TIPO_TRAMITE_INACTIVO: el tramite ya no admite nuevas radicaciones.' },
+        ],
+      });
+    }
+    if (!tipo.area_responsable_id) {
+      throw new ValidationError({
+        invalidParams: [
+          {
+            name: 'unidad_organica',
+            reason: `AREA_RESPONSABLE_NO_CONFIGURADA: no existe un área vigente llamada "${tipo.unidad_organica}" en el organigrama.`,
+          },
         ],
       });
     }
@@ -230,6 +253,7 @@ export class RadicacionVirtualService {
     cut: string,
     horario: ResultadoHorarioCorte,
     tipoTramite: FilaTramiteTupa,
+    areaMesaPartesId: string,
     fechaLimite: Date,
   ): Promise<ExpedienteInsertado> {
     const documento = await cliente.query<FilaExpediente>(
@@ -238,14 +262,15 @@ export class RadicacionVirtualService {
           estado, fecha_registro, fecha_limite)
        VALUES (
          $1, $2, $3,
-         (SELECT area_id FROM sigd_org.area WHERE codigo = 'MESA_PARTES' AND vigente = TRUE LIMIT 1),
-         $4, 'REGISTRADO', $5, $6
+         $4::uuid,
+         $5, 'REGISTRADO', $6, $7
        )
        RETURNING expediente_id::text AS expediente_id`,
       [
         datos.idTipoTramiteTupa,
         cut,
         datos.asunto,
+        areaMesaPartesId,
         datos.idPersona,
         horario.envioReal,
         fechaLimite,
@@ -260,17 +285,18 @@ export class RadicacionVirtualService {
     const registro = await cliente.query<FilaExpediente>(
       `INSERT INTO sigd_tra.expediente
          (codigo_expediente, numero, dni_solicitante, tipo_documental_id, solicitante_id,
-          area_destino_id, estado, fecha_radicacion, fecha_limite)
+          area_destino_id, area_responsable_id, estado, fecha_radicacion, fecha_limite)
        VALUES (
-         $1, $1, NULL, $2, $3,
-         (SELECT area_id FROM sigd_org.area WHERE codigo = 'MESA_PARTES' AND vigente = TRUE LIMIT 1),
-         'REGISTRADO', $4, $5
+         $1, $1, NULL, $2, $3, $4::uuid, $5::uuid,
+         'REGISTRADO', $6, $7
        )
        RETURNING expediente_id::text AS expediente_id`,
       [
         cut,
         tipoDocumentalId,
         datos.idPersona,
+        areaMesaPartesId,
+        tipoTramite.area_responsable_id,
         horario.radicacionLegal,
         fechaLimite,
       ],

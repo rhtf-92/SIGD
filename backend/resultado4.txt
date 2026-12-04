@@ -1,0 +1,19 @@
+﻿
+sigd_backend  | [MIGRATE] Advisory Lock 987654321 adquirido.
+sigd_backend  | [MIGRATE] Aplicando migración: seed_usuarios_canonicos.sql
+sigd_backend  | [MIGRATE] Falla crítica durante la ejecución de migraciones DDL: error: syntax error 
+at or near "﻿SELECT"
+sigd_backend  |     at async ejecutarMigraciones (/app/src/db/migrate.ts:210:7)
+sigd_backend  |   position: '1',
+sigd_backend  |   internalPosition: undefined,
+sigd_backend  | [MIGRATE] Advisory Lock 987654321 liberado.
+sigd_backend  | error: syntax error at or near "﻿SELECT"
+sigd_backend  |     at async ejecutarMigraciones (/app/src/db/migrate.ts:210:7)
+sigd_backend  |   position: '1',
+sigd_backend  |   internalPosition: undefined,
+sigd_backend  | [MIGRATE] Advisory Lock 987654321 adquirido.
+sigd_backend  | [MIGRATE] Aplicando migración: seed_usuarios_canonicos.sql
+sigd_backend  | [MIGRATE] Pipeline DDL completado. Migraciones aplicadas en esta ejecución: 1
+sigd_backend  | [MIGRATE] Advisory Lock 987654321 liberado.
+
+

@@ -29,6 +29,12 @@ interface ResumenExpedienteApi {
   fechaRadicacion: string;
   estadoActual: string;
   areaActualId: string | null;
+  areaActualNombre?: string | null;
+  areaReceptoraId?: string | null;
+  areaReceptoraNombre?: string | null;
+  areaResponsableId?: string | null;
+  areaResponsableNombre?: string | null;
+  procedimientoNombre?: string | null;
   fechaLimite?: string | null;
   solicitanteNombre?: string | null;
   totalFolios?: number;
@@ -84,8 +90,9 @@ function aExpedienteSGD(resumen: ResumenExpedienteApi): ExpedienteSGD {
       creadorId: "",
       creadorNombre: "No disponible",
     },
-    areaOrigen: resumen.areaActualId ?? "NO_ASIGNADA",
-    areaActual: resumen.areaActualId ?? "NO_ASIGNADA",
+    areaOrigen: resumen.areaReceptoraNombre ?? "NO_ASIGNADA",
+    areaActual: resumen.areaActualNombre ?? "NO_ASIGNADA",
+    procedimientoNombre: resumen.procedimientoNombre,
     estadoFlujo: ESTADO_API_A_FLUJO[resumen.estadoActual] ?? "PENDIENTE",
     prioridad: "NORMAL",
     fechaIngreso: resumen.fechaRadicacion,
@@ -111,6 +118,12 @@ interface RespuestaBandejaRutaDoc {
     fechaRadicacion: string;
     estadoActual: string;
     areaActualId: string | null;
+    areaActualNombre: string | null;
+    areaReceptoraId: string | null;
+    areaReceptoraNombre: string | null;
+    areaResponsableId: string | null;
+    areaResponsableNombre: string | null;
+    procedimientoNombre: string | null;
     solicitanteNombre: string | null;
     totalFolios: number;
     codigoSerie: string | null;
@@ -222,6 +235,9 @@ async function obtenerBandejaApi(filtros: FiltrosBandejaExpedientes, cursor: str
       solicitanteNombre: item.solicitanteNombre,
       codigoSerie: item.codigoSerie,
       nombreSerie: item.nombreSerie,
+      areaActualNombre: item.areaActualNombre,
+      procedimientoNombre: item.procedimientoNombre,
+      areaResponsableNombre: item.areaResponsableNombre,
       cantidadFolios: item.totalFolios,
       fechaIngreso: item.fechaRadicacion,
       estadoFlujo: ESTADO_FLUJO_API[item.estadoActual] ?? filtros.estado,
@@ -298,6 +314,8 @@ export function useBandejaExpedientes(filtros: FiltrosBandejaExpedientes) {
             fechaIngreso: expediente.fechaIngreso,
             estadoFlujo: expediente.estadoFlujo,
             areaActualId: expediente.areaActual,
+            areaActualNombre: expediente.areaActual,
+            procedimientoNombre: expediente.procedimientoNombre,
           })),
       };
     },
@@ -323,6 +341,8 @@ export function useBandejaExpedientes(filtros: FiltrosBandejaExpedientes) {
     };
     const eventos = [
       "ExpedienteRecepcionado",
+      "ExpedienteCalificacionIniciada",
+      "ExpedienteRevisionIniciada",
       "ExpedienteDerivado",
       "ExpedienteObservado",
       "ExpedienteSubsanado",

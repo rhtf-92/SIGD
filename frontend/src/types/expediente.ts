@@ -101,6 +101,9 @@ export interface ExpedienteFilaBandeja {
   fechaIngreso: string;
   estadoFlujo: EstadoFlujoExpediente;
   areaActualId: string | null;
+  areaActualNombre?: string | null;
+  procedimientoNombre?: string | null;
+  areaResponsableNombre?: string | null;
 }
 
 /** Nivel de prioridad procesal del expediente. */
@@ -124,6 +127,7 @@ export interface ExpedienteSGD {
   areaOrigen: string;
   /** Unidad orgánica que actualmente custodia y tramita el expediente. */
   areaActual: string;
+  procedimientoNombre?: string | null;
   estadoFlujo: EstadoFlujoExpediente;
   prioridad: PrioridadExpediente;
   /** Fecha de ingreso formal al sistema (ISO 8601). */

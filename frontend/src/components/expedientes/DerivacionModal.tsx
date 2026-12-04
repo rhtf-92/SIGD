@@ -9,15 +9,16 @@ import AccionModal from "./AccionModal";
 
 export interface DerivacionModalProps extends ModalAccionProps<SolicitudDerivacion, ResultadoDerivacion> {
   unidades: EstadoRecurso<readonly UnidadDestino[]>;
+  destinoSugeridoId?: string | null;
 }
 
 export default function DerivacionModal(props: DerivacionModalProps) {
   return props.open ? <FormularioDerivacion key={props.expediente.id} {...props} /> : null;
 }
 
-function FormularioDerivacion({ expediente, unidades, accion, onClose }: DerivacionModalProps) {
+function FormularioDerivacion({ expediente, unidades, accion, onClose, destinoSugeridoId }: DerivacionModalProps) {
   const id = useId();
-  const [destino, setDestino] = useState("");
+  const [destino, setDestino] = useState(destinoSugeridoId ?? "");
   const [proveido, setProveido] = useState("");
   const [errores, setErrores] = useState({ unidadDestinoId: "", proveido: "" });
   const destinoRef = useRef<HTMLSelectElement>(null);
@@ -43,6 +44,7 @@ function FormularioDerivacion({ expediente, unidades, accion, onClose }: Derivac
         </select>
         {errores.unidadDestinoId ? <p id={`${id}-destino-error`} className="m03-error">{errores.unidadDestinoId}</p> : null}
       </div>
+      {destinoSugeridoId ? <p className="text-sm text-slate-600">Destino recomendado por el procedimiento TUPA; puedes confirmarlo o cambiarlo antes de derivar.</p> : null}
       {unidades.estado === "cargando" ? <p role="status">Cargando unidades…</p> : unidades.estado === "error" ? <p role="alert" className="m03-alert">{unidades.mensaje}</p> : opciones.length === 0 ? <p role="status">No hay unidades de destino disponibles.</p> : null}
       <div className="m03-field"><label htmlFor={`${id}-proveido`}>Proveído motivado (obligatorio)</label>
         <textarea id={`${id}-proveido`} ref={proveidoRef} className="input-sigd" value={proveido} onChange={(event) => setProveido(event.target.value)} required disabled={formulario.pending} aria-invalid={Boolean(errores.proveido)} aria-describedby={errores.proveido ? `${id}-proveido-error` : undefined} />

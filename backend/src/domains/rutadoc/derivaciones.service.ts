@@ -169,6 +169,60 @@ export async function recepcionarExpediente(
   return { estado: movimiento.estadoNuevo };
 }
 
+export async function iniciarCalificacionExpediente(
+  cliente: PoolClient,
+  expedienteId: string,
+): Promise<{ estado: EstadoRutaDoc }> {
+  const contexto = getRequestContext();
+  const actorId = obtenerActorId(contexto);
+  const expediente = await obtenerEstado(cliente, expedienteId);
+  exigirAreaActual(expediente, contexto);
+  const movimiento = await registrarMovimiento({
+    cliente,
+    expedienteId,
+    estado: expediente.estado,
+    evento: 'INICIAR_CALIFICACION',
+    actorId,
+    datos: { areaId: expediente.areaActualId },
+  });
+  await insertarEvento(cliente, {
+    agregado: 'Expediente',
+    tipo_evento: 'ExpedienteCalificacionIniciada',
+    payload: {
+      identidad: { expediente_id: expedienteId, movimiento_id: movimiento.idMovimiento },
+      contexto: { usuario_actor_id: actorId, area_contexto_id: expediente.areaActualId },
+    },
+  });
+  return { estado: movimiento.estadoNuevo };
+}
+
+export async function iniciarRevisionExpediente(
+  cliente: PoolClient,
+  expedienteId: string,
+): Promise<{ estado: EstadoRutaDoc }> {
+  const contexto = getRequestContext();
+  const actorId = obtenerActorId(contexto);
+  const expediente = await obtenerEstado(cliente, expedienteId);
+  exigirAreaActual(expediente, contexto);
+  const movimiento = await registrarMovimiento({
+    cliente,
+    expedienteId,
+    estado: expediente.estado,
+    evento: 'INICIAR_REVISION',
+    actorId,
+    datos: { areaId: expediente.areaActualId },
+  });
+  await insertarEvento(cliente, {
+    agregado: 'Expediente',
+    tipo_evento: 'ExpedienteRevisionIniciada',
+    payload: {
+      identidad: { expediente_id: expedienteId, movimiento_id: movimiento.idMovimiento },
+      contexto: { usuario_actor_id: actorId, area_contexto_id: expediente.areaActualId },
+    },
+  });
+  return { estado: movimiento.estadoNuevo };
+}
+
 export async function atenderExpediente(
   cliente: PoolClient,
   expedienteId: string,

@@ -16,6 +16,7 @@ describe('RadicacionVirtualService', () => {
             codigo: 'TUPA-01',
             denominacion: 'Constancia de estudios',
             unidad_organica: 'Secretaría Académica',
+            area_responsable_id: '00000000-0000-4000-8000-000000000007',
             plazo_dias: 10,
             vigente: true,
           }],
@@ -23,6 +24,9 @@ describe('RadicacionVirtualService', () => {
       }
       if (sql.includes('FROM sigd_auth.persona')) {
         return { rows: [{ id_persona: '00000000-0000-4000-8000-000000000002' }] };
+      }
+      if (sql.includes("FROM sigd_org.area") && sql.includes("codigo = 'MESA_PARTES'")) {
+        return { rows: [{ area_id: '00000000-0000-4000-8000-000000000008' }] };
       }
       if (sql.includes('fn_generar_cut')) {
         return { rows: [{ cut: 'EXP-2026-000123' }] };
@@ -74,6 +78,15 @@ describe('RadicacionVirtualService', () => {
       codigo: resultado.cargoDigital.codigo,
       cut: resultado.cut,
     });
+    const expedienteDocumento = query.mock.calls.find(([sql]) =>
+      sql.includes('INSERT INTO sigd_doc.expediente'),
+    );
+    const expedienteTramite = query.mock.calls.find(([sql]) =>
+      sql.includes('INSERT INTO sigd_tra.expediente'),
+    );
+    expect(expedienteDocumento?.[1]?.[3]).toBe('00000000-0000-4000-8000-000000000008');
+    expect(expedienteTramite?.[1]?.[3]).toBe('00000000-0000-4000-8000-000000000008');
+    expect(expedienteTramite?.[1]?.[4]).toBe('00000000-0000-4000-8000-000000000007');
     expect(query.mock.calls.at(-1)?.[0]).toBe('COMMIT');
   });
 });

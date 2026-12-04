@@ -1,0 +1,8 @@
+NAME            IMAGE                             COMMAND                  SERVICE    CREATED          STATUS                    PORTS
+sigd_backend    node:24-alpine                    "docker-entrypoint.s…"   backend    39 seconds ago   Up 32 seconds             0.0.0.0:3000->3000/tcp, [::]:3000->3000/tcp
+sigd_frontend   node:24-alpine                    "docker-entrypoint.s…"   frontend   39 seconds ago   Up 32 seconds             0.0.0.0:5173->5173/tcp, [::]:5173->5173/tcp
+sigd_minio      cgr.dev/chainguard/minio:latest   "/usr/bin/minio serv…"   minio      40 seconds ago   Up 39 seconds             0.0.0.0:9000-9001->9000-9001/tcp, [::]:9000-9001->9000-9001/tcp
+sigd_postgres   postgres:18-alpine                "docker-entrypoint.s…"   postgres   40 seconds ago   Up 39 seconds (healthy)   0.0.0.0:5432->5432/tcp, [::]:5432->5432/tcp
+sigd_redis      redis:7-alpine                    "docker-entrypoint.s…"   redis      40 seconds ago   Up 38 seconds (healthy)   0.0.0.0:6379->6379/tcp, [::]:6379->6379/tcp
+sigd_backend  | npm warn deprecated uuid@10.0.0: uuid@10 and below is no longer supported.  For ESM codebases, update to uuid@latest.  For CommonJS codebases, use uuid@11 (but be aware this version will likely be deprecated in 2028).
+Did not find any tables.

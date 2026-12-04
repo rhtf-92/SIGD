@@ -5,7 +5,6 @@
  */
 
 import { Link } from "react-router-dom";
-import { BarChart3, Home, Mail, Settings, ShieldCheck } from "lucide-react";
 
 import NotificationList from "../../components/casilla/NotificacionList";
 import NotificacionDetailModal from "../../components/casilla/NotificacionDetailModal";
@@ -148,50 +147,6 @@ export default function CasillaElectronicaPage() {
           </div>
         </div>
       </header>
-
-      <aside className="fixed left-4 top-1/2 z-20 hidden -translate-y-1/2 flex-col gap-2 rounded-2xl border border-white/80 bg-white/75 p-2 shadow-[0_12px_36px_rgba(14,116,144,0.14)] backdrop-blur-xl 2xl:flex">
-        <Link
-          to="/"
-          title="Inicio"
-          aria-label="Inicio"
-          className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-500 transition hover:bg-sky-50 hover:text-blue-700"
-        >
-          <Home className="h-5 w-5" aria-hidden="true" />
-        </Link>
-        <Link
-          to="/casilla"
-          title="Casilla"
-          aria-label="Casilla"
-          aria-current="page"
-          className="flex h-11 w-11 items-center justify-center rounded-xl border border-sky-300 bg-sky-100 text-blue-700 shadow-[0_0_16px_rgba(14,165,233,0.22)]"
-        >
-          <Mail className="h-5 w-5" aria-hidden="true" />
-        </Link>
-        <Link
-          to="/administracion"
-          title="Administración"
-          aria-label="Administración"
-          className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-500 transition hover:bg-sky-50 hover:text-blue-700"
-        >
-          <Settings className="h-5 w-5" aria-hidden="true" />
-        </Link>
-        <Link
-          to="/reportes/dashboard"
-          title="Reportes"
-          aria-label="Reportes"
-          className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-500 transition hover:bg-sky-50 hover:text-blue-700"
-        >
-          <BarChart3 className="h-5 w-5" aria-hidden="true" />
-        </Link>
-        <Link
-          to="/administracion/seguridad"
-          title="Seguridad"
-          aria-label="Seguridad"
-          className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-500 transition hover:bg-sky-50 hover:text-blue-700"
-        >
-          <ShieldCheck className="h-5 w-5" aria-hidden="true" />
-        </Link>
-      </aside>
 
       {/* ==================================================================== */}
       {/* CONTENIDO PRINCIPAL                                                  */}

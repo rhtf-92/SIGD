@@ -12,6 +12,7 @@ interface FilaActuacion {
   usuario_operador_id: string;
   area_anterior_id: string | null;
   area_destino_id: string | null;
+  area_destino_nombre: string | null;
   remitente: string | null;
   destinatario: string | null;
   proveido: unknown | null;
@@ -46,10 +47,13 @@ export class RepositorioPostgresTrazabilidadRutaDoc implements RepositorioTrazab
       SELECT id_movimiento::text AS movimiento_id, secuencia::text, fecha_hora,
              estado_anterior, evento, estado_nuevo, usuario_operador_id::text,
              area_anterior_id, datos->>'areaId' AS area_destino_id,
+             area.nombre AS area_destino_nombre,
              datos->>'remitente' AS remitente, datos->>'destinatario' AS destinatario,
              datos->'proveido' AS proveido, datos AS datos_asociados,
              tipo_actuacion
         FROM enriquecido
+        LEFT JOIN sigd_org.area area
+          ON area.area_id::text = enriquecido.datos->>'areaId'
        ORDER BY secuencia ASC, fecha_hora ASC, id_movimiento ASC`, [idExpediente]);
     return r.rows.map((fila) => ({
       movimientoId: fila.movimiento_id, secuencia: fila.secuencia,
@@ -57,6 +61,7 @@ export class RepositorioPostgresTrazabilidadRutaDoc implements RepositorioTrazab
       evento: fila.evento, estadoNuevo: fila.estado_nuevo,
       usuarioOperadorId: fila.usuario_operador_id,
       areaAnteriorId: fila.area_anterior_id, areaDestinoId: fila.area_destino_id,
+      areaDestinoNombre: fila.area_destino_nombre,
       remitente: fila.remitente, destinatario: fila.destinatario,
       proveido: fila.proveido, datosAsociados: fila.datos_asociados,
       tipoActuacion: fila.tipo_actuacion,

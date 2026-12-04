@@ -10,6 +10,7 @@ export interface ActuacionTrazabilidad {
   usuarioOperadorId: string;
   areaAnteriorId: string | null;
   areaDestinoId: string | null;
+  areaDestinoNombre: string | null;
   remitente: string | null;
   destinatario: string | null;
   proveido: unknown | null;

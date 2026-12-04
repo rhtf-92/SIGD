@@ -33,6 +33,9 @@ export default function ExpedienteTable({
             <th className="px-4 py-3">CUT</th>
             <th className="px-4 py-3">Asunto</th>
             <th className="px-4 py-3">Solicitante</th>
+            <th className="px-4 py-3">Procedimiento</th>
+            <th className="px-4 py-3">Área actual</th>
+            <th className="px-4 py-3">Destino TUPA</th>
             <th className="px-4 py-3">Serie CCD</th>
             <th className="px-4 py-3 text-center">Folios</th>
             <th className="px-4 py-3">Fecha Ingreso</th>
@@ -52,6 +55,15 @@ export default function ExpedienteTable({
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                   {expediente.solicitanteNombre ?? "No identificado"}
+                </td>
+                <td className="max-w-xs px-4 py-3 text-slate-600">
+                  {expediente.procedimientoNombre ?? "Trámite general"}
+                </td>
+                <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+                  {expediente.areaActualNombre ?? "No identificada"}
+                </td>
+                <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+                  {expediente.areaResponsableNombre ?? "Por determinar"}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                   {expediente.nombreSerie ?? expediente.codigoSerie ?? "Sin clasificar"}

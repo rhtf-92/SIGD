@@ -1,0 +1,38 @@
+NAME            IMAGE                             COMMAND                  SERVICE    CREATED         STATUS                   PORTS
+sigd_backend    node:24-alpine                    "docker-entrypoint.s…"   backend    7 seconds ago   Up 1 second              0.0.0.0:3000->3000/tcp, [::]:3000->3000/tcp
+sigd_frontend   node:24-alpine                    "docker-entrypoint.s…"   frontend   7 seconds ago   Up Less than a second    0.0.0.0:5173->5173/tcp, [::]:5173->5173/tcp
+sigd_minio      cgr.dev/chainguard/minio:latest   "/usr/bin/minio serv…"   minio      8 seconds ago   Up 7 seconds             0.0.0.0:9000-9001->9000-9001/tcp, [::]:9000-9001->9000-9001/tcp
+sigd_postgres   postgres:18-alpine                "docker-entrypoint.s…"   postgres   8 seconds ago   Up 7 seconds (healthy)   0.0.0.0:5432->5432/tcp, [::]:5432->5432/tcp
+sigd_redis      redis:7-alpine                    "docker-entrypoint.s…"   redis      8 seconds ago   Up 6 seconds (healthy)   0.0.0.0:6379->6379/tcp, [::]:6379->6379/tcp
+sigd_minio     | INFO: Formatting 1st pool, 1 set(s), 1 drives per set.
+sigd_minio     | INFO: WARNING: Host local has more than 0 drives of set. A host failure will result in data becoming unavailable.
+sigd_minio     | MinIO Object Storage Server
+sigd_minio     | Copyright: 2015-2026 MinIO, Inc.
+sigd_minio     | License: GNU AGPLv3 - https://www.gnu.org/licenses/agpl-3.0.html
+sigd_minio     | Version: RELEASE.2026-10-23T20-06-51Z (go1.27.3 linux/amd64)
+sigd_postgres  | 
+sigd_redis     | 1:C 02 Dec 2026 20:33:55.182 * oO0OoO0OoO0Oo Redis is starting oO0OoO0OoO0Oo
+sigd_minio     | 
+sigd_minio     | API: http://172.18.0.2:9000  http://127.0.0.1:9000 
+sigd_minio     | WebUI: http://172.18.0.2:9001 http://127.0.0.1:9001  
+sigd_minio     | 
+sigd_minio     | Docs: https://docs.min.io
+sigd_redis     | 1:C 02 Dec 2026 20:33:55.182 * Redis version=7.4.12, bits=64, commit=00000000, modified=0, pid=1, just started
+sigd_redis     | 1:C 02 Dec 2026 20:33:55.182 # Warning: no config file specified, using the default config. In order to specify a config file use redis-server /path/to/redis.conf
+sigd_redis     | 1:M 02 Dec 2026 20:33:55.182 * monotonic clock: POSIX clock_gettime
+sigd_redis     | 1:M 02 Dec 2026 20:33:55.189 * Running mode=standalone, port=6379.
+sigd_redis     | 1:M 02 Dec 2026 20:33:55.190 * Server initialized
+sigd_redis     | 1:M 02 Dec 2026 20:33:55.192 * Loading RDB produced by version 7.4.12
+sigd_redis     | 1:M 02 Dec 2026 20:33:55.192 * RDB age 3 seconds
+sigd_redis     | 1:M 02 Dec 2026 20:33:55.192 * RDB memory usage when created 1.00 Mb
+sigd_redis     | 1:M 02 Dec 2026 20:33:55.192 * Done loading RDB, keys loaded: 0, keys expired: 0.
+sigd_redis     | 1:M 02 Dec 2026 20:33:55.192 * DB loaded from disk: 0.002 seconds
+sigd_redis     | 1:M 02 Dec 2026 20:33:55.192 * Ready to accept connections tcp
+sigd_postgres  | PostgreSQL Database directory appears to contain a database; Skipping initialization
+sigd_postgres  | 
+sigd_postgres  | 2026-12-02 20:33:55.071 UTC [1] LOG:  starting PostgreSQL 18.6 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+sigd_postgres  | 2026-12-02 20:33:55.072 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
+sigd_postgres  | 2026-12-02 20:33:55.072 UTC [1] LOG:  listening on IPv6 address "::", port 5432
+sigd_postgres  | 2026-12-02 20:33:55.077 UTC [1] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+sigd_postgres  | 2026-12-02 20:33:55.086 UTC [32] LOG:  database system was shut down at 2026-12-02 20:33:52 UTC
+sigd_postgres  | 2026-12-02 20:33:55.101 UTC [1] LOG:  database system is ready to accept connections

@@ -21,6 +21,12 @@ interface ExpedienteDetalleApi {
   fechaRadicacion: string;
   estadoActual: string;
   areaActualId: string | null;
+  areaActualNombre: string | null;
+  areaReceptoraId: string | null;
+  areaReceptoraNombre: string | null;
+  areaResponsableId: string | null;
+  areaResponsableNombre: string | null;
+  procedimientoNombre: string | null;
   solicitanteNombre: string | null;
   totalFolios: number;
   codigoSerie: string | null;
@@ -131,7 +137,6 @@ export default function ExpedienteDetallePage() {
       ? { estado: "error", mensaje: "No se pudieron cargar las áreas vigentes." }
       : { estado: "listo", datos: areasQuery.data ?? [] };
   const documentos = foliosQuery.data ?? [];
-
   async function actualizarVistas() {
     await queryClient.invalidateQueries({ queryKey: ["expedientes"] });
   }
@@ -140,6 +145,20 @@ export default function ExpedienteDetallePage() {
     mutationFn: async () => apiClient.post(`/api/v1/expedientes/${id}/recepcionar`, {}),
     onSuccess: async () => {
       setMensajeOperacion("Recepción registrada y agregada a la trazabilidad.");
+      await actualizarVistas();
+    },
+  });
+  const iniciarCalificacion = useMutation({
+    mutationFn: async () => apiClient.post(`/api/v1/expedientes/${id}/iniciar-calificacion`, {}),
+    onSuccess: async () => {
+      setMensajeOperacion("Revisión iniciada y registrada en la trazabilidad.");
+      await actualizarVistas();
+    },
+  });
+  const iniciarRevision = useMutation({
+    mutationFn: async () => apiClient.post(`/api/v1/expedientes/${id}/iniciar-revision`, {}),
+    onSuccess: async () => {
+      setMensajeOperacion("El expediente continuará su revisión en el área actual.");
       await actualizarVistas();
     },
   });
@@ -217,6 +236,21 @@ export default function ExpedienteDetallePage() {
                     {recepcionar.isPending ? "Recepcionando…" : expediente.estadoActual === "DERIVADO" ? "Recepcionar derivación" : "Recepcionar trámite"}
                   </button>
                 )}
+                {expediente.estadoActual === "RECEPCIONADO" && (
+                  <button type="button" disabled={iniciarCalificacion.isPending}
+                    onClick={() => iniciarCalificacion.mutate()}
+                    className="rounded-lg bg-indigo-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-800 disabled:opacity-50">
+                    {iniciarCalificacion.isPending ? "Iniciando revisión…" : "Iniciar revisión"}
+                  </button>
+                )}
+                {expediente.estadoActual === "EN_CALIFICACION"
+                  && expediente.areaActualId === expediente.areaResponsableId && (
+                  <button type="button" disabled={iniciarRevision.isPending}
+                    onClick={() => iniciarRevision.mutate()}
+                    className="rounded-lg border border-indigo-300 bg-white px-3.5 py-2 text-xs font-semibold text-indigo-800 shadow-sm transition hover:bg-indigo-50 disabled:opacity-50">
+                    {iniciarRevision.isPending ? "Continuando…" : "Continuar en esta área"}
+                  </button>
+                )}
                 {["EN_CALIFICACION", "EN_REVISION"].includes(expediente.estadoActual) && <>
                   <button type="button" onClick={() => setModalActivo("derivacion")}
                     className="rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-800">
@@ -252,7 +286,7 @@ export default function ExpedienteDetallePage() {
 
         {expediente && (
           <>
-            <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div className="rounded-xl border border-slate-200 bg-white p-4">
                 <p className="text-xs font-bold uppercase text-slate-400">Estado actual</p>
                 <p className="mt-1 font-semibold">{expediente.estadoActual}</p>
@@ -262,8 +296,20 @@ export default function ExpedienteDetallePage() {
                 <p className="mt-1 font-semibold">{expediente.solicitanteNombre ?? "No identificado"}</p>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-4">
+                <p className="text-xs font-bold uppercase text-slate-400">Procedimiento TUPA</p>
+                <p className="mt-1 text-sm">{expediente.procedimientoNombre ?? "Trámite general"}</p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-4">
+                <p className="text-xs font-bold uppercase text-slate-400">Área receptora</p>
+                <p className="mt-1 text-sm">{expediente.areaReceptoraNombre ?? "No identificada"}</p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-4">
                 <p className="text-xs font-bold uppercase text-slate-400">Área responsable</p>
-                <p className="mt-1 break-all text-sm">{expediente.areaActualId ?? "Sin área asignada"}</p>
+                <p className="mt-1 text-sm">{expediente.areaResponsableNombre ?? "Por determinar"}</p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-4">
+                <p className="text-xs font-bold uppercase text-slate-400">Área actual</p>
+                <p className="mt-1 text-sm">{expediente.areaActualNombre ?? "No identificada"}</p>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-4">
                 <p className="text-xs font-bold uppercase text-slate-400">Foliación</p>
@@ -346,6 +392,7 @@ export default function ExpedienteDetallePage() {
               onClose={() => setModalActivo(null)}
               expediente={expedienteParaAccion}
               unidades={unidadesDestino}
+              destinoSugeridoId={expediente.areaResponsableId}
               accion={acciones.derivacion}
             />
 
@@ -362,6 +409,8 @@ export default function ExpedienteDetallePage() {
             />
             {mensajeOperacion && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">{mensajeOperacion}</p>}
             {recepcionar.isError && <p role="alert" className="text-sm text-red-700">No se pudo recepcionar el expediente.</p>}
+            {iniciarCalificacion.isError && <p role="alert" className="text-sm text-red-700">No se pudo iniciar la revisión del expediente.</p>}
+            {iniciarRevision.isError && <p role="alert" className="text-sm text-red-700">No se pudo continuar la revisión en esta área.</p>}
             {atender.isError && <p role="alert" className="text-sm text-red-700">No se pudo registrar la respuesta.</p>}
             {archivar.isError && <p role="alert" className="text-sm text-red-700">No se pudo archivar el expediente.</p>}
 

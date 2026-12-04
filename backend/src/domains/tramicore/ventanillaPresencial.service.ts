@@ -2,9 +2,8 @@ import crypto from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { TicketTermicoUtil } from './ticketTermico.util.js';
 import { calcularHorarioCorte } from './horarioCorte.util.js';
+import { obtenerAreaMesaPartes } from './areaRecepcion.service.js';
 import { AppError, ValidationError } from '../../shared/domain/errors/index.js';
-
-const CODIGO_TUPA_2026_VISIBLE = /^TUPA-(?:0[1-9]|[1-3][0-9]|4[0-8])$/;
 
 export interface DatosRecepcionFisica {
   dniSolicitante: string;
@@ -12,7 +11,6 @@ export interface DatosRecepcionFisica {
   asunto: string;
   foliosTotales: number;
   idOperadorVentanilla?: string;
-  areaDestinoId?: string;
   tipoDocumentalId?: string;
   codigoTramiteTupa?: string;
 }
@@ -50,6 +48,7 @@ interface FilaTipoTramite {
   codigo: string;
   denominacion: string;
   unidad_organica: string;
+  area_responsable_id: string | null;
   plazo_dias: number;
 }
 
@@ -132,6 +131,15 @@ export class VentanillaPresencialService {
       const tipoDocumentalId = await this.obtenerTipoDocumental(cliente, datos.tipoDocumentalId);
       const tipoTramite = await this.obtenerTipoTramite(cliente, datos.codigoTramiteTupa);
       const plazoDias = tipoTramite?.plazo_dias ?? 30;
+      const areaMesaPartesId = await obtenerAreaMesaPartes(cliente);
+      if (tipoTramite && !tipoTramite.area_responsable_id) {
+        throw new ValidationError({
+          invalidParams: [{
+            name: 'codigoTramiteTupa',
+            reason: `AREA_RESPONSABLE_NO_CONFIGURADA: no existe un área vigente llamada "${tipoTramite.unidad_organica}" en el organigrama.`,
+          }],
+        });
+      }
 
       const ahora = new Date();
       const horario = calcularHorarioCorte(ahora);
@@ -144,6 +152,7 @@ export class VentanillaPresencialService {
            tipo_documental_id,
            solicitante_id,
            area_destino_id,
+           area_responsable_id,
            estado,
            fecha_radicacion,
            fecha_limite
@@ -153,20 +162,19 @@ export class VentanillaPresencialService {
            $2,
             $3,
             $4,
-            COALESCE(
-              $5::uuid,
-              (SELECT area_id FROM sigd_org.area WHERE codigo = 'MESA_PARTES' AND vigente = TRUE LIMIT 1)
-            ),
-           'RECEPCIONADO',
-           $6,
-           $7
+            $5::uuid,
+            $6::uuid,
+           'REGISTRADO',
+           $7,
+           $8
          ) RETURNING expediente_id;`,
         [
           cut,
           datos.dniSolicitante,
           tipoDocumentalId,
           solicitanteId,
-          datos.areaDestinoId ?? null,
+          areaMesaPartesId,
+          tipoTramite?.area_responsable_id ?? null,
           horario.radicacionLegal,
           fechaLimite,
         ],
@@ -180,17 +188,14 @@ export class VentanillaPresencialService {
               estado, fecha_registro, fecha_limite)
            VALUES (
              $1, $2, $3,
-             COALESCE(
-               $4::uuid,
-               (SELECT area_id FROM sigd_org.area WHERE codigo = 'MESA_PARTES' AND vigente = TRUE LIMIT 1)
-             ),
+             $4::uuid,
              $5, 'REGISTRADO', $6, $7
            )`,
           [
             tipoTramite.tipo_tramite_id,
             cut,
             datos.asunto,
-            datos.areaDestinoId ?? null,
+            areaMesaPartesId,
             solicitanteId,
             ahora,
             fechaLimite,
@@ -314,19 +319,22 @@ export class VentanillaPresencialService {
     const codigo = codigoTramiteTupa.trim().toUpperCase();
 
     const resultado = await cliente.query<FilaTipoTramite>(
-      `SELECT tipo_tramite_id::text AS tipo_tramite_id,
-              codigo,
-              denominacion,
-              unidad_organica,
-              plazo_dias
-         FROM sigd_doc.tipo_tramite_tupa
-        WHERE codigo = $1 AND vigente = TRUE
+      `SELECT tipo.tipo_tramite_id::text AS tipo_tramite_id,
+              tipo.codigo,
+              tipo.denominacion,
+              tipo.unidad_organica,
+              area.area_id::text AS area_responsable_id,
+              tipo.plazo_dias
+         FROM sigd_doc.tipo_tramite_tupa tipo
+         LEFT JOIN sigd_org.area area
+           ON lower(btrim(area.nombre)) = lower(btrim(tipo.unidad_organica))
+          AND area.vigente = TRUE
+        WHERE tipo.codigo = $1 AND tipo.vigente = TRUE
         LIMIT 1`,
       [codigo],
     );
     const tipo = resultado.rows[0];
     if (!tipo) {
-      if (CODIGO_TUPA_2026_VISIBLE.test(codigo)) return null;
       throw new ValidationError({
         invalidParams: [
           { name: 'codigoTramiteTupa', reason: 'TIPO_TRAMITE_DESCONOCIDO: el codigo TUPA no existe o esta inactivo.' },

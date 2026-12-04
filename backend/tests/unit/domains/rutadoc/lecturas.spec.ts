@@ -23,7 +23,8 @@ const fila = (secuencia: string, fechaHora: string, tipoActuacion: 'NORMAL' | 'C
   movimientoId: `m-${secuencia}`, secuencia, fechaHora, estadoAnterior: 'REGISTRADO' as const,
   evento: tipoActuacion === 'NORMAL' ? 'RECEPCION' : 'REVERSION_ADMINISTRATIVA',
   estadoNuevo: 'RECEPCIONADO' as const, usuarioOperadorId: '7', areaDestinoId: null,
-  areaAnteriorId: null, remitente: null, destinatario: null, proveido: null, datosAsociados: {}, tipoActuacion,
+  areaDestinoNombre: null, areaAnteriorId: null, remitente: null, destinatario: null,
+  proveido: null, datosAsociados: {}, tipoActuacion,
 });
 
 describe('ServicioTrazabilidadRutaDoc', () => {

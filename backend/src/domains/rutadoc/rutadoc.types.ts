@@ -39,6 +39,12 @@ export interface ExpedienteResumen {
   estadoActual: EstadoRutaDoc;
   /** Procede de datos.areaId del último movimiento, si el escritor lo aporta. */
   areaActualId: string | null;
+  areaActualNombre?: string | null;
+  areaReceptoraId?: string | null;
+  areaReceptoraNombre?: string | null;
+  areaResponsableId?: string | null;
+  areaResponsableNombre?: string | null;
+  procedimientoNombre?: string | null;
   /** Plazo legal calculado por TramiCore al radicar, si está disponible. */
   fechaLimite?: string | null;
   /** Nombre del ciudadano o razón social registrado en IdentiCore. */

@@ -5,7 +5,7 @@ import { AtenderExpedienteSchema } from './dto/atenderExpediente.dto.js';
 import { ArchivarExpedienteSchema } from './dto/archivarExpediente.dto.js';
 import {
   derivarExpediente, recepcionarExpediente, atenderExpediente, archivarExpediente,
-  observarExpediente, subsanarExpediente,
+  observarExpediente, subsanarExpediente, iniciarCalificacionExpediente, iniciarRevisionExpediente,
 } from './derivaciones.service.js';
 import { NotFoundError, ValidationError } from '../../shared/domain/errors/index.js';
 import { idSchema } from './rutadoc.schemas.js';
@@ -61,6 +61,46 @@ export function crearRouterDerivaciones(pool: Pool): Router {
       try {
         await cliente.query('BEGIN');
         const resultado = await recepcionarExpediente(cliente, expedienteId);
+        await cliente.query('COMMIT');
+        res.status(200).json({ ok: true, expediente_id: expedienteId, nuevoEstado: resultado.estado });
+      } catch (error) {
+        await cliente.query('ROLLBACK').catch(() => {});
+        throw error;
+      } finally {
+        cliente.release();
+      }
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/:id/iniciar-calificacion', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const expedienteId = idSchema.parse(req.params.id);
+      const cliente = await pool.connect();
+      try {
+        await cliente.query('BEGIN');
+        const resultado = await iniciarCalificacionExpediente(cliente, expedienteId);
+        await cliente.query('COMMIT');
+        res.status(200).json({ ok: true, expediente_id: expedienteId, nuevoEstado: resultado.estado });
+      } catch (error) {
+        await cliente.query('ROLLBACK').catch(() => {});
+        throw error;
+      } finally {
+        cliente.release();
+      }
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/:id/iniciar-revision', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const expedienteId = idSchema.parse(req.params.id);
+      const cliente = await pool.connect();
+      try {
+        await cliente.query('BEGIN');
+        const resultado = await iniciarRevisionExpediente(cliente, expedienteId);
         await cliente.query('COMMIT');
         res.status(200).json({ ok: true, expediente_id: expedienteId, nuevoEstado: resultado.estado });
       } catch (error) {

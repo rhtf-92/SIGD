@@ -1,6 +1,6 @@
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import type { PoolClient } from 'pg';
-import { derivarExpediente, atenderExpediente, archivarExpediente } from '../../../../src/domains/rutadoc/derivaciones.service.js';
+import { derivarExpediente, iniciarCalificacionExpediente, iniciarRevisionExpediente, atenderExpediente, archivarExpediente } from '../../../../src/domains/rutadoc/derivaciones.service.js';
 import { UnauthorizedError, ForbiddenError } from '../../../../src/shared/domain/errors/index.js';
 import { EstadoTransicionInvalidaError } from '../../../../src/domains/rutadoc/rutadoc.fsm.js';
 import type { DerivarExpedienteDTO } from '../../../../src/domains/rutadoc/dto/derivarExpediente.dto.js';
@@ -39,6 +39,61 @@ describe('T-BE-RD-06: derivaciones.service.ts', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('inicia la calificación después de recepcionar y registra movimiento y evento', async () => {
+    vi.mocked(getRequestContext).mockReturnValueOnce(contexto());
+    mockQuery.mockReset();
+    mockQuery
+      .mockResolvedValueOnce({ rowCount: 1, rows: [] })
+      .mockResolvedValueOnce({
+        rowCount: 1,
+        rows: [{ estado_nuevo: 'RECEPCIONADO', area_actual_id: 'area-origen-1' }],
+      })
+      .mockResolvedValueOnce({ rowCount: 1, rows: [{ id_movimiento: 'mov-calificacion' }] });
+
+    const resultado = await iniciarCalificacionExpediente(mockCliente, mockExpedienteId);
+
+    expect(resultado).toEqual({ estado: 'EN_CALIFICACION' });
+    expect(mockQuery.mock.calls[2][0]).toContain('INSERT INTO sigd_rut.movimiento_tramite');
+    expect(mockQuery.mock.calls[2][1]).toEqual([
+      mockExpedienteId,
+      'RECEPCIONADO',
+      'INICIAR_CALIFICACION',
+      'EN_CALIFICACION',
+      '00000000-0000-4000-8000-000000000001',
+      JSON.stringify({ areaId: 'area-origen-1' }),
+    ]);
+    expect(insertarEvento).toHaveBeenCalledWith(mockCliente, expect.objectContaining({
+      tipo_evento: 'ExpedienteCalificacionIniciada',
+    }));
+  });
+
+  it('permite continuar localmente cuando el área actual resuelve el procedimiento', async () => {
+    vi.mocked(getRequestContext).mockReturnValueOnce(contexto());
+    mockQuery.mockReset();
+    mockQuery
+      .mockResolvedValueOnce({ rowCount: 1, rows: [] })
+      .mockResolvedValueOnce({
+        rowCount: 1,
+        rows: [{ estado_nuevo: 'EN_CALIFICACION', area_actual_id: 'area-origen-1' }],
+      })
+      .mockResolvedValueOnce({ rowCount: 1, rows: [{ id_movimiento: 'mov-revision' }] });
+
+    const resultado = await iniciarRevisionExpediente(mockCliente, mockExpedienteId);
+
+    expect(resultado).toEqual({ estado: 'EN_REVISION' });
+    expect(mockQuery.mock.calls[2][1]).toEqual([
+      mockExpedienteId,
+      'EN_CALIFICACION',
+      'INICIAR_REVISION',
+      'EN_REVISION',
+      '00000000-0000-4000-8000-000000000001',
+      JSON.stringify({ areaId: 'area-origen-1' }),
+    ]);
+    expect(insertarEvento).toHaveBeenCalledWith(mockCliente, expect.objectContaining({
+      tipo_evento: 'ExpedienteRevisionIniciada',
+    }));
   });
 
   // Simula el bloqueo transaccional, el estado vigente, las áreas y los movimientos.

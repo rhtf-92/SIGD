@@ -17,6 +17,12 @@ interface FilaBandeja {
   fecha_radicacion: Date;
   estado_actual: EstadoRutaDoc;
   area_actual_id: string | null;
+  area_actual_nombre?: string | null;
+  area_receptora_id?: string | null;
+  area_receptora_nombre?: string | null;
+  area_responsable_id?: string | null;
+  area_responsable_nombre?: string | null;
+  procedimiento_nombre?: string | null;
   solicitante_nombre: string | null;
   total_folios: number;
   codigo_serie: string | null;
@@ -50,9 +56,15 @@ const BASE = `
   JOIN sigd_tra.tramite t ON t.expediente_id = e.expediente_id
   LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = e.solicitante_id
   LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = e.solicitante_id
+  LEFT JOIN sigd_doc.expediente documental ON documental.codigo_expediente = e.codigo_expediente
+  LEFT JOIN sigd_doc.tipo_tramite_tupa tipo ON tipo.tipo_tramite_id = documental.tipo_tramite_id
   LEFT JOIN sigd_rut.expediente_clasificacion_ccd ccd ON ccd.expediente_id = e.expediente_id
   LEFT JOIN sigd_rut.estado_actual_expediente ultimo
-    ON ultimo.expediente_id = e.expediente_id`;
+    ON ultimo.expediente_id = e.expediente_id
+  LEFT JOIN sigd_org.area area_actual
+    ON area_actual.area_id = COALESCE(ultimo.area_actual_id, e.area_destino_id)
+  LEFT JOIN sigd_org.area area_receptora ON area_receptora.area_id = e.area_destino_id
+  LEFT JOIN sigd_org.area area_responsable ON area_responsable.area_id = e.area_responsable_id`;
 
 function filtrosSql(conAsientoRegistro: boolean): string {
   const fechaIngreso = fechaIngresoExpedienteSql(conAsientoRegistro);
@@ -71,6 +83,12 @@ function construirSqlListar(conAsientoRegistro: boolean): string {
          ${fechaIngreso} AS fecha_radicacion,
          ${ESTADO_ACTUAL_EXPEDIENTE_SQL} AS estado_actual,
       COALESCE(ultimo.area_actual_id, e.area_destino_id)::text AS area_actual_id,
+         area_actual.nombre AS area_actual_nombre,
+         e.area_destino_id::text AS area_receptora_id,
+         area_receptora.nombre AS area_receptora_nombre,
+         e.area_responsable_id::text AS area_responsable_id,
+         area_responsable.nombre AS area_responsable_nombre,
+         tipo.denominacion AS procedimiento_nombre,
       COALESCE(pn.nombre_completo, pj.razon_social) AS solicitante_nombre,
       COALESCE((SELECT sum(f.folio_fin - f.folio_inicio + 1)::integer
         FROM sigd_tra.expediente_documento_folio f
@@ -121,6 +139,12 @@ function mapearResumen(fila: FilaBandeja): ExpedienteResumen {
     fechaRadicacion: new Date(fila.fecha_radicacion).toISOString(),
     estadoActual: fila.estado_actual,
     areaActualId: fila.area_actual_id,
+    areaActualNombre: fila.area_actual_nombre ?? null,
+    areaReceptoraId: fila.area_receptora_id ?? null,
+    areaReceptoraNombre: fila.area_receptora_nombre ?? null,
+    areaResponsableId: fila.area_responsable_id ?? null,
+    areaResponsableNombre: fila.area_responsable_nombre ?? null,
+    procedimientoNombre: fila.procedimiento_nombre ?? null,
     solicitanteNombre: fila.solicitante_nombre,
     totalFolios: Number(fila.total_folios ?? 0),
     codigoSerie: fila.codigo_serie,
@@ -176,6 +200,12 @@ export class RepositorioPostgresRutaDoc implements RepositorioRutaDoc {
              e.fecha_radicacion AS fecha_radicacion,
              COALESCE(ultimo.estado_nuevo, 'REGISTRADO') AS estado_actual,
              COALESCE(ultimo.area_actual_id, e.area_destino_id)::text AS area_actual_id,
+             area_actual.nombre AS area_actual_nombre,
+             e.area_destino_id::text AS area_receptora_id,
+             area_receptora.nombre AS area_receptora_nombre,
+             e.area_responsable_id::text AS area_responsable_id,
+             area_responsable.nombre AS area_responsable_nombre,
+             tipo.denominacion AS procedimiento_nombre,
               COALESCE(pn.nombre_completo, pj.razon_social) AS solicitante_nombre,
               COALESCE((SELECT sum(f.folio_fin - f.folio_inicio + 1)::integer
                 FROM sigd_tra.expediente_documento_folio f

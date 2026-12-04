@@ -20,6 +20,7 @@ interface ActuacionApi {
   estadoNuevo?: string;
   usuarioOperadorId?: string;
   areaDestinoId?: string | null;
+  areaDestinoNombre?: string | null;
   remitente?: string | null;
   destinatario?: string | null;
   proveido?: unknown;
@@ -71,7 +72,7 @@ function aEvento(
       texto(actuacion.datosAsociados?.usuarioNombre) ||
       texto(actuacion.usuarioOperadorId) ||
       "Sistema",
-    areaNombre: texto(actuacion.areaDestinoId) || "Área no registrada",
+    areaNombre: texto(actuacion.areaDestinoNombre) || "Área no registrada",
     estadoAnterior: estadoAnterior || undefined,
     estadoNuevo,
     descripcionDetallada:
