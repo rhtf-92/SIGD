@@ -12,10 +12,9 @@ import {
 } from "../../services/cvdService";
 import {
   completarFirmaDnie,
+  consultarEstadoYCertificadosDnie,
   firmarCmsConDnie,
-  listarCertificadosDnie,
   prepararFirmaDnie,
-  verificarAgenteDnie,
   type CompletarFirmaDnieRespuesta,
   type DnieAgentStatus,
   type DnieCertificateInfo,
@@ -101,6 +100,7 @@ export default function FirmaDniePage() {
 
   const [cargandoAgente, setCargandoAgente] = useState(true);
   const [agenteConectado, setAgenteConectado] = useState(false);
+  const [autoDeteccion, setAutoDeteccion] = useState(true);
   const [estadoAgente, setEstadoAgente] = useState<DnieAgentStatus | null>(null);
   const [certificados, setCertificados] = useState<DnieCertificateInfo[]>([]);
   const [thumbprintSeleccionado, setThumbprintSeleccionado] = useState("");
@@ -124,13 +124,12 @@ export default function FirmaDniePage() {
   const [registros, setRegistros] = useState<RegistroCvdItem[]>([]);
   const [cargandoHistorial, setCargandoHistorial] = useState(true);
 
-  const consultarAgenteYCertificados = useCallback(async () => {
-    setCargandoAgente(true);
+  const consultarAgenteYCertificados = useCallback(async (silencioso = false) => {
+    if (!silencioso) {
+      setCargandoAgente(true);
+    }
     try {
-      const [status, certs] = await Promise.all([
-        verificarAgenteDnie(),
-        listarCertificadosDnie(),
-      ]);
+      const { status, certificates: certs } = await consultarEstadoYCertificadosDnie();
       setEstadoAgente(status);
       setCertificados(certs);
       setAgenteConectado(true);
@@ -150,8 +149,11 @@ export default function FirmaDniePage() {
       setAgenteConectado(false);
       setEstadoAgente(null);
       setCertificados([]);
+      setThumbprintSeleccionado("");
     } finally {
-      setCargandoAgente(false);
+      if (!silencioso) {
+        setCargandoAgente(false);
+      }
     }
   }, []);
 
@@ -295,6 +297,15 @@ export default function FirmaDniePage() {
     pasoFirma === "ESPERANDO_PIN" ||
     pasoFirma === "COMPLETANDO";
 
+  useEffect(() => {
+    if (!autoDeteccion || firmando) return;
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void consultarAgenteYCertificados(true);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [autoDeteccion, firmando, consultarAgenteYCertificados]);
+
   return (
     <main className="min-h-screen bg-slate-100 text-slate-900">
       <AdminPageHeader
@@ -351,14 +362,27 @@ export default function FirmaDniePage() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => void consultarAgenteYCertificados()}
-              disabled={cargandoAgente}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
-            >
-              {cargandoAgente ? "Actualizando..." : "Actualizar lector y certificados"}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setAutoDeteccion((prev) => !prev)}
+                className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                  autoDeteccion
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                    : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                {autoDeteccion ? "● Detección automática activa" : "Detección automática pausada"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void consultarAgenteYCertificados(false)}
+                disabled={cargandoAgente}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
+              >
+                {cargandoAgente ? "Actualizando..." : "Actualizar lector y certificados"}
+              </button>
+            </div>
           </div>
 
           {!cargandoAgente && !agenteConectado && (
@@ -379,40 +403,68 @@ export default function FirmaDniePage() {
           )}
 
           {agenteConectado && estadoAgente && (
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
-                <p className="font-bold uppercase text-slate-500">Servicio Smart Card (Windows)</p>
-                <p className="mt-1 font-semibold text-slate-800">
-                  {estadoAgente.smartCardServiceActive ? "Activo (PC/SC listo)" : "Detenido (conecta un lector o inicia SCardSvr)"}
-                </p>
+            <div className="mt-4 space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+                  <p className="font-bold uppercase text-slate-500">Servicios Smart Card (Windows)</p>
+                  <p className="mt-1 font-semibold text-slate-800">
+                    {estadoAgente.smartCardServiceActive
+                      ? "PC/SC activo"
+                      : "SCardSvr detenido (conecta lector USB)"}
+                    {estadoAgente.certPropServiceActive === false ? " · CertPropSvc detenido" : ""}
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+                  <p className="font-bold uppercase text-slate-500">Lectores USB detectados</p>
+                  {estadoAgente.readers.length === 0 ? (
+                    <p className="mt-1 text-slate-600">Ningún lector USB conectado aún.</p>
+                  ) : (
+                    <ul className="mt-1 space-y-1">
+                      {estadoAgente.readers.map((reader) => (
+                        <li key={reader.name} className="font-medium text-slate-800">
+                          <span
+                            className={`mr-1.5 inline-block h-2 w-2 rounded-full ${
+                              reader.isMute
+                                ? "bg-red-500"
+                                : reader.cardPresent
+                                  ? "bg-emerald-500"
+                                  : "bg-slate-400"
+                            }`}
+                          />
+                          {reader.name} — <span className="text-slate-600">{reader.stateLabel}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+                  <p className="font-bold uppercase text-slate-500">Certificados DNIe activos</p>
+                  <p className="mt-1 font-semibold text-slate-800">
+                    {certificados.length} certificado(s) del chip actual
+                  </p>
+                </div>
               </div>
 
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
-                <p className="font-bold uppercase text-slate-500">Lectores USB detectados</p>
-                {estadoAgente.readers.length === 0 ? (
-                  <p className="mt-1 text-slate-600">Ningún lector USB conectado aún.</p>
-                ) : (
-                  <ul className="mt-1 space-y-1">
-                    {estadoAgente.readers.map((reader) => (
-                      <li key={reader.name} className="font-medium text-slate-800">
-                        <span
-                          className={`mr-1.5 inline-block h-2 w-2 rounded-full ${
-                            reader.cardPresent ? "bg-emerald-500" : "bg-slate-400"
-                          }`}
-                        />
-                        {reader.name} — <span className="text-slate-600">{reader.stateLabel}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
-                <p className="font-bold uppercase text-slate-500">Certificados con clave privada</p>
-                <p className="mt-1 font-semibold text-slate-800">
-                  {certificados.length} certificado(s) disponible(s) en Windows
-                </p>
-              </div>
+              {estadoAgente.diagnosticHint && estadoAgente.diagnosticCode && estadoAgente.diagnosticCode !== "READY" && (
+                <div
+                  className={`rounded-xl border p-3.5 text-xs ${
+                    estadoAgente.diagnosticCode === "WAITING_PROPAGATION"
+                      ? "border-blue-200 bg-blue-50 text-blue-950"
+                      : estadoAgente.diagnosticCode === "CARD_MUTE" ||
+                          estadoAgente.diagnosticCode === "CERT_PROP_STOPPED" ||
+                          estadoAgente.diagnosticCode === "SCARD_SERVICE_STOPPED"
+                        ? "border-red-200 bg-red-50 text-red-950"
+                        : "border-amber-200 bg-amber-50 text-amber-950"
+                  }`}
+                >
+                  <p className="font-bold">
+                    Diagnóstico del lector ({estadoAgente.diagnosticCode}):
+                  </p>
+                  <p className="mt-0.5">{estadoAgente.diagnosticHint}</p>
+                </div>
+              )}
             </div>
           )}
         </section>

@@ -12,6 +12,9 @@ export interface DnieReaderInfo {
   cardPresent: boolean;
   atrHex: string | null;
   stateLabel: string;
+  isMute?: boolean;
+  isInUse?: boolean;
+  cardGeneration?: string | null;
 }
 
 export interface DnieAgentStatus {
@@ -19,10 +22,15 @@ export interface DnieAgentStatus {
   version: string;
   platform: string;
   smartCardServiceActive: boolean;
+  certPropServiceActive?: boolean;
   serviceMessage: string;
   readers: DnieReaderInfo[];
   certificatesCount: number;
+  certificates?: DnieCertificateInfo[];
+  hiddenCachedCount?: number;
   dnieDetected: boolean;
+  diagnosticCode?: string;
+  diagnosticHint?: string;
   timestampIso: string;
 }
 
@@ -107,7 +115,7 @@ export interface CompletarFirmaDnieRespuesta {
 
 export async function verificarAgenteDnie(): Promise<DnieAgentStatus> {
   const { data } = await axios.get<DnieAgentStatus>(`${DNIE_AGENT_URL}/api/dnie/status`, {
-    timeout: 2500,
+    timeout: 10000,
   });
   return data;
 }
@@ -115,9 +123,36 @@ export async function verificarAgenteDnie(): Promise<DnieAgentStatus> {
 export async function listarCertificadosDnie(): Promise<DnieCertificateInfo[]> {
   const { data } = await axios.get<{ certificates: DnieCertificateInfo[] }>(
     `${DNIE_AGENT_URL}/api/dnie/certificates`,
-    { timeout: 4000 },
+    { timeout: 10000 },
   );
   return data.certificates ?? [];
+}
+
+/**
+ * Consulta estado del lector y certificados en una sola llamada secuencial
+ * (evita contención sobre el chip SmartCard y reintenta 1 vez si el driver tarda).
+ */
+export async function consultarEstadoYCertificadosDnie(): Promise<{
+  status: DnieAgentStatus;
+  certificates: DnieCertificateInfo[];
+}> {
+  let status: DnieAgentStatus;
+  try {
+    status = await verificarAgenteDnie();
+  } catch (err) {
+    if (axios.isAxiosError(err) && err.code === "ECONNABORTED") {
+      await new Promise((r) => setTimeout(r, 400));
+      status = await verificarAgenteDnie();
+    } else {
+      throw err;
+    }
+  }
+
+  if (Array.isArray(status.certificates)) {
+    return { status, certificates: status.certificates };
+  }
+  const certificates = await listarCertificadosDnie();
+  return { status, certificates };
 }
 
 export async function firmarCmsConDnie(

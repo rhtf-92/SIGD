@@ -18,8 +18,9 @@ if not exist "bin\Release\net10.0-windows\SigdDnieAgent.exe" (
   )
 )
 
-echo [2/2] Iniciando servidor puente en http://127.0.0.1:47890 ...
+echo [2/2] Iniciando servidor puente v1.1.0 en http://127.0.0.1:47890 ...
 echo       Deja esta ventana abierta mientras firmas en el navegador.
+echo       (Protegido contra bloqueo al hacer clic e instancias duplicadas)
 echo.
 "bin\Release\net10.0-windows\SigdDnieAgent.exe"
 endlocal
