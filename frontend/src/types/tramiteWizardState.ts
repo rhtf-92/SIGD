@@ -18,6 +18,8 @@
  * ==============================================================================
  */
 
+import type { OrdenPagoResumen } from './tesoreria';
+
 /**
  * 4 pasos canónicos del asistente de tramitación de Mesa de Partes Virtual.
  * 1: Identificación
@@ -117,6 +119,7 @@ export interface DocumentosData {
   asunto: string;
   numeroFolios: number;
   archivos: ArchivoTramite[];
+  noRequiereDocumentos?: boolean;
 }
 
 /**
@@ -141,6 +144,8 @@ export interface CargoDigitalResponse {
   remitente: string;
   hashTransaccion: string;
   qrValidationUrl: string;
+  totalFolios?: number;
+  pago?: OrdenPagoResumen | null;
 }
 
 /**
@@ -190,6 +195,7 @@ export const INITIAL_DOCUMENTOS: DocumentosData = {
   asunto: '',
   numeroFolios: 1,
   archivos: [],
+  noRequiereDocumentos: false,
 };
 
 /**

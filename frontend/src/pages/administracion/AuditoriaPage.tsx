@@ -12,6 +12,10 @@ export default function AuditoriaPage() {
   const {
     filtrados,
     resumen,
+    totalEnBase,
+    cargando,
+    error,
+    recargar,
     busqueda,
     setBusqueda,
     modulo,
@@ -32,10 +36,14 @@ export default function AuditoriaPage() {
 
       <section className="mx-auto max-w-7xl px-6 py-8">
         <div className="mb-6 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800">
-          Los registros de auditoría son de solo lectura. La inmutabilidad real
-          debe garantizarse en backend y base de datos (append-only + hash
-          encadenado).
+          Registros reales obtenidos de <code className="font-mono">sigd_audit.bitacora_auditoria</code> (solo lectura, append-only en PostgreSQL). Total histórico: <strong>{totalEnBase}</strong> evento(s).
         </div>
+
+        {error && (
+          <div className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700" role="alert">
+            {error}
+          </div>
+        )}
 
         <div className="mb-6 grid gap-4 md:grid-cols-3">
           <article className="rounded-xl border border-emerald-200 bg-emerald-50 p-5">
@@ -86,6 +94,7 @@ export default function AuditoriaPage() {
                 <option>Todos</option>
                 <option>Expedientes</option>
                 <option>Documentos</option>
+                <option>Tesorería</option>
                 <option>Autenticación</option>
                 <option>Seguridad</option>
                 <option>Administración</option>
@@ -112,7 +121,15 @@ export default function AuditoriaPage() {
               </select>
             </div>
 
-            <div className="flex items-end">
+            <div className="flex items-end gap-2">
+              <button
+                type="button"
+                onClick={() => void recargar()}
+                disabled={cargando}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              >
+                {cargando ? "Cargando..." : "Actualizar"}
+              </button>
               <button
                 type="button"
                 onClick={exportarCsv}
@@ -150,7 +167,20 @@ export default function AuditoriaPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filtrados.map((registro) => (
+                {cargando ? (
+                  <tr>
+                    <td colSpan={9} className="px-5 py-8 text-center text-sm text-slate-500">
+                      Cargando registros de auditoría...
+                    </td>
+                  </tr>
+                ) : filtrados.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="px-5 py-8 text-center text-sm text-slate-500">
+                      No hay registros de auditoría que coincidan con el filtro.
+                    </td>
+                  </tr>
+                ) : (
+                  filtrados.map((registro) => (
                   <tr key={registro.id} className="hover:bg-slate-50">
                     <td className="px-5 py-4">
                       <p className="text-sm font-semibold">{registro.id}</p>
@@ -188,7 +218,8 @@ export default function AuditoriaPage() {
                       </button>
                     </td>
                   </tr>
-                ))}
+                  ))
+                )}
               </tbody>
             </table>
           </div>

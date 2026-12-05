@@ -1,13 +1,15 @@
 // Hook de Políticas de Seguridad de Acceso (ENT-M05-06)
-// Directivas: 5 intentos fallidos, bloqueo 30 min, sesión 30 min, desbloqueo supervisado
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { apiClient } from "../api/client";
 
 export interface CuentaBloqueada {
-  id: number;
+  id: string;
+  idUsuario?: string;
   usuario: string;
   correo: string;
   motivo: string;
   fecha: string;
+  bloqueadoHasta?: string;
 }
 
 export interface IntentoAcceso {
@@ -16,6 +18,7 @@ export interface IntentoAcceso {
   usuario: string;
   ip: string;
   resultado: "Correcto" | "Fallido";
+  motivo?: string | null;
 }
 
 export interface PoliticasSeguridad {
@@ -24,75 +27,129 @@ export interface PoliticasSeguridad {
   minutosSesion: number;
 }
 
+interface RespuestaSeguridadApi {
+  politicas: PoliticasSeguridad;
+  cuentasBloqueadas: CuentaBloqueada[];
+  intentosRecientes: IntentoAcceso[];
+}
+
 export const MAX_INTENTOS_DEFECTO = 5;
 export const MINUTOS_BLOQUEO_DEFECTO = 30;
-export const MINUTOS_SESION_DEFECTO = 30;
+export const MINUTOS_SESION_DEFECTO = 60;
 
-const intentosIniciales: IntentoAcceso[] = [
-  { id: 1, fecha: "29/08/2026 10:20", usuario: "jperez@institutosuiza.edu.pe", ip: "192.168.1.18", resultado: "Correcto" },
-  { id: 2, fecha: "29/08/2026 09:57", usuario: "atorres@institutosuiza.edu.pe", ip: "192.168.1.42", resultado: "Fallido" },
-  { id: 3, fecha: "29/08/2026 09:56", usuario: "atorres@institutosuiza.edu.pe", ip: "192.168.1.42", resultado: "Fallido" },
-  { id: 4, fecha: "29/08/2026 09:55", usuario: "atorres@institutosuiza.edu.pe", ip: "192.168.1.42", resultado: "Fallido" },
-  { id: 5, fecha: "29/08/2026 08:35", usuario: "mlopez@institutosuiza.edu.pe", ip: "192.168.1.25", resultado: "Correcto" },
-];
-
-const cuentasIniciales: CuentaBloqueada[] = [
-  {
-    id: 1,
-    usuario: "Ana Torres García",
-    correo: "atorres@institutosuiza.edu.pe",
-    motivo: "Exceso de intentos fallidos",
-    fecha: "29/08/2026 09:57",
-  },
-];
+function formatearFecha(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString("es-PE", { timeZone: "America/Lima" });
+}
 
 export function useSeguridadPolicies() {
   const [maxIntentos, setMaxIntentos] = useState(MAX_INTENTOS_DEFECTO);
   const [minutosBloqueo, setMinutosBloqueo] = useState(MINUTOS_BLOQUEO_DEFECTO);
   const [minutosSesion, setMinutosSesion] = useState(MINUTOS_SESION_DEFECTO);
-  const [cuentasBloqueadas, setCuentasBloqueadas] =
-    useState<CuentaBloqueada[]>(cuentasIniciales);
+  const [cuentasBloqueadas, setCuentasBloqueadas] = useState<CuentaBloqueada[]>([]);
+  const [intentosRecientes, setIntentosRecientes] = useState<IntentoAcceso[]>([]);
+  const [cargando, setCargando] = useState(true);
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState("");
   const [mensaje, setMensaje] = useState("");
 
+  const cargar = useCallback(async () => {
+    setCargando(true);
+    setError("");
+    try {
+      const { data } = await apiClient.get<RespuestaSeguridadApi>("/api/v1/admin/seguridad");
+      if (data?.politicas) {
+        setMaxIntentos(data.politicas.maxIntentosFallidos);
+        setMinutosBloqueo(data.politicas.minutosBloqueo);
+        setMinutosSesion(data.politicas.minutosSesion);
+      }
+      setCuentasBloqueadas(
+        (data?.cuentasBloqueadas ?? []).map((c) => ({
+          ...c,
+          fecha: formatearFecha(c.fecha),
+        })),
+      );
+      setIntentosRecientes(
+        (data?.intentosRecientes ?? []).map((i) => ({
+          ...i,
+          fecha: formatearFecha(i.fecha),
+        })),
+      );
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "No se pudieron cargar las políticas y eventos de seguridad.",
+      );
+    } finally {
+      setCargando(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void cargar();
+  }, [cargar]);
+
   const intentosFallidos = useMemo(
-    () => intentosIniciales.filter((intento) => intento.resultado === "Fallido").length,
-    [],
+    () => intentosRecientes.filter((intento) => intento.resultado === "Fallido").length,
+    [intentosRecientes],
   );
 
-  function guardarPoliticas(): PoliticasSeguridad {
-    const politicas: PoliticasSeguridad = {
-      maxIntentosFallidos: maxIntentos,
-      minutosBloqueo,
-      minutosSesion,
-    };
-
-    setMensaje(
-      `Políticas preparadas: ${maxIntentos} intentos fallidos máximo, ${minutosBloqueo} min de bloqueo y ${minutosSesion} min de sesión.`,
-    );
-
-    return politicas;
+  async function guardarPoliticas(): Promise<PoliticasSeguridad | null> {
+    setGuardando(true);
+    setError("");
+    setMensaje("");
+    try {
+      const { data } = await apiClient.put<PoliticasSeguridad>(
+        "/api/v1/admin/seguridad/politicas",
+        {
+          maxIntentosFallidos: maxIntentos,
+          minutosBloqueo,
+          minutosSesion,
+        },
+      );
+      setMaxIntentos(data.maxIntentosFallidos);
+      setMinutosBloqueo(data.minutosBloqueo);
+      setMinutosSesion(data.minutosSesion);
+      setMensaje(
+        `Políticas guardadas en base de datos: ${data.maxIntentosFallidos} intentos fallidos máximo, ${data.minutosBloqueo} min de bloqueo y ${data.minutosSesion} min de sesión.`,
+      );
+      return data;
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error ? err.message : "No se pudieron guardar las políticas de seguridad.",
+      );
+      return null;
+    } finally {
+      setGuardando(false);
+    }
   }
 
-  // Desbloqueo supervisado con justificación forense obligatoria
-  // (la acción debe registrarse en la bitácora de auditoría WORM)
-  function desbloquearCuenta(id: number, justificacion: string) {
+  async function desbloquearCuenta(id: string, justificacion: string) {
     const justificacionOk = justificacion.trim();
-    if (!justificacionOk) {
-      setMensaje(
-        "Desbloqueo rechazado: la justificación forense es obligatoria.",
-      );
+    if (justificacionOk.length < 5) {
+      setError("Desbloqueo rechazado: la justificación forense debe tener al menos 5 caracteres.");
       return;
     }
 
     const cuenta = cuentasBloqueadas.find((item) => item.id === id);
-    if (!cuenta) return;
-
-    setCuentasBloqueadas((actuales) =>
-      actuales.filter((item) => item.id !== id),
-    );
-    setMensaje(
-      `Cuenta de ${cuenta.usuario} desbloqueada con justificación: "${justificacionOk}". Evento registrado en auditoría WORM.`,
-    );
+    setGuardando(true);
+    setError("");
+    setMensaje("");
+    try {
+      await apiClient.post(`/api/v1/admin/seguridad/desbloquear/${encodeURIComponent(id)}`, {
+        justificacion: justificacionOk,
+      });
+      setCuentasBloqueadas((actuales) => actuales.filter((item) => item.id !== id));
+      setMensaje(
+        `Cuenta de ${cuenta?.usuario ?? "usuario"} desbloqueada con justificación: "${justificacionOk}". Evento registrado en auditoría WORM.`,
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "No se pudo desbloquear la cuenta.");
+    } finally {
+      setGuardando(false);
+    }
   }
 
   return {
@@ -105,7 +162,11 @@ export function useSeguridadPolicies() {
     cuentasBloqueadas,
     desbloquearCuenta,
     intentosFallidos,
-    intentosIniciales,
+    intentosIniciales: intentosRecientes,
+    cargando,
+    guardando,
+    error,
+    recargar: cargar,
     guardarPoliticas,
     mensaje,
     setMensaje,

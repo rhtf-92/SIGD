@@ -10,13 +10,14 @@ export const API_PREFIX = "/api/v1";
 
 /**
  * Se normaliza VITE_API_BASE_URL a un origen puro porque las rutas ya incluyen
- * el prefijo canónico. Así se toleran las tres convenciones que conviven en el
- * repositorio (`http://host`, `http://host/api`, `http://host/api/v1`) sin
- * producir `/api/v1/v1` ni `/api/v1/api/v1`.
+ * el prefijo canónico. Cuando vale "/" o "same-origin" en despliegue Cloud,
+ * se usa "" para consumir el mismo origen HTTPS sin problemas de CORS.
  */
-const apiBaseUrl = apiBaseUrlCrudo
-  .replace(/\/api(\/v\d+)?\/?$/i, "")
-  .replace(/\/+$/, "");
+const valorTrim = apiBaseUrlCrudo.trim();
+const apiBaseUrl =
+  valorTrim === "/" || valorTrim.toLowerCase() === "same-origin"
+    ? ""
+    : valorTrim.replace(/\/api(\/v\d+)?\/?$/i, "").replace(/\/+$/, "");
 
 export const env = {
   apiBaseUrl,
@@ -24,4 +25,3 @@ export const env = {
   isDevelopment: import.meta.env.DEV,
   enableMocks: import.meta.env.VITE_ENABLE_MOCKS === "true",
 } as const;
-

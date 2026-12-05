@@ -35,6 +35,13 @@ export function adaptarErrorAccion(error: unknown): ErrorAccionExpediente {
   const problema = error.response.data;
   const statusHttp = error.response.status;
   const status = statusHttp || (esObjeto(problema) && typeof problema.status === "number" ? problema.status : 0);
+  if (status === 409 && esObjeto(problema) && problema.code === "PAGO_NO_VALIDADO") {
+    return new ErrorAccionExpediente(
+      "No se puede derivar todavía: la orden de pago del trámite sigue pendiente de validación en Caja/Tesorería.",
+      "http",
+      409,
+    );
+  }
   const mensajes: Readonly<Record<number, string>> = {
     400: "Revise los datos ingresados. La solicitud no es válida.",
     401: "La sesión no es válida o ha caducado. Inicie sesión nuevamente.",

@@ -1,114 +1,34 @@
 // Hook del Visor Forense de Logs Inmutables WORM (ENT-M05-04)
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { apiClient } from "../api/client";
 import type {
   RegistroAuditoria,
   ResultadoAuditoria,
 } from "../types/auditoriaForense";
 
-const registrosIniciales: RegistroAuditoria[] = [
-  {
-    id: "AUD-000145",
-    fecha: "29/08/2026 10:15:22",
-    usuario: "María Fernanda López",
-    rol: "Responsable de Área",
-    area: "Secretaría Académica",
-    accion: "Derivó expediente",
-    modulo: "Expedientes",
-    registro: "EXP-2026-000184",
-    resultado: "Exitoso",
-    ip: "192.168.1.25",
-    correlationId: "d8f3a1c2-4b5e-4c7f-9a1d-2e3f4a5b6c7d",
-    detallesTecnicos: {
-      anterior: { areaOrigen: "Mesa de Partes", estado: "En revisión" },
-      nuevo: {
-        areaOrigen: "Mesa de Partes",
-        estado: "Derivado a Secretaría Académica",
-      },
-    },
-  },
-  {
-    id: "AUD-000144",
-    fecha: "29/08/2026 09:57:10",
-    usuario: "Ana Torres García",
-    rol: "Administrador",
-    area: "Administración",
-    accion: "Intento de inicio de sesión",
-    modulo: "Autenticación",
-    registro: "Cuenta de usuario",
-    resultado: "Denegado",
-    ip: "192.168.1.42",
-    correlationId: "7c9e1f2a-b3d4-4e5f-8a1b-2c3d4e5f6a7b",
-    detallesTecnicos: {
-      status: 403,
-      problemDetails: "Credenciales inválidas",
-    },
-  },
-  {
-    id: "AUD-000143",
-    fecha: "29/08/2026 09:45:03",
-    usuario: "Juan Carlos Pérez",
-    rol: "Operador",
-    area: "Mesa de Partes",
-    accion: "Registró documento",
-    modulo: "Documentos",
-    registro: "DOC-2026-000322",
-    resultado: "Exitoso",
-    ip: "192.168.1.18",
-    correlationId: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
-    detallesTecnicos: {
-      anterior: null,
-      nuevo: { radicado: "MP-2026-000322", folio: 322 },
-    },
-  },
-  {
-    id: "AUD-000142",
-    fecha: "29/08/2026 09:10:34",
-    usuario: "Sistema",
-    rol: "Sistema",
-    area: "Seguridad",
-    accion: "Bloqueó cuenta",
-    modulo: "Seguridad",
-    registro: "Usuario ATG-004",
-    resultado: "Exitoso",
-    ip: "127.0.0.1",
-    correlationId: "f4e5d6c7-b8a9-4c1d-9e2f-3a4b5c6d7e8f",
-    detallesTecnicos: {
-      anterior: { estado: "Activo" },
-      nuevo: { estado: "Bloqueado", motivo: "Exceso de intentos fallidos" },
-    },
-  },
-  {
-    id: "AUD-000141",
-    fecha: "28/08/2026 16:31:55",
-    usuario: "Luis Alberto Ramos",
-    rol: "Consulta",
-    area: "Archivo Central",
-    accion: "Consultó expediente",
-    modulo: "Expedientes",
-    registro: "EXP-2026-000165",
-    resultado: "Denegado",
-    ip: "192.168.1.31",
-    correlationId: "5b6a7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d",
-  },
-  {
-    id: "AUD-000140",
-    fecha: "28/08/2026 15:20:11",
-    usuario: "Juan Carlos Pérez",
-    rol: "Operador",
-    area: "Mesa de Partes",
-    accion: "Archivó expediente",
-    modulo: "Expedientes",
-    registro: "EXP-2026-000165",
-    resultado: "Error",
-    ip: "192.168.1.18",
-    correlationId: "9a8b7c6d-5e4f-4d3c-8b2a-1f0e9d8c7b6a",
-    detallesTecnicos: {
-      status: 500,
-      problemDetails: "Timeout en microservicio de foliado",
-    },
-  },
-];
+interface RegistroBitacoraApi {
+  id_auditoria: string;
+  correlation_id?: string | null;
+  usuario_id?: string | null;
+  nombre_usuario?: string | null;
+  usuario?: string | null;
+  rol?: string | null;
+  area?: string | null;
+  ip_origen?: string | null;
+  user_agent?: string | null;
+  esquema: string;
+  tabla: string;
+  operacion: string;
+  datos_antes?: Record<string, unknown> | null;
+  datos_despues?: Record<string, unknown> | null;
+  creado_en: string;
+}
+
+interface RespuestaBitacoraApi {
+  total: number;
+  registros: RegistroBitacoraApi[];
+}
 
 // Envoltorio para JSON.stringify de tipos desconocidos en el diff
 export function serializar(valor: unknown): Record<string, unknown> {
@@ -116,8 +36,88 @@ export function serializar(valor: unknown): Record<string, unknown> {
   return valor as Record<string, unknown>;
 }
 
+function mapearModulo(esquema: string, tabla: string): string {
+  switch (esquema) {
+    case "sigd_tra":
+    case "sigd_rut":
+      return "Expedientes";
+    case "sigd_doc":
+      return "Documentos";
+    case "sigd_tes":
+      return "Tesorería";
+    case "sigd_auth":
+      return tabla === "bloqueo_cuenta" || tabla === "politica_seguridad"
+        ? "Seguridad"
+        : "Autenticación";
+    case "sigd_org":
+    case "sigd_tupa":
+      return "Administración";
+    default:
+      return "Administración";
+  }
+}
+
+function mapearAccion(fila: RegistroBitacoraApi): string {
+  const verbo =
+    fila.operacion === "INSERT"
+      ? "Creó"
+      : fila.operacion === "UPDATE"
+        ? "Actualizó"
+        : "Eliminó";
+  return `${verbo} registro en ${fila.esquema}.${fila.tabla}`;
+}
+
+function mapearRegistroRecurso(fila: RegistroBitacoraApi): string {
+  const d = fila.datos_despues ?? {};
+  const candidato =
+    d["codigoOrden"] ??
+    d["codigo_orden"] ??
+    d["cut"] ??
+    d["codigo"] ??
+    d["usuario"] ??
+    d["clave"] ??
+    d["expedienteId"] ??
+    d["idUsuario"] ??
+    d["rolId"];
+  return typeof candidato === "string" && candidato.trim()
+    ? candidato
+    : `${fila.tabla}:${fila.id_auditoria.slice(0, 8)}`;
+}
+
+function formatearFecha(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString("es-PE", { timeZone: "America/Lima" });
+}
+
+function convertirRegistro(fila: RegistroBitacoraApi): RegistroAuditoria {
+  return {
+    id: fila.id_auditoria,
+    fecha: formatearFecha(fila.creado_en),
+    usuario: fila.nombre_usuario || fila.usuario || "Sistema",
+    rol: fila.rol || "Sistema",
+    area: fila.area || "Administración",
+    accion: mapearAccion(fila),
+    modulo: mapearModulo(fila.esquema, fila.tabla),
+    registro: mapearRegistroRecurso(fila),
+    resultado: "Exitoso",
+    ip: fila.ip_origen || "—",
+    correlationId: fila.correlation_id ?? undefined,
+    detallesTecnicos: {
+      esquema: fila.esquema,
+      tabla: fila.tabla,
+      operacion: fila.operacion,
+      anterior: fila.datos_antes ?? null,
+      nuevo: fila.datos_despues ?? null,
+    },
+  };
+}
+
 export function useAuditLogs() {
-  const [registros] = useState(registrosIniciales);
+  const [registros, setRegistros] = useState<RegistroAuditoria[]>([]);
+  const [totalEnBase, setTotalEnBase] = useState(0);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState("");
   const [busqueda, setBusqueda] = useState("");
   const [modulo, setModulo] = useState("Todos");
   const [resultado, setResultado] = useState<ResultadoAuditoria | "Todos">(
@@ -125,6 +125,32 @@ export function useAuditLogs() {
   );
   const [seleccionado, setSeleccionado] =
     useState<RegistroAuditoria | null>(null);
+
+  const cargar = useCallback(async () => {
+    setCargando(true);
+    setError("");
+    try {
+      const { data } = await apiClient.get<RespuestaBitacoraApi>(
+        "/api/v1/admin/auditoria/bitacora?limite=150",
+      );
+      const lista = Array.isArray(data?.registros) ? data.registros : [];
+      setRegistros(lista.map(convertirRegistro));
+      setTotalEnBase(typeof data?.total === "number" ? data.total : lista.length);
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "No se pudieron cargar los registros de auditoría.",
+      );
+      setRegistros([]);
+    } finally {
+      setCargando(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void cargar();
+  }, [cargar]);
 
   const filtrados = useMemo(() => {
     const texto = busqueda.trim().toLowerCase();
@@ -190,7 +216,6 @@ export function useAuditLogs() {
       .map((fila) => fila.map(escapar).join(","))
       .join("\n");
 
-    // BOM UTF-8 para evitar caracteres corruptos en MS Excel (D3 del módulo)
     const blob = new Blob(["\uFEFF" + csv], {
       type: "text/csv;charset=utf-8;",
     });
@@ -204,6 +229,10 @@ export function useAuditLogs() {
   return {
     filtrados,
     resumen,
+    totalEnBase,
+    cargando,
+    error,
+    recargar: cargar,
     busqueda,
     setBusqueda,
     modulo,

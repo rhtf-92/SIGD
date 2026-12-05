@@ -34,10 +34,35 @@ const anio = z.coerce.number().int().min(2000).max(2100);
  */
 const diasLimite = z.coerce.number().int().min(0).max(365).default(5);
 
-/** Filtros del tablero consolidado (#50). */
+/** Filtros del tablero consolidado (#50). Acepta tanto `YYYY-MM` como los filtros del frontend. */
+const periodoResumen = z.union([
+  periodo,
+  z.enum(['anual', 'mensual', 'personalizado']),
+]);
+
 export const filtrosResumenSchema = z.object({
-  periodo: periodo.optional(),
+  periodo: periodoResumen.optional(),
+  fechaInicio: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  fechaFin: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  diasLimite: diasLimite.optional(),
+  anio: anio.optional(),
+  mes: z.string().regex(/^(0[1-9]|1[0-2])$/).optional(),
+  unidadOrganicaId: z.string().uuid().optional(),
 }).strict();
+
+export function resolverPeriodoResumen(filtros: {
+  periodo?: string;
+  anio?: number;
+  mes?: string;
+}): string | null {
+  if (filtros.periodo && /^\d{4}-(0[1-9]|1[0-2])$/.test(filtros.periodo)) {
+    return filtros.periodo;
+  }
+  if (filtros.periodo === 'mensual' && filtros.anio && filtros.mes) {
+    return `${filtros.anio}-${filtros.mes}`;
+  }
+  return null;
+}
 
 /** Filtros del ranking de cuellos de botella (#51). */
 export const filtrosCuellosBotellaSchema = z.object({

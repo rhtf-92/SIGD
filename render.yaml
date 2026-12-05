@@ -1,0 +1,39 @@
+databases:
+  - name: sigd-db
+    plan: free
+    databaseName: sigd_prod
+    user: sigd_user
+
+services:
+  - type: web
+    name: sigd-suiza
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.cloud
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3000"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: sigd-db
+          property: connectionString
+      - key: DATABASE_SSL
+        value: "true"
+      - key: AUTH_JWT_SECRET
+        generateValue: true
+      - key: SERVE_FRONTEND_DIST
+        value: "true"
+      - key: SEED_CLOUD_DEMO_USERS
+        value: "true"
+      - key: MIGRATE_ON_BOOT
+        value: "true"
+      - key: OUTBOX_POLL_INTERVAL_MS
+        value: "10000"
+      - key: PORTAL_PUBLICO_URL
+        value: https://sigd-suiza.onrender.com
+      - key: CORS_ORIGIN
+        value: https://*.onrender.com

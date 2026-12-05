@@ -1,0 +1,138 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: sigd_prod_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD en .env.prod}
+      POSTGRES_DB: ${POSTGRES_DB:-sigd_prod}
+    volumes:
+      - pgdata_prod:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-sigd_prod}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sigd_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: sigd_prod_redis
+    restart: unless-stopped
+    volumes:
+      - redisdata_prod:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - sigd_net
+
+  minio:
+    image: elestio/minio:latest
+    container_name: sigd_prod_minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Defina MINIO_ROOT_USER en .env.prod}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Defina MINIO_ROOT_PASSWORD en .env.prod}
+    volumes:
+      - miniodata_prod:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sigd_net
+
+  minio-init:
+    image: elestio/minio:latest
+    container_name: sigd_prod_minio_init
+    entrypoint: []
+    command: ["/bin/sh", "-c", "mc alias set local http://minio:9000 ${MINIO_ROOT_USER} ${MINIO_ROOT_PASSWORD} && mc mb --ignore-existing local/${S3_BUCKET:-sigd-expedientes}"]
+    depends_on:
+      minio:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - sigd_net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: sigd_prod_backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-sigd_prod}
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      S3_BUCKET: ${S3_BUCKET:-sigd-expedientes}
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Defina AUTH_JWT_SECRET (>=32 caracteres) en .env.prod}
+      CORS_ORIGIN: ${CORS_ORIGIN:-https://localhost}
+      PORTAL_PUBLICO_URL: ${PORTAL_PUBLICO_URL:-https://localhost}
+      MIGRATE_ON_BOOT: "true"
+      SEED_CLOUD_DEMO_USERS: ${SEED_CLOUD_DEMO_USERS:-false}
+      SEED_DEFAULT_PASSWORD: ${SEED_DEFAULT_PASSWORD:-SigdSuiza2026!}
+      OUTBOX_POLL_INTERVAL_MS: 5000
+      SIGD_DISABLE_VITE: "true"
+      ARGON2_FORCE_FALLBACK: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    networks:
+      - sigd_net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /
+    container_name: sigd_prod_frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    networks:
+      - sigd_net
+
+  caddy:
+    image: caddy:2.9-alpine
+    container_name: sigd_prod_caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SIGD_DOMAIN: ${SIGD_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data_prod:/data
+      - caddy_config_prod:/config
+    depends_on:
+      - frontend
+    networks:
+      - sigd_net
+
+volumes:
+  pgdata_prod:
+  redisdata_prod:
+  miniodata_prod:
+  caddy_data_prod:
+  caddy_config_prod:
+
+networks:
+  sigd_net:
+    driver: bridge

@@ -21,8 +21,7 @@ export class CvdStampService {
 
     const urlPortal = this.portalPublico.replace(/\/$/, '');
     const urlValidacion =
-      `${urlPortal}/api/v1/validador-cvd/verificar/` +
-      encodeURIComponent(cvd);
+      `${urlPortal}/validador-cvd?cvd=${encodeURIComponent(cvd)}`;
 
     const qrDataUrl = await QRCode.toDataURL(urlValidacion, {
       errorCorrectionLevel: 'H',
@@ -48,7 +47,14 @@ export class CvdStampService {
         width: margenDerecho - 6,
         height: height - 24,
         color: rgb(1, 1, 1),
-        opacity: 0.92,
+        opacity: 0.94,
+      });
+
+      pagina.drawLine({
+        start: { x: width - margenDerecho, y: 18 },
+        end: { x: width - margenDerecho, y: height - 18 },
+        thickness: 0.5,
+        color: rgb(0.84, 0.87, 0.92),
       });
 
       pagina.drawText(`DOCUMENTO FIRMADO DIGITALMENTE | CVD: ${cvd}`, {
@@ -56,7 +62,7 @@ export class CvdStampService {
         y: 20,
         size: 6.5,
         font: fuente,
-        color: rgb(0, 0, 0),
+        color: rgb(0.15, 0.2, 0.28),
         rotate: degrees(90),
       });
 
@@ -66,7 +72,19 @@ export class CvdStampService {
         width: 58,
         height: 58,
       });
+
+      pagina.drawText('VALIDAR CVD', {
+        x: width - margenDerecho + 15,
+        y: height - 79,
+        size: 5.5,
+        font: fuente,
+        color: rgb(0.08, 0.22, 0.45),
+      });
     }
+
+    // Metadatos no comprimidos para extraccion automatica confiable del CVD.
+    pdf.setSubject(`CVD:${cvd}`);
+    pdf.setKeywords([cvd]);
 
     return Buffer.from(await pdf.save());
   }

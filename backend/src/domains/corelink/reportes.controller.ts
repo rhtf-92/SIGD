@@ -41,11 +41,12 @@ import {
   filtrosCuellosBotellaSchema,
   filtrosResumenSchema,
   filtrosTendenciasSchema,
+  resolverPeriodoResumen,
 } from './reportes.schemas.js';
 import type { CacheDistribuida } from '../identicore/ubigeo.service.js';
 
 /** Roles autorizados por §4.7 para la analítica ejecutiva. */
-const ROLES_ANALITICA = new Set(['DIRECTOR', 'SUPER_ADMIN']);
+const ROLES_ANALITICA = new Set(['DIRECTOR', 'ADMINISTRADOR', 'SUPER_ADMIN']);
 
 export interface ControladorReportes {
   resumen: RequestHandler;
@@ -78,12 +79,46 @@ export function crearControladorReportes(
   return {
     resumen: async (req, res) => {
       await autorizado(req);
-      const { periodo } = filtrosResumenSchema.parse(req.query ?? {});
-      const resumen = await servicio.resumen(periodo ?? null);
-      // `periodo` y `actualizadoEn` son metadatos de la lectura; el contrato de
-      // §4.7 define los seis campos de primer nivel, pero sin ellos el frontend no
-      // puede distinguir "0 %" de "sin datos" ni saber de cuándo es el dato.
-      res.json({ ...resumen });
+      const filtros = filtrosResumenSchema.parse(req.query ?? {});
+      const periodoSql = resolverPeriodoResumen(filtros);
+      const anio = filtros.anio ?? anioEnLima();
+      const diasLimite = filtros.diasLimite ?? 5;
+
+      const nombres = await repositorio.obtenerNombresUnidades();
+      const [resumen, tendenciaCruda, cuellos, complemento] = await Promise.all([
+        servicio.resumen(periodoSql),
+        servicio.tendencias(anio),
+        servicio.cuellosBotella(periodoSql, diasLimite, nombres),
+        repositorio.obtenerComplementoDashboard(),
+      ]);
+      const meses = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+
+      res.json({
+        ...resumen,
+        totalProcesados: resumen.contadores.nRadicados,
+        totalRadicados: resumen.contadores.nRadicados,
+        tasaResolucionOportuna: resumen.tro.valor,
+        tasaCompletitud: resumen.vtep.valor,
+        atrasadosCriticos: complemento.atrasadosCriticos,
+        conformidadGlobal: resumen.vtep.valor,
+        saludMesasPartes: resumen.contadores.nRadicados > 0 ? 'Operativa' : 'Sin movimientos',
+        tendencia: tendenciaCruda.map((p) => ({
+          fechaLabel: meses[p.mes - 1] ?? `M${p.mes}`,
+          radicados: p.radicados,
+          resueltos: p.atendidos,
+        })),
+        estados: complemento.estados,
+        cuellosBotella: cuellos.map((c) => ({
+          area: c.areaNombre,
+          expedienteCount: c.expedientes,
+          diasPromedio: c.diasRetencion,
+          severity: c.riesgo === 'alto' ? 'high' : c.riesgo === 'medio' ? 'medium' : 'low',
+        })),
+        unidades: Array.from(nombres.entries()).map(([id, info]) => ({
+          id,
+          nombre: info.sigla ? `${info.nombre} (${info.sigla})` : info.nombre,
+        })),
+      });
     },
 
     cuellosBotella: async (req, res) => {
@@ -130,7 +165,9 @@ export function crearControladorReportes(
     refrescar: async (req, res) => {
       const actor = await actorProvider.obtenerActor(req);
       if (!actor) throw new UnauthorizedError();
-      if (!actor.roles.includes('SUPER_ADMIN')) throw new ForbiddenError();
+      if (!actor.roles.includes('SUPER_ADMIN') && !actor.roles.includes('ADMINISTRADOR')) {
+        throw new ForbiddenError();
+      }
       const resultado = await servicio.refrescar();
       res.json({
         vistas: resultado.vistas,

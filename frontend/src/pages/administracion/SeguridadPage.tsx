@@ -15,12 +15,16 @@ export default function SeguridadPage() {
     desbloquearCuenta,
     intentosFallidos,
     intentosIniciales,
+    cargando,
+    guardando,
+    error,
+    recargar,
     guardarPoliticas,
     mensaje,
     setMensaje,
   } = useSeguridadPolicies();
 
-  const [cuentaEnDesbloqueo, setCuentaEnDesbloqueo] = useState<number | null>(
+  const [cuentaEnDesbloqueo, setCuentaEnDesbloqueo] = useState<string | null>(
     null,
   );
   const [justificacion, setJustificacion] = useState("");
@@ -49,8 +53,13 @@ export default function SeguridadPage() {
         </div>
 
         {mensaje && (
-          <div className="mt-6 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+          <div role="status" className="mt-6 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
             {mensaje}
+          </div>
+        )}
+        {error && (
+          <div role="alert" className="mt-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            {error}
           </div>
         )}
 
@@ -58,8 +67,7 @@ export default function SeguridadPage() {
           <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
             <h2 className="text-xl font-bold">Políticas de acceso</h2>
             <p className="mt-1 text-sm text-slate-500">
-              Parámetros de demostración para su futura integración con
-              autenticación JWT.
+              Reglas activas aplicadas en <code className="font-mono">/api/v1/auth/login</code> (bloqueo automático y duración del token JWT).
             </p>
 
             <div className="mt-5 space-y-4">
@@ -108,10 +116,11 @@ export default function SeguridadPage() {
 
               <button
                 type="button"
-                onClick={guardarPoliticas}
-                className="rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
+                disabled={guardando || cargando}
+                onClick={() => void guardarPoliticas()}
+                className="rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
               >
-                Guardar políticas
+                {guardando ? "Guardando..." : "Guardar políticas"}
               </button>
             </div>
           </section>
@@ -164,8 +173,16 @@ export default function SeguridadPage() {
         </div>
 
         <section className="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-          <div className="border-b border-slate-200 px-6 py-4">
+          <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
             <h2 className="font-bold">Últimos intentos de acceso</h2>
+            <button
+              type="button"
+              disabled={cargando}
+              onClick={() => void recargar()}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+            >
+              {cargando ? "Cargando..." : "Actualizar"}
+            </button>
           </div>
 
           <div className="overflow-x-auto">
@@ -179,7 +196,14 @@ export default function SeguridadPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {intentosIniciales.map((intento) => (
+                {intentosIniciales.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-6 py-6 text-center text-sm text-slate-500">
+                      {cargando ? "Cargando intentos de acceso..." : "Sin intentos registrados todavía."}
+                    </td>
+                  </tr>
+                ) : (
+                  intentosIniciales.map((intento) => (
                   <tr key={intento.id}>
                     <td className="px-6 py-4 text-sm">{intento.fecha}</td>
                     <td className="px-6 py-4 text-sm">{intento.usuario}</td>
@@ -198,7 +222,8 @@ export default function SeguridadPage() {
                       </span>
                     </td>
                   </tr>
-                ))}
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -231,9 +256,9 @@ export default function SeguridadPage() {
               </button>
               <button
                 type="button"
-                disabled={!justificacion.trim()}
+                disabled={justificacion.trim().length < 5 || guardando}
                 onClick={() => {
-                  desbloquearCuenta(cuentaEnDesbloqueo, justificacion);
+                  void desbloquearCuenta(cuentaEnDesbloqueo, justificacion);
                   setCuentaEnDesbloqueo(null);
                 }}
                 className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-40"

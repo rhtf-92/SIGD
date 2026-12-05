@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express, { Express } from 'express';
 import type { Pool } from 'pg';
 import { contextMiddleware } from './middleware/context-middleware.js';
@@ -5,9 +8,12 @@ import { errorMiddleware } from './middleware/error-middleware.js';
 import { crearRouterReferencia } from './referencia/expediente.router.js';
 import { crearRouterResoluciones } from './domains/docucore/resoluciones.controller.js';
 import { crearUsuariosAdminRouter } from './domains/organicore/usuariosAdmin.routes.js';
+import { crearAdminDirectorioRouter } from './domains/organicore/adminDirectorio.routes.js';
+import { crearAtencionRouter } from './domains/rutadoc/atencion.routes.js';
 
 // Módulos de DocuCore / Firma Digital (B_VALENTIN)
 import { crearFirmaRouter } from './domains/docucore/firma.controller.js';
+import { crearRouterFirmaDnie } from './domains/docucore/firmaDnie.routes.js';
 import {
   InMemoryFirmaSessionStore,
   RedisFirmaSessionStore,
@@ -32,16 +38,25 @@ import type { CalendarioLaboralPort } from './domains/rutadoc/sla.types.js';
 import type { ClasificadorCcdPort } from './domains/rutadoc/ccd.types.js';
 import type { DocumentoMetadataPort } from './domains/rutadoc/foliacion.types.js';
 import { crearRouterTramites } from './domains/tramicore/tramites.controller.js';
+import { crearRouterTiposTupaReal } from './domains/tramicore/tiposTupaReal.routes.js';
+import { crearRouterVentanillaReal } from './domains/tramicore/ventanillaReal.routes.js';
 import { crearRouterReportes } from './domains/corelink/reportes.router.js';
 
 // Módulos OrganiCore Maestras, Calendario y Organigrama
 import { crearRouterAdminMaestras } from './domains/organicore/adminMaestras.routes.js';
+import { crearRouterSeguridadAuditoria } from './domains/organicore/seguridadAuditoria.routes.js';
 import { OrganigramaService } from './domains/organicore/organigrama.service.js';
 import { crearControladorOrganigrama } from './domains/organicore/organigrama.controller.js';
+import { exigirRoles } from './core/auth/exigirRol.js';
 
 // Módulos DocuCore Router y Validador CVD
 import { crearRouterDocuCore } from './domains/docucore/docucore.router.js';
-import { crearVerificadorCvd } from './domains/docucore/validadorCvd.controller.js';
+import { crearRouterCvdRegistro } from './domains/docucore/cvdRegistro.routes.js';
+import {
+  crearDescargadorPdfCvd,
+  crearVerificadorArchivoCvd,
+  crearVerificadorCvd,
+} from './domains/docucore/validadorCvd.controller.js';
 
 // Streaming SSE CoreLink
 import { BusSse } from './modules/corelink/sseStream.service.js';
@@ -50,6 +65,9 @@ import { crearRouterRealtime } from './modules/corelink/realtime.routes.js';
 // Módulos IdentiCore Auth y Casilla
 import { crearRouterAuth } from './domains/identicore/auth.router.js';
 import { crearRouterCasilla } from './domains/identicore/casilla.router.js';
+import { registrarBusSseCasilla } from './domains/identicore/casillaNotificacion.service.js';
+import { crearRouterTupa } from './domains/tupa/tupa.router.js';
+import { crearRouterTesoreria } from './domains/tesoreria/tesoreria.router.js';
 
 // Módulo Almacenamiento S3 MinIO
 import { crearRouterStorage } from './core/storage/storage.router.js';
@@ -99,11 +117,13 @@ export function construirApp(
     busSse = new BusSse();
   }
 
+  registrarBusSseCasilla(busSse);
+
   const app = express();
   app.disable('x-powered-by');
 
   app.use(corsMiddleware);
-  app.use(express.json());
+  app.use(express.json({ limit: '12mb' }));
   app.use(contextMiddleware);
 
   app.get('/health', (_req, res) => {
@@ -181,7 +201,11 @@ export function construirApp(
   app.use('/api/v1', crearRouterIdenticore(pool, opts.ubigeoCache));
   app.use('/api/v1', crearRouterAuth(pool));
   app.use('/api/v1', crearRouterCasilla(pool));
+  app.use('/api/v1', crearRouterTupa(pool));
+  app.use('/api/v1/tesoreria', crearRouterTesoreria(pool));
   app.use('/api/v1', crearRouterStorage(pool));
+  app.use('/api/v1', crearRouterTiposTupaReal(pool));
+  app.use('/api/v1', crearRouterVentanillaReal(pool));
   app.use('/api/v1', crearRouterTramites(pool));
   app.use(
     '/api/v1',
@@ -202,6 +226,7 @@ export function construirApp(
   );
   app.use('/api/v1', crearRouterReportes(pool, actorProviderReportesEfectivo, opts.mgdCache));
   app.use('/api/v1/resoluciones', crearRouterResoluciones(pool));
+  app.use('/api/v1/firma/dnie', crearRouterFirmaDnie(pool));
   app.use('/api/v1/firma', crearFirmaRouter(servicio));
 
   /*
@@ -239,10 +264,20 @@ export function construirApp(
    */
   app.use('/api', crearRouterDocuCore(pool));
   const verificadorCvd = crearVerificadorCvd(pool);
+  const verificadorArchivoCvd = crearVerificadorArchivoCvd(pool);
+  const descargadorPdfCvd = crearDescargadorPdfCvd(pool);
+
+  app.post('/api/v1/validador/cvd/verificar-archivo', (req, res, next) => {
+    verificadorArchivoCvd(req, res).catch(next);
+  });
+  app.get('/api/v1/validador/cvd/:codigo/pdf', (req, res, next) => {
+    descargadorPdfCvd(req, res).catch(next);
+  });
   app.get('/api/v1/validador/cvd/:codigo', (req, res, next) => {
     (req.params as Record<string, string>).cvd = req.params.codigo;
     verificadorCvd(req, res).catch(next);
   });
+  app.use('/api/v1/cvd', crearRouterCvdRegistro(pool));
 
   /*
    * CoreLink - Streaming reactivo Server-Sent Events (SSE) (#55)
@@ -255,82 +290,38 @@ export function construirApp(
   const routerFirmaPendientes = crearRouterFirmaPendientes(pool);
   app.use('/api/v1/firma', routerFirmaPendientes);
   app.use('/api/v1/firmas', routerFirmaPendientes);
+    app.use('/api/v1/administracion', crearAdminDirectorioRouter(pool));
+    app.use('/api/v1/atencion', crearAtencionRouter(pool));
   app.get('/api/v1/firmas/cola-firmantes', (req, res, next) => {
     req.url = '/pendientes';
     routerFirmaPendientes(req, res, next);
   });
 
   /*
-   * OrganiCore / CoreLink - Auditoría Bitácora WORM (#46), Roles RBAC (#45) y Maestras
+   * OrganiCore / CoreLink - Auditoría Bitácora WORM (#46), Seguridad, Roles RBAC (#45) y Maestras
    */
-  app.get('/api/v1/admin/auditoria/bitacora', async (req, res, next) => {
+  app.use('/api/v1/admin', crearRouterSeguridadAuditoria(pool));
+
+  app.get('/api/v1/admin/roles-permisos', exigirRoles('ADMINISTRADOR', 'DIRECTOR'), async (_req, res, next) => {
     try {
-      const limite = Math.min(Number(req.query.limite ?? 50), 100);
-      const offset = Number(req.query.offset ?? 0);
-      const { rows } = await pool.query(
-        `SELECT id_auditoria, correlation_id, usuario_id, ip_origen, esquema, tabla, operacion, creado_en
-         FROM sigd_audit.bitacora_auditoria
-         ORDER BY creado_en DESC
-         LIMIT $1 OFFSET $2`,
-        [limite, offset],
+      const { rows: roles } = await pool.query(
+        `SELECT r.rol_id AS id, r.codigo, r.nombre, r.descripcion,
+                COALESCE(json_agg(p.codigo) FILTER (WHERE p.codigo IS NOT NULL), '[]') AS permisos
+           FROM sigd_org.rol_sistema r
+           LEFT JOIN sigd_org.rol_permiso rp ON rp.rol_id = r.rol_id
+           LEFT JOIN sigd_org.permiso_sistema p ON p.permiso_id = rp.permiso_id
+          GROUP BY r.rol_id, r.codigo, r.nombre, r.descripcion
+          ORDER BY r.codigo`,
       );
-      res.json({ total: rows.length, registros: rows });
+      res.json({ roles });
     } catch (error) {
       next(error);
     }
   });
 
-  app.get('/api/v1/admin/roles-permisos', async (_req, res, next) => {
-    try {
-      const { rows: roles } = await pool.query(
-        `SELECT r.id, r.codigo, r.nombre, r.descripcion,
-                COALESCE(json_agg(p.codigo) FILTER (WHERE p.codigo IS NOT NULL), '[]') as permisos
-         FROM sigd_org.rol_sistema r
-         LEFT JOIN sigd_org.rol_permiso rp ON rp.rol_id = r.id
-         LEFT JOIN sigd_org.permiso_sistema p ON p.id = rp.permiso_id
-         GROUP BY r.id, r.codigo, r.nombre, r.descripcion`,
-      );
-      res.json({ roles });
-    } catch {
-      res.json({
-        roles: [
-          { codigo: 'SUPER_ADMIN', nombre: 'Super Administrador' },
-          { codigo: 'DIRECTOR', nombre: 'Director General' },
-          { codigo: 'DOCENTE', nombre: 'Docente Titular' },
-          { codigo: 'MESA_PARTES', nombre: 'Operador de Mesa de Partes' },
-          { codigo: 'ESTUDIANTE', nombre: 'Estudiante / Administrado' },
-        ],
-      });
-    }
-  });
-
-  app.get('/api/v1/admin/maestras/sede', (_req, res) => {
-    res.json({
-      sedes: [
-        { id: '1', codigo: 'SEDE_CENTRAL', nombre: 'Sede Central Pucallpa - Av. Túpac Amaru Km. 4.5' },
-        { id: '2', codigo: 'SEDE_FILIAL', nombre: 'Filial Yarinacocha' },
-      ],
-    });
-  });
-
-  app.get('/api/v1/admin/maestras/tipo-documento', async (_req, res, next) => {
-    try {
-      const { rows } = await pool.query(
-        `SELECT id, codigo, nombre, descripcion, dias_atencion_legal, vigente
-         FROM sigd_doc.tipo_documento
-         WHERE vigente = TRUE
-         ORDER BY nombre ASC`,
-      );
-      res.json(rows);
-    } catch {
-      res.json([
-        { codigo: 'SOLICITUD', nombre: 'Solicitud' },
-        { codigo: 'OFICIO', nombre: 'Oficio' },
-        { codigo: 'MEMORANDO', nombre: 'Memorando' },
-        { codigo: 'INFORME', nombre: 'Informe Técnico' },
-        { codigo: 'RESOLUCION', nombre: 'Resolución Directoral' },
-      ]);
-    }
+  /* Sedes: el esquema no tiene tabla de sedes. Se devuelve lista vacia (sin datos inventados). */
+  app.get('/api/v1/admin/maestras/sede', exigirRoles('ADMINISTRADOR', 'DIRECTOR'), (_req, res) => {
+    res.json({ sedes: [] });
   });
 
   /*
@@ -342,6 +333,34 @@ export function construirApp(
     req.url = '/tramites/radicacion-virtual';
     routerTramites(req, res, next);
   });
+
+  if (process.env.SERVE_FRONTEND_DIST === 'true') {
+    const dirActual = path.dirname(fileURLToPath(import.meta.url));
+    const candidatos = [
+      process.env.FRONTEND_DIST_DIR,
+      path.resolve(dirActual, '../../frontend/dist'),
+      path.resolve(dirActual, '../../../frontend/dist'),
+      path.resolve(process.cwd(), 'frontend/dist'),
+    ].filter((d): d is string => Boolean(d));
+
+    const distDir = candidatos.find((d) => fs.existsSync(path.join(d, 'index.html')));
+    if (distDir) {
+      const indexHtml = path.join(distDir, 'index.html');
+      app.use(express.static(distDir, { index: false, maxAge: '1h' }));
+      app.use((req, res, next) => {
+        if (
+          req.method !== 'GET' ||
+          req.path.startsWith('/api') ||
+          req.path === '/health' ||
+          req.path === '/ready'
+        ) {
+          next();
+          return;
+        }
+        res.sendFile(indexHtml);
+      });
+    }
+  }
 
   app.use(errorMiddleware);
 

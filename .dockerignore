@@ -1,0 +1,12 @@
+**/node_modules
+**/.git
+**/dist
+**/coverage
+dnie-agent/bin
+dnie-agent/obj
+**/*.log
+respaldo_*.sql
+.env
+.env.*
+!.env.example
+!.env.prod.example

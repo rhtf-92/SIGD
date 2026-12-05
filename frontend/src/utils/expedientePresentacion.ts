@@ -15,8 +15,10 @@ const etiquetas: Readonly<Record<string, string>> = {
   MUY_URGENTE: "Muy urgente",
 };
 
-export function etiquetaExpediente(valor: string): string {
-  return etiquetas[valor] ?? valor.charAt(0).toLocaleUpperCase("es") + valor.slice(1).toLocaleLowerCase("es").replaceAll("_", " ");
+export function etiquetaExpediente(valor: string | null | undefined): string {
+  const limpio = typeof valor === "string" ? valor.trim() : "";
+  if (!limpio) return "No especificado";
+  return etiquetas[limpio] ?? limpio.charAt(0).toLocaleUpperCase("es") + limpio.slice(1).toLocaleLowerCase("es").replaceAll("_", " ");
 }
 
 const formatoFecha = new Intl.DateTimeFormat("es-PE", {

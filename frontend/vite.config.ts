@@ -13,6 +13,11 @@ export default defineConfig({
     },
   },
   server: {
+    watch: {
+      usePolling: process.env.VITE_WATCH_POLLING === "true",
+      interval: 2000,
+      ignored: ["**/node_modules/**", "**/.git/**", "**/dist/**", "**/coverage/**", "**/docs/**"],
+    },
     proxy: {
       "/api": {
         target: "http://localhost:3000",

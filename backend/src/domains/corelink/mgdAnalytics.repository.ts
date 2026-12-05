@@ -153,20 +153,33 @@ export class RepositorioMgdAnalytics {
    * modo que la agregación vive en un único lugar y es testeable sin base de datos.
    */
   async obtenerContadores(periodo: string | null): Promise<ContadoresPeriodo[]> {
-    const sql = periodo === null
-      ? `SELECT to_char(MIN(periodo), 'YYYY-MM')     AS periodo,
-                MAX(actualizado_en)                 AS actualizado_en,
-                SUM(n_radicados)                    AS n_radicados,
-                SUM(n_atendidos)                    AS n_atendidos,
-                SUM(n_archivados)                   AS n_archivados,
-                SUM(n_resueltos)                    AS n_resueltos,
-                SUM(n_en_tramite)                   AS n_en_tramite,
-                SUM(n_observados)                   AS n_observados,
-                SUM(n_resueltos_dentro_plazo)       AS n_resueltos_dentro_plazo,
-                SUM(horas_habiles_suma)             AS horas_habiles_suma
-           FROM sigd_tra.mv_kpis_mgd_mensual`
-      : `${PROYECCION_CONTADORES}
-          WHERE periodo = $1::date`;
+    const filtroPeriodo =
+      periodo !== null
+        ? `WHERE to_char(e.fecha_radicacion AT TIME ZONE 'America/Lima', 'YYYY-MM') = left($1, 7)`
+        : '';
+    const sql = `
+      SELECT ${periodo === null ? "to_char(MIN(e.fecha_radicacion AT TIME ZONE 'America/Lima'), 'YYYY-MM')" : 'left($1, 7)'} AS periodo,
+             now() AS actualizado_en,
+             COUNT(*)::int AS n_radicados,
+             COUNT(*) FILTER (WHERE COALESCE(ultimo.estado_nuevo, e.estado) = 'RESUELTO')::int AS n_atendidos,
+             COUNT(*) FILTER (WHERE COALESCE(ultimo.estado_nuevo, e.estado) = 'ARCHIVADO')::int AS n_archivados,
+             COUNT(*) FILTER (WHERE COALESCE(ultimo.estado_nuevo, e.estado) IN ('RESUELTO', 'ARCHIVADO'))::int AS n_resueltos,
+             COUNT(*) FILTER (WHERE COALESCE(ultimo.estado_nuevo, e.estado) NOT IN ('RESUELTO', 'ARCHIVADO'))::int AS n_en_tramite,
+             COUNT(*) FILTER (WHERE COALESCE(ultimo.estado_nuevo, e.estado) = 'OBSERVADO')::int AS n_observados,
+             COUNT(*) FILTER (
+               WHERE COALESCE(ultimo.estado_nuevo, e.estado) IN ('RESUELTO', 'ARCHIVADO')
+                 AND (e.fecha_limite IS NULL OR COALESCE(ultimo.fecha_hora, now()) <= e.fecha_limite)
+             )::int AS n_resueltos_dentro_plazo,
+             COALESCE(SUM(
+               CASE
+                 WHEN COALESCE(ultimo.estado_nuevo, e.estado) IN ('RESUELTO', 'ARCHIVADO')
+                   THEN GREATEST(0, EXTRACT(EPOCH FROM (COALESCE(ultimo.fecha_hora, e.fecha_radicacion) - e.fecha_radicacion)) / 3600.0)
+                 ELSE 0
+               END
+             ), 0)::float8 AS horas_habiles_suma
+        FROM sigd_tra.expediente e
+        LEFT JOIN sigd_rut.estado_actual_expediente ultimo ON ultimo.expediente_id = e.expediente_id
+       ${filtroPeriodo}`;
 
     const valores = periodo === null ? [] : [periodo];
     const { rows } = await this.pool.query<FilaContadores>(sql, valores);
@@ -192,17 +205,25 @@ export class RepositorioMgdAnalytics {
   /** Contadores crudos de los doce meses de un año, para la serie de tendencias. */
   async obtenerTendencias(anio: number): Promise<ContadoresMes[]> {
     const { rows } = await this.pool.query<FilaContadores>(
-      `${PROYECCION_CONTADORES}
-        WHERE periodo >= make_date($1, 1, 1)::date
-          AND periodo <  (make_date($1, 1, 1) + INTERVAL '1 year')::date
-        ORDER BY periodo`,
+      `SELECT to_char(date_trunc('month', e.fecha_radicacion AT TIME ZONE 'America/Lima'), 'YYYY-MM') AS periodo,
+              now() AS actualizado_en,
+              COUNT(*)::int AS n_radicados,
+              COUNT(*) FILTER (WHERE COALESCE(ultimo.estado_nuevo, e.estado) = 'RESUELTO')::int AS n_atendidos,
+              COUNT(*) FILTER (WHERE COALESCE(ultimo.estado_nuevo, e.estado) = 'ARCHIVADO')::int AS n_archivados,
+              COUNT(*) FILTER (WHERE COALESCE(ultimo.estado_nuevo, e.estado) IN ('RESUELTO', 'ARCHIVADO'))::int AS n_resueltos,
+              COUNT(*) FILTER (WHERE COALESCE(ultimo.estado_nuevo, e.estado) NOT IN ('RESUELTO', 'ARCHIVADO'))::int AS n_en_tramite,
+              COUNT(*) FILTER (WHERE COALESCE(ultimo.estado_nuevo, e.estado) = 'OBSERVADO')::int AS n_observados,
+              0::int AS n_resueltos_dentro_plazo,
+              0::float8 AS horas_habiles_suma
+         FROM sigd_tra.expediente e
+         LEFT JOIN sigd_rut.estado_actual_expediente ultimo ON ultimo.expediente_id = e.expediente_id
+        WHERE EXTRACT(YEAR FROM (e.fecha_radicacion AT TIME ZONE 'America/Lima')) = $1
+        GROUP BY 1
+        ORDER BY 1`,
       [anio],
     );
     return rows.flatMap((fila): ContadoresMes[] => {
       const periodo = aTextoPeriodo(fila.periodo);
-      // `periodo` es NOT NULL en la vista, así que un `null` aquí indica una fila
-      // corrupta. Se descarta en vez de inventar un mes: una serie con un mes
-      // desplazado es peor que una serie con un mes de menos.
       if (periodo === null) return [];
       return [{
         periodo,
@@ -226,14 +247,44 @@ export class RepositorioMgdAnalytics {
   /** Distribución de permanencia por (período, área, tramo). */
   async obtenerRetencion(periodo: string | null): Promise<TramoRetencionFila[]> {
     const { rows } = await this.pool.query<FilaRetencion>(
-      `SELECT unidad_organica_id,
+      `WITH base AS (
+         SELECT COALESCE(
+                  NULLIF(ultimo.area_actual_id, ''),
+                  e.area_destino_id::text,
+                  '00000000-0000-0000-0000-000000000000'
+                ) AS unidad_organica_id,
+                GREATEST(0, EXTRACT(EPOCH FROM (now() - COALESCE(ultimo.fecha_hora, e.fecha_radicacion))) / 86400.0) AS dias,
+                GREATEST(0, EXTRACT(EPOCH FROM (now() - COALESCE(ultimo.fecha_hora, e.fecha_radicacion))) / 3600.0) AS horas
+           FROM sigd_tra.expediente e
+           LEFT JOIN sigd_rut.estado_actual_expediente ultimo ON ultimo.expediente_id = e.expediente_id
+          WHERE COALESCE(ultimo.estado_nuevo, e.estado) NOT IN ('RESUELTO', 'ARCHIVADO')
+            AND ($1::text IS NULL OR to_char(e.fecha_radicacion AT TIME ZONE 'America/Lima', 'YYYY-MM') = left($1, 7))
+       ),
+       tramos AS (
+         SELECT unidad_organica_id,
+                CASE
+                  WHEN dias <= 5 THEN '01_00_05'
+                  WHEN dias <= 10 THEN '02_06_10'
+                  WHEN dias <= 15 THEN '03_11_15'
+                  WHEN dias <= 20 THEN '04_16_20'
+                  WHEN dias <= 30 THEN '05_21_30'
+                  WHEN dias <= 45 THEN '06_31_45'
+                  WHEN dias <= 60 THEN '07_46_60'
+                  ELSE '08_MAS_60'
+                END AS tramo_permanencia_dias_habiles,
+                COUNT(*)::int AS n_expedientes,
+                ROUND(AVG(dias)::numeric, 2)::float8 AS promedio_dias_habiles_permanencia,
+                ROUND(AVG(horas)::numeric, 2)::float8 AS promedio_horas_habiles
+           FROM base
+          GROUP BY 1, 2
+       )
+       SELECT unidad_organica_id,
               tramo_permanencia_dias_habiles,
               n_expedientes,
               promedio_dias_habiles_permanencia,
               promedio_horas_habiles,
-              porcentaje_del_area
-         FROM sigd_tra.mv_tiempos_retencion_area
-        WHERE $1::date IS NULL OR periodo = $1::date
+              ROUND((n_expedientes * 100.0 / NULLIF(SUM(n_expedientes) OVER (PARTITION BY unidad_organica_id), 0))::numeric, 2)::float8 AS porcentaje_del_area
+         FROM tramos
         ORDER BY unidad_organica_id, tramo_permanencia_dias_habiles`,
       [periodo],
     );
@@ -242,8 +293,6 @@ export class RepositorioMgdAnalytics {
       return {
         unidadOrganicaId: fila.unidad_organica_id,
         tramo,
-        // Un tramo desconocido se trata como el más bajo: cuenta como vigente y
-        // no como estancado, que es la lectura conservadora para un semáforo.
         limiteInferiorDias: LIMITE_INFERIOR_POR_TRAMO[tramo] ?? 0,
         nExpedientes: aNumero(fila.n_expedientes),
         promedioDiasHabiles: aNumero(fila.promedio_dias_habiles_permanencia),
@@ -254,20 +303,16 @@ export class RepositorioMgdAnalytics {
   }
 
   /**
-   * Nombres y siglas de las unidades orgánicas, para enriquecer el ranking.
-   *
-   * `sigd_org.unidad_organica` NO es un requisito del motor analítico: el preflight
-   * del script DDL no lo exige y las vistas no lo necesitan. Por eso la consulta se
-   * degrada a un mapa vacío si OrganiCore no está instalado, y el servicio usa
-   * entonces el identificador como nombre. Un tablero sin siglas es un defecto
-   * cosmético; uno que devuelve 500 porque falta OrganiCore no lo es.
+   * Nombres y siglas de las unidades orgánicas vigentes en sigd_org.area.
    */
   async obtenerNombresUnidades(): Promise<Map<string, { nombre: string; sigla: string | null }>> {
     const nombres = new Map<string, { nombre: string; sigla: string | null }>();
     try {
       const { rows } = await this.pool.query<{ id: string; sigla: string | null; nombre: string }>(
-        `SELECT id::text AS id, sigla, nombre
-           FROM sigd_org.unidad_organica`,
+        `SELECT area_id::text AS id, codigo AS sigla, nombre
+           FROM sigd_org.area
+          WHERE vigente = TRUE
+          ORDER BY nombre ASC`,
       );
       for (const fila of rows) {
         nombres.set(fila.id, { nombre: fila.nombre, sigla: fila.sigla });
@@ -276,6 +321,46 @@ export class RepositorioMgdAnalytics {
       // Degradación documentada: sin OrganiCore se conserva el identificador.
     }
     return nombres;
+  }
+
+  /** Datos complementarios para las tarjetas y gráfico donut del Dashboard Ejecutivo. */
+  async obtenerComplementoDashboard(): Promise<{
+    estados: Array<{ estado: string; porcentaje: number; color: string }>;
+    atrasadosCriticos: number;
+  }> {
+    const { rows } = await this.pool.query<{ estado: string; cantidad: number; criticos: number }>(`
+      SELECT COALESCE(ultimo.estado_nuevo, e.estado, 'REGISTRADO') AS estado,
+             COUNT(*)::int AS cantidad,
+             COUNT(*) FILTER (
+               WHERE COALESCE(ultimo.estado_nuevo, e.estado) NOT IN ('RESUELTO', 'ARCHIVADO')
+                 AND e.fecha_limite IS NOT NULL
+                 AND e.fecha_limite < now()
+             )::int AS criticos
+        FROM sigd_tra.expediente e
+        LEFT JOIN sigd_rut.estado_actual_expediente ultimo ON ultimo.expediente_id = e.expediente_id
+       GROUP BY 1
+       ORDER BY cantidad DESC
+    `);
+    const total = rows.reduce((acc, r) => acc + Number(r.cantidad || 0), 0);
+    const criticos = rows.reduce((acc, r) => acc + Number(r.criticos || 0), 0);
+    const colores: Record<string, string> = {
+      REGISTRADO: '#64748b',
+      RECEPCIONADO: '#3b82f6',
+      EN_CALIFICACION: '#0284c7',
+      DERIVADO: '#6366f1',
+      EN_REVISION: '#0ea5e9',
+      OBSERVADO: '#d97706',
+      SUBSANADO: '#8b5cf6',
+      EN_FIRMA: '#f59e0b',
+      RESUELTO: '#059669',
+      ARCHIVADO: '#334155',
+    };
+    const estados = rows.map((r) => ({
+      estado: r.estado.replace(/_/g, ' '),
+      porcentaje: total > 0 ? Math.round((Number(r.cantidad) * 1000) / total) / 10 : 0,
+      color: colores[r.estado] ?? '#1d4ed8',
+    }));
+    return { estados, atrasadosCriticos: criticos };
   }
 
   /**
@@ -311,7 +396,7 @@ export class RepositorioMgdAnalytics {
     try {
       for (const vista of VISTAS_REFRESCO) {
         // Identificador en un literal: no puede provenir de la entrada del usuario.
-        await cliente.query(`REFRESH MATERIALIZED VIEW CONCURRENTLY ${vista}`);
+        await cliente.query(`REFRESH MATERIALIZED VIEW ${vista}`);
       }
     } finally {
       await cliente.query('SELECT pg_advisory_unlock($1)', [LOCK_REFRESCO_MGD]);

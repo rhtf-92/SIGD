@@ -45,6 +45,9 @@ export default function NotificacionDetailModal({
   const modalRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
+  const [descargandoDoc, setDescargandoDoc] = useState(false);
+  const [descargandoAcuse, setDescargandoAcuse] = useState(false);
+  const [errorDescarga, setErrorDescarga] = useState<string | null>(null);
 
   // Manejo de teclado (Escape para cerrar) y foco accesible
   useEffect(() => {
@@ -84,6 +87,32 @@ export default function NotificacionDetailModal({
     });
   }
 
+  async function handleDescargarDocumento() {
+    if (!notificacion || descargandoDoc) return;
+    setErrorDescarga(null);
+    setDescargandoDoc(true);
+    try {
+      await casillaService.descargarDocumento(notificacion);
+    } catch {
+      setErrorDescarga("No se pudo descargar el PDF del acto administrativo. Intente nuevamente.");
+    } finally {
+      setDescargandoDoc(false);
+    }
+  }
+
+  async function handleDescargarAcuse() {
+    if (!acuse || descargandoAcuse) return;
+    setErrorDescarga(null);
+    setDescargandoAcuse(true);
+    try {
+      await casillaService.descargarAcuse(acuse);
+    } catch {
+      setErrorDescarga("No se pudo descargar el PDF de la cédula de acuse. Intente nuevamente.");
+    } finally {
+      setDescargandoAcuse(false);
+    }
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 bg-slate-950/60 backdrop-blur-xs transition-opacity overflow-y-auto"
@@ -120,11 +149,13 @@ export default function NotificacionDetailModal({
               id="modal-act-title"
               className="text-lg font-bold text-white sm:text-xl tracking-tight"
             >
-              {acto.numeroDocumento}
+              {acto.numeroDocumento || notificacion.asunto}
             </h2>
-            <p className="text-xs text-slate-300">
-              Emitido por: {notificacion.unidadEmisora}
-            </p>
+            {notificacion.unidadEmisora && (
+              <p className="text-xs text-slate-300">
+                Emitido por: {notificacion.unidadEmisora}
+              </p>
+            )}
           </div>
 
           <button
@@ -317,15 +348,22 @@ export default function NotificacionDetailModal({
                       Código de Verificación Digital (CVD):
                     </p>
                     <p className="font-mono text-xs font-bold text-blue-800">
-                      {acto.cvd}
+                      {acto.cvd || "No aplica"}
                     </p>
                   </div>
                 </div>
 
+                {errorDescarga && (
+                  <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-[11px] font-medium text-red-700">
+                    {errorDescarga}
+                  </p>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => casillaService.descargarDocumento(notificacion)}
-                  className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-2.5 text-xs font-bold text-blue-700 transition hover:bg-blue-100"
+                  disabled={descargandoDoc}
+                  onClick={() => void handleDescargarDocumento()}
+                  className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-2.5 text-xs font-bold text-blue-700 transition hover:bg-blue-100 disabled:opacity-60"
                 >
                   <svg
                     className="h-4 w-4"
@@ -340,7 +378,7 @@ export default function NotificacionDetailModal({
                       d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
                     />
                   </svg>
-                  Descargar Acto Administrativo (.PDF)
+                  {descargandoDoc ? "Descargando PDF..." : "Descargar Acto Administrativo (.PDF)"}
                 </button>
               </div>
 
@@ -350,7 +388,12 @@ export default function NotificacionDetailModal({
                   Firmantes Digitales Validados
                 </p>
                 <div className="space-y-2.5">
-                  {acto.firmantes.map((firmante) => (
+                  {acto.firmantes.length === 0 ? (
+                    <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs text-slate-500">
+                      Acto electrónico generado automáticamente por el SIGD con sello de integridad SHA-256.
+                    </div>
+                  ) : (
+                    acto.firmantes.map((firmante) => (
                     <div
                       key={firmante.nombre}
                       className="rounded-xl border border-slate-100 bg-slate-50 p-2.5 text-xs"
@@ -380,7 +423,8 @@ export default function NotificacionDetailModal({
                           `• ${firmante.entidadCertificadora}`}
                       </p>
                     </div>
-                  ))}
+                  ))
+                  )}
                 </div>
               </div>
             </div>
@@ -473,28 +517,33 @@ export default function NotificacionDetailModal({
                   <p className="font-bold text-emerald-900">
                     Efecto Jurídico y Cómputo de Plazos (Art. 20 TUO Ley N° 27444):
                   </p>
-                  <p className="text-slate-600 leading-relaxed">
-                    {acuse.fechaEfectoLegal}
-                  </p>
-                  <p className="text-slate-600">
-                    • Plazo de atención / impugnación:{" "}
-                    <strong>{acuse.plazoImpugnacionDiasHabiles} días hábiles</strong>.
-                    {acuse.fechaLimiteImpugnacion && (
-                      <span>
-                        {" "}
-                        (Vencimiento proyectado:{" "}
-                        <strong>{acuse.fechaLimiteImpugnacion}</strong>)
-                      </span>
-                    )}
-                  </p>
+                  {acuse.fechaEfectoLegal && (
+                    <p className="text-slate-600 leading-relaxed">
+                      {acuse.fechaEfectoLegal}
+                    </p>
+                  )}
+                  {acuse.plazoImpugnacionDiasHabiles != null && (
+                    <p className="text-slate-600">
+                      • Plazo de atención / impugnación:{" "}
+                      <strong>{acuse.plazoImpugnacionDiasHabiles} días hábiles</strong>.
+                      {acuse.fechaLimiteImpugnacion && (
+                        <span>
+                          {" "}
+                          (Vencimiento proyectado:{" "}
+                          <strong>{acuse.fechaLimiteImpugnacion}</strong>)
+                        </span>
+                      )}
+                    </p>
+                  )}
                 </div>
 
                 {/* Botón para descargar Cédula de Acuse Oficial */}
                 <div className="flex justify-end pt-1">
                   <button
                     type="button"
-                    onClick={() => casillaService.descargarAcuse(acuse)}
-                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-800"
+                    disabled={descargandoAcuse}
+                    onClick={() => void handleDescargarAcuse()}
+                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-800 disabled:opacity-60"
                   >
                     <svg
                       className="h-4 w-4"
@@ -509,7 +558,7 @@ export default function NotificacionDetailModal({
                         d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
                       />
                     </svg>
-                    Descargar Cédula de Acuse (.TXT / .PDF)
+                    {descargandoAcuse ? "Descargando Acuse..." : "Descargar Cédula de Acuse (.PDF)"}
                   </button>
                 </div>
               </div>

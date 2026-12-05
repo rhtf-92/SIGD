@@ -177,6 +177,12 @@ export default function PasarelaFirmaPage() {
             </p>
           </div>
 
+          <Link
+            to="/administracion/firma-dnie"
+            className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-700 transition hover:bg-blue-100"
+          >
+            Firmar con Lector DNIe USB
+          </Link>
           <button
             type="button"
             onClick={() => setDrawerAbierto(true)}

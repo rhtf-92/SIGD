@@ -1,5 +1,3 @@
-import type { TipoActoAdministrativo } from "./firmaDigital";
-
 export interface FirmanteValidacion {
   nombre: string;
   cargo: string;
@@ -9,17 +7,25 @@ export interface FirmanteValidacion {
 
 export interface DocumentoValidacionCvd {
   numeroDocumento: string;
-  tipo: TipoActoAdministrativo;
+  tipo: string;
   asunto: string;
+  codigoExpediente?: string | null;
   fechaEmision: string;
   firmantes: FirmanteValidacion[];
   hashIntegridadSha256: string;
   urlDescargaAutentica: string;
 }
 
+export type IntegridadArchivoCvd = "COINCIDE" | "ALTERADO" | "REVOCADO";
+
 export interface ValidacionCVDResult {
   esValido: boolean;
   cvd: string;
+  estado?: string;
+  motivoEstado?: string | null;
+  integridadArchivo?: IntegridadArchivoCvd | null;
+  hashArchivoSubido?: string | null;
+  hashRegistrado?: string | null;
   documento: DocumentoValidacionCvd | null;
   selloTiempoTsa: string | null;
   mensajeSeguridad: string;

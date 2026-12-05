@@ -18,15 +18,32 @@
  * ==============================================================================
  */
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import type {
   TramiteWizardState,
   WizardAction,
   WizardStep,
   CargoDigitalResponse,
 } from '../../../types/tramiteWizardState';
-import QrCodeView from '../../common/QrCodeView';
 import { apiClient } from '../../../api/client';
+import { ApiHttpError } from '../../../types/api';
+import { etiquetaEstadoPago, obtenerLiquidacionTramite } from '../../../services/tesoreriaService';
+import type { LiquidacionTramiteDto, OrdenPagoResumen } from '../../../types/tesoreria';
+
+function formatearFechaLima(valor: string | null | undefined): string {
+  if (!valor) return 'No registrada';
+  const fecha = new Date(valor);
+  if (Number.isNaN(fecha.getTime())) return valor;
+  return new Intl.DateTimeFormat('es-PE', {
+    timeZone: 'America/Lima',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(fecha);
+}
 
 interface RadicacionVirtualResponse {
   expedienteId: string;
@@ -43,6 +60,13 @@ interface RadicacionVirtualResponse {
     qrContenido: string;
   };
   mensajeLegal: string;
+  pago?: OrdenPagoResumen | null;
+}
+
+interface TipoTramiteCatalogo {
+  id: string;
+  codigo: string;
+  denominacion: string;
 }
 
 
@@ -76,6 +100,16 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
     error,
   } = state;
 
+  const [tiposTramite, setTiposTramite] = useState<TipoTramiteCatalogo[]>([]);
+  const [cargandoTipos, setCargandoTipos] = useState(true);
+  const [liquidacion, setLiquidacion] = useState<LiquidacionTramiteDto | null>(null);
+
+  const textoTipoTramite = (() => {
+    if (cargandoTipos || !documentos.tipoTramiteId) return 'Procedimiento seleccionado';
+    const encontrado = tiposTramite.find((t) => t.id === documentos.tipoTramiteId);
+    return encontrado ? `${encontrado.codigo} — ${encontrado.denominacion}` : 'Procedimiento seleccionado';
+  })();
+
   const navigateToStep = useCallback(
     (step: WizardStep) => {
       if (onGoToStep) {
@@ -103,6 +137,43 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
     window.print();
   };
 
+  useEffect(() => {
+    let ignorar = false;
+    (async () => {
+      try {
+        const res = await apiClient.get<TipoTramiteCatalogo[]>('/api/v1/tramites/tipos');
+        if (!ignorar) {
+          setTiposTramite(res.data);
+          setCargandoTipos(false);
+        }
+      } catch {
+        if (!ignorar) setCargandoTipos(false);
+      }
+    })();
+    return () => {
+      ignorar = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let ignorar = false;
+    const idTramite = documentos.tipoTramiteId;
+    if (!idTramite || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idTramite)) {
+      setLiquidacion(null);
+      return;
+    }
+    obtenerLiquidacionTramite(idTramite)
+      .then((liq) => {
+        if (!ignorar) setLiquidacion(liq);
+      })
+      .catch(() => {
+        if (!ignorar) setLiquidacion(null);
+      });
+    return () => {
+      ignorar = true;
+    };
+  }, [documentos.tipoTramiteId]);
+
   const handleRadicar = async () => {
     if (isSubmitting) return;
 
@@ -118,77 +189,64 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
           ? documentos.asunto.trim()
           : `${documentos.asunto.trim()} - Solicitud de Trámite Institucional`;
 
-      let idTipoTramite = documentos.tipoTramiteId;
-      if (
-        !idTipoTramite ||
-        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idTipoTramite) ||
-        idTipoTramite === '00000000-0000-0000-0000-000000000001'
-      ) {
-        try {
-          const respTipos = await apiClient.get<Array<{ id: string; codigo?: string; id_tipo_tramite?: string }>>(
-            '/api/v1/tramites/tipos',
-          );
-          if (Array.isArray(respTipos?.data) && respTipos.data.length > 0) {
-            const encontrado = respTipos.data.find(
-              (t) => t.codigo === documentos.tipoTramiteId || t.id === documentos.tipoTramiteId,
-            );
-            const resId = (encontrado ? (encontrado.id || encontrado.id_tipo_tramite) : (respTipos.data[0].id || respTipos.data[0].id_tipo_tramite));
-            if (resId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(resId)) {
-              idTipoTramite = resId;
-            }
-          }
-        } catch {
-          // Fallback defensivo si el endpoint no está disponible en entorno aislado
-        }
-      }
-      if (!idTipoTramite || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idTipoTramite)) {
-        idTipoTramite = '00000000-0000-0000-0000-000000000001';
+      const idTipoTramite = documentos.tipoTramiteId;
+      const esUuidValido =
+        Boolean(idTipoTramite) &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idTipoTramite);
+      if (!esUuidValido) {
+        dispatch({ type: 'SET_SUBMITTING', payload: false });
+        dispatch({
+          type: 'SET_ERROR',
+          payload:
+            'El trámite seleccionado no es válido. Elija un procedimiento del catálogo oficial antes de radicar.',
+        });
+        return;
       }
 
-      let idPersonaNum = Number(identificacion.numeroDocumento.slice(0, 6)) || 1;
-      try {
-        if (identificacion.numeroDocumento) {
-          const respPersona = await apiClient.get<{ persona?: { id: number | string } }>(
-            `/api/v1/auth/validar-documento?tipoDocumento=${encodeURIComponent(identificacion.tipoDocumento)}&numeroDocumento=${encodeURIComponent(identificacion.numeroDocumento)}`
-          );
-          if (respPersona?.data?.persona?.id) {
-            idPersonaNum = Number(respPersona.data.persona.id);
-          }
-        }
-      } catch {
-        // Fallback defensivo
+            if (!documentos.noRequiereDocumentos && documentos.archivos.length === 0) {
+        dispatch({ type: 'SET_SUBMITTING', payload: false });
+        dispatch({ type: 'SET_ERROR', payload: 'Debe adjuntar al menos un archivo PDF antes de radicar.' });
+        return;
+      }
+      const archivoInvalido = documentos.archivos.some(
+        (a) => !a.hashSha256 || !/^[0-9a-f]{64}$/i.test(a.hashSha256) || !(Number(a.peso) > 0),
+      );
+      if (archivoInvalido) {
+        dispatch({ type: 'SET_SUBMITTING', payload: false });
+        dispatch({ type: 'SET_ERROR', payload: 'Un archivo no tiene huella o tamano valido. Vuelva a adjuntarlo.' });
+        return;
+      }
+      const correoReal = identificacion.correo.trim().toLowerCase();
+      if (nombreCompleto.length < 2 || !correoReal) {
+        dispatch({ type: 'SET_SUBMITTING', payload: false });
+        dispatch({ type: 'SET_ERROR', payload: 'Faltan el nombre o el correo del solicitante. Vuelva al paso 1.' });
+        return;
       }
 
-      const archivosPayload =
-        documentos.archivos.length > 0
-          ? documentos.archivos.map((a) => ({
-              nombreArchivo: a.nombre,
-              contentType: 'application/pdf',
-              tamanoBytes: Number(a.peso) || 1024,
-              hashSha256:
-                a.hashSha256 && /^[0-9a-f]{64}$/i.test(a.hashSha256)
-                  ? a.hashSha256.toLowerCase()
-                  : 'a'.repeat(64),
-            }))
-          : [
-              {
-                nombreArchivo: 'documento_principal.pdf',
-                contentType: 'application/pdf',
-                tamanoBytes: 2048,
-                hashSha256: 'a'.repeat(64),
-              },
-            ];
+      const archivosPayload = documentos.archivos.map((a) => ({
+        nombreArchivo: a.nombre,
+        contentType: 'application/pdf',
+        tamanoBytes: Number(a.peso),
+        hashSha256: a.hashSha256.toLowerCase(),
+      }));
 
+      const totalFoliosPayload = documentos.noRequiereDocumentos
+        ? (documentos.archivos.length > 0 ? Number(documentos.numeroFolios || 0) : 0)
+        : Number(documentos.numeroFolios);
+
+      const direccionTrim = (identificacion.direccion ?? '').trim();
       const payload = {
         asunto: asuntoFinal,
         idTipoTramiteTupa: idTipoTramite,
-        idPersona: idPersonaNum,
-        nombreSolicitante:
-          nombreCompleto.length >= 2 ? nombreCompleto : 'Ciudadano Administrado',
-        correo:
-          identificacion.correo.trim().toLowerCase() ||
-          'contacto@iestpsuiza.edu.pe',
-        totalFolios: Number(documentos.numeroFolios) || 1,
+        nombreSolicitante: nombreCompleto,
+        tipoDocumento: identificacion.tipoDocumento,
+        numeroDocumento: identificacion.numeroDocumento.trim(),
+        nombres: identificacion.nombres.trim(),
+        apellidos: (identificacion.apellidos ?? '').trim(),
+        telefono: identificacion.telefono.trim(),
+        ...(direccionTrim ? { direccion: direccionTrim } : {}),
+        correo: correoReal,
+        totalFolios: totalFoliosPayload,
         documentos: archivosPayload,
       };
 
@@ -205,8 +263,10 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
         asunto: documentos.asunto,
         remitente: nombreCompleto,
         hashTransaccion:
-          serverData.cargoDigital?.hashSha256 || 'a'.repeat(64),
+          serverData.cargoDigital?.hashSha256 ?? '',
         qrValidationUrl: serverData.qrSeguimientoUrl,
+        totalFolios: serverData.totalFolios ?? totalFoliosPayload,
+        pago: serverData.pago ?? null,
       };
 
       dispatch({ type: 'SET_CARGO', payload: cargoEmitido });
@@ -216,9 +276,14 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
       }
     } catch (err: unknown) {
       console.error('[StepConfirmacion] Error en la radicación formal:', err);
+      const detail =
+        err instanceof ApiHttpError
+          ? err.problemDetails.invalidParams?.[0]?.reason || err.problemDetails.detail
+          : null;
       dispatch({
         type: 'SET_ERROR',
         payload:
+          detail ||
           'No se pudo radicar formalmente el expediente en la sede digital. Verifique su conexión y requisitos.',
       });
     }
@@ -234,111 +299,123 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
   if (cargoEmitido) {
     return (
       <div className="space-y-6">
-        <div className="rounded-2xl border border-emerald-200 bg-white p-6 sm:p-8 shadow-sm text-center">
-          {/* Icono de Confirmación Oficial */}
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-600 mb-3 shadow-xs">
-            <svg
-              className="h-7 w-7"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              aria-hidden="true"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2.5}
-                d="M5 13l4 4L19 7"
-              />
-            </svg>
+        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm [print-color-adjust:exact] [-webkit-print-color-adjust:exact]">
+          {/* Cabecera Institucional */}
+          <div className="bg-[#0B2545] text-white px-6 py-4 border-b-4 border-amber-400">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5 text-left">
+                <img
+                  src="/img/logo.jpg"
+                  alt='Escudo oficial del IESTP "Suiza"'
+                  className="h-12 w-12 rounded-xl border-2 border-amber-400/80 bg-white object-cover p-0.5 shrink-0"
+                />
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-amber-300">
+                    Radicación Formal Exitosa · Mesa de Partes Virtual
+                  </p>
+                  <h2 className="text-base sm:text-lg font-extrabold leading-tight">
+                    IESTP &ldquo;Suiza&rdquo; — Constancia Oficial de Recepción
+                  </h2>
+                  <p className="text-[11px] text-blue-100">
+                    Pucallpa, Ucayali · TUO de la Ley N.° 27444
+                  </p>
+                </div>
+              </div>
+              <span className="hidden sm:inline-block rounded-full bg-emerald-500/20 border border-emerald-300/50 px-3 py-1 text-[11px] font-bold text-emerald-200">
+                Asentado
+              </span>
+            </div>
           </div>
 
-          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 mb-2">
-            Radicación Formal Exitosa (Mesa de Partes Virtual)
-          </span>
+          <div className="p-6 sm:p-8 text-center">
+            {/* Tarjeta Destacada del CUT */}
+            <div className="inline-block rounded-xl border-2 border-[#0B2545]/25 bg-blue-50/70 px-6 py-4">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-blue-800">
+                Código Único de Trámite (CUT)
+              </p>
+              <p className="text-2xl sm:text-3xl font-black tracking-tight text-[#0B2545] mt-1 font-mono">
+                {cargoEmitido.cut}
+              </p>
+              <div className="mt-2 flex items-center justify-center gap-2 print:hidden">
+                <button
+                  type="button"
+                  onClick={handleCopiarCut}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#006EC7] hover:underline cursor-pointer"
+                >
+                  {copiado ? '✓ ¡CUT Copiado al Portapapeles!' : 'Copiar Código CUT'}
+                </button>
+              </div>
+            </div>
 
-          <h2 className="text-xl sm:text-2xl font-black text-slate-900">
-            Cargo de Recepción Digital (CUT)
-          </h2>
-          <p className="mt-1 text-xs text-slate-500 max-w-md mx-auto">
-            Su expediente ha sido asentado en el Sistema de Gestión Documentaria del IESTP &ldquo;Suiza&rdquo; con valor legal conforme al TUO de la Ley N° 27444.
-          </p>
+            {/* Resumen del Cargo */}
+            <div className="mt-6 max-w-lg mx-auto text-left rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-2 text-xs text-slate-700">
+              <div className="flex justify-between gap-3 border-b border-slate-200 pb-1.5">
+                <span className="font-bold text-slate-900">Remitente:</span>
+                <span className="text-right font-medium">{cargoEmitido.remitente}</span>
+              </div>
+              <div className="flex justify-between gap-3 border-b border-slate-200 pb-1.5">
+                <span className="font-bold text-slate-900">Asunto:</span>
+                <span className="text-right">{cargoEmitido.asunto}</span>
+              </div>
+              <div className="flex justify-between gap-3 border-b border-slate-200 pb-1.5">
+                <span className="font-bold text-slate-900">Cómputo Legal (Lima):</span>
+                <span className="font-mono">{formatearFechaLima(cargoEmitido.fechaRadicacion)}</span>
+              </div>
+              <div className="flex justify-between gap-3 border-b border-slate-200 pb-1.5">
+                <span className="font-bold text-slate-900">Recepción Real (Lima):</span>
+                <span className="font-semibold text-emerald-700 font-mono">
+                  {formatearFechaLima(cargoEmitido.fechaRecepcionOficial)}
+                </span>
+              </div>
+              <div className="flex justify-between gap-3 pt-0.5">
+                <span className="font-bold text-slate-900">Hash SHA-256:</span>
+                <span className="text-[10px] text-slate-500 font-mono truncate max-w-[240px]">
+                  {cargoEmitido.hashTransaccion}
+                </span>
+              </div>
+              {cargoEmitido.pago && (
+                <div className="border-t border-slate-200 pt-2 space-y-1">
+                  <div className="flex justify-between">
+                    <span className="font-bold text-slate-900">Orden de Pago Tesorería:</span>
+                    <span className="font-mono font-semibold text-blue-800">{cargoEmitido.pago.codigoOrden}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="font-bold text-slate-900">Monto / Estado:</span>
+                    <span className="font-semibold text-slate-900">
+                      S/ {cargoEmitido.pago.montoRequerido.toFixed(2)} · {etiquetaEstadoPago(cargoEmitido.pago.estado)}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
 
-          {/* Tarjeta Destacada del CUT */}
-          <div className="mt-5 inline-block rounded-xl border-2 border-dashed border-[#006EC7] bg-blue-50/70 px-6 py-4">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-blue-800">
-              Código Único de Trámite
-            </p>
-            <p className="text-2xl sm:text-3xl font-black tracking-tight text-[#006EC7] mt-1 font-mono">
-              {cargoEmitido.cut}
-            </p>
-            <div className="mt-2 flex items-center justify-center gap-2">
+            {/* Botonera Posterior */}
+            <div className="mt-7 flex flex-wrap justify-center gap-3 print:hidden">
+              {cargoEmitido.pago &&
+                cargoEmitido.pago.estado !== 'VALIDADO' &&
+                cargoEmitido.pago.estado !== 'EXONERADO' && (
+                  <Link
+                    to={`/tesoreria?cut=${encodeURIComponent(cargoEmitido.cut)}`}
+                    className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-amber-700 transition shadow-xs"
+                  >
+                    Pagar / Registrar Comprobante →
+                  </Link>
+                )}
               <button
                 type="button"
-                onClick={handleCopiarCut}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#006EC7] hover:underline cursor-pointer"
+                onClick={handleImprimir}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition cursor-pointer shadow-xs"
               >
-                {copiado ? '✓ ¡CUT Copiado al Portapapeles!' : 'Copiar Código CUT'}
+                Descargar / Imprimir Cargo (PDF)
+              </button>
+              <button
+                type="button"
+                onClick={handleIniciarNuevoTramite}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#006EC7] px-6 py-2.5 text-xs font-bold text-white hover:bg-[#005ba3] transition cursor-pointer shadow-xs"
+              >
+                Iniciar Nuevo Trámite
               </button>
             </div>
-          </div>
-
-          {/* Código QR de Validación 24/7 */}
-          <div className="mt-6 flex flex-col items-center justify-center">
-            <QrCodeView
-              value={cargoEmitido.qrValidationUrl || cargoEmitido.cut}
-              size={135}
-              ariaLabel={`Código QR de validación legal para el expediente ${cargoEmitido.cut}`}
-            />
-            <p className="text-[11px] text-slate-500 mt-2 font-mono">
-              Escanee para verificar autenticidad y estado procesal en línea
-            </p>
-          </div>
-
-          {/* Resumen del Cargo */}
-          <div className="mt-6 max-w-lg mx-auto text-left rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-2 text-xs text-slate-700">
-            <div className="flex justify-between border-b border-slate-200 pb-1.5">
-              <span className="font-bold text-slate-900">Remitente:</span>
-              <span className="truncate max-w-[240px]">{cargoEmitido.remitente}</span>
-            </div>
-            <div className="flex justify-between border-b border-slate-200 pb-1.5">
-              <span className="font-bold text-slate-900">Asunto:</span>
-              <span className="truncate max-w-[240px]">{cargoEmitido.asunto}</span>
-            </div>
-            <div className="flex justify-between border-b border-slate-200 pb-1.5">
-              <span className="font-bold text-slate-900">Fecha de Radicación:</span>
-              <span className="font-mono">{cargoEmitido.fechaRadicacion}</span>
-            </div>
-            <div className="flex justify-between border-b border-slate-200 pb-1.5">
-              <span className="font-bold text-slate-900">Recepción Oficial:</span>
-              <span className="font-semibold text-emerald-700 font-mono">
-                {cargoEmitido.fechaRecepcionOficial}
-              </span>
-            </div>
-            <div className="flex justify-between pt-0.5">
-              <span className="font-bold text-slate-900">Hash SHA-256:</span>
-              <span className="text-[10px] text-slate-500 font-mono truncate max-w-[220px]">
-                {cargoEmitido.hashTransaccion}
-              </span>
-            </div>
-          </div>
-
-          {/* Botonera Posterior */}
-          <div className="mt-7 flex flex-wrap justify-center gap-3">
-            <button
-              type="button"
-              onClick={handleImprimir}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition cursor-pointer shadow-xs"
-            >
-              🖨️ Imprimir Ticket de Cargo
-            </button>
-            <button
-              type="button"
-              onClick={handleIniciarNuevoTramite}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#006EC7] px-6 py-2.5 text-xs font-bold text-white hover:bg-[#005ba3] transition cursor-pointer shadow-xs"
-            >
-              Iniciar Nuevo Trámite
-            </button>
           </div>
         </div>
       </div>
@@ -426,18 +503,24 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
             </button>
           </div>
           <p className="text-sm font-bold text-slate-900">
-            {documentos.tipoTramiteId || 'Procedimiento General Institucional'}
+            {textoTipoTramite}
           </p>
           <p className="text-xs text-slate-600">
             <span className="font-semibold">Folios:</span>{' '}
-            <span className="font-mono">{documentos.numeroFolios}</span>
+            <span className="font-mono">
+              {documentos.noRequiereDocumentos && (!documentos.numeroFolios || documentos.numeroFolios === 0)
+                ? '0 (Trámite virtual sin folios documentales)'
+                : documentos.numeroFolios}
+            </span>
           </p>
           <p className="text-xs text-slate-600 italic bg-white p-2.5 rounded border border-slate-200 line-clamp-2">
             &ldquo;{documentos.asunto || 'Sin asunto especificado'}&rdquo;
           </p>
           <p className="text-xs text-slate-600">
             <span className="font-semibold">Archivos adjuntos:</span>{' '}
-            {documentos.archivos.length} archivo(s) PDF verificado(s)
+            {documentos.archivos.length === 0 && documentos.noRequiereDocumentos
+              ? 'Sin documentos adjuntos (Trámite no requiere folios ni sustento en PDF)'
+              : `${documentos.archivos.length} archivo(s) PDF verificado(s)`}
           </p>
         </div>
 
@@ -476,6 +559,72 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Tarjeta 4: Derecho de Tramitación y Medios de Pago (solo al final del wizard) */}
+        {liquidacion && (
+          <div className="md:col-span-2 rounded-xl border border-blue-200 bg-blue-50/50 p-4.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-200 pb-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-blue-900">
+                4. Pago en Tesorería (Derecho de Tramitación)
+              </h3>
+              <span className="font-mono text-base font-black text-blue-900">
+                {liquidacion.requierePago ? `S/ ${liquidacion.monto.toFixed(2)}` : 'Gratuito (S/ 0.00)'}
+              </span>
+            </div>
+
+            {liquidacion.requierePago ? (
+              <>
+                <p className="text-xs text-slate-700">
+                  Al radicar su trámite se generará su orden de pago. Sin pago validado en Tesorería el expediente no avanzará hacia Subdirección.
+                </p>
+                {liquidacion.mediosPagoActivos.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    {liquidacion.mediosPagoActivos.map((mp) => {
+                      const destino = [mp.entidadFinanciera, mp.numeroCuentaODestino]
+                        .map((v) => v?.trim())
+                        .filter(Boolean)
+                        .join(' · ');
+                      const beneficiario = mp.beneficiario?.trim() ?? '';
+                      const instrucciones = mp.instrucciones?.trim() ?? '';
+                      const tieneDetalle = Boolean(beneficiario || destino || instrucciones);
+                      return (
+                        <div key={mp.codigo} className="rounded-lg border border-blue-200 bg-white p-3 space-y-1">
+                          <p className="font-bold text-slate-900">
+                            {mp.nombre} ({mp.codigo})
+                          </p>
+                          {beneficiario && (
+                            <p className="text-slate-700">
+                              <span className="font-semibold">A quién pagar:</span> {beneficiario}
+                            </p>
+                          )}
+                          {destino && (
+                            <p className="text-slate-700">
+                              <span className="font-semibold">Destino:</span> {destino}
+                            </p>
+                          )}
+                          {instrucciones && <p className="text-slate-600">{instrucciones}</p>}
+                          {!tieneDetalle && (
+                            <p className="text-slate-500">
+                              Consulte en Tesorería las indicaciones para este medio de pago.
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="rounded-lg border border-blue-200 bg-white p-3 text-xs text-slate-600">
+                    Aún no hay medios de pago habilitados en línea. Consulte en Tesorería del instituto cómo efectuar el pago con su código CUT.
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="text-xs text-emerald-800 font-medium">
+                Este procedimiento es gratuito y no requiere pago en Tesorería.
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Tarjeta de Radicación */}

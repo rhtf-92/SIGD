@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 
 import ExpedienteTimeline from "../../components/expedientes/ExpedienteTimeline";
 import ExpedienteClasificacion from "../../components/expedientes/ExpedienteClasificacion";
@@ -14,14 +14,25 @@ import SlaBadge from "../../components/expedientes/SlaBadge";
 import { useExpedientesBase } from "../../hooks/useBandejaExpedientes";
 import { useExpedienteTimeline } from "../../hooks/useExpedienteTimeline";
 import { useExpedienteActions } from "../../hooks/useExpedienteActions";
+import {
+  extraerSiglaUnidad,
+  obtenerDestinosFrecuentes,
+  useUnidadesDestino,
+} from "../../hooks/useUnidadesDestino";
 import { crearServicioExpedienteActions } from "../../api/expedienteActions";
+import { useAuthStore } from "../../stores/authStore";
 import type { DocumentoExpediente } from "../../types/ccdArchivistica";
+
+const ROLES_FIRMANTES = new Set(["ADMINISTRADOR", "DIRECTOR", "SECRETARIO", "ESPECIALISTA"]);
 
 export default function ExpedienteDetallePage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { usuario } = useAuthStore();
+  const puedeFirmar = Boolean(usuario?.rol && ROLES_FIRMANTES.has(usuario.rol));
 
   const [modalActivo, setModalActivo] = useState<"derivacion" | "observacion" | "acumulacion" | null>(null);
+  const [destinoPreseleccionado, setDestinoPreseleccionado] = useState<string | undefined>(undefined);
 
   const { data: expedientes, isLoading: cargandoExpediente, isError: errorExpediente } =
     useExpedientesBase();
@@ -58,7 +69,12 @@ export default function ExpedienteDetallePage() {
 
   const acciones = useExpedienteActions({
     servicio: servicioExpediente,
-    obtenerClavesAfectadas: () => [["expedientes"], ["expediente", id]],
+    obtenerClavesAfectadas: () => [
+      ["expedientes", "base"],
+      ["expedientes"],
+      ["expediente", id],
+      ["expedientes", id, "timeline"],
+    ],
   });
 
   const expedienteParaAccion = useMemo(() => {
@@ -70,12 +86,17 @@ export default function ExpedienteDetallePage() {
     };
   }, [expediente]);
 
-  const unidadesDestino = useMemo(() => [
-    { id: "area-dg", nombre: "Dirección General", habilitada: true },
-    { id: "area-sa", nombre: "Secretaría Académica", habilitada: true },
-    { id: "area-inf", nombre: "Coordinación de Informática", habilitada: true },
-    { id: "area-mp", nombre: "Mesa de Partes", habilitada: true },
-  ], []);
+  const { unidades: unidadesDestino } = useUnidadesDestino();
+
+  const destinosRapidos = useMemo(
+    () => obtenerDestinosFrecuentes(unidadesDestino, expediente?.areaOrigen),
+    [unidadesDestino, expediente?.areaOrigen],
+  );
+
+  function abrirDerivacion(destinoId?: string) {
+    setDestinoPreseleccionado(destinoId);
+    setModalActivo("derivacion");
+  }
 
   const documentosFoliados: DocumentoExpediente[] = useMemo(() => {
     if (!expediente || expediente.versionesDocumentos.length === 0) {
@@ -135,14 +156,28 @@ export default function ExpedienteDetallePage() {
             </div>
 
             {expediente && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setModalActivo("derivacion")}
+                  onClick={() => abrirDerivacion()}
                   className="rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-800 transition"
                 >
                   Derivar Expediente
                 </button>
+                <Link
+                  to={`/administracion/atencion?cut=${encodeURIComponent(expediente.codigoExpediente)}`}
+                  className="rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-900 hover:bg-blue-100 transition"
+                >
+                  Atención / Estados
+                </Link>
+                {puedeFirmar && (
+                  <Link
+                    to={`/administracion/firma-dnie?cut=${encodeURIComponent(expediente.codigoExpediente)}&asunto=${encodeURIComponent(expediente.asunto)}`}
+                    className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-800 transition"
+                  >
+                    Firmar con DNIe →
+                  </Link>
+                )}
                 <button
                   type="button"
                   onClick={() => setModalActivo("observacion")}
@@ -182,6 +217,49 @@ export default function ExpedienteDetallePage() {
 
         {expediente && (
           <>
+            <section
+              aria-label="Derivación rápida por botones"
+              className="rounded-2xl border border-blue-200 bg-white p-4 shadow-sm"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div>
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-blue-900">
+                    Derivación rápida por botones
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Elige el área de destino en un clic para precargar la derivación y su proveído.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => abrirDerivacion()}
+                  className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                >
+                  Más áreas…
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {destinosRapidos.map((unidad) => {
+                  const { titulo, sigla } = extraerSiglaUnidad(unidad.nombre);
+                  return (
+                    <button
+                      key={unidad.id}
+                      type="button"
+                      onClick={() => abrirDerivacion(unidad.id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs font-semibold text-blue-950 transition hover:border-blue-600 hover:bg-blue-700 hover:text-white"
+                    >
+                      <span>→ {titulo}</span>
+                      {sigla && (
+                        <span className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-blue-800">
+                          {sigla}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
             <ExpedienteMetadatos expediente={expediente} />
             <ExpedienteClasificacion clasificacion={expediente.clasificacionCCD} />
 
@@ -208,10 +286,14 @@ export default function ExpedienteDetallePage() {
             {/* Modales de Acciones Procesales */}
             <DerivacionModal
               open={modalActivo === "derivacion"}
-              onClose={() => setModalActivo(null)}
+              onClose={() => {
+                setModalActivo(null);
+                setDestinoPreseleccionado(undefined);
+              }}
               expediente={expedienteParaAccion}
               unidades={{ estado: "listo", datos: unidadesDestino }}
               accion={acciones.derivacion}
+              destinoInicialId={destinoPreseleccionado}
             />
 
             <ObservacionModal

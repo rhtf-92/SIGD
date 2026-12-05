@@ -7,6 +7,8 @@ import {
   Database,
   Calendar,
   Lock,
+  Wallet,
+  Receipt,
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
@@ -47,6 +49,18 @@ const ADMIN_ROUTES = [
     ruta: "/administracion/seguridad",
     icono: Lock,
     descripcion: "Políticas y bloqueos de acceso",
+  },
+  {
+    titulo: "Tesorería (Medios y Tarifas)",
+    ruta: "/administracion/tesoreria",
+    icono: Wallet,
+    descripcion: "Canales de pago (Caja, Banco, Yape) y tarifas",
+  },
+  {
+    titulo: "Caja y Validación de Pagos",
+    ruta: "/administracion/tesoreria/caja",
+    icono: Receipt,
+    descripcion: "Validar comprobantes y órdenes por CUT",
   },
 ];
 

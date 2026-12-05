@@ -1,8 +1,7 @@
 /**
- * CvdIntegrityReport — F_ADRIANO / ENT-M04-05 / T-FE-DOC-04.
+ * CvdIntegrityReport
  * Dictamen visual de autenticidad CVD con valor probatorio formal:
- * escudo institucional, firma PAdES-BES, titular del certificado RENIEC,
- * fecha/hora de sellado TSA (RFC 3161) y descarga del documento cotejado.
+ * firma digital/estampa, titular del certificado, sello TSA y descarga del documento cotejado.
  */
 import type { ValidacionCVDResult } from "../../types/validadorCvd";
 
@@ -28,29 +27,42 @@ function formatoFechaHora(valor: string | null): string {
 function descargarDocumentoOriginal(resultado: ValidacionCVDResult) {
   const doc = resultado.documento;
   const lineas = [
-    "CERTIFICADO DE AUTENTICIDAD CVD — IESTP SUIZA (PUCALLPA)",
+    "CERTIFICADO DE AUTENTICIDAD CVD — SIGD",
     "D.S. N° 070-2013-PCM · Ley N° 27269 (Firmas y Certificados Digitales)",
     "=".repeat(60),
     "",
     `CVD verificado            : ${resultado.cvd}`,
-    `Dictamen                  : ${resultado.esValido ? "AUTÉNTICO Y VIGENTE" : "NO RECONOCIDO / ADULTERADO"}`,
-    `Estándar de firma         : PAdES-BES`,
+    `Estado                    : ${resultado.estado ?? (resultado.esValido ? "VIGENTE" : "NO RECONOCIDO")}`,
+    `Dictamen                  : ${resultado.esValido ? "AUTÉNTICO Y VIGENTE" : "NO VIGENTE / ADULTERADO"}`,
     `Sellado de tiempo TSA     : ${formatoFechaHora(resultado.selloTiempoTsa)} (RFC 3161, America/Lima)`,
   ];
+  if (resultado.integridadArchivo) {
+    lineas.push(`Cotejo SHA-256 archivo    : ${resultado.integridadArchivo}`);
+  }
+  if (resultado.hashArchivoSubido) {
+    lineas.push(`Hash archivo cargado      : ${resultado.hashArchivoSubido}`);
+  }
+  if (resultado.hashRegistrado) {
+    lineas.push(`Hash registrado           : ${resultado.hashRegistrado}`);
+  }
+  if (resultado.motivoEstado) {
+    lineas.push(`Motivo de estado          : ${resultado.motivoEstado}`);
+  }
   if (doc) {
     lineas.push(
       "",
       `Documento                 : ${doc.numeroDocumento} (${doc.tipo})`,
       `Asunto                    : ${doc.asunto}`,
+      ...(doc.codigoExpediente ? [`Expediente                : ${doc.codigoExpediente}`] : []),
       `Fecha de emisión          : ${formatoFechaHora(doc.fechaEmision)}`,
       "",
-      "Titulares del certificado digital (RENIEC / IOFE INDECOPI):",
+      "Titulares del certificado / suscripción:",
       ...doc.firmantes.map(
-        (f) => `  • ${f.nombre} — ${f.cargo} — firma: ${formatoFechaHora(f.fechaFirma)} [${f.entidadCertificadora}]`,
+        (f) => `  • ${f.nombre} — ${f.cargo} — fecha: ${formatoFechaHora(f.fechaFirma)} [${f.entidadCertificadora}]`,
       ),
       "",
       `Hash SHA-256 de integridad : ${doc.hashIntegridadSha256}`,
-      `Descarga del original       : ${doc.urlDescargaAutentica}`,
+      ...(doc.urlDescargaAutentica ? [`Copia auténtica PDF       : ${doc.urlDescargaAutentica}`] : []),
     );
   }
   lineas.push("", resultado.mensajeSeguridad);
@@ -63,12 +75,11 @@ function descargarDocumentoOriginal(resultado: ValidacionCVDResult) {
   URL.revokeObjectURL(url);
 }
 
-function EscudoSuiza() {
+function EscudoInstitucional() {
   return (
     <span
       className="grid h-14 w-14 shrink-0 place-items-center rounded-full border-2 border-blue-800 bg-white text-xl font-black text-blue-800"
       aria-hidden="true"
-      title="Escudo institucional IESTP Suiza"
     >
       S
     </span>
@@ -76,9 +87,17 @@ function EscudoSuiza() {
 }
 
 export default function CvdIntegrityReport({ resultado }: CvdIntegrityReportProps) {
-  const { documento } = resultado;
+  const { documento, integridadArchivo, estado, motivoEstado } = resultado;
+  const esAlterado = integridadArchivo === "ALTERADO";
+  const esAnuladoORevocado = estado === "ANULADO" || estado === "REVOCADO";
 
   if (!resultado.esValido || !documento) {
+    const tituloError = esAlterado
+      ? "Alerta de Integridad — Archivo PDF Alterado"
+      : esAnuladoORevocado
+        ? `Documento ${estado === "ANULADO" ? "anulado" : "revocado"}`
+        : "Documento no reconocido o adulterado";
+
     return (
       <section
         role="alert"
@@ -86,22 +105,57 @@ export default function CvdIntegrityReport({ resultado }: CvdIntegrityReportProp
         className="overflow-hidden rounded-xl border-2 border-red-600 bg-white shadow-sm"
       >
         <header className="flex items-center gap-4 bg-red-700 p-5 text-white">
-          <EscudoSuiza />
+          <EscudoInstitucional />
           <div>
             <p className="text-xs font-bold uppercase tracking-widest opacity-80">
-              IESTP Suiza · Dictamen de verificación CVD
+              Dictamen de verificación CVD · {estado ?? "NO VIGENTE"}
             </p>
-            <h2 className="text-xl font-black">Documento no reconocido o adulterado</h2>
-            <p className="text-sm opacity-90">
-              CVD {resultado.cvd} · sin validez legal. No lo use como sustento.
+            <h2 className="text-xl font-black">{tituloError}</h2>
+            <p className="font-mono text-sm opacity-90">
+              CVD {resultado.cvd} · sin validez legal vigente.
             </p>
           </div>
         </header>
-        <div className="p-6">
+        <div className="space-y-4 p-6">
           <p className="text-sm leading-6 text-slate-700">{resultado.mensajeSeguridad}</p>
-          <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-            Posible documento apócrifo o alterado tras su emisión. Apersónese a la Secretaría
-            Académica del instituto en Pucallpa con el ejemplar físico para el cotejo manual.
+
+          {motivoEstado && (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900">
+              <p className="font-bold">Motivo registrado de {estado?.toLowerCase()}:</p>
+              <p className="mt-1">{motivoEstado}</p>
+            </div>
+          )}
+
+          {esAlterado && (resultado.hashArchivoSubido || resultado.hashRegistrado) && (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-xs">
+              <p className="font-bold text-red-900">Comparación criptográfica SHA-256</p>
+              <dl className="mt-2 space-y-2">
+                <div>
+                  <dt className="font-semibold text-red-800">Hash registrado en repositorio:</dt>
+                  <dd className="break-all font-mono text-slate-800">{resultado.hashRegistrado ?? "—"}</dd>
+                </div>
+                <div>
+                  <dt className="font-semibold text-red-800">Hash del archivo PDF cargado:</dt>
+                  <dd className="break-all font-mono text-slate-800">{resultado.hashArchivoSubido ?? "—"}</dd>
+                </div>
+              </dl>
+            </div>
+          )}
+
+          {documento && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700">
+              <p className="font-bold text-slate-800">Referencia del registro consultado</p>
+              <p className="mt-1">
+                Documento: <strong>{documento.numeroDocumento}</strong> ({documento.tipo}) · Fecha:{" "}
+                {formatoFechaHora(documento.fechaEmision)}
+              </p>
+              <p className="mt-1">Asunto: {documento.asunto}</p>
+            </div>
+          )}
+
+          <p className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+            No utilice este ejemplar como sustento administrativo. Verifique el código original o
+            solicite una copia certificada en la unidad correspondiente.
           </p>
         </div>
       </section>
@@ -115,17 +169,24 @@ export default function CvdIntegrityReport({ resultado }: CvdIntegrityReportProp
       className="overflow-hidden rounded-xl border-2 border-emerald-700 bg-white shadow-sm"
     >
       <header className="flex flex-wrap items-center gap-4 bg-emerald-800 p-5 text-white">
-        <EscudoSuiza />
+        <EscudoInstitucional />
         <div className="min-w-0 flex-1">
           <p className="text-xs font-bold uppercase tracking-widest opacity-80">
-            IESTP Suiza · Certificado de autenticidad · D.S. N° 070-2013-PCM
+            Certificado de autenticidad · D.S. N° 070-2013-PCM
           </p>
           <h2 className="text-xl font-black">Documento auténtico y vigente</h2>
           <p className="font-mono text-sm opacity-90">CVD {resultado.cvd}</p>
         </div>
-        <span className="rounded-full bg-white px-3 py-1 text-xs font-black text-emerald-800">
-          ✓ PAdES-BES VERIFICADO
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full bg-white px-3 py-1 text-xs font-black text-emerald-800">
+            ✓ VERIFICADO
+          </span>
+          {integridadArchivo === "COINCIDE" && (
+            <span className="rounded-full bg-emerald-950/60 px-3 py-1 text-xs font-bold text-emerald-100 border border-emerald-400/40">
+              ✓ SHA-256 DEL ARCHIVO COINCIDE
+            </span>
+          )}
+        </div>
       </header>
 
       <div className="grid gap-6 p-6 md:grid-cols-2">
@@ -134,8 +195,23 @@ export default function CvdIntegrityReport({ resultado }: CvdIntegrityReportProp
             <dt className="text-xs font-bold uppercase tracking-wide text-slate-400">
               Documento emitido
             </dt>
-            <dd className="mt-1 font-bold text-slate-800">{documento.numeroDocumento}</dd>
+            <dd className="mt-1 font-bold text-slate-800">
+              {documento.numeroDocumento}{" "}
+              <span className="ml-1 rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
+                {documento.tipo}
+              </span>
+            </dd>
           </div>
+          {documento.codigoExpediente && (
+            <div>
+              <dt className="text-xs font-bold uppercase tracking-wide text-slate-400">
+                Expediente vinculado
+              </dt>
+              <dd className="mt-1 font-mono text-xs font-semibold text-slate-700">
+                {documento.codigoExpediente}
+              </dd>
+            </div>
+          )}
           <div>
             <dt className="text-xs font-bold uppercase tracking-wide text-slate-400">Asunto</dt>
             <dd className="mt-1 leading-5 text-slate-700">{documento.asunto}</dd>
@@ -166,7 +242,7 @@ export default function CvdIntegrityReport({ resultado }: CvdIntegrityReportProp
 
         <div>
           <h3 className="text-xs font-bold uppercase tracking-wide text-slate-400">
-            Titulares del certificado digital (RENIEC)
+            Titulares del certificado / suscripción
           </h3>
           <ul className="mt-3 space-y-3">
             {documento.firmantes.map((f) => (
@@ -182,7 +258,7 @@ export default function CvdIntegrityReport({ resultado }: CvdIntegrityReportProp
               </li>
             ))}
           </ul>
-          {(() => {
+          {documento.urlDescargaAutentica && (() => {
             const href = documento.urlDescargaAutentica;
             const esInterna = href.startsWith("/");
             return (
@@ -191,9 +267,9 @@ export default function CvdIntegrityReport({ resultado }: CvdIntegrityReportProp
                 {...(esInterna
                   ? {}
                   : { target: "_blank", rel: "noreferrer" })}
-                className="mt-3 inline-block text-sm font-bold text-blue-700 underline"
+                className="mt-3 inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-bold text-blue-700 transition hover:bg-blue-100"
               >
-                Abrir documento original cotejado ↗
+                Abrir PDF oficial cotejado ↗
               </a>
             );
           })()}
