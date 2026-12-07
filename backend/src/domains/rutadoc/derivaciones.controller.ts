@@ -37,8 +37,9 @@ import { EnrutabilidadService } from './enrutabilidad.service.js';
 import { TupaDestinoService } from './tupaDestino.service.js';
 import { verificarFacultadFirma } from '../../core/auth/auth.guard.js';
 import { crearRouterFlujoCertificado } from './flujoCertificado.controller.js';
-import { notificadorInstitucional } from '../../core/email/notificador-institucional.service.js';
+import { notificadorInstitucional, normalizarEnlaceParaMovil } from '../../core/email/notificador-institucional.service.js';
 import { FlujosOperativosSuizaService } from '../tramicore/flujosOperativosSuiza.service.js';
+import { extraerIdentidadFirmante, generarCertificadoOficialIestpSuizaBuffer } from '../docucore/resoluciones.service.js';
 
 interface ContextoExpedienteRutaDoc {
   expedienteId: string;
@@ -1121,19 +1122,27 @@ export function crearRouterDerivaciones(
             correo: string | null;
             asunto: string;
             cvd: string | null;
+            firmante: string | null;
+            fecha_sello_tsa: string | null;
+            numero_resolucion: string | null;
+            actor_firma_nombre: string | null;
+            actor_firma_dni: string | null;
           }>(
             `SELECT e.codigo_expediente,
                     p.id_documento AS dni_solicitante,
                     COALESCE(pn.nombre_completo, pn.nombres || ' ' || pn.apellidos, p.id_documento) AS nombre_solicitante,
                     COALESCE(pn.correo, cu.correo) AS correo,
                     COALESCE(t.asunto, tp.denominacion, 'Trámite Documentario') AS asunto,
-                    (SELECT f.cvd
-                       FROM sigd_doc.firma_digital_documento f
-                       JOIN sigd_doc.documento_adjunto a ON a.documento_adjunto_id = f.documento_id
-                      WHERE (a.expediente_id = e.expediente_id OR a.expediente_tra_id = e.expediente_id)
-                        AND f.estado = 'FIRMADO_DIGITALMENTE'
-                      ORDER BY f.fecha_registro DESC
-                      LIMIT 1) AS cvd
+                    firma_info.cvd,
+                    firma_info.firmante,
+                    firma_info.fecha_sello_tsa::text AS fecha_sello_tsa,
+                    (SELECT r.numero_resolucion
+                       FROM sigd_doc.resolucion r
+                      WHERE (r.expediente_tra_id = e.expediente_id OR r.expediente_id = e.expediente_id)
+                      ORDER BY r.fecha_proyeccion DESC
+                      LIMIT 1) AS numero_resolucion,
+                    COALESCE(pn_act.nombre_completo, TRIM(pn_act.nombres || ' ' || pn_act.apellidos)) AS actor_firma_nombre,
+                    p_act.id_documento AS actor_firma_dni
                FROM sigd_tra.expediente e
                JOIN sigd_auth.persona p ON p.id_persona = e.solicitante_id
                LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = p.id_persona
@@ -1141,30 +1150,66 @@ export function crearRouterDerivaciones(
                LEFT JOIN sigd_tra.tramite t ON t.expediente_id = e.expediente_id
                LEFT JOIN sigd_doc.expediente_tupa_vinculo v ON v.expediente_id = e.expediente_id AND v.reemplaza_vinculo_id IS NULL
                LEFT JOIN sigd_doc.tupa_procedimiento tp ON tp.registro_version_id = v.registro_version_id
+               LEFT JOIN LATERAL (
+                 SELECT f.cvd, f.firmante, f.fecha_sello_tsa
+                   FROM sigd_doc.firma_digital_documento f
+                   JOIN sigd_doc.documento_adjunto a ON a.documento_adjunto_id = f.documento_id
+                  WHERE (a.expediente_id = e.expediente_id OR a.expediente_tra_id = e.expediente_id)
+                    AND f.estado = 'FIRMADO_DIGITALMENTE'
+                  ORDER BY f.fecha_registro DESC
+                  LIMIT 1
+               ) firma_info ON TRUE
+               LEFT JOIN sigd_auth.cuenta_usuario cu_act ON cu_act.id_usuario = $2::uuid
+               LEFT JOIN sigd_auth.persona p_act ON p_act.id_persona = cu_act.id_persona
+               LEFT JOIN sigd_auth.persona_natural pn_act ON pn_act.id_persona = p_act.id_persona
               WHERE e.expediente_id = $1::uuid
               LIMIT 1`,
-            [expedienteId],
+            [expedienteId, actor.id],
           );
           const info = expInfoRes.rows[0];
           if (info && info.correo && info.correo.includes('@')) {
-            const frontendBase = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
+            const frontendBase = normalizarEnlaceParaMovil(
+              (
+                process.env.PUBLIC_APP_URL ||
+                process.env.RENDER_EXTERNAL_URL ||
+                process.env.FRONTEND_URL ||
+                'http://localhost:5173'
+              ).replace(/\/+$/, ''),
+            );
             const cvdOficial = info.cvd || 'CVD-2026-OFICIAL';
             const pdfDirectUrl = `${frontendBase}/api/v1/validador/cvd/${encodeURIComponent(cvdOficial)}/pdf`;
             const trackingUrl = `${frontendBase}/consulta/${encodeURIComponent(info.codigo_expediente)}?documento=${encodeURIComponent(info.dni_solicitante || '')}`;
+            const identidadFirmante = extraerIdentidadFirmante(
+              info.firmante,
+              info.actor_firma_nombre ?? undefined,
+              info.actor_firma_dni ?? undefined,
+            );
+            const fechaFirmaTexto = info.fecha_sello_tsa
+              ? `${new Date(info.fecha_sello_tsa).toLocaleString('es-PE', {
+                  timeZone: 'America/Lima',
+                  year: 'numeric',
+                  month: '2-digit',
+                  day: '2-digit',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                  hour12: false,
+                })} -0500`
+              : undefined;
+            const numResolucionReal = info.numero_resolucion || `RD-${new Date().getFullYear()}-${info.codigo_expediente.slice(-6)}`;
 
             let adjuntosCert: Array<{ nombreArchivo: string; contenidoBuffer: Buffer; mimeType?: string }> = [];
             try {
-              const { generarCertificadoOficialIestpSuizaBuffer } = await import('../docucore/resoluciones.service.js');
               const bufCert = await generarCertificadoOficialIestpSuizaBuffer({
                 codigoExpediente: info.codigo_expediente,
-                numeroResolucion: `RD-${new Date().getFullYear()}-${info.codigo_expediente.slice(-6)}`,
+                numeroResolucion: numResolucionReal,
                 cvd: cvdOficial,
                 nombreProcedimiento: info.asunto,
                 solicitanteNombre: info.nombre_solicitante,
                 solicitanteTipoDoc: 'DNI',
                 solicitanteNumDoc: info.dni_solicitante || '--------',
-                autoridadNombre: 'MG. CARLOS ALBERTO SANCHEZ',
-                autoridadDni: '99000005',
+                autoridadNombre: identidadFirmante.nombre,
+                autoridadDni: identidadFirmante.dni || '--------',
                 portalPublico: frontendBase,
               });
               adjuntosCert = [
@@ -1184,6 +1229,9 @@ export function crearRouterDerivaciones(
               cut: info.codigo_expediente,
               denominacionTupa: info.asunto,
               cvd: cvdOficial,
+              firmanteNombre: identidadFirmante.nombre,
+              firmanteDni: identidadFirmante.dni || undefined,
+              fechaFirma: fechaFirmaTexto,
               documentoUrl: pdfDirectUrl,
               trackingUrl,
               adjuntos: adjuntosCert,
@@ -1250,16 +1298,24 @@ export function crearRouterDerivaciones(
           expediente_id: string;
           codigo_expediente: string;
           solicitante_id: string;
+          dni_solicitante: string | null;
           nombre_solicitante: string;
           correo: string | null;
           asunto: string;
+          numero_resolucion: string | null;
         }>(
           `SELECT e.expediente_id::text AS expediente_id,
                   e.codigo_expediente,
                   e.solicitante_id::text AS solicitante_id,
+                  p.id_documento AS dni_solicitante,
                   COALESCE(pn.nombre_completo, pn.nombres || ' ' || pn.apellidos, p.id_documento) AS nombre_solicitante,
                   COALESCE(pn.correo, cu.correo) AS correo,
-                  COALESCE(t.asunto, tp.denominacion, 'Trámite Documentario') AS asunto
+                  COALESCE(t.asunto, tp.denominacion, 'Trámite Documentario') AS asunto,
+                  (SELECT r.numero_resolucion
+                     FROM sigd_doc.resolucion r
+                    WHERE (r.expediente_tra_id = e.expediente_id OR r.expediente_id = e.expediente_id)
+                    ORDER BY r.fecha_proyeccion DESC
+                    LIMIT 1) AS numero_resolucion
              FROM sigd_tra.expediente e
              JOIN sigd_auth.persona p ON p.id_persona = e.solicitante_id
              LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = p.id_persona
@@ -1278,14 +1334,17 @@ export function crearRouterDerivaciones(
 
         const exp = expRes.rows[0];
 
-        // Buscar documento firmado y CVD
+        // Buscar documento firmado, identidad real del firmante y CVD
         const firmaRes = await cliente.query<{
           cvd: string | null;
+          firmante: string | null;
+          fecha_sello_tsa: string | null;
           documento_id: string;
           nombre_archivo: string;
           s3_key: string;
         }>(
-          `SELECT f.cvd, a.documento_adjunto_id::text AS documento_id, a.nombre_archivo, a.s3_key
+          `SELECT f.cvd, f.firmante, f.fecha_sello_tsa::text AS fecha_sello_tsa,
+                  a.documento_adjunto_id::text AS documento_id, a.nombre_archivo, a.s3_key
              FROM sigd_doc.firma_digital_documento f
              JOIN sigd_doc.documento_adjunto a ON a.documento_adjunto_id = f.documento_id
             WHERE (a.expediente_id = $1::uuid OR a.expediente_tra_id = $1::uuid)
@@ -1297,8 +1356,15 @@ export function crearRouterDerivaciones(
 
         const firma = firmaRes.rows[0];
         const cvd = firma?.cvd || 'CVD-2026-OFICIAL';
-        const frontendBase = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
-        const trackingUrl = `${frontendBase}/consulta/${encodeURIComponent(exp.codigo_expediente)}`;
+        const frontendBase = normalizarEnlaceParaMovil(
+          (
+            process.env.PUBLIC_APP_URL ||
+            process.env.RENDER_EXTERNAL_URL ||
+            process.env.FRONTEND_URL ||
+            'http://localhost:5173'
+          ).replace(/\/+$/, ''),
+        );
+        const trackingUrl = `${frontendBase}/consulta/${encodeURIComponent(exp.codigo_expediente)}${exp.dni_solicitante ? `?documento=${encodeURIComponent(exp.dni_solicitante)}` : ''}`;
 
         // Actualizar proyección de estado actual de RutaDoc (preservando las 13 transiciones FSM canónicas)
         await cliente.query(
@@ -1358,19 +1424,33 @@ export function crearRouterDerivaciones(
         // Despachar correo fehaciente al solicitante con enlace directo y PDF del Certificado Oficial adjunto
         if (exp.correo && exp.correo.includes('@')) {
           const pdfDirectUrl = `${frontendBase}/api/v1/validador/cvd/${encodeURIComponent(cvd)}/pdf`;
+          const identidadFirmante = extraerIdentidadFirmante(firma?.firmante);
+          const fechaFirmaTexto = firma?.fecha_sello_tsa
+            ? `${new Date(firma.fecha_sello_tsa).toLocaleString('es-PE', {
+                timeZone: 'America/Lima',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: false,
+              })} -0500`
+            : undefined;
+          const numResolucionReal = exp.numero_resolucion || `RD-${new Date().getFullYear()}-${exp.codigo_expediente.slice(-6)}`;
+
           let adjuntosCert: Array<{ nombreArchivo: string; contenidoBuffer: Buffer; mimeType?: string }> = [];
           try {
-            const { generarCertificadoOficialIestpSuizaBuffer } = await import('../docucore/resoluciones.service.js');
             const bufCert = await generarCertificadoOficialIestpSuizaBuffer({
               codigoExpediente: exp.codigo_expediente,
-              numeroResolucion: `RD-${new Date().getFullYear()}-${exp.codigo_expediente.slice(-6)}`,
+              numeroResolucion: numResolucionReal,
               cvd,
               nombreProcedimiento: exp.asunto,
               solicitanteNombre: exp.nombre_solicitante,
               solicitanteTipoDoc: 'DNI',
-              solicitanteNumDoc: '--------',
-              autoridadNombre: 'MG. CARLOS ALBERTO SANCHEZ',
-              autoridadDni: '99000005',
+              solicitanteNumDoc: exp.dni_solicitante || '--------',
+              autoridadNombre: identidadFirmante.nombre,
+              autoridadDni: identidadFirmante.dni || '--------',
               portalPublico: frontendBase,
             });
             adjuntosCert = [
@@ -1390,6 +1470,9 @@ export function crearRouterDerivaciones(
             cut: exp.codigo_expediente,
             denominacionTupa: exp.asunto,
             cvd,
+            firmanteNombre: identidadFirmante.nombre,
+            firmanteDni: identidadFirmante.dni || undefined,
+            fechaFirma: fechaFirmaTexto,
             documentoUrl: pdfDirectUrl,
             trackingUrl,
             adjuntos: adjuntosCert,

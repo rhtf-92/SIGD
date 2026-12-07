@@ -526,7 +526,12 @@ export class VentanillaPresencialService {
       }
 
       // 6. Generar y almacenar el Cargo Físico oficial en MinIO S3 y registrarlo en sigd_doc.documento_adjunto
-      const frontendBase = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
+      const frontendBase = (
+        process.env.PUBLIC_APP_URL ||
+        process.env.RENDER_EXTERNAL_URL ||
+        process.env.FRONTEND_URL ||
+        'http://localhost:5173'
+      ).replace(/\/+$/, '');
       const qrUrlSeguimiento = `${frontendBase}/consulta/${encodeURIComponent(cut)}`;
       const s3KeyCargo = documentoStorageService.generarKeyCargo(expedienteId);
 
@@ -538,6 +543,7 @@ export class VentanillaPresencialService {
         asunto: datos.asunto,
         folios: datos.foliosTotales,
         operadorMesa: datos.idOperadorVentanilla || 'Mesa de Partes Presencial',
+        canalRecepcion: 'Ventanilla Presencial - Mesa de Partes',
         codigoTupa: contextoPagoInfo?.codigoTupa || undefined,
         denominacionTupa: contextoPagoInfo?.concepto || undefined,
         costoTupa: contextoPagoInfo?.costoOficial !== undefined ? Number(contextoPagoInfo.costoOficial) : undefined,

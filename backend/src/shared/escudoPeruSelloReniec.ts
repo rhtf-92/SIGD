@@ -1,4 +1,4 @@
-import { rgb, type PDFFont, type PDFPage } from 'pdf-lib';
+import { rgb, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib';
 
 export interface OpcionesSelloFirmaReniecPdf {
   x: number;
@@ -10,6 +10,7 @@ export interface OpcionesSelloFirmaReniecPdf {
   motivo?: string;
   entidad?: string;
   fechaTexto?: string;
+  logoImage?: PDFImage;
   font: PDFFont;
   fontBold: PDFFont;
 }
@@ -22,248 +23,169 @@ function limpiarTextoPdf(valor: string): string {
     .trim();
 }
 
+function partirNombreLineas(
+  texto: string,
+  font: PDFFont,
+  size: number,
+  maxWidth: number,
+  maxLineas = 2,
+): string[] {
+  const palabras = texto.split(/\s+/).filter(Boolean);
+  if (palabras.length === 0) return ['TITULAR DNIE'];
+
+  const lineas: string[] = [];
+  let actual = '';
+  for (const palabra of palabras) {
+    const intento = actual ? `${actual} ${palabra}` : palabra;
+    if (font.widthOfTextAtSize(intento, size) <= maxWidth) {
+      actual = intento;
+    } else {
+      if (actual) lineas.push(actual);
+      actual = palabra;
+      if (lineas.length === maxLineas - 1) {
+        break;
+      }
+    }
+  }
+
+  // Si sobraron palabras después del break o quedan en actual
+  const indiceProcesado = lineas.join(' ').split(/\s+/).filter(Boolean).length;
+  const restante = palabras.slice(indiceProcesado).join(' ').trim();
+  let ultima = restante || actual;
+  if (lineas.length < maxLineas && ultima) {
+    while (ultima.length > 4 && font.widthOfTextAtSize(ultima, size) > maxWidth) {
+      ultima = ultima.slice(0, -2).trimEnd() + '.';
+    }
+    lineas.push(ultima);
+  }
+  return lineas.slice(0, maxLineas);
+}
+
 /**
- * Dibuja en PDF el Escudo Nacional del Perú vectorial oficial (pabellones rojo-blanco-rojo,
- * corona cívica verde y escudo tripartito: vicuña sobre celeste, árbol de la quina sobre blanco
- * y cornucopia dorada sobre gules) junto a la glosa oficial de FIRMA DIGITAL estilo RENIEC / ReFirma.
+ * Extrae el nombre completo y el DNI reales del firmante desde el campo almacenado
+ * en `sigd_doc.firma_digital_documento.firmante` (ej. "RICARDO AREVALO VILLACORTA (DNI 74859612)").
+ */
+export function extraerIdentidadFirmante(
+  firmanteRaw?: string | null,
+  fallbackNombre?: string,
+  fallbackDni?: string,
+): { nombre: string; dni: string } {
+  const limpio = (firmanteRaw || '').trim();
+  const matchConDni = limpio.match(/^(.*?)\s*\(\s*DNI\s*:?\s*(\d{8})\s*\)\s*$/i);
+  if (matchConDni) {
+    return {
+      nombre: matchConDni[1].trim().toUpperCase() || (fallbackNombre || 'AUTORIDAD DE DIRECCIÓN GENERAL').toUpperCase(),
+      dni: matchConDni[2],
+    };
+  }
+  if (limpio && limpio.toUpperCase() !== 'AUTORIDAD DE DIRECCIÓN') {
+    return {
+      nombre: limpio.toUpperCase(),
+      dni: (fallbackDni || '').replace(/\D/g, '').slice(0, 8),
+    };
+  }
+  return {
+    nombre: (fallbackNombre || 'DIRECCIÓN GENERAL IESTP «SUIZA»').toUpperCase(),
+    dni: (fallbackDni || '').replace(/\D/g, '').slice(0, 8),
+  };
+}
+
+/**
+ * Dibuja en PDF la Representación Gráfica Oficial de FIRMA DIGITAL (estándar RENIEC / IOFE · Ley N° 27269)
+ * utilizando el Logo Oficial del IESTP "Suiza" de Pucallpa a la izquierda y los metadatos criptográficos
+ * con nombre completo y DNI escaneado del firmante a la derecha.
  */
 export function dibujarSelloFirmaDigitalReniecPdf(
   page: PDFPage,
   opts: OpcionesSelloFirmaReniecPdf,
 ): void {
-  const { x, y, width, height, font, fontBold } = opts;
+  const { x, y, width, height, font, fontBold, logoImage } = opts;
 
-  const rojoBorde = rgb(0.64, 0.08, 0.11); // #A3141C (borde oficial estampa RENIEC)
-  const rojoPeru = rgb(0.84, 0.06, 0.14); // #D61024
+  const azulSuiza = rgb(0.02, 0.18, 0.42); // #052E6B
+  const rojoBorde = rgb(0.64, 0.08, 0.11); // #A3141C
+  const doradoSuiza = rgb(0.82, 0.62, 0.12);
+  const verdeSuiza = rgb(0.05, 0.38, 0.24);
   const blanco = rgb(1, 1, 1);
-  const celeste = rgb(0.18, 0.62, 0.89); // #2E9EE3 (campo de la vicuña)
-  const dorado = rgb(0.86, 0.66, 0.11); // #DBA81C
-  const marronVicuna = rgb(0.66, 0.42, 0.12);
-  const verdeCorona = rgb(0.11, 0.49, 0.22);
-  const negroTexto = rgb(0.08, 0.1, 0.14);
-  const grisTexto = rgb(0.22, 0.26, 0.32);
+  const fondoSuave = rgb(0.97, 0.985, 1.0);
+  const bordeSutil = rgb(0.82, 0.87, 0.94);
+  const negroTexto = rgb(0.07, 0.1, 0.16);
+  const grisTexto = rgb(0.24, 0.29, 0.36);
 
-  // 1. Marco exterior blanco con borde carmesí oficial RENIEC
+  // 1. Fondo blanco opaco + marco doble institucional azul/carmesí
   page.drawRectangle({
     x,
     y,
     width,
     height,
     color: blanco,
-    borderColor: rojoBorde,
-    borderWidth: 1.35,
+    borderColor: azulSuiza,
+    borderWidth: 1.25,
   });
 
-  // 2. Zona izquierda (~33% del ancho): Escudo Nacional del Perú vectorial
-  const zonaEscudoW = Math.min(height * 1.05, width * 0.34);
-  const cx = x + zonaEscudoW * 0.52;
-  const cy = y + height * 0.49;
-  const r = Math.min(zonaEscudoW, height) * 0.36;
-
-  // Pabellones / banderas laterales rojo-blanco-rojo detrás del escudo
-  const bandW = r * 0.52;
-  const bandH = r * 1.42;
-  // Izquierda (roja exterior + blanca interior + roja base)
+  // Franja lateral izquierda institucional carmesí + dorado
   page.drawRectangle({
-    x: cx - r * 1.18,
-    y: cy - bandH * 0.52,
-    width: bandW * 0.45,
-    height: bandH,
-    color: rojoPeru,
+    x,
+    y,
+    width: 3.2,
+    height,
+    color: rojoBorde,
   });
   page.drawRectangle({
-    x: cx - r * 0.95,
-    y: cy - bandH * 0.48,
-    width: bandW * 0.38,
-    height: bandH * 0.92,
-    color: blanco,
-    borderColor: rojoPeru,
-    borderWidth: 0.4,
-  });
-  // Derecha (blanca interior + roja exterior)
-  page.drawRectangle({
-    x: cx + r * 0.57,
-    y: cy - bandH * 0.48,
-    width: bandW * 0.38,
-    height: bandH * 0.92,
-    color: blanco,
-    borderColor: rojoPeru,
-    borderWidth: 0.4,
-  });
-  page.drawRectangle({
-    x: cx + r * 0.73,
-    y: cy - bandH * 0.52,
-    width: bandW * 0.45,
-    height: bandH,
-    color: rojoPeru,
+    x: x + 3.2,
+    y,
+    width: 1.4,
+    height,
+    color: doradoSuiza,
   });
 
-  // Lazo inferior bicolor
-  page.drawRectangle({
-    x: cx - r * 0.45,
-    y: cy - r * 1.02,
-    width: r * 0.9,
-    height: r * 0.16,
-    color: rojoPeru,
-  });
-
-  // Corona cívica de encina (parte superior central)
-  page.drawEllipse({
-    x: cx,
-    y: cy + r * 0.95,
-    xScale: r * 0.36,
-    yScale: r * 0.16,
-    color: verdeCorona,
-  });
-  page.drawEllipse({
-    x: cx,
-    y: cy + r * 0.95,
-    xScale: r * 0.19,
-    yScale: r * 0.08,
-    color: blanco,
-  });
-
-  // Cuerpo central del Escudo (blazón con filete dorado)
-  const shW = r * 1.44;
-  const shH = r * 1.66;
-  const shX = cx - shW / 2;
-  const shY = cy - shH / 2;
+  // 2. Zona izquierda: Logo Oficial del IESTP "Suiza" de Pucallpa
+  const zonaLogoX = x + 6.5;
+  const zonaLogoW = Math.min(height * 0.94, width * 0.31);
+  const logoPad = 4;
+  const logoBoxDim = Math.max(18, Math.min(zonaLogoW - 4, height - logoPad * 2));
 
   page.drawRectangle({
-    x: shX - 1,
-    y: shY - 1,
-    width: shW + 2,
-    height: shH + 2,
-    color: dorado,
+    x: zonaLogoX,
+    y: y + 3,
+    width: zonaLogoW,
+    height: height - 6,
+    color: fondoSuave,
+    borderColor: bordeSutil,
+    borderWidth: 0.5,
   });
 
-  // Mitad inferior roja (Campo de Gules con Cornucopia de Oro)
-  const mitadH = shH * 0.48;
-  page.drawRectangle({
-    x: shX,
-    y: shY,
-    width: shW,
-    height: mitadH,
-    color: rojoPeru,
-  });
+  if (logoImage) {
+    const imgX = zonaLogoX + (zonaLogoW - logoBoxDim) / 2;
+    const imgY = y + (height - logoBoxDim) / 2;
+    page.drawImage(logoImage, {
+      x: imgX,
+      y: imgY,
+      width: logoBoxDim,
+      height: logoBoxDim,
+    });
+  } else {
+    // Emblema institucional limpio de respaldo si no se pasó imagen PNG (ej. unit tests)
+    const cx = zonaLogoX + zonaLogoW / 2;
+    const cy = y + height / 2;
+    const r = Math.max(9, logoBoxDim * 0.36);
+    page.drawCircle({ x: cx, y: cy, size: r, color: azulSuiza, borderColor: doradoSuiza, borderWidth: 1.1 });
+    const txtI = 'SUIZA';
+    const tw = fontBold.widthOfTextAtSize(txtI, 5.2);
+    page.drawText(txtI, { x: cx - tw / 2, y: cy - 2, size: 5.2, font: fontBold, color: blanco });
+  }
 
-  // Cornucopia dorada + monedas de oro derramándose
-  page.drawEllipse({
-    x: cx - shW * 0.05,
-    y: shY + mitadH * 0.52,
-    xScale: shW * 0.24,
-    yScale: mitadH * 0.2,
-    color: dorado,
-  });
-  page.drawCircle({ x: cx + shW * 0.16, y: shY + mitadH * 0.36, size: r * 0.07, color: dorado });
-  page.drawCircle({ x: cx + shW * 0.24, y: shY + mitadH * 0.28, size: r * 0.06, color: dorado });
-  page.drawCircle({ x: cx + shW * 0.08, y: shY + mitadH * 0.24, size: r * 0.06, color: dorado });
-
-  // Cuartel superior izquierdo celeste (Vicuña)
-  const topY = shY + mitadH;
-  const topH = shH - mitadH;
-  const halfW = shW / 2;
-  page.drawRectangle({
-    x: shX,
-    y: topY,
-    width: halfW,
-    height: topH,
-    color: celeste,
-  });
-  // Silueta estilizada de la Vicuña
-  const vx = shX + halfW * 0.48;
-  const vy = topY + topH * 0.42;
-  page.drawEllipse({
-    x: vx,
-    y: vy,
-    xScale: halfW * 0.24,
-    yScale: topH * 0.13,
-    color: marronVicuna,
-  });
+  // Separador vertical entre logo y glosa
+  const divX = zonaLogoX + zonaLogoW + 4;
   page.drawLine({
-    start: { x: vx + halfW * 0.14, y: vy + topH * 0.05 },
-    end: { x: vx + halfW * 0.22, y: vy + topH * 0.34 },
-    thickness: Math.max(1.1, r * 0.09),
-    color: marronVicuna,
-  });
-  page.drawCircle({
-    x: vx + halfW * 0.24,
-    y: vy + topH * 0.36,
-    size: r * 0.07,
-    color: marronVicuna,
-  });
-  page.drawLine({
-    start: { x: vx - halfW * 0.14, y: vy - topH * 0.08 },
-    end: { x: vx - halfW * 0.16, y: topY + topH * 0.14 },
-    thickness: Math.max(0.8, r * 0.06),
-    color: marronVicuna,
-  });
-  page.drawLine({
-    start: { x: vx + halfW * 0.12, y: vy - topH * 0.08 },
-    end: { x: vx + halfW * 0.14, y: topY + topH * 0.14 },
-    thickness: Math.max(0.8, r * 0.06),
-    color: marronVicuna,
+    start: { x: divX, y: y + 4 },
+    end: { x: divX, y: y + height - 4 },
+    thickness: 0.6,
+    color: bordeSutil,
   });
 
-  // Cuartel superior derecho blanco (Árbol de la Quina)
-  page.drawRectangle({
-    x: shX + halfW,
-    y: topY,
-    width: halfW,
-    height: topH,
-    color: blanco,
-  });
-  const qx = shX + halfW * 1.5;
-  const qy = topY + topH * 0.56;
-  page.drawLine({
-    start: { x: qx, y: topY + topH * 0.14 },
-    end: { x: qx, y: qy },
-    thickness: Math.max(1, r * 0.08),
-    color: marronVicuna,
-  });
-  page.drawCircle({ x: qx, y: qy + topH * 0.08, size: r * 0.18, color: verdeCorona });
-  page.drawCircle({ x: qx - halfW * 0.14, y: qy, size: r * 0.13, color: verdeCorona });
-  page.drawCircle({ x: qx + halfW * 0.14, y: qy, size: r * 0.13, color: verdeCorona });
-
-  // Líneas divisorias doradas del escudo
-  page.drawLine({
-    start: { x: shX, y: topY },
-    end: { x: shX + shW, y: topY },
-    thickness: 0.85,
-    color: dorado,
-  });
-  page.drawLine({
-    start: { x: shX + halfW, y: topY },
-    end: { x: shX + halfW, y: shY + shH },
-    thickness: 0.85,
-    color: dorado,
-  });
-  page.drawRectangle({
-    x: shX,
-    y: shY,
-    width: shW,
-    height: shH,
-    borderColor: dorado,
-    borderWidth: 0.9,
-  });
-
-  // Ramas laterales de palma y laurel
-  page.drawLine({
-    start: { x: cx - r * 0.88, y: cy - r * 0.72 },
-    end: { x: cx - r * 0.95, y: cy + r * 0.35 },
-    thickness: 1.0,
-    color: verdeCorona,
-  });
-  page.drawLine({
-    start: { x: cx + r * 0.88, y: cy - r * 0.72 },
-    end: { x: cx + r * 0.95, y: cy + r * 0.35 },
-    thickness: 1.0,
-    color: verdeCorona,
-  });
-
-  // 3. Zona derecha: Texto oficial FIRMA DIGITAL (estándar RENIEC / IOFE)
-  const tx = x + zonaEscudoW + 4;
-  const maxTextW = Math.max(40, width - zonaEscudoW - 9);
+  // 3. Zona derecha: Glosa oficial FIRMA DIGITAL (estándar RENIEC / IOFE)
+  const tx = divX + 5;
+  const maxTextW = Math.max(48, x + width - tx - 5);
 
   const ahoraLima = new Date().toLocaleString('es-PE', {
     timeZone: 'America/Lima',
@@ -279,12 +201,13 @@ export function dibujarSelloFirmaDigitalReniecPdf(
   const nombreLimpio = limpiarTextoPdf(opts.firmanteNombre || 'TITULAR DNIE').toUpperCase();
   const dniLimpio = limpiarTextoPdf(opts.firmanteDni || '');
   const motivoLimpio = limpiarTextoPdf(opts.motivo || 'Soy el autor del documento');
-  const entidadLimpia = limpiarTextoPdf(opts.entidad || 'RENIEC');
+  const entidadLimpia = limpiarTextoPdf(opts.entidad || 'IESTP "SUIZA" · RENIEC');
 
-  const escala = Math.min(1.15, Math.max(0.72, height / 58));
-  const szTitulo = 7.6 * escala;
-  const szNormal = 5.4 * escala;
-  const szNombre = 5.8 * escala;
+  const escala = Math.min(1.18, Math.max(0.7, height / 62));
+  const szTitulo = 7.4 * escala;
+  const szSub = 5.1 * escala;
+  const szNombre = 5.6 * escala;
+  const szMeta = 5.0 * escala;
 
   const recortarAncho = (txt: string, f: PDFFont, sz: number): string => {
     let actual = txt;
@@ -294,68 +217,99 @@ export function dibujarSelloFirmaDigitalReniecPdf(
     return actual;
   };
 
-  let curY = y + height - (10.5 * escala);
+  let curY = y + height - 9.5 * escala;
   page.drawText('FIRMA DIGITAL', {
     x: tx,
     y: curY,
     size: szTitulo,
     font: fontBold,
-    color: negroTexto,
+    color: azulSuiza,
   });
 
-  curY -= 7.4 * escala;
-  page.drawText('Firmado digitalmente por:', {
-    x: tx,
-    y: curY,
-    size: szNormal,
-    font,
-    color: grisTexto,
-  });
-
-  curY -= 7.2 * escala;
-  page.drawText(recortarAncho(nombreLimpio, fontBold, szNombre), {
-    x: tx,
-    y: curY,
-    size: szNombre,
-    font: fontBold,
-    color: negroTexto,
-  });
-
-  if (dniLimpio) {
-    curY -= 6.8 * escala;
-    page.drawText(recortarAncho(`DNI: ${dniLimpio}`, fontBold, szNormal), {
-      x: tx,
-      y: curY,
-      size: szNormal,
+  // Etiqueta compacta verde a la derecha del encabezado
+  const tagTxt = 'LEY 27269';
+  const tagSz = 4.6 * escala;
+  const tagW = fontBold.widthOfTextAtSize(tagTxt, tagSz) + 6;
+  const tagX = x + width - tagW - 4.5;
+  if (tagX > tx + fontBold.widthOfTextAtSize('FIRMA DIGITAL', szTitulo) + 4) {
+    page.drawRectangle({
+      x: tagX,
+      y: curY - 1.3 * escala,
+      width: tagW,
+      height: 7.2 * escala,
+      color: rgb(0.91, 0.97, 0.93),
+      borderColor: verdeSuiza,
+      borderWidth: 0.45,
+    });
+    page.drawText(tagTxt, {
+      x: tagX + 3,
+      y: curY + 0.3 * escala,
+      size: tagSz,
       font: fontBold,
-      color: grisTexto,
+      color: verdeSuiza,
     });
   }
 
   curY -= 6.8 * escala;
-  page.drawText(recortarAncho(`Fecha: ${fechaFinal}`, font, szNormal), {
+  page.drawText('Firmado digitalmente por:', {
     x: tx,
     y: curY,
-    size: szNormal,
+    size: szSub,
     font,
     color: grisTexto,
   });
 
-  curY -= 6.8 * escala;
-  page.drawText(recortarAncho(`Motivo: ${motivoLimpio}`, font, szNormal), {
-    x: tx,
-    y: curY,
-    size: szNormal,
-    font,
-    color: grisTexto,
-  });
-
-  curY -= 6.8 * escala;
-  if (curY >= y + 2.5) {
-    page.drawText(recortarAncho(`Entidad: ${entidadLimpia}`, fontBold, szNormal), {
+  const lineasNombre = partirNombreLineas(nombreLimpio, fontBold, szNombre, maxTextW, 2);
+  for (const lineaNom of lineasNombre) {
+    curY -= 6.6 * escala;
+    page.drawText(lineaNom, {
       x: tx,
       y: curY,
-      size: szNormal,
+      size: szNombre,
+      font: fontBold,
+      color: negroTexto,
+    });
+  }
+
+  const pasoMeta = (lineasNombre.length > 1 ? 5.9 : 6.5) * escala;
+
+  if (dniLimpio) {
+    curY -= pasoMeta;
+    page.drawText(recortarAncho(`DNI: ${dniLimpio}`, fontBold, szMeta), {
+      x: tx,
+      y: curY,
+      size: szMeta,
+      font: fontBold,
+      color: azulSuiza,
+    });
+  }
+
+  curY -= pasoMeta;
+  page.drawText(recortarAncho(`Fecha: ${fechaFinal}`, font, szMeta), {
+    x: tx,
+    y: curY,
+    size: szMeta,
+    font,
+    color: grisTexto,
+  });
+
+  curY -= pasoMeta;
+  if (curY >= y + 8.5 * escala) {
+    page.drawText(recortarAncho(`Motivo: ${motivoLimpio}`, font, szMeta), {
+      x: tx,
+      y: curY,
+      size: szMeta,
+      font,
+      color: grisTexto,
+    });
+    curY -= pasoMeta;
+  }
+
+  if (curY >= y + 2.8) {
+    page.drawText(recortarAncho(`Entidad: ${entidadLimpia}`, fontBold, szMeta), {
+      x: tx,
+      y: curY,
+      size: szMeta,
       font: fontBold,
       color: rojoBorde,
     });

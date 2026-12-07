@@ -343,66 +343,43 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
               </div>
             </div>
 
-            {/* Celda 3: Sello Oficial de Firma Digital Institucional con Escudo Nacional del Perú (Ley N° 27269 / IOFE RENIEC) */}
+            {/* Celda 3: Sello Oficial de Firma Digital Institucional con Logo Oficial IESTP "Suiza" (Ley N° 27269 / IOFE RENIEC) */}
             <div className="col-span-6 sm:col-span-4 flex flex-col justify-center p-2 bg-white">
-              <div className="flex items-center gap-2 rounded-xs border-[1.5px] border-[#a3141c] bg-white px-2 py-1.5 shadow-2xs">
-                <svg
-                  viewBox="0 0 120 115"
-                  className="h-12 w-12 shrink-0"
-                  role="img"
-                  aria-label="Escudo Nacional del Perú"
-                >
-                  <path d="M16 28 L34 22 L30 94 L10 86 Z" fill="#D91023" />
-                  <path d="M24 26 L38 22 L35 90 L21 85 Z" fill="#FFFFFF" stroke="#D91023" strokeWidth="1.2" />
-                  <path d="M8 44 L22 36 L18 78 L5 70 Z" fill="#D91023" />
-                  <path d="M104 28 L86 22 L90 94 L110 86 Z" fill="#D91023" />
-                  <path d="M96 26 L82 22 L85 90 L99 85 Z" fill="#FFFFFF" stroke="#D91023" strokeWidth="1.2" />
-                  <path d="M112 44 L98 36 L102 78 L115 70 Z" fill="#D91023" />
-                  <path d="M34 95 C24 78, 24 48, 34 30" fill="none" stroke="#1B7F37" strokeWidth="3.2" strokeLinecap="round" />
-                  <path d="M86 95 C96 78, 96 48, 86 30" fill="none" stroke="#1B7F37" strokeWidth="3.2" strokeLinecap="round" />
-                  <path d="M46 96 L60 103 L74 96 L69 108 L60 104 L51 108 Z" fill="#D91023" />
-                  <ellipse cx="60" cy="15" rx="14" ry="7.5" fill="#1B7F37" />
-                  <ellipse cx="60" cy="15" rx="7.5" ry="3.8" fill="#FFFFFF" />
-                  <path d="M35 25 H85 V64 C85 82, 73 93, 60 97 C47 93, 35 82, 35 64 Z" fill="#FFFFFF" stroke="#D4AF37" strokeWidth="2.6" />
-                  <path d="M36.3 26.3 H60 V58 H36.3 Z" fill="#38BDF8" />
-                  <ellipse cx="47.5" cy="46" rx="6.2" ry="3.4" fill="#B4691E" />
-                  <path d="M51.5 45 L54.5 34.5 L57 35.5 L53.5 46 Z" fill="#B4691E" />
-                  <circle cx="55.6" cy="34.5" r="2.1" fill="#B4691E" />
-                  <path d="M60 26.3 H83.7 V58 H60 Z" fill="#FFFFFF" />
-                  <line x1="72" y1="55" x2="72" y2="43" stroke="#78350F" strokeWidth="2.2" />
-                  <circle cx="72" cy="37.5" r="5.5" fill="#15803D" />
-                  <circle cx="67.5" cy="40.5" r="4.2" fill="#16A34A" />
-                  <circle cx="76.5" cy="40.5" r="4.2" fill="#16A34A" />
-                  <path d="M36.3 58 H83.7 V64 C83.7 80.8, 72.3 91.5, 60 95.4 C47.7 91.5, 36.3 80.8, 36.3 64 Z" fill="#D91023" />
-                  <path d="M47 73 C49 66, 61 65, 68 72 C64 78, 53 79, 47 73 Z" fill="#FACC15" stroke="#B45309" strokeWidth="0.9" />
-                  <circle cx="69.5" cy="76" r="1.9" fill="#FDE047" />
-                  <circle cx="73" cy="79" r="1.7" fill="#FACC15" />
-                  <line x1="35.5" y1="58" x2="84.5" y2="58" stroke="#D4AF37" strokeWidth="1.8" />
-                  <line x1="60" y1="25.5" x2="60" y2="58" stroke="#D4AF37" strokeWidth="1.8" />
-                </svg>
+              <div className="flex items-stretch overflow-hidden rounded-xs border-[1.5px] border-[#052c65] bg-white shadow-2xs">
+                <div className="w-1 shrink-0 bg-[#a3141c]" aria-hidden="true" />
+                <div className="w-0.5 shrink-0 bg-[#eab308]" aria-hidden="true" />
+                <div className="flex flex-1 items-center gap-2 px-2 py-1.5 min-w-0">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded border border-slate-200 bg-slate-50 p-0.5">
+                    <img
+                      src={logoSuiza}
+                      alt='Logo Oficial IESTP "Suiza"'
+                      className="h-full w-full object-contain"
+                    />
+                  </div>
 
-                <div className="min-w-0 flex-1 text-left leading-[1.18]">
-                  <p className="text-[8.5px] font-black tracking-tight text-slate-950 uppercase">
-                    FIRMA DIGITAL
-                  </p>
-                  <p className="text-[6.6px] text-slate-600">
-                    Firmado digitalmente por:
-                  </p>
-                  <p className="text-[7.2px] font-extrabold text-slate-950 uppercase truncate">
-                    {(datos.tesoreroNombre || 'UNIDAD DE TESORERÍA Y CAJA').toUpperCase()}
-                  </p>
-                  <p className="text-[6.5px] font-semibold text-slate-700">
-                    RUC: 20496155601
-                  </p>
-                  <p className="text-[6.3px] text-slate-600 truncate">
-                    Fecha: {fechaFormateada}
-                  </p>
-                  <p className="text-[6.3px] text-slate-600">
-                    Motivo: Conformidad de recaudación
-                  </p>
-                  <p className="text-[6.5px] font-bold text-[#a3141c]">
-                    Entidad: RENIEC · IESTP «Suiza»
-                  </p>
+                  <div className="min-w-0 flex-1 text-left leading-[1.18]">
+                    <p className="text-[8.5px] font-black tracking-tight text-[#052c65] uppercase">
+                      FIRMA DIGITAL
+                    </p>
+                    <p className="text-[6.6px] text-slate-600">
+                      Firmado digitalmente por:
+                    </p>
+                    <p className="text-[7.2px] font-extrabold text-slate-950 uppercase truncate">
+                      {(datos.tesoreroNombre || 'UNIDAD DE TESORERÍA Y CAJA').toUpperCase()}
+                    </p>
+                    <p className="text-[6.5px] font-bold text-[#052c65]">
+                      RUC: 20496155601
+                    </p>
+                    <p className="text-[6.3px] text-slate-600 truncate">
+                      Fecha: {fechaFormateada}
+                    </p>
+                    <p className="text-[6.3px] text-slate-600">
+                      Motivo: Conformidad de recaudación
+                    </p>
+                    <p className="text-[6.5px] font-bold text-[#a3141c]">
+                      Entidad: IESTP «Suiza» · RENIEC
+                    </p>
+                  </div>
                 </div>
               </div>
               <p className="mt-1 text-[7.5px] text-slate-500 font-semibold text-center">

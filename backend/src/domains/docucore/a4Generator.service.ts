@@ -1631,35 +1631,35 @@ export class A4GeneratorService {
       second: "2-digit",
     });
 
-    hoja.drawText("FIRMADO DIGITALMENTE POR:", {
+    hoja.drawText("PROYECCIÓN RESOLUTIVA:", {
       x: tx,
       y: boxY + 35,
       size: 5.2,
       font: fuentes["negrita"],
       color: colorAzulSuiza,
     });
-    hoja.drawText("DIRECCIÓN GENERAL - IESTP SUIZA", {
+    hoja.drawText("DIRECCIÓN GENERAL · IESTP SUIZA", {
       x: tx,
       y: boxY + 27.5,
-      size: 5.5,
+      size: 5.3,
       font: fuentes["negrita"],
       color: COLOR_TEXTO,
     });
-    hoja.drawText("RUC: 20496155601 · Cert. RENIEC PKI", {
+    hoja.drawText("RUC: 20496155601 · Pucallpa", {
       x: tx,
       y: boxY + 20.5,
       size: 5,
       font: fuentes["normal"],
       color: COLOR_SECUNDARIO,
     });
-    hoja.drawText("Motivo: Soy el autor del documento", {
+    hoja.drawText("Documento visado institucionalmente", {
       x: tx,
       y: boxY + 13.5,
-      size: 5,
+      size: 4.9,
       font: fuentes["negrita"],
       color: colorVerdeSuiza,
     });
-    hoja.drawText(`Fecha: ${fechaPe} -0500`, {
+    hoja.drawText(`Emisión: ${fechaPe} -0500`, {
       x: tx,
       y: boxY + 6.5,
       size: 4.8,

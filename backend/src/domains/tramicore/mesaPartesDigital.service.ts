@@ -569,6 +569,7 @@ export class MesaPartesDigitalService {
         asunto: datos.asunto,
         folios: totalPaginasFoliadas,
         operadorMesa: 'Mesa de Partes Digital',
+        canalRecepcion: 'Mesa de Partes Digital (Virtual 24/7)',
         codigoTupa: contextoPago?.codigoTupa || undefined,
         denominacionTupa: contextoPago?.concepto || undefined,
         costoTupa: contextoPago?.costoOficial !== undefined ? Number(contextoPago.costoOficial) : undefined,

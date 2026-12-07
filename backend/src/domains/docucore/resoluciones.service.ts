@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
-import { PDFDocument, StandardFonts, rgb, type PDFFont } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage } from 'pdf-lib';
 import * as QRCode from 'qrcode';
 import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
 import { a4GeneratorService, type OpcionesGeneracion } from './a4Generator.service.js';
@@ -10,8 +10,10 @@ import type { ContenidoResolucion } from './types.js';
 import { AppError, NotFoundError } from '../../shared/domain/errors/index.js';
 import { documentoStorageService } from '../../core/storage/documento-storage.service.js';
 import { obtenerLogoSuizaPngBuffer } from '../../shared/logoInstitucional.js';
-import { dibujarSelloFirmaDigitalReniecPdf } from '../../shared/escudoPeruSelloReniec.js';
+import { dibujarSelloFirmaDigitalReniecPdf, extraerIdentidadFirmante } from '../../shared/escudoPeruSelloReniec.js';
 import { normalizarEnlaceParaMovil } from '../../core/email/notificador-institucional.service.js';
+
+export { extraerIdentidadFirmante };
 
 // =============================================================================
 // DocuCore · Servicio de proyección de Resoluciones Directorales (A4)
@@ -952,7 +954,7 @@ export async function generarActoResolutivoInstitucional(
 
 /**
  * Estampa en la última página de una Resolución Directoral el sello gráfico oficial
- * FIRMA DIGITAL con el Escudo Nacional del Perú (estándar RENIEC / ReFirma PDF).
+ * FIRMA DIGITAL con el Logo Oficial del IESTP "Suiza" (estándar RENIEC / IOFE · Ley N° 27269).
  */
 export async function estamparSelloFirmaReniecEnUltimaPaginaPdf(
   pdfBuffer: Buffer,
@@ -969,10 +971,20 @@ export async function estamparSelloFirmaReniecEnUltimaPaginaPdf(
     const font = await doc.embedFont(StandardFonts.Helvetica);
     const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
 
-    const stampW = 228;
-    const stampH = 62;
+    let logoImage: PDFImage | undefined;
+    try {
+      const logoBuf = obtenerLogoSuizaPngBuffer();
+      if (logoBuf && logoBuf.length > 0) {
+        logoImage = await doc.embedPng(logoBuf);
+      }
+    } catch {
+      logoImage = undefined;
+    }
+
+    const stampW = 248;
+    const stampH = 68;
     const stampX = (width - stampW) / 2;
-    const stampY = 160;
+    const stampY = 156;
 
     dibujarSelloFirmaDigitalReniecPdf(ultima, {
       x: stampX,
@@ -982,8 +994,9 @@ export async function estamparSelloFirmaReniecEnUltimaPaginaPdf(
       firmanteNombre,
       firmanteDni,
       motivo: 'Soy el autor del documento',
-      entidad: 'RENIEC',
+      entidad: 'IESTP "SUIZA" · RENIEC',
       fechaTexto: fechaFirmaTexto,
+      logoImage,
       font,
       fontBold,
     });
@@ -1257,7 +1270,7 @@ export async function generarCertificadoOficialIestpSuizaBuffer(
   centrar('GOBIERNO REGIONAL DE UCAYALI · DIRECCIÓN REGIONAL DE EDUCACIÓN DE UCAYALI', headerY + 45.5, 7.5, fontBold, colorVerdeSuiza, headBoxX, headBoxW);
   centrar('INSTITUTO DE EDUCACIÓN SUPERIOR TECNOLÓGICO PÚBLICO «SUIZA»', headerY + 31, 11.2, fontBold, colorAzulSuiza, headBoxX, headBoxW);
   centrar('Revalidado por R.D. N° 0507-2006-ED · R.D. N° 0778-2006-ED · R.U.C. N° 20496155601', headerY + 19, 7.4, fontBold, colorTextoPrincipal, headBoxX, headBoxW);
-  centrar('Av. Túpac Amaru Km. 4.200, Callería — Pucallpa, Coronel Portillo, Región Ucayali', headerY + 8, 7, font, colorTextoSecundario, headBoxX, headBoxW);
+  centrar('Carretera Federico Basadre Km. 5.700, Callería — Pucallpa, Coronel Portillo, Ucayali · Tel. (061) 280665', headerY + 8, 6.7, font, colorTextoSecundario, headBoxX, headBoxW);
 
   // 5. Franja de Denominación Oficial del Certificado y Número de Registro
   const anio = new Date().getFullYear();
@@ -1385,7 +1398,7 @@ export async function generarCertificadoOficialIestpSuizaBuffer(
     ? 'IDIOMA EXTRANJERO: PORTUGUÉS (NIVEL INTERMEDIO / B1-B2 MCER — APROBADO)'
     : /ingl[eé]s/i.test(datos.nombreProcedimiento)
       ? 'IDIOMA EXTRANJERO: INGLÉS (NIVEL INTERMEDIO / B1-B2 MCER — APROBADO)'
-      : 'EVALUACIÓN CURRICULAR Y DOCUMENTAL CONFORME (LEY N° 30512 · RVM N° 103-2022-MINEDU)';
+      : 'EVALUACIÓN CURRICULAR CONFORME (LEY 30512 · RVM 103-2022-MINEDU)';
 
   const filasCertificado: Array<[string, string]> = [
     ['DENOMINACIÓN OFICIAL:', datos.nombreProcedimiento.toUpperCase()],
@@ -1461,10 +1474,10 @@ export async function generarCertificadoOficialIestpSuizaBuffer(
   y -= parrafoBoxH;
 
   // 9. Bloque Inferior Cuadrado de 3 Columnas:
-  //    [Firma Digital Secretaría Académica] | [QR + Escudo + Sello CVD] | [Firma Digital Director General DNIe]
+  //    [Firma Digital Secretaría Académica] | [QR + Logo + Sello CVD] | [Firma Digital Director General DNIe]
   const firmaY = 58;
-  const firmaH = 112;
-  const colFirmaW = 176;
+  const firmaH = 116;
+  const colFirmaW = 178;
   const colCentroW = anchoUtil - colFirmaW * 2 - 12;
 
   const dibujarCajaFirmaOficialReFirma = (
@@ -1486,8 +1499,8 @@ export async function generarCertificadoOficialIestpSuizaBuffer(
       borderWidth: 0.85,
     });
 
-    // Estampa Gráfica Oficial RENIEC / IOFE con Escudo Nacional del Perú y borde carmesí
-    const glosaH = 54;
+    // Estampa Gráfica Oficial RENIEC / IOFE con Logo Oficial IESTP "Suiza"
+    const glosaH = 58;
     const glosaY = firmaY + firmaH - glosaH - 4;
     dibujarSelloFirmaDigitalReniecPdf(page, {
       x: boxX + 5,
@@ -1497,21 +1510,22 @@ export async function generarCertificadoOficialIestpSuizaBuffer(
       firmanteNombre,
       firmanteDni,
       motivo,
-      entidad: 'RENIEC',
+      entidad: 'IESTP "SUIZA" · RENIEC',
       fechaTexto: `${fechaHoraIsoPe} -0500`,
+      logoImage: logoEmbed ?? undefined,
       font,
       fontBold,
     });
 
     page.drawLine({
-      start: { x: boxX + 14, y: firmaY + 28 },
-      end: { x: boxX + boxW - 14, y: firmaY + 28 },
+      start: { x: boxX + 14, y: firmaY + 29 },
+      end: { x: boxX + boxW - 14, y: firmaY + 29 },
       thickness: 0.8,
       color: colorAzulSuiza,
     });
-    centrar(firmanteNombre.slice(0, 30).toUpperCase(), firmaY + 18, 6.8, fontBold, colorTextoPrincipal, boxX, boxW);
-    centrar(cargoLinea1, firmaY + 10.5, 6.1, fontBold, colorAzulSuiza, boxX, boxW);
-    centrar(cargoLinea2, firmaY + 3.5, 5.7, font, colorTextoSecundario, boxX, boxW);
+    centrar(firmanteNombre.slice(0, 32).toUpperCase(), firmaY + 19, 6.7, fontBold, colorTextoPrincipal, boxX, boxW);
+    centrar(cargoLinea1, firmaY + 11, 6.1, fontBold, colorAzulSuiza, boxX, boxW);
+    centrar(cargoLinea2, firmaY + 3.8, 5.7, font, colorTextoSecundario, boxX, boxW);
   };
 
   // Columna 1: Firma Digital de Secretaría Académica / Subdirección Académica
@@ -1585,9 +1599,9 @@ export async function generarCertificadoOficialIestpSuizaBuffer(
     color: colorBorde,
   });
   centrar(
-    `DOCUMENTO OFICIAL EMITIDO Y FIRMADO DIGITALMENTE POR EL IESTP «SUIZA» DE PUCALLPA (RUC 20496155601) · VERIFICABLE EN: ${urlBaseMovil}/validador`,
+    `IESTP «SUIZA» DE PUCALLPA (RUC 20496155601) · FIRMA DIGITAL · VERIFICABLE EN: ${urlBaseMovil}/validador`,
     32,
-    6.4,
+    5.8,
     fontBold,
     colorAzulSuiza,
   );

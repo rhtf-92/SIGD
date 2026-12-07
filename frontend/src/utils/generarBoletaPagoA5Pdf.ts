@@ -744,11 +744,7 @@ export async function generarBoletaPagoA5PdfBytes(datos: DatosBoletaPagoA5): Pro
   });
 
   const rojoBordeReniec = rgb(0.64, 0.08, 0.11);
-  const rojoPeru = rgb(0.85, 0.06, 0.14);
-  const celesteVicuna = rgb(0.22, 0.74, 0.97);
   const doradoEscudo = rgb(0.84, 0.67, 0.14);
-  const marronVicuna = rgb(0.7, 0.41, 0.12);
-  const verdeCorona = rgb(0.11, 0.5, 0.22);
 
   const boxSelloX = xFoot3 + 4;
   const boxSelloY = footerY + 13;
@@ -761,55 +757,63 @@ export async function generarBoletaPagoA5PdfBytes(datos: DatosBoletaPagoA5): Pro
     width: boxSelloW,
     height: boxSelloH,
     color: colorBlanco,
-    borderColor: rojoBordeReniec,
-    borderWidth: 1.15,
+    borderColor: colorAzulSuiza,
+    borderWidth: 1.05,
+  });
+  page.drawRectangle({
+    x: boxSelloX,
+    y: boxSelloY,
+    width: 2.4,
+    height: boxSelloH,
+    color: rojoBordeReniec,
+  });
+  page.drawRectangle({
+    x: boxSelloX + 2.4,
+    y: boxSelloY,
+    width: 1.0,
+    height: boxSelloH,
+    color: doradoEscudo,
   });
 
-  // Escudo Nacional del Perú vectorial a la izquierda del sello
-  const escW = 34;
-  const ecx = boxSelloX + 18;
-  const ecy = boxSelloY + boxSelloH * 0.5;
-  const er = 12.5;
+  // Logo Oficial del IESTP "Suiza" de Pucallpa a la izquierda del sello
+  const zonaLogoX = boxSelloX + 5;
+  const zonaLogoW = 30;
+  page.drawRectangle({
+    x: zonaLogoX,
+    y: boxSelloY + 3,
+    width: zonaLogoW,
+    height: boxSelloH - 6,
+    color: colorFondoCabecera,
+    borderColor: colorBorde,
+    borderWidth: 0.45,
+  });
 
-  // Banderas laterales rojo-blanco-rojo
-  page.drawRectangle({ x: ecx - er * 1.12, y: ecy - er * 0.68, width: 3.2, height: er * 1.32, color: rojoPeru });
-  page.drawRectangle({ x: ecx - er * 0.88, y: ecy - er * 0.62, width: 2.6, height: er * 1.2, color: colorBlanco, borderColor: rojoPeru, borderWidth: 0.3 });
-  page.drawRectangle({ x: ecx + er * 0.62, y: ecy - er * 0.62, width: 2.6, height: er * 1.2, color: colorBlanco, borderColor: rojoPeru, borderWidth: 0.3 });
-  page.drawRectangle({ x: ecx + er * 0.8, y: ecy - er * 0.68, width: 3.2, height: er * 1.32, color: rojoPeru });
+  if (logoEmbed) {
+    const dimLogo = Math.min(zonaLogoW - 4, boxSelloH - 10);
+    page.drawImage(logoEmbed, {
+      x: zonaLogoX + (zonaLogoW - dimLogo) / 2,
+      y: boxSelloY + (boxSelloH - dimLogo) / 2,
+      width: dimLogo,
+      height: dimLogo,
+    });
+  } else {
+    const ecx = zonaLogoX + zonaLogoW / 2;
+    const ecy = boxSelloY + boxSelloH / 2;
+    page.drawCircle({ x: ecx, y: ecy, size: 10, color: colorAzulSuiza, borderColor: doradoEscudo, borderWidth: 0.8 });
+    centrarEnCaja('SUIZA', zonaLogoX, zonaLogoW, ecy - 1.5, 4.3, fontBold, colorBlanco);
+  }
 
-  // Corona cívica verde superior
-  page.drawEllipse({ x: ecx, y: ecy + er * 0.92, xScale: er * 0.35, yScale: er * 0.16, color: verdeCorona });
-  page.drawEllipse({ x: ecx, y: ecy + er * 0.92, xScale: er * 0.18, yScale: er * 0.07, color: colorBlanco });
-
-  // Blazón central tripartito
-  const shW = er * 1.35;
-  const shH = er * 1.56;
-  const shX = ecx - shW / 2;
-  const shY = ecy - shH / 2;
-  const halfH = shH * 0.48;
-  const halfW = shW / 2;
-
-  page.drawRectangle({ x: shX, y: shY, width: shW, height: halfH, color: rojoPeru });
-  page.drawEllipse({ x: ecx, y: shY + halfH * 0.5, xScale: shW * 0.22, yScale: halfH * 0.18, color: doradoEscudo });
-  page.drawRectangle({ x: shX, y: shY + halfH, width: halfW, height: shH - halfH, color: celesteVicuna });
-  page.drawEllipse({ x: shX + halfW * 0.5, y: shY + halfH + (shH - halfH) * 0.45, xScale: halfW * 0.24, yScale: (shH - halfH) * 0.14, color: marronVicuna });
-  page.drawRectangle({ x: shX + halfW, y: shY + halfH, width: halfW, height: shH - halfH, color: colorBlanco });
-  page.drawCircle({ x: shX + halfW * 1.5, y: shY + halfH + (shH - halfH) * 0.58, size: er * 0.19, color: verdeCorona });
-  page.drawLine({ start: { x: shX, y: shY + halfH }, end: { x: shX + shW, y: shY + halfH }, thickness: 0.65, color: doradoEscudo });
-  page.drawLine({ start: { x: shX + halfW, y: shY + halfH }, end: { x: shX + halfW, y: shY + shH }, thickness: 0.65, color: doradoEscudo });
-  page.drawRectangle({ x: shX, y: shY, width: shW, height: shH, borderColor: doradoEscudo, borderWidth: 0.75 });
-
-  // Glosa oficial FIRMA DIGITAL a la derecha del escudo
-  const tx = boxSelloX + escW + 2;
-  const maxTxtW = Math.max(30, boxSelloW - escW - 5);
+  // Glosa oficial FIRMA DIGITAL a la derecha del logo
+  const tx = zonaLogoX + zonaLogoW + 3.5;
+  const maxTxtW = Math.max(30, boxSelloX + boxSelloW - tx - 3);
   let ty = boxSelloY + boxSelloH - 8.5;
 
   page.drawText('FIRMA DIGITAL', {
     x: tx,
     y: ty,
-    size: 6.1,
+    size: 6.0,
     font: fontBold,
-    color: colorTextoPrincipal,
+    color: colorAzulSuiza,
   });
   ty -= 6.2;
   page.drawText('Firmado digitalmente por:', {
@@ -836,7 +840,7 @@ export async function generarBoletaPagoA5PdfBytes(datos: DatosBoletaPagoA5): Pro
     y: ty,
     size: 4.5,
     font: fontBold,
-    color: colorTextoSecundario,
+    color: colorAzulSuiza,
   });
   ty -= 5.8;
   page.drawText(truncarAjustado(`Fecha: ${fechaFormateada}`, font, 4.4, maxTxtW), {
@@ -855,7 +859,7 @@ export async function generarBoletaPagoA5PdfBytes(datos: DatosBoletaPagoA5): Pro
     color: colorTextoSecundario,
   });
   ty -= 5.8;
-  page.drawText(truncarAjustado('Entidad: RENIEC - IESTP Suiza', fontBold, 4.5, maxTxtW), {
+  page.drawText(truncarAjustado('Entidad: IESTP Suiza - RENIEC', fontBold, 4.5, maxTxtW), {
     x: tx,
     y: ty,
     size: 4.5,

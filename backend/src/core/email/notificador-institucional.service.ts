@@ -53,6 +53,30 @@ export function normalizarEnlaceParaMovil(url?: string): string {
     .replace(/^https?:\/\/sigd\.iestp-?suiza\.edu\.pe(:\d+)?/i, `http://${ipLan}:5173`);
 }
 
+function obtenerUrlLogoCorreo(): string {
+  const dominioPublico = (
+    process.env.PUBLIC_APP_URL ||
+    process.env.RENDER_EXTERNAL_URL ||
+    process.env.FRONTEND_URL ||
+    'https://sigd-iestp-suiza.onrender.com'
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const baseLimpiar = /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+)(:\d+)?$/i.test(dominioPublico)
+    ? 'https://sigd-iestp-suiza.onrender.com'
+    : dominioPublico;
+  return `${baseLimpiar}/logo-suiza.png`;
+}
+
+function escaparHtmlCorreo(texto?: string | null): string {
+  return (texto || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export interface AdjuntoCorreoPdf {
   nombreArchivo: string;
   contenidoBuffer: Buffer;
@@ -424,10 +448,12 @@ ${datos.trackingUrl}
 Siguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.
 
 Atentamente,
-Mesa de Partes Digital · IESTP "Suiza"
-Av. Túpac Amaru s/n, Pucallpa - Ucayali
+Mesa de Partes Digital · IESTP "Suiza" de Pucallpa
+Carretera Federico Basadre Km. 5.700, Callería, Pucallpa - Ucayali · Tel. (061) 280665
+Correo: mesadepartes@iestpsuiza.edu.pe
 `.trim();
 
+    const logoUrl = obtenerUrlLogoCorreo();
     const cuerpoHtml = `
 <!DOCTYPE html>
 <html>
@@ -435,37 +461,38 @@ Av. Túpac Amaru s/n, Pucallpa - Ucayali
   <meta charset="utf-8">
   <style>
     body { font-family: Arial, sans-serif; background-color: #f8fafc; color: #1e293b; margin: 0; padding: 20px; }
-    .card { max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
-    .header { background: #1e3a8a; color: #ffffff; padding: 24px; text-align: center; }
-    .header h1 { margin: 0; font-size: 20px; text-transform: uppercase; letter-spacing: 0.5px; }
-    .header p { margin: 6px 0 0; font-size: 13px; opacity: 0.9; }
+    .card { max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
+    .header { background: #052c65; color: #ffffff; padding: 22px 24px; text-align: center; border-bottom: 4px solid #eab308; }
+    .header h1 { margin: 8px 0 0; font-size: 19px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .header p { margin: 5px 0 0; font-size: 12.5px; color: #dbeafe; }
     .body { padding: 24px; }
     .badge { display: inline-block; background: #eff6ff; color: #1d4ed8; padding: 6px 14px; border-radius: 20px; font-weight: bold; font-size: 15px; border: 1px solid #bfdbfe; }
     .info-table { width: 100%; border-collapse: collapse; margin: 20px 0; }
     .info-table td { padding: 10px 12px; border-bottom: 1px solid #f1f5f9; font-size: 13px; }
     .info-table td.label { font-weight: bold; color: #64748b; width: 35%; }
     .btn { display: inline-block; background: #059669; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: bold; font-size: 14px; text-align: center; }
-    .footer { background: #f8fafc; padding: 16px; text-align: center; font-size: 11px; color: #94a3b8; border-top: 1px solid #e2e8f0; }
+    .footer { background: #f8fafc; padding: 16px; text-align: center; font-size: 11px; color: #64748b; border-top: 1px solid #e2e8f0; }
   </style>
 </head>
 <body>
   <div class="card">
     <div class="header">
-      <h1>IESTP "Suiza" - Pucallpa</h1>
-      <p>Sistema Integral de Gestión Documentaria (SIGD)</p>
+      <img src="${logoUrl}" alt="Logo Oficial IESTP Suiza" width="60" height="60" style="display:inline-block; background:#ffffff; border-radius:50%; padding:4px; border:2px solid #eab308;" />
+      <h1>IESTP "Suiza" de Pucallpa</h1>
+      <p>Sistema Integral de Gestión Documentaria (SIGD 2026) · RUC 20496155601</p>
     </div>
     <div class="body">
-      <h2 style="font-size: 16px; color: #0f172a; margin-top: 0;">Confirmación de Radicación Digital</h2>
-      <p style="font-size: 14px; line-height: 1.5;">Estimado(a) <strong>${datos.nombreSolicitante}</strong>,</p>
-      <p style="font-size: 13px; color: #475569;">Su trámite ha sido formalmente radicado y cuenta con asignación oficial de CUT según la Ley N° 27444:</p>
+      <h2 style="font-size: 16px; color: #052c65; margin-top: 0;">Confirmación de Radicación Digital</h2>
+      <p style="font-size: 14px; line-height: 1.5;">Estimado(a) <strong>${escaparHtmlCorreo(datos.nombreSolicitante)}</strong>,</p>
+      <p style="font-size: 13px; color: #475569;">Su trámite ha sido formalmente radicado y cuenta con asignación oficial de CUT según el TUO de la Ley N° 27444:</p>
       
       <div style="text-align: center; margin: 15px 0;">
-        <span class="badge">CUT: ${datos.cut}</span>
+        <span class="badge">CUT: ${escaparHtmlCorreo(datos.cut)}</span>
       </div>
 
       <table class="info-table">
-        <tr><td class="label">Trámite:</td><td><strong>${datos.denominacionTupa}</strong></td></tr>
-        <tr><td class="label">Fecha y Hora Legal:</td><td>${fechaLima}</td></tr>
+        <tr><td class="label">Trámite:</td><td><strong>${escaparHtmlCorreo(datos.denominacionTupa)}</strong></td></tr>
+        <tr><td class="label">Fecha y Hora Legal:</td><td>${escaparHtmlCorreo(fechaLima)}</td></tr>
         <tr><td class="label">Folios Registrados:</td><td>${datos.totalFolios} folios</td></tr>
         ${datos.montoPago && datos.montoPago > 0 ? `<tr><td class="label">Tasa TUPA:</td><td><strong style="color: #047857;">S/. ${datos.montoPago.toFixed(2)}</strong> (Pendiente en Tesorería)</td></tr>` : ''}
       </table>
@@ -473,10 +500,10 @@ Av. Túpac Amaru s/n, Pucallpa - Ucayali
       <div style="text-align: center; margin: 24px 0;">
         <a href="${datos.trackingUrl}" class="btn">🔍 Consultar Estado de Mi Expediente</a>
       </div>
-      <p style="font-size: 12px; color: #64748b; text-align: center;">También puede ingresar a la sede digital con su CUT: <code>${datos.cut}</code></p>
+      <p style="font-size: 12px; color: #64748b; text-align: center;">También puede ingresar a la sede digital con su CUT: <code>${escaparHtmlCorreo(datos.cut)}</code></p>
     </div>
     <div class="footer">
-      Sede Central: Av. Túpac Amaru s/n, Pucallpa · Ucayali · Perú<br>
+      Carretera Federico Basadre Km. 5.700, Callería, Pucallpa · Ucayali · Tel. (061) 280665 · mesadepartes@iestpsuiza.edu.pe<br>
       Este es un correo automático oficial emitido conforme al D.S. N° 029-2021-PCM.
     </div>
   </div>
@@ -502,6 +529,9 @@ Av. Túpac Amaru s/n, Pucallpa - Ucayali
     cut: string;
     denominacionTupa: string;
     cvd?: string;
+    firmanteNombre?: string;
+    firmanteDni?: string;
+    fechaFirma?: string;
     documentoUrl?: string;
     trackingUrl: string;
     adjuntos?: AdjuntoCorreoPdf[];
@@ -511,17 +541,35 @@ Av. Túpac Amaru s/n, Pucallpa - Ucayali
       trackingUrl: normalizarEnlaceParaMovil(datos.trackingUrl),
       documentoUrl: datos.documentoUrl ? normalizarEnlaceParaMovil(datos.documentoUrl) : undefined,
     };
+    const logoUrl = obtenerUrlLogoCorreo();
+    const firmanteMostrar = (datos.firmanteNombre || 'DIRECCIÓN GENERAL IESTP «SUIZA»').trim().toUpperCase();
+    const dniFirmanteMostrar = (datos.firmanteDni || '').trim();
+    const fechaFirmaMostrar =
+      datos.fechaFirma ||
+      `${new Date().toLocaleString('es-PE', {
+        timeZone: 'America/Lima',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      })} -0500`;
+
     const asunto = `[SIGD IESTP SUIZA] Certificado Oficial Emitido y Firmado Digitalmente - CUT ${datos.cut}`;
     const cuerpoTexto = `
 ESTIMADO(A) ${datos.nombreSolicitante.toUpperCase()}:
 
-Nos complace informarle que su trámite correspondiente al expediente CUT ${datos.cut} (${datos.denominacionTupa}) ha sido RESUELTO, FIRMADO DIGITALMENTE con DNIe por la Dirección General y NOTIFICADO formalmente por el IESTP "Suiza" de Pucallpa.
+Nos complace informarle que su trámite correspondiente al expediente CUT ${datos.cut} (${datos.denominacionTupa}) ha sido RESUELTO, FIRMADO DIGITALMENTE con DNIe por ${firmanteMostrar}${dniFirmanteMostrar ? ` (DNI ${dniFirmanteMostrar})` : ''} y NOTIFICADO formalmente por el IESTP "Suiza" de Pucallpa.
 
 Se adjunta a este correo su CERTIFICADO OFICIAL DEL IESTP "SUIZA" DE PUCALLPA en formato PDF con firma digital, código QR y Código de Verificación Digital (CVD).
 
 DETALLES DEL DOCUMENTO EMITIDO:
 - Trámite / Certificación: ${datos.denominacionTupa}
 - Código Único de Trámite: ${datos.cut}
+- Firmado Digitalmente por: ${firmanteMostrar}${dniFirmanteMostrar ? ` (DNI ${dniFirmanteMostrar})` : ''}
+- Fecha y Hora de Firma: ${fechaFirmaMostrar}
 ${datos.cvd ? `- Código de Verificación Digital (CVD): ${datos.cvd}` : ''}
 - Estado del Expediente: ATENDIDO Y NOTIFICADO CON FIRMA DIGITAL
 
@@ -533,7 +581,8 @@ ${datos.trackingUrl}
 
 Atentamente,
 Dirección General y Mesa de Partes · IESTP "Suiza" de Pucallpa
-Av. Túpac Amaru Km. 4.200, Callería, Pucallpa - Ucayali
+Carretera Federico Basadre Km. 5.700, Callería, Pucallpa - Ucayali · Tel. (061) 280665
+Correo: mesadepartes@iestpsuiza.edu.pe
 `.trim();
 
     const cuerpoHtml = `
@@ -543,44 +592,67 @@ Av. Túpac Amaru Km. 4.200, Callería, Pucallpa - Ucayali
   <meta charset="utf-8">
   <style>
     body { font-family: Arial, sans-serif; background-color: #f8fafc; color: #1e293b; margin: 0; padding: 20px; }
-    .card { max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #bbf7d0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
-    .header { background: #052c65; color: #ffffff; padding: 24px; text-align: center; border-bottom: 4px solid #eab308; }
-    .header h1 { margin: 0; font-size: 20px; text-transform: uppercase; }
+    .card { max-width: 620px; margin: 0 auto; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
+    .header { background: #052c65; color: #ffffff; padding: 22px 24px; text-align: center; border-bottom: 4px solid #eab308; }
+    .header h1 { margin: 8px 0 0; font-size: 19px; text-transform: uppercase; letter-spacing: 0.4px; }
+    .header p { margin: 4px 0 0; font-size: 12.5px; color: #dbeafe; }
     .body { padding: 24px; }
-    .success-box { background: #f0fdf4; border: 1px solid #86efac; border-radius: 8px; padding: 14px; margin: 16px 0; color: #166534; font-size: 13px; }
+    .success-box { background: #f0fdf4; border: 1px solid #86efac; border-radius: 8px; padding: 14px; margin: 16px 0; color: #166534; font-size: 13px; line-height: 1.5; }
     .btn { display: inline-block; background: #059669; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: bold; font-size: 14px; }
-    .footer { background: #f8fafc; padding: 16px; text-align: center; font-size: 11px; color: #94a3b8; border-top: 1px solid #e2e8f0; }
+    .footer { background: #f8fafc; padding: 16px; text-align: center; font-size: 11px; color: #64748b; border-top: 1px solid #e2e8f0; }
   </style>
 </head>
 <body>
   <div class="card">
     <div class="header">
+      <img src="${logoUrl}" alt="Logo Oficial IESTP Suiza" width="64" height="64" style="display:inline-block; background:#ffffff; border-radius:50%; padding:4px; border:2px solid #eab308;" />
       <h1>IESTP "Suiza" de Pucallpa</h1>
       <p>Emisión de Certificado Oficial y Resolución Directoral con Firma Digital DNIe</p>
     </div>
     <div class="body">
       <h2 style="font-size: 16px; color: #052c65; margin-top: 0;">¡Su Certificado Oficial ha sido Emitido y Firmado Digitalmente!</h2>
-      <p style="font-size: 14px;">Estimado(a) <strong>${datos.nombreSolicitante}</strong>,</p>
+      <p style="font-size: 14px;">Estimado(a) <strong>${escaparHtmlCorreo(datos.nombreSolicitante)}</strong>,</p>
       
       <div class="success-box">
         <strong>✓ Certificado Oficial IESTP "Suiza" Suscrito con Firma Digital (DNIe RENIEC)</strong><br>
-        Su solicitud correspondiente a <strong>${datos.denominacionTupa}</strong> ha sido aprobada y firmada digitalmente por la Dirección General y Secretaría Académica del IESTP "Suiza" de Pucallpa.${datos.adjuntos && datos.adjuntos.length > 0 ? '<br><br>📎 <strong>El archivo PDF de su Certificado Oficial viene adjunto directamente en este correo electrónico.</strong>' : ''}
+        Su solicitud correspondiente a <strong>${escaparHtmlCorreo(datos.denominacionTupa)}</strong> ha sido aprobada y firmada digitalmente con certificado DNIe.${datos.adjuntos && datos.adjuntos.length > 0 ? '<br><br>📎 <strong>El archivo PDF de su Certificado Oficial viene adjunto directamente en este correo electrónico.</strong>' : ''}
       </div>
 
-      <table style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 13px;">
-        <tr><td style="padding: 6px 0; color: #64748b; font-weight: bold;">Código CUT:</td><td><strong>${datos.cut}</strong></td></tr>
-        <tr><td style="padding: 6px 0; color: #64748b; font-weight: bold;">Documento Emitido:</td><td><strong>Certificado Oficial — ${datos.denominacionTupa}</strong></td></tr>
-        ${datos.cvd ? `<tr><td style="padding: 6px 0; color: #64748b; font-weight: bold;">CVD Digital:</td><td><code>${datos.cvd}</code></td></tr>` : ''}
+      <table style="width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13px;">
+        <tr><td style="padding: 6px 0; color: #64748b; font-weight: bold; width: 34%;">Código CUT:</td><td><strong>${escaparHtmlCorreo(datos.cut)}</strong></td></tr>
+        <tr><td style="padding: 6px 0; color: #64748b; font-weight: bold;">Documento Emitido:</td><td><strong>Certificado Oficial — ${escaparHtmlCorreo(datos.denominacionTupa)}</strong></td></tr>
+        ${datos.cvd ? `<tr><td style="padding: 6px 0; color: #64748b; font-weight: bold;">CVD Digital:</td><td><code>${escaparHtmlCorreo(datos.cvd)}</code></td></tr>` : ''}
         <tr><td style="padding: 6px 0; color: #64748b; font-weight: bold;">Estado:</td><td><strong style="color: #059669;">ATENDIDO, FIRMADO Y NOTIFICADO</strong></td></tr>
       </table>
 
-      <div style="text-align: center; margin: 24px 0;">
+      <!-- Estampa visual de Firma Digital (espejo del sello oficial PDF con logo IESTP Suiza) -->
+      <div style="margin: 18px auto; max-width: 440px; border: 2px solid #052c65; border-left: 6px solid #a3141c; border-radius: 6px; background: #ffffff; padding: 10px 12px;">
+        <table style="width: 100%; border-collapse: collapse;">
+          <tr>
+            <td style="width: 72px; vertical-align: middle; text-align: center; padding-right: 10px; border-right: 1px solid #cbd5e1; background: #f8fafc;">
+              <img src="${logoUrl}" alt="Escudo IESTP Suiza" width="58" height="58" style="display:inline-block;" />
+            </td>
+            <td style="vertical-align: middle; padding-left: 12px; font-size: 11px; line-height: 1.38; color: #0f172a;">
+              <div style="font-size: 12px; font-weight: 900; color: #052c65; letter-spacing: 0.4px;">FIRMA DIGITAL <span style="font-size: 9px; background:#dcfce7; color:#166534; padding:1px 5px; border-radius:3px; border:1px solid #86efac; margin-left:4px;">LEY 27269</span></div>
+              <div style="font-size: 10px; color: #475569;">Firmado digitalmente por:</div>
+              <div style="font-size: 11.5px; font-weight: 800; color: #0f172a; text-transform: uppercase;">${escaparHtmlCorreo(firmanteMostrar)}</div>
+              ${dniFirmanteMostrar ? `<div style="font-size: 10.5px; font-weight: 700; color: #052c65;">DNI: ${escaparHtmlCorreo(dniFirmanteMostrar)}</div>` : ''}
+              <div style="font-size: 10px; color: #334155;">Fecha: ${escaparHtmlCorreo(fechaFirmaMostrar)}</div>
+              <div style="font-size: 10px; color: #334155;">Motivo: Soy el autor del documento</div>
+              <div style="font-size: 10px; font-weight: 700; color: #a3141c;">Entidad: IESTP "Suiza" · RENIEC</div>
+            </td>
+          </tr>
+        </table>
+      </div>
+
+      <div style="text-align: center; margin: 22px 0;">
         <a href="${datos.documentoUrl || datos.trackingUrl}" class="btn">📥 Descargar Certificado Oficial IESTP "Suiza" (PDF)</a>
       </div>
       <p style="font-size: 12px; color: #64748b; text-align: center;">También puede abrir el archivo PDF adjunto en este correo o verificar su validez con el código QR.</p>
     </div>
     <div class="footer">
-      Dirección General y Mesa de Partes · IESTP "Suiza" de Pucallpa (RUC 20496155601) · Av. Túpac Amaru Km. 4.200, Pucallpa - Ucayali
+      Dirección General y Mesa de Partes · IESTP "Suiza" de Pucallpa (RUC 20496155601)<br>
+      Carretera Federico Basadre Km. 5.700, Callería, Pucallpa · Tel. (061) 280665 · mesadepartes@iestpsuiza.edu.pe
     </div>
   </div>
 </body>
@@ -635,6 +707,7 @@ Centro de Idiomas / Subdirección Académica
 IESTP "Suiza" - Pucallpa
 `.trim();
 
+    const logoUrl = obtenerUrlLogoCorreo();
     const cuerpoHtml = `
 <!DOCTYPE html>
 <html>
@@ -643,31 +716,32 @@ IESTP "Suiza" - Pucallpa
   <style>
     body { font-family: Arial, sans-serif; background-color: #f8fafc; color: #1e293b; margin: 0; padding: 20px; }
     .card { max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #fee2e2; border-radius: 12px; overflow: hidden; }
-    .header { background: #991b1b; color: #ffffff; padding: 24px; text-align: center; }
-    .header h1 { margin: 0; font-size: 20px; }
+    .header { background: #991b1b; color: #ffffff; padding: 22px 24px; text-align: center; border-bottom: 4px solid #eab308; }
+    .header h1 { margin: 8px 0 0; font-size: 19px; }
     .body { padding: 24px; }
     .alert-box { background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 14px; margin: 16px 0; color: #991b1b; font-size: 13px; }
     .btn-pdf { display: inline-block; background: #b91c1c; color: #ffffff; text-decoration: none; padding: 12px 22px; border-radius: 8px; font-weight: bold; font-size: 14px; margin-bottom: 10px; }
     .btn { display: inline-block; background: #1e3a8a; color: #ffffff; text-decoration: none; padding: 10px 20px; border-radius: 6px; font-weight: bold; font-size: 13px; }
-    .footer { background: #f8fafc; padding: 14px; text-align: center; font-size: 11px; color: #94a3b8; }
+    .footer { background: #f8fafc; padding: 14px; text-align: center; font-size: 11px; color: #64748b; border-top: 1px solid #e2e8f0; }
   </style>
 </head>
 <body>
   <div class="card">
     <div class="header">
+      <img src="${logoUrl}" alt="Logo Oficial IESTP Suiza" width="56" height="56" style="display:inline-block; background:#ffffff; border-radius:50%; padding:4px; border:2px solid #eab308;" />
       <h1>IESTP "Suiza" · Centro de Idiomas</h1>
       <p>Notificación de Inasistencia a Evaluación (NSP)</p>
     </div>
     <div class="body">
       <h2 style="font-size: 16px; color: #991b1b; margin-top: 0;">Memorándum de Inasistencia</h2>
-      <p style="font-size: 14px;">Estimado(a) <strong>${datos.nombreSolicitante}</strong>,</p>
+      <p style="font-size: 14px;">Estimado(a) <strong>${escaparHtmlCorreo(datos.nombreSolicitante)}</strong>,</p>
       <div class="alert-box">
         <strong>Resultado: NO SE PRESENTÓ (NSP) — TRÁMITE IMPROCEDENTE</strong><br>
-        ${datos.motivo}
+        ${escaparHtmlCorreo(datos.motivo)}
       </div>
       <p style="font-size: 13px; color: #475569;">
-        Expediente: <strong>${datos.cut}</strong><br>
-        ${datos.cvd ? `CVD del Memorándum: <code>${datos.cvd}</code><br>` : ''}
+        Expediente: <strong>${escaparHtmlCorreo(datos.cut)}</strong><br>
+        ${datos.cvd ? `CVD del Memorándum: <code>${escaparHtmlCorreo(datos.cvd)}</code><br>` : ''}
         En virtud del informe técnico emitido, su solicitud concluye como improcedente por inasistencia. Si desea solicitar una nueva programación, deberá presentar una nueva solicitud conforme al TUPA.
       </p>
       ${datos.documentoUrl ? `
@@ -679,7 +753,7 @@ IESTP "Suiza" - Pucallpa
       </div>
     </div>
     <div class="footer">
-      IESTP "Suiza" de Pucallpa · Mesa de Partes Digital
+      IESTP "Suiza" de Pucallpa · Carretera Federico Basadre Km. 5.700, Callería, Pucallpa · mesadepartes@iestpsuiza.edu.pe
     </div>
   </div>
 </body>

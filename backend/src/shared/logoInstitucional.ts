@@ -16,9 +16,12 @@ export function obtenerLogoSuizaPngBuffer(): Buffer {
 
   const posiblesRutas = [
     path.join(currentDir, '../assets/logo-suiza.png'),
+    path.join(currentDir, '../../../src/assets/logo-suiza.png'),
+    path.join(currentDir, '../../../../frontend/public/logo-suiza.png'),
     path.resolve(process.cwd(), 'src/assets/logo-suiza.png'),
     path.resolve(process.cwd(), 'backend/src/assets/logo-suiza.png'),
     '/app/src/assets/logo-suiza.png',
+    path.resolve(process.cwd(), '../frontend/public/logo-suiza.png'),
     path.resolve(process.cwd(), '../frontend/src/assets/sigd/logo-suiza.png'),
     path.resolve(process.cwd(), 'frontend/src/assets/sigd/logo-suiza.png'),
   ];

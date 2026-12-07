@@ -18,7 +18,8 @@ import { evaluarElegibilidadDerivacion, resolverOperadorBigInt } from './derivac
 import { ExpedienteAsignacionService } from './expedienteAsignacion.service.js';
 import { EnrutabilidadService } from './enrutabilidad.service.js';
 import { WorkflowService } from './workflow.service.js';
-import { notificadorInstitucional } from '../../core/email/notificador-institucional.service.js';
+import { notificadorInstitucional, normalizarEnlaceParaMovil } from '../../core/email/notificador-institucional.service.js';
+import { extraerIdentidadFirmante, generarCertificadoOficialIestpSuizaBuffer } from '../docucore/resoluciones.service.js';
 import {
   FlujoCertificadoRepository,
   type CanalEntregaCertificado,
@@ -2281,25 +2282,110 @@ export class FlujoCertificadoService {
 
       // Despachar notificación fehaciente por correo al solicitante
       try {
-        const solRes = await cliente.query<{ correo: string | null }>(
-          `SELECT COALESCE(pn.correo, cu.correo) AS correo
+        const solRes = await cliente.query<{
+          correo: string | null;
+          dni_solicitante?: string | null;
+          asunto?: string | null;
+          firmante?: string | null;
+          fecha_sello_tsa?: string | null;
+          numero_resolucion?: string | null;
+        }>(
+          `SELECT COALESCE(pn.correo, cu.correo) AS correo,
+                  p.id_documento AS dni_solicitante,
+                  COALESCE(t.asunto, tp.denominacion, 'Certificado Oficial') AS asunto,
+                  firma_info.firmante,
+                  firma_info.fecha_sello_tsa::text AS fecha_sello_tsa,
+                  (SELECT r.numero_resolucion
+                     FROM sigd_doc.resolucion r
+                    WHERE (r.expediente_tra_id = e.expediente_id OR r.expediente_id = e.expediente_id)
+                    ORDER BY r.fecha_proyeccion DESC
+                    LIMIT 1) AS numero_resolucion
              FROM sigd_tra.expediente e
              JOIN sigd_auth.persona p ON p.id_persona = e.solicitante_id
              LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = p.id_persona
              LEFT JOIN sigd_auth.cuenta_usuario cu ON cu.id_persona = p.id_persona
+             LEFT JOIN sigd_tra.tramite t ON t.expediente_id = e.expediente_id
+             LEFT JOIN sigd_doc.expediente_tupa_vinculo v ON v.expediente_id = e.expediente_id AND v.reemplaza_vinculo_id IS NULL
+             LEFT JOIN sigd_doc.tupa_procedimiento tp ON tp.registro_version_id = v.registro_version_id
+             LEFT JOIN LATERAL (
+               SELECT f.firmante, f.fecha_sello_tsa
+                 FROM sigd_doc.firma_digital_documento f
+                 JOIN sigd_doc.documento_adjunto a ON a.documento_adjunto_id = f.documento_id
+                WHERE (a.expediente_id = e.expediente_id OR a.expediente_tra_id = e.expediente_id)
+                  AND f.estado = 'FIRMADO_DIGITALMENTE'
+                ORDER BY f.fecha_registro DESC
+                LIMIT 1
+             ) firma_info ON TRUE
             WHERE e.expediente_id = $1::uuid LIMIT 1`,
           [expedienteId],
         );
-        const correo = solRes.rows[0]?.correo;
+        const solInfo = solRes.rows[0];
+        const correo = solInfo?.correo;
         if (correo && correo.includes('@')) {
-          const frontendBase = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
+          const frontendBase = normalizarEnlaceParaMovil(
+            (
+              process.env.PUBLIC_APP_URL ||
+              process.env.RENDER_EXTERNAL_URL ||
+              process.env.FRONTEND_URL ||
+              'http://localhost:5173'
+            ).replace(/\/+$/, ''),
+          );
+          const identidadFirmante = extraerIdentidadFirmante(solInfo?.firmante);
+          const cvdOficial = flujo.firmaDigitalCvd || 'CVD-2026-OFICIAL';
+          const numResReal = solInfo?.numero_resolucion || `RD-${new Date().getFullYear()}-${exp.codigoExpediente.slice(-6)}`;
+          const denominacionMostrar = solInfo?.asunto || 'Certificado de Inglés';
+          const fechaFirmaTexto = solInfo?.fecha_sello_tsa
+            ? `${new Date(solInfo.fecha_sello_tsa).toLocaleString('es-PE', {
+                timeZone: 'America/Lima',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: false,
+              })} -0500`
+            : undefined;
+
+          let adjuntosCert: Array<{ nombreArchivo: string; contenidoBuffer: Buffer; mimeType?: string }> = [];
+          try {
+            const bufCert = await generarCertificadoOficialIestpSuizaBuffer({
+              codigoExpediente: exp.codigoExpediente,
+              numeroResolucion: numResReal,
+              cvd: cvdOficial,
+              nombreProcedimiento: denominacionMostrar,
+              solicitanteNombre: datos.nombre_receptor || 'Estudiante',
+              solicitanteTipoDoc: 'DNI',
+              solicitanteNumDoc: solInfo?.dni_solicitante || datos.dni_receptor || '--------',
+              autoridadNombre: identidadFirmante.nombre,
+              autoridadDni: identidadFirmante.dni || '--------',
+              portalPublico: frontendBase,
+            });
+            adjuntosCert = [
+              {
+                nombreArchivo: `Certificado_Oficial_IESTP_Suiza_${exp.codigoExpediente}.pdf`,
+                contenidoBuffer: bufCert,
+                mimeType: 'application/pdf',
+              },
+            ];
+          } catch {
+            adjuntosCert = [];
+          }
+
           void notificadorInstitucional.notificarEntregaCertificado({
             correo,
             nombreSolicitante: datos.nombre_receptor || 'Estudiante',
             cut: exp.codigoExpediente,
-            denominacionTupa: 'Certificado de Inglés',
+            denominacionTupa: denominacionMostrar,
             cvd: flujo.firmaDigitalCvd ?? undefined,
-            trackingUrl: `${frontendBase}/consulta/${encodeURIComponent(exp.codigoExpediente)}`,
+            firmanteNombre: identidadFirmante.nombre,
+            firmanteDni: identidadFirmante.dni || undefined,
+            fechaFirma: fechaFirmaTexto,
+            documentoUrl: flujo.firmaDigitalCvd
+              ? `${frontendBase}/api/v1/validador/cvd/${encodeURIComponent(flujo.firmaDigitalCvd)}/pdf`
+              : undefined,
+            trackingUrl: `${frontendBase}/consulta/${encodeURIComponent(exp.codigoExpediente)}${solInfo?.dni_solicitante ? `?documento=${encodeURIComponent(solInfo.dni_solicitante)}` : ''}`,
+            adjuntos: adjuntosCert,
           }).catch((e) => console.warn('Aviso: no se pudo enviar correo de entrega:', e));
         }
       } catch {

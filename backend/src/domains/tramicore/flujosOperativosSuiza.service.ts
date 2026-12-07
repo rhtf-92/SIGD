@@ -426,16 +426,17 @@ export class FlujosOperativosSuizaService {
         categoria: string;
         monto: string | number;
         unidad_cobro: string | null;
+        plazo_dias?: number | null;
         unidad_responsable_id: string | null;
         activo: boolean | null;
       }>(
         esUuid
-          ? `SELECT id_procedimiento, registro_version_id, codigo_ref, denominacion, categoria, monto, unidad_cobro, unidad_responsable_id::text AS unidad_responsable_id, activo
+          ? `SELECT id_procedimiento, registro_version_id, codigo_ref, denominacion, categoria, monto, unidad_cobro, plazo_dias, unidad_responsable_id::text AS unidad_responsable_id, activo
                FROM sigd_doc.tupa_procedimiento
               WHERE registro_version_id = $1::uuid OR id_procedimiento = $1::uuid
               ORDER BY activo DESC NULLS LAST, orden ASC
               LIMIT 1`
-          : `SELECT id_procedimiento, registro_version_id, codigo_ref, denominacion, categoria, monto, unidad_cobro, unidad_responsable_id::text AS unidad_responsable_id, activo
+          : `SELECT id_procedimiento, registro_version_id, codigo_ref, denominacion, categoria, monto, unidad_cobro, plazo_dias, unidad_responsable_id::text AS unidad_responsable_id, activo
                FROM sigd_doc.tupa_procedimiento
               WHERE LOWER(codigo_ref) = LOWER($1) OR LOWER(codigo_externo) = LOWER($1)
               ORDER BY activo DESC NULLS LAST, orden ASC
@@ -735,9 +736,11 @@ export class FlujosOperativosSuizaService {
         asunto: asuntoEfectivo,
         folios: 1,
         operadorMesa: 'Mesa de Partes Digital - Flujo Bienes y Servicios TUPA',
+        canalRecepcion: 'Mesa de Partes Digital (Virtual 24/7)',
         codigoTupa: proc.codigo_ref,
         denominacionTupa: proc.denominacion,
         costoTupa: montoTotal,
+        plazoDias: Number(proc.plazo_dias) || undefined,
         urlConsulta: trackingUrl,
       });
 
