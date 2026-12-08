@@ -1,0 +1,26 @@
+name: Deploy B_GERIC - sigd-suiza
+
+on:
+  push:
+    branches:
+      - B_GERIC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  deployments: write
+
+jobs:
+  verify-deployment:
+    name: Verificar despliegue productivo (Oracle Cloud)
+    runs-on: ubuntu-latest
+    environment:
+      name: B_GERIC - sigd-suiza
+      url: https://sigd-suiza.duckdns.org/
+    steps:
+      - name: Verificar salud HTTPS (/health y /ready)
+        run: |
+          curl -fsS --retry 3 --retry-delay 5 https://sigd-suiza.duckdns.org/health
+          echo ""
+          curl -fsS --retry 3 --retry-delay 5 https://sigd-suiza.duckdns.org/ready
+          echo ""

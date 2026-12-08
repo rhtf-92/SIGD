@@ -8,7 +8,9 @@ WORKDIR /app/frontend
 COPY frontend/package*.json ./
 RUN npm ci
 COPY frontend/ ./
-ENV VITE_ENABLE_MOCKS=false
+ARG VITE_DNIE_BRIDGE_URL=http://127.0.0.1:4789
+ENV VITE_ENABLE_MOCKS=false \
+    VITE_DNIE_BRIDGE_URL=${VITE_DNIE_BRIDGE_URL}
 RUN npm run build
 
 FROM node:24-bookworm-slim AS backend-builder
@@ -34,7 +36,8 @@ ENV NODE_ENV=production \
     MIGRATE_ON_BOOT=true \
     SEED_DEMO_ON_BOOT=false \
     DEMO_QR_ENABLED=false \
-    REFIRMA_EXIGIR_HTTPS=true
+    REFIRMA_EXIGIR_HTTPS=true \
+    DNIE_ROOT_CA_FILE=/app/backend/src/assets/certs/reniec-iofe-ca.pem
 
 COPY --from=backend-builder /app/backend/package*.json ./
 COPY --from=backend-builder /app/backend/node_modules ./node_modules

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../../shared/domain/errors/index.js';
 import { verificarFacultadFirma } from '../../core/auth/auth.guard.js';
@@ -90,22 +91,37 @@ export interface DatosCertificadoExtraido {
   certObject: crypto.X509Certificate;
 }
 
+export function obtenerRootCaReniecPem(): string | null {
+  const inlinePem = process.env.DNIE_ROOT_CA_PEM?.trim();
+  if (inlinePem) {
+    return inlinePem;
+  }
+  const rutaArchivo = process.env.DNIE_ROOT_CA_FILE?.trim();
+  if (rutaArchivo && fs.existsSync(rutaArchivo)) {
+    const contenido = fs.readFileSync(rutaArchivo, 'utf8').trim();
+    return contenido || null;
+  }
+  return null;
+}
+
 /**
  * =============================================================================
  * 1. EXTRACTOR DE IDENTIDAD DEL CERTIFICADO (CertificateIdentityExtractor)
  * =============================================================================
  * Separa explícitamente:
  * - Extractor de Fixtures (TEST_ONLY): extrae DNI de serialNumber/CN para tests.
- * - Extractor Real RENIEC DNIe: mientras no se inspeccione un DNIe físico real,
- *   en producción falla cerrado con IDENTIDAD_CERTIFICADO_NO_CONFIGURADA.
+ * - Extractor Real RENIEC DNIe: en producción requiere DNIE_ROOT_CA_PEM o
+ *   DNIE_ROOT_CA_FILE configurado y emisor RENIEC/ECEP; de lo contrario falla
+ *   cerrado con IDENTIDAD_CERTIFICADO_NO_CONFIGURADA.
  */
 export class CertificateIdentityExtractor {
   static extraer(cert: crypto.X509Certificate, entorno = process.env.NODE_ENV): ExtractedCertificateIdentity {
     const isProduction = entorno === 'production' || process.env.APP_ENV === 'production';
+    const tieneRootReniec = Boolean(obtenerRootCaReniecPem());
     const subject = cert.subject;
 
-    // En producción: salvaguarda fail-closed si no hay perfil de hardware DNIe certificado
-    if (isProduction) {
+    // En producción: salvaguarda fail-closed si no hay raíces PKI RENIEC configuradas
+    if (isProduction && !tieneRootReniec) {
       throw new AppError({
         status: 422,
         code: 'IDENTIDAD_CERTIFICADO_NO_CONFIGURADA',
@@ -167,12 +183,20 @@ export class CertificateIdentityExtractor {
     }
 
     const esEmisorReniec = /RENIEC|ECEP/i.test(cert.issuer);
+    if (isProduction && !esEmisorReniec) {
+      throw new AppError({
+        status: 422,
+        code: 'IDENTIDAD_CERTIFICADO_NO_CONFIGURADA',
+        message: 'En producción solo se admiten certificados emitidos por la jerarquía oficial RENIEC / ECEP.',
+      });
+    }
+
     return {
       numeroDocumento: dni,
       nombreCompleto,
       fuente: esEmisorReniec ? 'RENIEC_DNIE_PROFILE' : 'TEST_FIXTURE_PROFILE',
       campoUtilizado,
-      nivelConfianza: esEmisorReniec && process.env.DNIE_ROOT_CA_PEM ? 'CERTIFICADO_OFICIAL_RENIEC' : 'TEST_ONLY',
+      nivelConfianza: esEmisorReniec && tieneRootReniec ? 'CERTIFICADO_OFICIAL_RENIEC' : 'TEST_ONLY',
     };
   }
 }
@@ -276,8 +300,9 @@ export class DnieTrustStore {
 
     // 3. Si no hay CAs de confianza registradas (por ejemplo desarrollo/test o fallback de entorno)
     if (this.roots.length === 0) {
-      if (process.env.DNIE_ROOT_CA_PEM) {
-        this.registrarRootCA(process.env.DNIE_ROOT_CA_PEM);
+      const caPem = obtenerRootCaReniecPem();
+      if (caPem) {
+        this.registrarRootCA(caPem);
       } else if (entorno !== 'production' && process.env.APP_ENV !== 'production') {
         this.registrarRootCA(SIGD_ROOT_CA_DEV_PEM);
       }

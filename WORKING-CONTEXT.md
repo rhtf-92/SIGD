@@ -2197,3 +2197,37 @@ Salvaguradas: Aborta inmediatamente si `NODE_ENV === 'production'`.
   - Prueba empírica en BD PostgreSQL temporal vacía (`sigd_prod_verify_tmp`): `npm --prefix backend run migrate:prod` aplicó **83 scripts** en orden (`M01..M84`), segunda corrida reportó `0` nuevas (idempotente), contrato verificado **`72` TUPA | `17` áreas vigentes | `11` programas | `0` `[Provisional Lab]`**; `npm --prefix backend run bootstrap:admin` creó y actualizó idempotente `admin.prod.test | SUPERADMINISTRADOR | DIR`; BD temporal eliminada e intacta `sigd_lab` (`127.0.0.1:3001/health -> ok`, `/ready -> ok`).
   - Tests nuevos: **[production-bootstrap.spec.ts](file:///c:/Users/Geric/Desktop/WorkSpace/SIGD/backend/tests/unit/db/production-bootstrap.spec.ts)** (`4/4` PASS) y **[production-hardening.spec.ts](file:///c:/Users/Geric/Desktop/WorkSpace/SIGD/backend/tests/unit/middleware/production-hardening.spec.ts)** (`4/4` PASS).
   - Builds y suite completa: `npm --prefix backend run build` (`tsc`) `0`, `npm --prefix backend test -- --run tests/unit` (**139 passed | 1 skipped (140)**, **0 failed**) y `npm --prefix frontend run build` (`tsc --noEmit && vite build`) `0`.
+
+### 109. Despliegue Productivo en Vivo — Oracle Cloud Always Free (`E2.1.Micro`) + Cloud Services (2026-12-08)
+- **Infraestructura Activa (`\$0/mes`, 24/7 sin cold-start):**
+  - **Servidor Web / Reverse Proxy:** VM Oracle Cloud Always Free **`sigd-suiza-prod`** (`VM.Standard.E2.1.Micro`, `1` OCPU, `1` GB RAM + `/swapfile` `4` GB, `100` GB disco, Ubuntu 24.04 x86_64) en `us-ashburn-1` (`AD-2`), IP pública `143.47.126.129`, puertos `22`/`80`/`443` habilitados en `Default Security List for vcn-sigd-prod` y `iptables` (`netfilter-persistent`), Docker `29.10.1` + Docker Compose `v5.8.1`.
+  - **Dominio y TLS:** **`https://sigd-suiza.duckdns.org`** (DuckDNS -> `143.47.126.129`) con certificado automático **Let's Encrypt** emitido por `sigd_prod_caddy` (`caddy:2-alpine`).
+  - **Stack Ligero en Repo:** **[docker-compose.oracle-micro.yml](file:///c:/Users/Geric/Desktop/WorkSpace/SIGD/docker-compose.oracle-micro.yml)** y **[.env.oracle-micro.example](file:///c:/Users/Geric/Desktop/WorkSpace/SIGD/.env.oracle-micro.example)** (`.env.oracle-micro` protegido en **[.gitignore](file:///c:/Users/Geric/Desktop/WorkSpace/SIGD/.gitignore)**). El contenedor `sigd_prod_app` (`NODE_OPTIONS=--max-old-space-size=512`, `DB_POOL_MAX=6`, `DB_SSL=true`) se compiló en `linux/amd64` y se cargó en la VM (`94f4f2ce4b55`).
+  - **Servicios Gestionados Externos (Capa Gratuita):**
+    - **PostgreSQL:** Neon Serverless (`us-east-1`, conexión directa sin pooler, `?sslmode=require`) con migraciones `PRODUCTION_2026_V1` (`M01..M84`) aplicadas y verificadas.
+    - **Redis TLS:** Upstash (`sigd-redis`, `us-east-1`, `rediss://`) verificado en arranque (`DOC-01`).
+    - **Object Storage S3:** Supabase Storage (`sigd-bartra-demo`, `us-west-2`, bucket privado `sigd-expedientes`).
+    - **Correo SMTP:** Gmail institucional configurado vía variables en `/home/ubuntu/sigd/.env.oracle-micro` (`chmod 600` en la VM; sin secretos en el repo).
+- **Bootstrap Inicial de Acceso (`SUPERADMINISTRADOR`):**
+  - Cuenta creada vía `bootstrap-superadmin.js` dentro de `sigd_prod_app`: usuario `admin.suiza` (`Carlos Alberto Mendoza Saldaña`, correo `direccion@iestpsuiza.edu.pe`, área `DIR`, sin etiquetas `lab`/`demo`).
+- **Verificación HTTPS en Vivo (`2026-12-08`):**
+  - `GET https://sigd-suiza.duckdns.org/health` -> `200 OK` (`status=ok`, `estado=UP`).
+  - `GET https://sigd-suiza.duckdns.org/ready` -> `200 OK` (`status=ok`, `estado=READY`).
+  - `GET https://sigd-suiza.duckdns.org/` -> `200 OK` (SPA React servida por `sigd_prod_caddy` con HTTPS válido).
+  - `POST https://sigd-suiza.duckdns.org/api/v1/auth/login` (`identificador: admin.suiza`) -> `200 OK` (`accessToken`, `refreshToken`, `rol: SUPERADMINISTRADOR`).
+  - `GET https://sigd-suiza.duckdns.org/demo-pay/probe` -> no expone checkout demo (`HAS_CHECKOUT_HTML=False`).
+
+### 110. Puente Windows DNIe, Migración M85 y 6 Casos Listos Antes de Firma en Producción (`2026-12-08`)
+- **Trust Store Oficial RENIEC + Puente Local USB Windows (`http://127.0.0.1:4789`):**
+  - **[reniec-iofe-ca.pem](file:///c:/Users/Geric/Desktop/WorkSpace/SIGD/backend/src/assets/certs/reniec-iofe-ca.pem):** certificados públicos CA raíz/intermedios RENIEC/ECERNEP (`3` bloques PEM) cargados vía `DNIE_ROOT_CA_FILE` en producción (`sigd_prod_app:/app/backend/src/assets/certs/reniec-iofe-ca.pem`) desde **[dnieFirma.service.ts](file:///c:/Users/Geric/Desktop/WorkSpace/SIGD/backend/src/domains/docucore/dnieFirma.service.ts)** y **[memorandosFirma.service.ts](file:///c:/Users/Geric/Desktop/WorkSpace/SIGD/backend/src/domains/docucore/memorandosFirma.service.ts)**, con suite **[dnie-reniec-prod.spec.ts](file:///c:/Users/Geric/Desktop/WorkSpace/SIGD/backend/tests/unit/domains/docucore/dnie-reniec-prod.spec.ts)** (`dnie-reniec-prod.spec.ts` + `dnie-firma-5i.spec.ts`: `30 passed`).
+  - **[dnie-local-bridge.ts](file:///c:/Users/Geric/Desktop/WorkSpace/SIGD/backend/src/tools/dnie-local-bridge.ts):** servicio HTTP local Windows (`127.0.0.1:4789`, `npm --prefix backend run dnie:bridge`) con CORS para `https://sigd-suiza.duckdns.org` y Private Network Access (`Access-Control-Allow-Private-Network: true`), `GET /estado` y `POST /firmar`.
+  - **[Dockerfile](file:///c:/Users/Geric/Desktop/WorkSpace/SIGD/Dockerfile)** y **[docker-compose.oracle-micro.yml](file:///c:/Users/Geric/Desktop/WorkSpace/SIGD/docker-compose.oracle-micro.yml):** actualizados con `VITE_DNIE_BRIDGE_URL=http://127.0.0.1:4789` y `DNIE_ROOT_CA_FILE`, compilados y desplegados en `sigd_prod_app` (`143.47.126.129`).
+- **Migración Incremental M85 (+ Rollback):**
+  - **[85_sigd_workflows_5_procedimientos_m82.sql](file:///c:/Users/Geric/Desktop/WorkSpace/SIGD/backend/migraciones/85_sigd_workflows_5_procedimientos_m82.sql)** (y rollback **[85_sigd_workflows_5_procedimientos_m82_rollback.sql](file:///c:/Users/Geric/Desktop/WorkSpace/SIGD/backend/migraciones/rollbacks/85_sigd_workflows_5_procedimientos_m82_rollback.sql)**): asigna en `sigd_rut.workflow_procedimiento_config` las versiones `V2.0` (`WF_TUPA_DOC_SDA_DIR:V2.0`, `WF_TUPA_DOC_SDA_SDA:V2.0`, `WF_TUPA_DOC_DIR_DIR:V2.0`) a los 5 procedimientos habilitados en M82 (`p4-fila-16`, `p5-fila-05`, `p5-fila-08`, `p6-fila-02`, `p6-fila-03`). Aplicada y verificada en Neon (`wf_cnt = 1` en los 5).
+- **6 Casos Reales Listos en Vivo Antes de Firma (`https://sigd-suiza.duckdns.org/`, `0` firmas aún):**
+  1. `SOL-2026-000001` (`2b6f07d7-dfff-42c0-aa0a-256c3b1a8be4`): Venta de Patos BB (`p2-fila-10`, S/ 45.00), estado `PENDIENTE_AUTORIZACION_SALIDA` en `COORD_PAGR` (`coord.pagr`).
+  2. `SOL-2026-000002` (`c15d8dfe-e400-4e81-a62b-e48d6333377b`): Venta de Mangos (`p2-fila-09`, S/ 30.00), estado `PENDIENTE_AUTORIZACION_SALIDA` en `COORD_MFOR` (`coord.mfor`).
+  3. `EXP-2026-000001` (`e432cf54-fef9-4252-b3a6-89634ebe3a40`): Alquiler del Auditorio (`p2-fila-06`), estado `EN_FIRMA` en `DIR` (`director.suiza`).
+  4. `EXP-2026-000002` (`816b33ed-99ef-4aa4-9094-7b371b460898`): Certificado de Inglés (`p1-fila-06`), estado `EN_FIRMA` en `DIR` (`director.suiza`).
+  5. `EXP-2026-000003` (`6dc6087c-6153-44f2-8c2d-d6be9e27d945`): Certificado de Estudios Superiores (`p4-fila-06`), estado `EN_FIRMA` en `DIR` (`director.suiza`, paso `6/6`).
+  6. `EXP-2026-000004` (`2e96eb89-ad1f-47ed-b1d2-a5a053de3b0e`): Constancias (`p5-fila-08`), estado `EN_FIRMA` en `SDA` (`subdirector.suiza`, paso `6/6`).

@@ -25,6 +25,7 @@
     "migrate": "tsx src/db/migrate-cli.ts",
     "migrate:prod": "tsx src/db/migrate-cli.ts --profile=PRODUCTION_2026_V1",
     "bootstrap:admin": "tsx src/tools/bootstrap-superadmin.ts",
+    "dnie:bridge": "tsx src/tools/dnie-local-bridge.ts",
     "smoke:conmutation": "tsx tests/smoke_conmutation_test.ts",
     "seed:lab": "tsx src/tools/seed-lab.ts",
     "db:reset-demo": "tsx src/tools/reset-demo-dev.ts",

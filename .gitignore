@@ -43,6 +43,7 @@ venv/
 !.env.oracle-micro.example
 !backend/.env.example
 !frontend/.env.example
+!backend/src/assets/certs/reniec-iofe-ca.pem
 
 # --- Logs del Sistema y Gestores de Paquetes ---
 *.log

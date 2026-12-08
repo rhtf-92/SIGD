@@ -76,7 +76,7 @@ export class MemorandosFirmaService {
   public async obtenerEstadoMecanismo(pool: Pool): Promise<EstadoMecanismoFirmaMemorando> {
     const tablaM59Existe = await this.tablaFirmaInternaExiste(pool);
     const esProduccion = process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production';
-    const tieneRootReniec = Boolean(process.env.DNIE_ROOT_CA_PEM?.trim());
+    const tieneRootReniec = Boolean(process.env.DNIE_ROOT_CA_PEM?.trim() || process.env.DNIE_ROOT_CA_FILE?.trim());
     const tieneHostsRefirma = Boolean(process.env.REFIRMA_HOSTS_PERMITIDOS?.trim());
 
     const observaciones: string[] = [
