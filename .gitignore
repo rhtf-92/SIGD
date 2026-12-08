@@ -33,12 +33,14 @@ venv/
 .env.test.local
 .env.production.local
 .env.oracle
+.env.oracle-micro
 .env.*.local
 *.pem
 *.key
 *.cert
 !.env.example
 !.env.oracle.example
+!.env.oracle-micro.example
 !backend/.env.example
 !frontend/.env.example
 

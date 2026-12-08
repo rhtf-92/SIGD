@@ -1,0 +1,103 @@
+# ==============================================================================
+# SIGD IESTP "Suiza" — Stack Ligero para Oracle Cloud Always Free (VM.Standard.E2.1.Micro)
+# Incluye:
+#   - Aplicación SIGD unificada (Frontend React + Backend Express, NODE_OPTIONS=512MB)
+#   - Caddy Reverse Proxy con HTTPS automático (Let's Encrypt) y SSE streaming
+# Servicios externos gratuitos requeridos en `.env.oracle-micro`:
+#   - PostgreSQL 17/18 serverless (Neon, DB_SSL=true)
+#   - Redis TLS (Upstash rediss://)
+#   - S3 Storage (Supabase Storage S3 compatible)
+#
+# Uso en el servidor Ubuntu:
+#   docker compose --env-file .env.oracle-micro -f docker-compose.oracle-micro.yml up -d --build
+# ==============================================================================
+
+services:
+  sigd:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sigd_prod_app
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: "--max-old-space-size=512"
+      PORT: "3000"
+      DB_POOL_MAX: "6"
+      DB_SSL: "true"
+      DATABASE_URL: ${DATABASE_URL:?Defina DATABASE_URL de Neon en .env.oracle-micro}
+      REDIS_URL: ${REDIS_URL:?Defina REDIS_URL rediss:// de Upstash en .env.oracle-micro}
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Defina AUTH_JWT_SECRET (>=32 chars) en .env.oracle-micro}
+      DEMO_QR_SECRET: ${DEMO_QR_SECRET:?Defina DEMO_QR_SECRET (>=32 chars) en .env.oracle-micro}
+      DEMO_QR_ENABLED: "false"
+      SERVE_STATIC_FRONTEND: "true"
+      DISABLE_EMBEDDED_VITE: "true"
+      SEED_DEMO_ON_BOOT: "false"
+      SIGD_MIGRATION_PROFILE: PRODUCTION_2026_V1
+      MIGRATE_ON_BOOT: "true"
+      STORAGE_DRIVER: s3
+      DISABLE_S3: "false"
+      S3_ENDPOINT: ${S3_ENDPOINT:?Defina S3_ENDPOINT de Supabase en .env.oracle-micro}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-sigd-expedientes}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Defina S3_ACCESS_KEY en .env.oracle-micro}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?Defina S3_SECRET_KEY en .env.oracle-micro}
+      S3_FORCE_PATH_STYLE: "${S3_FORCE_PATH_STYLE:-true}"
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?Defina PUBLIC_DOMAIN (ej. sigd-suiza.duckdns.org) en .env.oracle-micro}
+      CORS_ORIGIN: https://${PUBLIC_DOMAIN:?}
+      FRONTEND_URL: https://${PUBLIC_DOMAIN:?}
+      HOST_PUBLICO: https://${PUBLIC_DOMAIN:?}
+      REFIRMA_HOSTS_PERMITIDOS: ${PUBLIC_DOMAIN:?}
+      REFIRMA_EXIGIR_HTTPS: "true"
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_SECURE: ${SMTP_SECURE:-true}
+      SMTP_USER: ${SMTP_USER:?Defina SMTP_USER en .env.oracle-micro}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?Defina SMTP_PASSWORD en .env.oracle-micro}
+      SMTP_FROM: ${SMTP_FROM:-SIGD IESTP Suiza <no-reply@iestp-suiza.edu.pe>}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          Promise.all([fetch('http://127.0.0.1:3000/health'), fetch('http://127.0.0.1:3000/ready')])
+          .then(async ([h, r]) => {
+            if (!h.ok || !r.ok) process.exit(1);
+            const hb = await h.json();
+            const rb = await r.json();
+            if (hb.status !== 'ok' || rb.status !== 'ok' || rb.estado !== 'READY') process.exit(1);
+          }).catch(() => process.exit(1))
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 90s
+    networks:
+      - sigd_net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: sigd_prod_caddy
+    restart: unless-stopped
+    depends_on:
+      sigd:
+        condition: service_healthy
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?Defina PUBLIC_DOMAIN en .env.oracle-micro}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/oracle/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data_oracle_micro:/data
+      - caddy_config_oracle_micro:/config
+    networks:
+      - sigd_net
+
+networks:
+  sigd_net:
+    driver: bridge
+
+volumes:
+  caddy_data_oracle_micro:
+  caddy_config_oracle_micro:
