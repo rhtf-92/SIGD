@@ -105,10 +105,10 @@ function validatePaso1(data: TramiteWizardFormData): StepValidationResult {
     ];
   }
 
-  // Validación de programa de estudios (mandatorio para persona natural)
-  if (solicitante.tipoPersona === "NATURAL" && !solicitante.programaEstudios?.trim()) {
+  // Validación de programa de estudios (opcional en identificación para permitir trámites generales y alquileres)
+  if (solicitante.tipoPersona === "NATURAL" && solicitante.programaEstudios && !solicitante.programaEstudios.trim()) {
     errors.programaEstudios = [
-      "Seleccione el programa de estudios oficial del IESTP Suiza.",
+      "Seleccione un programa de estudios oficial válido.",
     ];
   }
 

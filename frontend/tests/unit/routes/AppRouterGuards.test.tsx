@@ -302,7 +302,7 @@ describe('AppRouter — Fail-Closed Route Guards y Segmentación Modular RBAC', 
         },
       });
       renderWithProviders('/tesoreria');
-      expect((await screen.findAllByText(/Módulo de Tesorería/i)).length).toBeGreaterThan(0);
+      expect((await screen.findAllByText(/Tesorería Institucional/i)).length).toBeGreaterThan(0);
     });
   });
 
@@ -323,7 +323,7 @@ describe('AppRouter — Fail-Closed Route Guards y Segmentación Modular RBAC', 
 
     it('permite acceso a /tesoreria para rol TESORERIA', async () => {
       renderWithProviders('/tesoreria');
-      expect((await screen.findAllByText(/Módulo de Tesorería/i)).length).toBeGreaterThan(0);
+      expect((await screen.findAllByText(/Tesorería Institucional/i)).length).toBeGreaterThan(0);
     });
 
     it('bloquea acceso a /administracion para rol TESORERIA', () => {

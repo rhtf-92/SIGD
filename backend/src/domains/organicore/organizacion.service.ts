@@ -624,6 +624,14 @@ export class OrganizacionService {
       });
     }
 
+    // Regla RBAC-03: Cuando está configurada como temporal (o invocada vía API RBAC-03), exigir fecha de finalización
+    if (input.esTemporal === true && !fechaHasta) {
+      throw new ValidationError({
+        message: 'Las responsabilidades temporales (encargaturas, suplencias y delegaciones) requieren una fecha de finalización definida.',
+        invalidParams: [{ name: 'vigenteHasta', reason: 'No se permiten encargaturas temporales abiertas sin vigenciaHasta' }],
+      });
+    }
+
     const cliente = await this.pool.connect();
     try {
       await cliente.query('BEGIN');

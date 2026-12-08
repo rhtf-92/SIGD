@@ -16,9 +16,13 @@ export class ServicioFoliacionRutaDoc {
     const folios = await this.repositorio.listar(idExpediente);
     return Promise.all(folios.map(async (folio) => {
       const metadata = await this.metadata.obtenerMetadataDocumento(folio.idDocumento);
-      return { ...folio, nombre: metadata.nombre ?? null, tipo: metadata.tipo ?? null,
+      return {
+        ...folio,
+        nombre: metadata.nombre ?? folio.nombre ?? null,
+        tipo: metadata.tipo ?? folio.tipo ?? null,
         rango: `F. ${String(folio.folioInicio).padStart(4, '0')} a F. ${String(folio.folioFin).padStart(4, '0')}`,
-        checksumSha256: metadata.checksumSha256 ?? null };
+        checksumSha256: metadata.checksumSha256 ?? folio.checksumSha256 ?? null,
+      };
     }));
   }
 }

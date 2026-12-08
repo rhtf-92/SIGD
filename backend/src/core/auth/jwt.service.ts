@@ -7,6 +7,8 @@ export interface ClaimsJwt {
   iat: number;
   exp: number;
   typ: 'access';
+  tv?: number;
+  ctx?: 'PERSONAL' | 'INSTITUCIONAL';
 }
 
 export interface OpcionesFirma {
@@ -15,6 +17,8 @@ export interface OpcionesFirma {
   expiraSegundos?: number;
   ahora?: number;
   secreto?: string;
+  tv?: number | null;
+  ctx?: 'PERSONAL' | 'INSTITUCIONAL';
 }
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
@@ -42,12 +46,17 @@ export function secretoJwt(env: NodeJS.ProcessEnv = process.env): string {
 
 export function firmarTokenAcceso(opciones: OpcionesFirma): string {
   const ahora = Math.floor((opciones.ahora ?? Date.now()) / 1000);
+  // SEG-03: Todo token firmado por defecto lleva versión de sesión (tv >= 1).
+  // Si se pasa explícitamente tv: null, se omite para permitir pruebas de tokens maliciosos sin tv.
+  const tvEfectivo = opciones.tv === null ? undefined : (opciones.tv ?? 1);
   const claims: ClaimsJwt = {
     sub: opciones.sub,
     roles: opciones.roles ?? [],
     iat: ahora,
     exp: ahora + (opciones.expiraSegundos ?? 900),
     typ: 'access',
+    ...(typeof tvEfectivo === 'number' ? { tv: tvEfectivo } : {}),
+    ...(opciones.ctx ? { ctx: opciones.ctx } : {}),
   };
 
   const encabezado = base64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));

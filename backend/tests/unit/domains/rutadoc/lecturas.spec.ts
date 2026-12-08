@@ -152,7 +152,11 @@ describe('ServicioSlaRutaDoc', () => {
       .resolves.toContain('2026-10-13');
   });
   it('admite fechas extraordinarias y listas anuales sustituibles sin tocar el motor', async () => {
-    const calendario = new CalendarioLaboralRutaDoc({ diasNoLaborables: ['2026-09-29'], fechasAnuales: [{ mes: 1, dia: 2 }] });
+    const calendario = new CalendarioLaboralRutaDoc({
+      diasNoLaborables: ['2026-09-29'],
+      fechasAnuales: [{ mes: 1, dia: 2 }],
+      incluirFeriadosNacionalesPeru: false,
+    });
     await expect(calendario.obtenerDiasNoLaborables('2026-09-28', '2026-09-30')).resolves.toEqual(['2026-09-29']);
     await expect(calendario.obtenerDiasNoLaborables('2026-01-01', '2026-01-03')).resolves.toEqual(['2026-01-02']);
   });

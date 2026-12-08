@@ -78,7 +78,7 @@ describe("Fase 5J Frontend: Consulta Pública, Casilla y Notificaciones", () => 
       mensajeLegal: "Información pública Ley N° 29733.",
     };
 
-    vi.mocked(apiClient.get).mockResolvedValue({ data: mockExpedientePublico } as any);
+    vi.mocked(apiClient.post).mockResolvedValue({ data: mockExpedientePublico } as any);
 
     renderWithProviders(<ConsultaPublicaPage />, "/consulta");
 
@@ -92,6 +92,10 @@ describe("Fase 5J Frontend: Consulta Pública, Casilla y Notificaciones", () => 
     await userEvent.click(botonBuscar);
 
     await waitFor(() => {
+      expect(apiClient.post).toHaveBeenCalledWith("/api/v1/tramites/consulta-publica", {
+        cut: "EXP-2026-000100",
+        documento: "45678901",
+      });
       expect(screen.getByRole("heading", { level: 2, name: "EXP-2026-000100" })).toBeInTheDocument();
       expect(screen.getByText(/en proceso/i)).toBeInTheDocument();
       expect(screen.getByText("En revisión por el área responsable")).toBeInTheDocument();
@@ -105,7 +109,7 @@ describe("Fase 5J Frontend: Consulta Pública, Casilla y Notificaciones", () => 
   });
 
   it("ConsultaPublicaPage: maneja respuesta uniforme 404 ante CUT inexistente o documento erróneo", async () => {
-    vi.mocked(apiClient.get).mockRejectedValue({
+    vi.mocked(apiClient.post).mockRejectedValue({
       response: {
         status: 404,
         data: { detail: "Consulta no disponible para los datos proporcionados." },

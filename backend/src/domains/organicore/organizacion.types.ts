@@ -162,6 +162,7 @@ export interface CrearResponsabilidadTemporalInput {
   numeroDocumentoSustento?: string | null;
   fechaDocumentoSustento?: string | null;
   alcance?: AlcanceDelegacion | null;
+  esTemporal?: boolean;
 }
 
 export interface FinalizarResponsabilidadInput {

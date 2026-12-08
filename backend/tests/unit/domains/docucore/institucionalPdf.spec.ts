@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
 import { a4GeneratorService } from '../../../../src/domains/docucore/a4Generator.service.js';
 import { CvdStampService } from '../../../../src/domains/docucore/cvdStamp.service.js';
-import { cargarLogoInstitucionalPng } from '../../../../src/domains/docucore/institucionalPdf.helper.js';
+import {
+  cargarLogoInstitucionalPng,
+  cuerpoYaTerminaConDespedida,
+} from '../../../../src/domains/docucore/institucionalPdf.helper.js';
+import { MemorandoPdfService } from '../../../../src/domains/docucore/memorandoPdf.service.js';
 import { documentoStorageService } from '../../../../src/core/storage/documento-storage.service.js';
 import { generarCedulaAcusePdf } from '../../../../src/domains/identicore/cedulaAcuse.service.js';
 import { generarPdfInforme } from '../../../../src/modules/reportes/pdf-minimo.service.js';
@@ -122,5 +126,43 @@ describe('Estandarización Institucional de Generadores PDF (IESTP "Suiza")', ()
     expect(raw).toContain('P\\341gina 2 de 2');
     const loaded = await PDFDocument.load(buf);
     expect(loaded.getPageCount()).toBe(2);
+  });
+
+  it('cuerpoYaTerminaConDespedida detecta despedida final en texto plano y Tiptap AST para no duplicar Atentamente', () => {
+    expect(cuerpoYaTerminaConDespedida('Sírvase dar cumplimiento.\n\nAtentamente')).toBe(true);
+    expect(cuerpoYaTerminaConDespedida('Estimado,\nAtentamente,')).toBe(true);
+    expect(cuerpoYaTerminaConDespedida('Texto de cuerpo sin despedida.')).toBe(false);
+    expect(
+      cuerpoYaTerminaConDespedida('fallback', {
+        content: [
+          { type: 'paragraph', content: [{ type: 'text', text: 'Agradecemos su atención.' }] },
+          { type: 'paragraph', content: [{ type: 'text', text: 'Atentamente,' }] },
+          { type: 'paragraph', content: [] },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      cuerpoYaTerminaConDespedida('fallback', {
+        content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Solo párrafo técnico.' }] }],
+      }),
+    ).toBe(false);
+  });
+
+  it('MemorandoPdfService genera PDF A4 válido en Línea Sobria cuando el cuerpo ya concluye en Atentamente', async () => {
+    const buf = await new MemorandoPdfService().generarPdfPreparadoParaFirmaA4({
+      documento_interno_id: 'MEM-ATTE-01',
+      numero_documento: 'MEMORANDO N.° 000099-2026-IESTP-SUIZA/DIR',
+      sigla_emisor: 'DIR',
+      area_emisora_nombre: 'Dirección General',
+      area_destinataria_nombre: 'Secretaría Académica',
+      asunto: 'Prueba de cierre único',
+      cuerpo: 'Cumpla lo dispuesto.\n\nAtentamente,',
+      fecha_preparacion: '2026-12-06T12:00:00Z',
+      creado_en: '2026-12-06T12:00:00Z',
+    } as any);
+
+    expect(buf.subarray(0, 5).toString('utf-8')).toBe('%PDF-');
+    const loaded = await PDFDocument.load(buf);
+    expect(loaded.getPageCount()).toBe(1);
   });
 });

@@ -7,6 +7,7 @@ import {
   ForbiddenError,
   NotFoundError,
   ValidationError,
+  UnauthorizedError,
 } from '../../../../src/shared/domain/errors/index.js';
 
 vi.mock('../../../../src/audit/bitacora-auditoria.repository.js', () => ({
@@ -31,7 +32,22 @@ describe('SIGD 2026 — MVP Tesorería: Pruebas Unitarias de Dominio y Seguridad
     vi.clearAllMocks();
 
     mockClient = {
-      query: vi.fn().mockResolvedValue({ rows: [], rowCount: 0 }),
+      query: vi.fn().mockImplementation((sql: string) => {
+        if (typeof sql === 'string' && sql.includes('sigd_auth.cuenta_usuario')) {
+          return Promise.resolve({
+            rows: [
+              {
+                id_persona: 'p0000000-0000-4000-8000-000000000002',
+                activo: true,
+                estado_cuenta: 'ACTIVA',
+                id_documento: '88888888',
+              },
+            ],
+            rowCount: 1,
+          });
+        }
+        return Promise.resolve({ rows: [], rowCount: 0 });
+      }),
       release: vi.fn(),
     } as unknown as PoolClient;
 
@@ -409,6 +425,268 @@ describe('SIGD 2026 — MVP Tesorería: Pruebas Unitarias de Dominio y Seguridad
           mockTesoreroId,
         ),
       ).rejects.toThrow(ConflictError);
+    });
+
+    describe('2.7 Control de Segregación de Funciones y Conflicto de Interés (Fase 0)', () => {
+      it('2.7.1 Auto-confirmación rechazada por coincidencia de id_persona (403: CONFLICTO_INTERES_PAGO_PROPIO)', async () => {
+        vi.spyOn(repository, 'obtenerOrdenPorIdConLock').mockResolvedValueOnce({
+          ...ordenBase,
+          solicitante_id: 'persona-tesorero-uuid',
+        });
+
+        // Mock donde la cuenta del tesorero tiene exactamente el mismo id_persona que el solicitante
+        mockClient.query = vi.fn().mockImplementation((sql: string) => {
+          if (typeof sql === 'string' && sql.includes('sigd_auth.cuenta_usuario')) {
+            return Promise.resolve({
+              rows: [
+                {
+                  id_persona: 'persona-tesorero-uuid',
+                  activo: true,
+                  estado_cuenta: 'ACTIVA',
+                  id_documento: '88888888',
+                },
+              ],
+              rowCount: 1,
+            });
+          }
+          return Promise.resolve({ rows: [], rowCount: 0 });
+        });
+
+        await expect(
+          service.confirmarPago(
+            mockOrdenPagoId,
+            { metodoPago: 'EFECTIVO', montoRecibido: 100 },
+            mockTesoreroId,
+          ),
+        ).rejects.toThrow(ForbiddenError);
+
+        expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
+      });
+
+      it('2.7.2 Auto-confirmación rechazada por coincidencia de documento de identidad DNI (403: CONFLICTO_INTERES_PAGO_PROPIO)', async () => {
+        vi.spyOn(repository, 'obtenerOrdenPorIdConLock').mockResolvedValueOnce({
+          ...ordenBase,
+          solicitante_id: 'otra-persona-uuid',
+          dni_solicitante: '44556677',
+          numero_documento_solicitante: '44556677',
+        });
+
+        mockClient.query = vi.fn().mockImplementation((sql: string) => {
+          if (typeof sql === 'string' && sql.includes('sigd_auth.cuenta_usuario')) {
+            return Promise.resolve({
+              rows: [
+                {
+                  id_persona: 'persona-tesorero-uuid',
+                  activo: true,
+                  estado_cuenta: 'ACTIVA',
+                  id_documento: '44556677', // Coincide con DNI del solicitante
+                },
+              ],
+              rowCount: 1,
+            });
+          }
+          return Promise.resolve({ rows: [], rowCount: 0 });
+        });
+
+        await expect(
+          service.confirmarPago(
+            mockOrdenPagoId,
+            { metodoPago: 'EFECTIVO', montoRecibido: 100 },
+            mockTesoreroId,
+          ),
+        ).rejects.toThrow(ForbiddenError);
+
+        expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
+      });
+
+      it('2.7.3 Auto-confirmación rechazada por id_usuario_creador coincidente (403: CONFLICTO_INTERES_PAGO_PROPIO)', async () => {
+        // Se inyecta que el id_usuario_creador de la orden es el mismo tesorero
+        const ordenConUsuarioCreador = {
+          ...ordenBase,
+          solicitante_id: 'otra-persona-uuid',
+          dni_solicitante: '11223344',
+          numero_documento_solicitante: '11223344',
+          id_usuario_creador: mockTesoreroId,
+        };
+        vi.spyOn(repository, 'obtenerOrdenPorIdConLock').mockResolvedValueOnce(ordenConUsuarioCreador as any);
+
+        mockClient.query = vi.fn().mockImplementation((sql: string) => {
+          if (typeof sql === 'string' && sql.includes('sigd_auth.cuenta_usuario')) {
+            return Promise.resolve({
+              rows: [
+                {
+                  id_persona: 'persona-tesorero-uuid',
+                  activo: true,
+                  estado_cuenta: 'ACTIVA',
+                  id_documento: '88888888',
+                },
+              ],
+              rowCount: 1,
+            });
+          }
+          return Promise.resolve({ rows: [], rowCount: 0 });
+        });
+
+        await expect(
+          service.confirmarPago(
+            mockOrdenPagoId,
+            { metodoPago: 'EFECTIVO', montoRecibido: 100 },
+            mockTesoreroId,
+          ),
+        ).rejects.toThrow(ForbiddenError);
+
+        expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
+      });
+
+      it('2.7.4 Confirmación permitida cuando el solicitante es un ciudadano distinto', async () => {
+        vi.spyOn(repository, 'obtenerOrdenPorIdConLock').mockResolvedValueOnce({
+          ...ordenBase,
+          solicitante_id: 'ciudadano-legitimo-uuid',
+          dni_solicitante: '77889900',
+          numero_documento_solicitante: '77889900',
+        });
+        vi.spyOn(repository, 'obtenerSiguienteCodigoRecibo').mockResolvedValueOnce('REC-2026-000099');
+        vi.spyOn(repository, 'actualizarOrdenAConfirmada').mockResolvedValueOnce();
+        vi.spyOn(repository, 'obtenerOrdenPorId').mockResolvedValueOnce({
+          ...ordenBase,
+          solicitante_id: 'ciudadano-legitimo-uuid',
+          estado: 'CONFIRMADO',
+          codigo_recibo: 'REC-2026-000099',
+          monto_recibido: '100.00',
+          metodo_pago: 'EFECTIVO',
+        });
+
+        mockClient.query = vi.fn().mockImplementation((sql: string) => {
+          if (typeof sql === 'string' && sql.includes('sigd_auth.cuenta_usuario')) {
+            return Promise.resolve({
+              rows: [
+                {
+                  id_persona: 'tesorero-distinto-uuid',
+                  activo: true,
+                  estado_cuenta: 'ACTIVA',
+                  id_documento: '11112222',
+                },
+              ],
+              rowCount: 1,
+            });
+          }
+          return Promise.resolve({ rows: [], rowCount: 0 });
+        });
+
+        const resultado = await service.confirmarPago(
+          mockOrdenPagoId,
+          { metodoPago: 'EFECTIVO', montoRecibido: 100 },
+          mockTesoreroId,
+        );
+
+        expect(resultado.estado).toBe('CONFIRMADO');
+        expect(resultado.codigoRecibo).toBe('REC-2026-000099');
+        expect(mockClient.query).toHaveBeenCalledWith('COMMIT');
+      });
+
+      it('2.7.5 Identidad de operador inactiva o no encontrada es rechazada con fail-closed', async () => {
+        vi.spyOn(repository, 'obtenerOrdenPorIdConLock').mockResolvedValueOnce({
+          ...ordenBase,
+          solicitante_id: 'ciudadano-uuid',
+        });
+
+        // La cuenta existe pero está SUSPENDIDA
+        mockClient.query = vi.fn().mockImplementation((sql: string) => {
+          if (typeof sql === 'string' && sql.includes('sigd_auth.cuenta_usuario')) {
+            return Promise.resolve({
+              rows: [
+                {
+                  id_persona: 'tesorero-uuid',
+                  activo: false,
+                  estado_cuenta: 'SUSPENDIDA',
+                  id_documento: '88888888',
+                },
+              ],
+              rowCount: 1,
+            });
+          }
+          return Promise.resolve({ rows: [], rowCount: 0 });
+        });
+
+        await expect(
+          service.confirmarPago(
+            mockOrdenPagoId,
+            { metodoPago: 'EFECTIVO', montoRecibido: 100 },
+            mockTesoreroId,
+          ),
+        ).rejects.toThrow(ForbiddenError);
+
+        expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
+      });
+
+      it('2.7.6 Discrepancia entre idPersona declarado en token y BD es rechazada', async () => {
+        vi.spyOn(repository, 'obtenerOrdenPorIdConLock').mockResolvedValueOnce({
+          ...ordenBase,
+          solicitante_id: 'ciudadano-uuid',
+        });
+
+        mockClient.query = vi.fn().mockImplementation((sql: string) => {
+          if (typeof sql === 'string' && sql.includes('sigd_auth.cuenta_usuario')) {
+            return Promise.resolve({
+              rows: [
+                {
+                  id_persona: 'tesorero-real-db-uuid',
+                  activo: true,
+                  estado_cuenta: 'ACTIVA',
+                  id_documento: '88888888',
+                },
+              ],
+              rowCount: 1,
+            });
+          }
+          return Promise.resolve({ rows: [], rowCount: 0 });
+        });
+
+        await expect(
+          service.confirmarPago(
+            mockOrdenPagoId,
+            { metodoPago: 'EFECTIVO', montoRecibido: 100 },
+            mockTesoreroId,
+            'id-persona-suplantado-uuid', // Discrepancia intencional
+          ),
+        ).rejects.toThrow(ForbiddenError);
+
+        expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
+      });
+
+      it('2.7.7 Orden con identidad de solicitante nula lanza ValidationError', async () => {
+        vi.spyOn(repository, 'obtenerOrdenPorIdConLock').mockResolvedValueOnce({
+          ...ordenBase,
+          solicitante_id: null as any,
+        });
+
+        mockClient.query = vi.fn().mockImplementation((sql: string) => {
+          if (typeof sql === 'string' && sql.includes('sigd_auth.cuenta_usuario')) {
+            return Promise.resolve({
+              rows: [
+                {
+                  id_persona: 'tesorero-uuid',
+                  activo: true,
+                  estado_cuenta: 'ACTIVA',
+                  id_documento: '88888888',
+                },
+              ],
+              rowCount: 1,
+            });
+          }
+          return Promise.resolve({ rows: [], rowCount: 0 });
+        });
+
+        await expect(
+          service.confirmarPago(
+            mockOrdenPagoId,
+            { metodoPago: 'EFECTIVO', montoRecibido: 100 },
+            mockTesoreroId,
+          ),
+        ).rejects.toThrow(ValidationError);
+
+        expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
+      });
     });
   });
 

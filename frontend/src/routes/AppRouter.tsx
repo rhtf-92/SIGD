@@ -13,6 +13,7 @@ import AdminRoutes from "./AdminRoutes";
 import ProtectedRoute from "./ProtectedRoute";
 import {
   ROLES_ADMIN,
+  ROLES_BANDEJA_EXPEDIENTES,
   ROLES_CIUDADANO,
   ROLES_INSTITUCIONALES,
   ROLES_REPORTES,
@@ -37,6 +38,13 @@ const MisExpedientesPage = lazy(() => import("../pages/tramite/MisExpedientesPag
 const MiPerfilPage = lazy(() => import("../pages/tramite/MiPerfilPage"));
 const TesoreriaPage = lazy(() => import("../pages/tesoreria/TesoreriaPage"));
 const MesaPartesDigitalPage = lazy(() => import("../pages/tramite/MesaPartesDigitalPage"));
+const EntregaSeguraPage = lazy(() => import("../pages/tramite/EntregaSeguraPage"));
+const EntregasPresencialesPage = lazy(() => import("../pages/tramite/EntregasPresencialesPage"));
+const BandejaMemorandosPage = lazy(() => import("../pages/documentos/BandejaMemorandosPage"));
+const EditarMemorandoPage = lazy(() => import("../pages/documentos/EditarMemorandoPage"));
+const BandejaComercialPage = lazy(() => import("../pages/comercial/BandejaComercialPage"));
+const ConsultaComercialPage = lazy(() => import("../pages/tramite/ConsultaComercialPage"));
+const RequerimientosInternosPage = lazy(() => import("../pages/documentos/RequerimientosInternosPage"));
 
 const withSuspense = (Component: React.ComponentType) => (
   <Suspense fallback={<RouteLoadingFallback />}>
@@ -73,7 +81,13 @@ export default function AppRouter() {
         <Route path="/registro" element={<RegistroCiudadanoPage />} />
         <Route path="/consulta" element={<ConsultaPublicaPage />} />
         <Route path="/consulta/:cut" element={<ConsultaPublicaPage />} />
+        <Route path="/consulta-comercial" element={withSuspense(ConsultaComercialPage)} />
+        <Route path="/consulta-comercial/:codigo" element={withSuspense(ConsultaComercialPage)} />
         <Route path="/validador-cvd" element={withSuspense(ValidadorPublicoCvdPage)} />
+        <Route path="/validador-cvd/:cvd" element={withSuspense(ValidadorPublicoCvdPage)} />
+        <Route path="/verificar-recibo/:codigo" element={withSuspense(ValidadorPublicoCvdPage)} />
+        <Route path="/api/v1/validador-cvd/verificar/:cvd" element={withSuspense(ValidadorPublicoCvdPage)} />
+        <Route path="/entrega-segura/:token" element={withSuspense(EntregaSeguraPage)} />
         <Route path="/flujo-validez-legal" element={withSuspense(FlujoValidezLegalPage)} />
         <Route path="/transparencia" element={<Navigate to="/transparencia/normativa" replace />} />
         <Route path="/transparencia/:seccion" element={withSuspense(TransparenciaLegalPage)} />
@@ -127,6 +141,14 @@ export default function AppRouter() {
           path="/ventanilla"
           element={<Navigate to="/tramite/ventanilla-presencial" replace />}
         />
+        <Route
+          path="/entregas-presenciales"
+          element={
+            <ProtectedRoute requiredRoles={ROLES_BANDEJA_EXPEDIENTES}>
+              {withSuspense(EntregasPresencialesPage)}
+            </ProtectedRoute>
+          }
+        />
 
         {/* 4. Bandeja y Detalle Institucional de Expedientes */}
         <Route
@@ -142,6 +164,72 @@ export default function AppRouter() {
           element={
             <ProtectedRoute requiredRoles={ROLES_INSTITUCIONALES}>
               {withSuspense(ExpedienteDetallePage)}
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/bandeja-comercial"
+          element={
+            <ProtectedRoute requiredRoles={ROLES_INSTITUCIONALES}>
+              {withSuspense(BandejaComercialPage)}
+            </ProtectedRoute>
+          }
+        />
+
+        {/* 4.05 DocuCore — Motor de Documentos Institucionales y Memorandos (Fases 5C.1–5D.1) */}
+        <Route
+          path="/documentos/institucionales"
+          element={
+            <ProtectedRoute requiredRoles={ROLES_INSTITUCIONALES}>
+              {withSuspense(BandejaMemorandosPage)}
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/documentos/institucionales/nuevo"
+          element={
+            <ProtectedRoute requiredRoles={ROLES_INSTITUCIONALES}>
+              {withSuspense(EditarMemorandoPage)}
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/documentos/institucionales/:id"
+          element={
+            <ProtectedRoute requiredRoles={ROLES_INSTITUCIONALES}>
+              {withSuspense(EditarMemorandoPage)}
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/documentos/memorandos"
+          element={
+            <ProtectedRoute requiredRoles={ROLES_INSTITUCIONALES}>
+              {withSuspense(BandejaMemorandosPage)}
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/documentos/memorandos/nuevo"
+          element={
+            <ProtectedRoute requiredRoles={ROLES_INSTITUCIONALES}>
+              {withSuspense(EditarMemorandoPage)}
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/documentos/memorandos/:id"
+          element={
+            <ProtectedRoute requiredRoles={ROLES_INSTITUCIONALES}>
+              {withSuspense(EditarMemorandoPage)}
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/requerimientos-internos"
+          element={
+            <ProtectedRoute requiredRoles={ROLES_INSTITUCIONALES}>
+              {withSuspense(RequerimientosInternosPage)}
             </ProtectedRoute>
           }
         />

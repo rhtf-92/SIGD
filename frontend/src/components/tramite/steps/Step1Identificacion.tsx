@@ -221,15 +221,15 @@ export const Step1Identificacion: React.FC<Step1IdentificacionProps> = ({
         <div className="rounded-xl border border-blue-100 bg-blue-50/40 p-4 space-y-2">
           <SearchableSelect
             label="Programa de Estudios (Carrera Profesional)"
-            required
+            required={false}
             options={PROGRAMAS_ESTUDIO_CATALOGO}
             value={data.programaEstudios || ""}
             onChange={(val) => onChange({ programaEstudios: val })}
-            placeholder="Seleccione su carrera profesional..."
+            placeholder="Seleccione su carrera profesional (si aplica)..."
             clearable={true}
             searchPlaceholder="Buscar carrera (ej. Sistemas, Contabilidad, Enfermería)..."
             error={errors.programaEstudios?.[0]}
-            helperText="Catálogo oficial con las 11 carreras técnicas profesionales autorizadas del IESTP Suiza."
+            helperText="Catálogo oficial con las 11 carreras técnicas profesionales del IESTP Suiza. Requerido para trámites académicos; opcional para servicios generales y alquileres."
           />
         </div>
       )}

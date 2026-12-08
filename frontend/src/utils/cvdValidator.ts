@@ -8,7 +8,7 @@
 export const CVD_PATTERN =
   /^CVD-(19|20)\d{2}-(?:[A-Z]{2,6}-\d{6}-[A-F0-9]{4}|[A-F0-9]{8,24}|[A-Z0-9]{2,12}(?:-[A-Z0-9]{2,16})+)$/;
 
-export const CVD_INPUT_MASK_HINT = "CVD-YYYY-RD-XXXXXX-XXXX";
+export const CVD_INPUT_MASK_HINT = "CVD-YYYY-RD-XXXXXX-XXXX o CVD-YYYY-XXXXXXXXXXXXXXXX";
 
 export interface CvdValidation {
   valido: boolean;
@@ -22,38 +22,64 @@ export function normalizarCvd(raw: string): string {
 }
 
 /**
- * Normaliza/aplica máscara de entrada guiada sin mutilar CVDs reales pegados o escritos con guiones
- * (ej. CVD-2026-E6EB33D4D4BC92EC, CVD-2026-MOD-806593 o CVD-2026-RD-000412-892F).
+ * Normaliza/aplica máscara de entrada guiada sin mutilar CVDs reales pegados o escritos
+ * (ej. CVD-2026-2A15ED0907224802, CVD-2026-E6EB33D4D4BC92EC, CVD-2026-MOD-806593 o CVD-2026-RD-000412-892F)
+ * ni recibos institucionales (R-IESTP-..., REC-..., PAG-...).
  */
 export function aplicarMascaraCvd(raw: string): string {
   const normalizado = raw
     .toUpperCase()
     .replace(/[^A-Z0-9-]/g, "")
-    .replace(/-{2,}/g, "-");
+    .replace(/-{2,}/g, "-")
+    .replace(/^-+/, "");
 
-  if (normalizado.includes("-") && normalizado.startsWith("CVD-")) {
+  if (!normalizado) {
+    return "";
+  }
+
+  if (
+    /^(?:R-IESTP|REC|PAG|EXP|CARGO)(?:-|$)/.test(normalizado) ||
+    normalizado.includes("-")
+  ) {
     return normalizado.slice(0, 42);
   }
 
   const limpio = normalizado.replace(/[^A-Z0-9]/g, "");
-  // Quita el prefijo CVD si el usuario lo tecleó para reconstruirlo
-  const sinPrefijo = limpio.startsWith("CVD") ? limpio.slice(3) : limpio;
-  const anio = sinPrefijo.slice(0, 4).replace(/[^0-9]/g, "");
-  let resto = sinPrefijo.slice(4).replace(/[^A-Z0-9]/g, "");
-  const tipo = resto.replace(/[^A-Z]/g, "").slice(0, 6);
-  resto = resto.slice(tipo.length);
-  const correlativo = resto.replace(/[^0-9]/g, "").slice(0, 6);
-  resto = resto.slice(correlativo.length);
-  const sufijo = resto.replace(/[^A-F0-9]/g, "").slice(0, 4);
+  if (limpio.length <= 3 && "CVD".startsWith(limpio)) {
+    return limpio;
+  }
 
-  let out = "CVD";
-  if (anio) out += `-${anio}`;
-  else if (sinPrefijo.length > 0) out += "-";
-  if (tipo) out += `-${tipo}`;
-  else if (sinPrefijo.length > 4) out += "-";
-  if (correlativo) out += `-${correlativo}`;
-  if (sufijo) out += `-${sufijo}`;
-  return out.slice(0, 24);
+  const sinPrefijo = limpio.startsWith("CVD") ? limpio.slice(3) : limpio;
+  if (!sinPrefijo) {
+    return "CVD";
+  }
+
+  if (sinPrefijo.length < 4 || !/^\d{4}/.test(sinPrefijo)) {
+    return (limpio.startsWith("CVD") ? `CVD-${sinPrefijo}` : limpio).slice(0, 42);
+  }
+
+  const anio = sinPrefijo.slice(0, 4);
+  const resto = sinPrefijo.slice(4);
+  if (!resto) {
+    return `CVD-${anio}`;
+  }
+
+  // Solo segmentar automáticamente como tipo-correlativo-sufijo cuando el prefijo del tipo
+  // incluye letras fuera de hex [G-Z] (p. ej. RD, RES, MEM, CERT, MOD), evitando deformar CVDs hexadecimales.
+  const matchTipo = resto.match(/^([A-Z]{2,6})(\d.*)$/);
+  if (matchTipo && /[G-Z]/.test(matchTipo[1])) {
+    const tipo = matchTipo[1];
+    const cola = matchTipo[2];
+    const corr = cola.replace(/[^0-9]/g, "").slice(0, 6);
+    const despuesCorr = cola.slice(corr.length);
+    const sufijo = despuesCorr.replace(/[^A-F0-9]/g, "").slice(0, 4);
+    let out = `CVD-${anio}-${tipo}`;
+    if (corr) out += `-${corr}`;
+    if (sufijo) out += `-${sufijo}`;
+    return out.slice(0, 42);
+  }
+
+  return `CVD-${anio}-${resto}`.slice(0, 42);
 }
 
 /** Extrae el primer CVD embebido en un texto (útil para QR escaneado o PDF). */

@@ -1,5 +1,23 @@
-const apiBaseUrlCrudo =
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:3000/api";
+function resolverApiBaseUrl(): string {
+  const crudo = import.meta.env.VITE_API_BASE_URL;
+  if (crudo) {
+    return crudo
+      .replace(/\/api(\/v\d+)?\/?$/i, "")
+      .replace(/\/+$/, "");
+  }
+
+  if (
+    typeof window !== "undefined" &&
+    window.location &&
+    window.location.hostname &&
+    window.location.hostname !== "localhost" &&
+    window.location.hostname !== "127.0.0.1"
+  ) {
+    return "";
+  }
+
+  return "http://localhost:3000";
+}
 
 /**
  * Prefijo canónico de la API (contrato REST v1 del backend).
@@ -8,20 +26,17 @@ const apiBaseUrlCrudo =
  */
 export const API_PREFIX = "/api/v1";
 
-/**
- * Se normaliza VITE_API_BASE_URL a un origen puro porque las rutas ya incluyen
- * el prefijo canónico. Así se toleran las tres convenciones que conviven en el
- * repositorio (`http://host`, `http://host/api`, `http://host/api/v1`) sin
- * producir `/api/v1/v1` ni `/api/v1/api/v1`.
- */
-const apiBaseUrl = apiBaseUrlCrudo
-  .replace(/\/api(\/v\d+)?\/?$/i, "")
-  .replace(/\/+$/, "");
+export function esModoLaboratorio(): boolean {
+  return import.meta.env.VITE_LAB_MODE === "true";
+}
+
+const apiBaseUrl = resolverApiBaseUrl();
 
 export const env = {
   apiBaseUrl,
   apiPrefix: API_PREFIX,
   isDevelopment: import.meta.env.DEV,
+  isLabMode: import.meta.env.VITE_LAB_MODE === "true",
   enableMocks: import.meta.env.VITE_ENABLE_MOCKS === "true",
 } as const;
 

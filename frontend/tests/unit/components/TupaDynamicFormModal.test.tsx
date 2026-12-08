@@ -165,7 +165,7 @@ describe('TupaDynamicFormModal — Motor de Formularios Dinámicos TUPA 2026', (
     await user.clear(inputCantidad);
     await user.type(inputCantidad, '5');
 
-    const inputTelefono = screen.getByLabelText(/Teléfono \/ WhatsApp/i);
+    const inputTelefono = screen.getByLabelText(/Teléfono de contacto/i);
     await user.type(inputTelefono, '961123456');
 
     // Avanzar a Paso 3: Revisión
@@ -196,7 +196,7 @@ describe('TupaDynamicFormModal — Motor de Formularios Dinámicos TUPA 2026', (
     await actor.clear(inputCantidad);
     await actor.type(inputCantidad, '5');
 
-    await actor.type(screen.getByLabelText(/Teléfono \/ WhatsApp/i), '961123456');
+    await actor.type(screen.getByLabelText(/Teléfono de contacto/i), '961123456');
     await actor.click(screen.getByRole('button', { name: /Revisar Resumen/i }));
 
     // Paso 3: Enviar
@@ -259,6 +259,7 @@ describe('TupaDynamicFormModal — Motor de Formularios Dinámicos TUPA 2026', (
     ['p2-fila-09', 'VENTA_BIEN', false, 'cantidad'],
     ['p2-fila-06', 'ALQUILER', false, 'fechaEvento'],
     ['p5-fila-01', 'ACADEMICO', false, 'programaEstudios'],
+    ['p1-fila-07', 'ACADEMICO', false, 'idioma'],
     ['p3-fila-08', 'SERVICIO', false, 'detalleServicio'],
     ['p1-fila-01', 'ACTUACION_INTERNA', false, 'motivoInterno'],
     ['p4-fila-01', 'OTRO', false, 'asuntoPetitorio'],
@@ -268,5 +269,88 @@ describe('TupaDynamicFormModal — Motor de Formularios Dinámicos TUPA 2026', (
     expect(def?.tipoFormulario).toBe(tipo);
     expect(def?.generaExpediente).toBe(generaCut);
     expect(def?.campos.some((actual) => actual.nombre === campo)).toBe(true);
+  });
+
+  it('permite a un visitante sin sesión registrar servicio académico de Centro de Idiomas (p1-fila-07) sin bloqueo', async () => {
+    useAuthStore.setState({
+      accessToken: null,
+      refreshToken: null,
+      usuario: null,
+      isAuthenticated: false,
+    });
+    const user = userEvent.setup();
+    const onExito = vi.fn();
+
+    globalThis.fetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/requisitos')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({
+            procedimientoId: 'proc-idiomas',
+            codigoRef: 'p1-fila-07',
+            denominacion: 'Centro de Idiomas',
+            generaExpediente: false,
+            totalRequisitos: 1,
+            totalAnexosDigitales: 0,
+            totalAnexosObligatorios: 0,
+            requisitos: [
+              {
+                idRequisito: 'req-1',
+                idProcedimiento: 'proc-idiomas',
+                registroVersionId: null,
+                nombre: 'Comprobante de Pago de Derecho de Idiomas',
+                descripcion: null,
+                tipoRequisito: 'FINANCIERO',
+                esAnexoDigital: false,
+                obligatorio: true,
+                orden: 1,
+                formatosPermitidos: 'application/pdf',
+                activo: true,
+                fuenteOriginal: 'TUPA 2026',
+                anexo: null,
+              },
+            ],
+            anexosDigitales: [],
+          }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ codigoSolicitud: 'SOL-2026-000512' }),
+      });
+    });
+
+    renderModal(
+      <TupaDynamicFormModal
+        isOpen={true}
+        codigoInicial="p1-fila-07"
+        onClose={vi.fn()}
+        onExito={onExito}
+      />
+    );
+
+    expect(await screen.findByText(/Comprobante de Pago de Derecho de Idiomas/i)).toBeInTheDocument();
+    expect(screen.getByText(/Solicitud pública disponible/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Completar Solicitud/i }));
+
+    await user.type(screen.getByPlaceholderText('45872315'), '74125896');
+    await user.type(screen.getByPlaceholderText(/María Torres Rengifo/i), 'Carlos Mendoza Ruiz');
+    await user.type(screen.getByPlaceholderText(/ejemplo@correo\.com/i), 'carlos.mendoza@test.pe');
+
+    await user.selectOptions(screen.getByLabelText(/Idioma a cursar/i), 'INGLES');
+    await user.selectOptions(screen.getByLabelText(/Nivel \/ Ciclo/i), 'Básico (4 meses)');
+    await user.selectOptions(screen.getByLabelText(/Turno \/ Horario preferido/i), 'Mañana');
+    await user.type(screen.getByLabelText(/Programa de estudios actual/i), 'Contabilidad');
+
+    await user.click(screen.getByRole('button', { name: /Revisar Resumen/i }));
+    const botonEnviar = screen.getByRole('button', { name: /Confirmar y Enviar Solicitud/i });
+    expect(botonEnviar).toBeEnabled();
+    await user.click(botonEnviar);
+
+    await waitFor(() => {
+      expect(screen.getByText('SOL-2026-000512')).toBeInTheDocument();
+    });
+    expect(onExito).toHaveBeenCalledWith('SOL-2026-000512');
   });
 });

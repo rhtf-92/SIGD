@@ -1,6 +1,11 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import type { Pool, PoolClient } from 'pg';
-import { DerivarExpedienteSchema } from './dto/derivarExpediente.dto.js';
+import { randomUUID } from 'node:crypto';
+import {
+  DerivarExpedienteSchema,
+  RecepcionarExpedienteSchema,
+  VistaPreviaProveidoDerivacionSchema,
+} from './dto/derivarExpediente.dto.js';
 import { AtenderExpedienteSchema } from './dto/atenderExpediente.dto.js';
 import { ArchivarExpedienteSchema } from './dto/archivarExpediente.dto.js';
 import {
@@ -16,7 +21,28 @@ import {
   evaluarElegibilidadDerivacion,
   verificarEvidenciaEtapaTecnica,
   verificarFacultadDerivacion,
+  verificarObservacionesInternasPendientes,
+  consultarReintentoIdempotenteDerivacion,
+  tieneCustodiaEfectiva,
+  verificarEncargaturaDespacho,
+  rollbackSavepointSeguro,
 } from './derivaciones.service.js';
+import {
+  DevolverExpedienteSchema,
+  RegistrarObservacionInternaSchema,
+  ResponderObservacionInternaSchema,
+  VerificarObservacionInternaSchema,
+} from './dto/observacionInterna.dto.js';
+import {
+  TIPOS_ACTO_CASILLERO_INTERNO_RUTADOC,
+  consultarReintentoIdempotenteDevolucion,
+  devolverExpedienteControlado,
+  evaluarRutasDevolucionPermitidas,
+  listarObservacionesInternasExpediente,
+  registrarObservacionInterna,
+  responderObservacionInterna,
+  verificarObservacionInterna,
+} from './observacionesInternas.service.js';
 import {
   ConflictError,
   DomainError,
@@ -29,13 +55,42 @@ import { insertarEvento } from '../../audit/evento-outbox.repository.js';
 import { crearJwtActorProvider, type ActorProviderRutaDoc } from './rutadoc.actor-provider.js';
 import type { ActorRutaDoc } from './rutadoc.types.js';
 import { bloquearExpedienteRutaDoc } from './rutadoc.lock.js';
-import { AuthorizationService } from '../../core/auth/authorization.service.js';
+import {
+  AuthorizationService,
+  esModoEstrictoAutorizacion,
+} from '../../core/auth/authorization.service.js';
+import type { AccionPermiso } from '../../core/auth/authorization.types.js';
 import { ExpedienteAsignacionService } from './expedienteAsignacion.service.js';
 import { ExpedienteObservacionService } from './expedienteObservacion.service.js';
 import { WorkflowService } from './workflow.service.js';
 import { EnrutabilidadService } from './enrutabilidad.service.js';
 import { TupaDestinoService } from './tupaDestino.service.js';
 import { verificarFacultadFirma } from '../../core/auth/auth.guard.js';
+import {
+  registrarVinculoMovimientoActuacion,
+  validarSustentoDocumentalParaActuacion,
+} from '../docucore/motorDocumental.service.js';
+import { AppError } from '../../shared/domain/errors/app-error.js';
+import { prevalidacionArchivo } from './prevalidacionArchivo.service.js';
+import { crearRouterFlujoCertificado } from './flujoCertificado.controller.js';
+import { FlujosOperativosSuizaService } from '../tramicore/flujosOperativosSuiza.service.js';
+import { notificadorInstitucional } from '../../core/email/notificador-institucional.service.js';
+import { getRequestContext } from '../../shared/request-context/request-context.js';
+import { MemorandoStorageService } from '../docucore/memorandoStorage.service.js';
+import { renderizarProveidoDerivacionA4 } from '../docucore/proveidoDerivacionPdf.helper.js';
+import {
+  construirPdfAcuseRecepcionInterna,
+  emitirProveidoDerivacionEnTransaccion,
+  generarCodigoVerificacionProveido,
+  generarVistaPreviaProveidoPdf,
+  obtenerContextoDerivacionInteligente,
+  obtenerDocumentosVinculadosExpediente,
+  registrarAuditoriaLecturaSiAuditor,
+  resolverDestinatarioArea,
+  resolverIdentidadInstitucionalActor,
+  type IdentidadInstitucionalSnapshot,
+  type ProveidoEmitidoResumenDto,
+} from './derivacionInteligente.service.js';
 
 interface ContextoExpedienteRutaDoc {
   expedienteId: string;
@@ -57,6 +112,7 @@ export function crearRouterDerivaciones(
   const workflowSvc = new WorkflowService(pool);
   const enrutabilidadSvc = new EnrutabilidadService(pool);
   const tupaDestinoSvc = new TupaDestinoService(pool, enrutabilidadSvc);
+  const flujosSuizaSvc = new FlujosOperativosSuizaService(pool);
 
   async function resolverActor(req: Request): Promise<ActorRutaDoc | null> {
     if ((req as any).actor) {
@@ -130,41 +186,12 @@ export function crearRouterDerivaciones(
     return null;
   }
 
-  async function verificarEncargaturaDespacho(
-    poolOrClient: Pool | PoolClient,
-    idUsuario: string,
-    areaId: string,
-    idPersona?: string | null,
-  ): Promise<boolean> {
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!areaId || !uuidRegex.test(areaId) || !uuidRegex.test(idUsuario)) {
-      return false;
-    }
-    try {
-      const res = await poolOrClient.query(
-        `SELECT 1
-           FROM sigd_org.responsabilidad_temporal rt
-          WHERE (rt.id_usuario = $1::uuid OR ($3::uuid IS NOT NULL AND rt.id_persona = $3::uuid))
-            AND rt.area_id = $2::uuid
-            AND rt.estado = 'ACTIVO'
-            AND rt.tipo_responsabilidad IN ('ENCARGATURA', 'DELEGACION', 'SUPLENCIA', 'DESIGNACION_ESPECIFICA')
-            AND rt.vigente_desde <= now()
-            AND (rt.vigente_hasta IS NULL OR rt.vigente_hasta > now())
-          LIMIT 1`,
-        [idUsuario, areaId, idPersona && uuidRegex.test(idPersona) ? idPersona : null],
-      );
-      return (res.rowCount ?? 0) > 0;
-    } catch {
-      return false;
-    }
-  }
-
   function resolverContextoOperacion(req: Request, actor: ActorRutaDoc): 'INSTITUCIONAL' | 'PERSONAL' {
-    const rawHeader = req.headers['x-contexto-operacion'];
-    if (typeof rawHeader === 'string' && rawHeader.trim().toUpperCase() === 'PERSONAL') {
+    if (actor.contextoOperacion === 'PERSONAL') {
       return 'PERSONAL';
     }
-    if ((actor as any).contextoOperacion === 'PERSONAL') {
+    const rawHeader = req.headers['x-contexto-operacion'];
+    if (typeof rawHeader === 'string' && rawHeader.trim().toUpperCase() === 'PERSONAL') {
       return 'PERSONAL';
     }
     return 'INSTITUCIONAL';
@@ -172,6 +199,52 @@ export function crearRouterDerivaciones(
 
   const AREA_DIR_CANONICA = 'a0000000-0000-0000-0000-000000000002';
   const ROLES_NEGOCIO_DOCUMENTAL = ['DIRECTOR', 'SECRETARIO', 'ESPECIALISTA', 'MESA_PARTES'];
+
+  async function esTesoreriaCompetenteComoUnidadResponsableTupa(
+    db: Pool | PoolClient,
+    expedienteId: string,
+    actor: ActorRutaDoc,
+    areaActualId: string | null | undefined,
+    permisoRequerido: AccionPermiso,
+  ): Promise<boolean> {
+    const roles = actor.roles ?? [];
+    const esSoloTesoreria =
+      roles.includes('TESORERIA') &&
+      !roles.some((r) => ROLES_NEGOCIO_DOCUMENTAL.includes(r));
+    if (!esSoloTesoreria || !actor.unidadOrganicaId || !areaActualId) {
+      return false;
+    }
+    if (actor.unidadOrganicaId !== areaActualId) {
+      return false;
+    }
+
+    const destinoTupa = await tupaDestinoSvc.resolverDestinoTupa(expedienteId, db);
+    if (
+      !destinoTupa.vinculadoTupa ||
+      !destinoTupa.unidadResponsableId ||
+      destinoTupa.unidadResponsableId !== areaActualId
+    ) {
+      return false;
+    }
+
+    if (esModoEstrictoAutorizacion()) {
+      const evalPerm = await authSvc.autorizar({
+        usuarioId: actor.id,
+        rolesDeclarados: [...actor.roles],
+        accion: permisoRequerido,
+        contextoOperacion: actor.contextoOperacion === 'PERSONAL' ? 'PERSONAL' : 'INSTITUCIONAL',
+        recurso: {
+          tipo: 'EXPEDIENTE',
+          id: expedienteId,
+          areaId: areaActualId,
+          areaCustodiaActualId: areaActualId,
+          requiereCustodia: true,
+        },
+      });
+      return evalPerm.autorizado;
+    }
+    return true;
+  }
 
   function validarActorNoAdministradoNiPersonal(
     req: Request,
@@ -239,34 +312,93 @@ export function crearRouterDerivaciones(
     }
   }
 
-  async function tieneCustodiaEfectiva(
-    poolOrClient: Pool | PoolClient,
+  async function asegurarAccesoLecturaDocumentalDerivacion(
+    req: Request,
     actor: ActorRutaDoc,
-    areaActualId: string | null | undefined,
-    opcionesCustodia?: { permitirMesaEnAreaInicial?: boolean; idPersonaActor?: string | null },
-  ): Promise<boolean> {
-    if (actor.unidadOrganicaId && areaActualId && actor.unidadOrganicaId === areaActualId) {
-      return true;
+    expedienteId: string,
+  ): Promise<void> {
+    validarActorNoAdministradoNiPersonal(
+      req,
+      actor,
+      'En contexto personal no dispone de autorización para consultar actuaciones internas.',
+      'Los administrados no tienen acceso a documentos ni acuses internos entre áreas.',
+    );
+    if (actor.esSoloTecnicoSinAccesoExpedientes) {
+      throw new ForbiddenError({
+        code: 'PODER_TECNICO_SIN_ACCESO_EXPEDIENTES',
+        detail: 'El perfil técnico administra la plataforma y no confiere acceso al contenido sustantivo de expedientes.',
+      });
     }
-    if (
-      opcionesCustodia?.permitirMesaEnAreaInicial &&
-      actor.roles.includes('MESA_PARTES') &&
-      (!areaActualId ||
-        areaActualId === AREA_DIR_CANONICA ||
-        areaActualId === 'DIR' ||
-        areaActualId === 'Mesa de Partes')
-    ) {
-      return true;
+    const rolesUpper = actor.roles.map((r) => r.toUpperCase());
+    const esSoloAdminTech =
+      rolesUpper.some((r) => ['ADMINISTRADOR', 'ADMINISTRADOR_SIGD', 'SUPERADMINISTRADOR', 'SUPER_ADMIN'].includes(r)) &&
+      !rolesUpper.some((r) => [...ROLES_NEGOCIO_DOCUMENTAL, 'AUDITOR_INSTITUCIONAL', 'AUDITOR'].includes(r));
+    if (esSoloAdminTech) {
+      throw new ForbiddenError({
+        code: 'PODER_TECNICO_SIN_AUTORIDAD_NEGOCIO',
+        detail: 'El administrador técnico no tiene acceso automático al contenido de expedientes o proveídos.',
+      });
     }
-    if (areaActualId) {
-      return await verificarEncargaturaDespacho(
-        poolOrClient,
-        actor.id,
-        areaActualId,
-        opcionesCustodia?.idPersonaActor,
-      );
+    if (actor.puedeVerExpediente) {
+      const puedeVer = await actor.puedeVerExpediente(expedienteId);
+      if (!puedeVer) {
+        throw new ForbiddenError({
+          code: 'BOLA_VIOLATION_CUSTODIA_AJENA',
+          detail: 'No cuenta con autorización vigente sobre este expediente para consultar sus actuaciones internas.',
+        });
+      }
     }
-    return false;
+  }
+
+  async function resolverSnapshotSeguro(
+    db: Pool | PoolClient,
+    actor: ActorRutaDoc,
+    areaPreferidaId?: string | null,
+  ): Promise<IdentidadInstitucionalSnapshot> {
+    try {
+      return await resolverIdentidadInstitucionalActor(db, actor.id, actor.roles, areaPreferidaId);
+    } catch {
+      const rol = actor.roles.find((r) => !['CIUDADANO', 'ESTUDIANTE'].includes(r.toUpperCase())) ?? actor.roles[0] ?? 'PERSONAL';
+      return {
+        usuarioId: actor.id,
+        usuario: actor.id,
+        nombreCompleto: actor.id,
+        rolCodigo: rol,
+        rolNombre: rol,
+        cargoCodigo: null,
+        cargoNombre: 'Personal Institucional',
+        areaId: areaPreferidaId ?? actor.unidadOrganicaId ?? null,
+        areaCodigo: null,
+        areaNombre: null,
+        siglaEmisor: null,
+      };
+    }
+  }
+
+  function construirProveidoDesdeMovimientoDatos(
+    movDatos: Record<string, unknown> | null | undefined,
+    areaOrigenFallback: string | null,
+    areaDestinoFallback: string | null,
+  ): Record<string, unknown> | null {
+    if (!movDatos || typeof movDatos.documento_interno_id !== 'string') return null;
+    return {
+      documento_interno_id: movDatos.documento_interno_id,
+      tipo_documental_codigo: (movDatos.tipo_documental_codigo as string) || 'PROV',
+      plantilla_codigo: 'PROVEIDO_A4_V1',
+      numero_documento: (movDatos.numero_documento_sustento as string) ?? null,
+      numero_correlativo: (movDatos.correlativo_proveido as number) ?? null,
+      anio_fiscal: (movDatos.anio_fiscal_proveido as number) ?? null,
+      sigla_emisor: (movDatos.sigla_emisor_proveido as string) ?? null,
+      codigo_verificacion: (movDatos.codigo_verificacion_proveido as string) ?? null,
+      sha256: (movDatos.sha256_documento_sustento as string) ?? null,
+      asunto: (movDatos.asunto_proveido as string) ?? null,
+      instruccion: (movDatos.proveido as string) ?? null,
+      fecha_emision: (movDatos.fecha_emision_proveido as string) ?? null,
+      estado_documento: 'EMITIDO',
+      estado_recepcion: 'EN_TRANSITO_PENDIENTE_RECEPCION',
+      area_origen_id: (movDatos.areaOrigenId as string) ?? areaOrigenFallback,
+      area_destino_id: (movDatos.areaId as string) ?? areaDestinoFallback,
+    };
   }
 
   // ===========================================================================
@@ -296,7 +428,15 @@ export function crearRouterDerivaciones(
       const expedienteId = String(req.params.id);
       const datos = DerivarExpedienteSchema.parse(req.body);
 
-      const headerIdem = req.headers['idempotency-key'] as string | undefined;
+      const headerIdem = typeof req.headers['idempotency-key'] === 'string'
+        ? req.headers['idempotency-key'].trim()
+        : undefined;
+      if (headerIdem && datos.clave_idempotencia && headerIdem !== datos.clave_idempotencia) {
+        throw new ConflictError({
+          code: 'IDEMPOTENCY_CONFLICT',
+          message: 'Conflicto de idempotencia: la cabecera Idempotency-Key no coincide con clave_idempotencia.',
+        });
+      }
       if (headerIdem && !datos.clave_idempotencia) {
         datos.clave_idempotencia = headerIdem;
       }
@@ -319,9 +459,151 @@ export function crearRouterDerivaciones(
           'Los administrados no tienen autorización para derivar expedientes.',
         );
 
-        const esTesoreria = actor.roles.includes('TESORERIA') &&
+        const esTesoreria =
+          actor.roles.includes('TESORERIA') &&
           !actor.roles.some((r) => ['DIRECTOR', 'SECRETARIO', 'MESA_PARTES', 'ESPECIALISTA'].includes(r));
-        if (esTesoreria) {
+
+        // 1.0 Gate estricto de rol operativo antes de consultar idempotencia (evita oráculo de claves para roles sin facultad)
+        if (!esTesoreria) {
+          asegurarSinSoloPoderTecnicoNiFinanciero(
+            actor,
+            'ROL_FINANCIERO_SIN_FACULTAD_DERIVAR',
+            'El rol TESORERIA no posee facultades para derivar expedientes documentarios.',
+          );
+          if (!actor.roles.some((r) => ROLES_NEGOCIO_DOCUMENTAL.includes(r))) {
+            throw new ForbiddenError({ detail: 'No cuenta con rol operativo habilitado para derivar expedientes.' });
+          }
+        }
+
+        let contextoExpPrevia: ContextoExpedienteRutaDoc | null = null;
+        let idPersonaActorPrevia: string | null | undefined;
+
+        // 1.1 Idempotencia previa a validación de custodia actual, exigiendo autorización vigente del actor
+        if (datos.clave_idempotencia) {
+          contextoExpPrevia = await consultarContextoExpediente(expedienteId);
+          idPersonaActorPrevia = await resolverIdPersonaActor(actor);
+
+          asegurarNoAutoatencion(
+            actor,
+            idPersonaActorPrevia,
+            contextoExpPrevia.solicitanteId,
+            'AUTOATENCION_PROHIBIDA: El solicitante no puede derivar su propio expediente o solicitud personal.',
+          );
+
+          if (esTesoreria) {
+            const destinoTupaPre = await tupaDestinoSvc.resolverDestinoTupa(expedienteId, cliente);
+            const esUnidadTupaTesoreria = Boolean(
+              destinoTupaPre.vinculadoTupa &&
+              destinoTupaPre.unidadResponsableId &&
+              actor.unidadOrganicaId &&
+              destinoTupaPre.unidadResponsableId === actor.unidadOrganicaId,
+            );
+            if (!esUnidadTupaTesoreria) {
+              throw new ForbiddenError({
+                code: 'ROL_FINANCIERO_SIN_FACULTAD_DERIVAR',
+                detail: 'El rol TESORERIA no posee facultades para derivar expedientes documentarios.',
+              });
+            }
+          }
+
+          const reintentoPrevio = await consultarReintentoIdempotenteDerivacion(
+            cliente,
+            expedienteId,
+            actor.id,
+            {
+              clave_idempotencia: datos.clave_idempotencia,
+              destinos: datos.destinos,
+              proveido: datos.proveido,
+              generar_proveido_automatico: datos.generar_proveido_automatico,
+              documento_interno_id: datos.documento_interno_id ?? null,
+              version_documental_esperada: datos.version_documental_esperada ?? null,
+              sha256_documento_esperado: datos.sha256_documento_esperado ?? null,
+              es_correccion: datos.es_correccion,
+              motivo: datos.motivo,
+              justificacion_desviacion: datos.justificacion_desviacion ?? null,
+            },
+          );
+          if (reintentoPrevio) {
+            const areaOrigenReintento = reintentoPrevio.area_origen_id ?? contextoExpPrevia.areaActualId;
+            if (esTesoreria) {
+              const tesHabilitadaOrigen = await esTesoreriaCompetenteComoUnidadResponsableTupa(
+                cliente,
+                expedienteId,
+                actor,
+                areaOrigenReintento,
+                'EXPEDIENTE_DERIVAR',
+              );
+              if (!tesHabilitadaOrigen) {
+                throw new ForbiddenError({
+                  code: 'ROL_FINANCIERO_SIN_FACULTAD_DERIVAR',
+                  detail: 'El rol TESORERIA no posee facultades para derivar expedientes documentarios.',
+                });
+              }
+            } else {
+              const tieneFacultadOrigen = await verificarFacultadDerivacion(
+                cliente,
+                actor,
+                areaOrigenReintento,
+                idPersonaActorPrevia,
+              );
+              if (!tieneFacultadOrigen) {
+                throw new ForbiddenError({
+                  code: 'SIN_FACULTAD_DERIVACION',
+                  detail: 'No posee facultad explícita ni delegación vigente para derivar este expediente.',
+                });
+              }
+            }
+
+            const perteneceOrigen = await tieneCustodiaEfectiva(cliente, actor, areaOrigenReintento, {
+              permitirMesaEnAreaInicial: actor.roles.includes('MESA_PARTES'),
+              idPersonaActor: idPersonaActorPrevia,
+            });
+            if (!perteneceOrigen) {
+              throw new ForbiddenError({
+                code: 'BOLA_VIOLATION_CUSTODIA_AJENA',
+                detail: 'El operador no conserva pertenencia ni encargatura en la unidad de origen de la derivación.',
+              });
+            }
+
+            const proveidoPrevio = construirProveidoDesdeMovimientoDatos(
+              reintentoPrevio.datos,
+              reintentoPrevio.area_origen_id,
+              reintentoPrevio.area_destino_id,
+            );
+            await cliente.query('COMMIT');
+            res.status(200).json({
+              ok: true,
+              idempotente: true,
+              estado: 'DERIVADO',
+              estadoRecepcion: 'EN_TRANSITO_PENDIENTE_RECEPCION',
+              areaOrigenId: reintentoPrevio.area_origen_id,
+              areaDestinoId: reintentoPrevio.area_destino_id,
+              mensaje: 'Derivación idempotente ya registrada previamente sin duplicación.',
+              expediente_id: expedienteId,
+              expedienteId,
+              derivacionId: reintentoPrevio.id_movimiento,
+              nuevoEstado: 'DERIVADO',
+              ...(proveidoPrevio ? { proveido_emitido: proveidoPrevio } : {}),
+            });
+            return;
+          }
+        }
+
+        if (!contextoExpPrevia && esTesoreria) {
+          contextoExpPrevia = await consultarContextoExpediente(expedienteId);
+        }
+        const tesoreriaHabilitadaTupa =
+          esTesoreria && contextoExpPrevia
+            ? await esTesoreriaCompetenteComoUnidadResponsableTupa(
+                cliente,
+                expedienteId,
+                actor,
+                contextoExpPrevia.areaActualId,
+                'EXPEDIENTE_DERIVAR',
+              )
+            : false;
+
+        if (esTesoreria && !tesoreriaHabilitadaTupa) {
           throw new ForbiddenError({
             code: 'ROL_FINANCIERO_SIN_FACULTAD_DERIVAR',
             detail: 'El rol TESORERIA no posee facultades para derivar expedientes documentarios.',
@@ -345,26 +627,30 @@ export function crearRouterDerivaciones(
           });
         }
 
-        const contextoExp = await consultarContextoExpediente(expedienteId);
-        asegurarSinSoloPoderTecnicoNiFinanciero(
-          actor,
-          'ROL_FINANCIERO_SIN_FACULTAD_DERIVAR',
-          'El rol TESORERIA no posee facultades para derivar expedientes documentarios.',
-        );
+        const contextoExp = contextoExpPrevia ?? (await consultarContextoExpediente(expedienteId));
+        if (!tesoreriaHabilitadaTupa) {
+          asegurarSinSoloPoderTecnicoNiFinanciero(
+            actor,
+            'ROL_FINANCIERO_SIN_FACULTAD_DERIVAR',
+            'El rol TESORERIA no posee facultades para derivar expedientes documentarios.',
+          );
+        }
 
-        if (!actor.roles.some((r) => ROLES_NEGOCIO_DOCUMENTAL.includes(r))) {
+        if (!tesoreriaHabilitadaTupa && !actor.roles.some((r) => ROLES_NEGOCIO_DOCUMENTAL.includes(r))) {
           throw new ForbiddenError({ detail: 'No cuenta con rol operativo habilitado para derivar expedientes.' });
         }
 
-        const idPersonaActor = await resolverIdPersonaActor(actor);
+        const idPersonaActor = idPersonaActorPrevia !== undefined ? idPersonaActorPrevia : await resolverIdPersonaActor(actor);
 
         // Facultad explícita de derivación (ESPECIALISTA requiere perfil EXPEDIENTE_DERIVAR o DELEGACION:DERIVACION)
-        const tieneFacultadDerivacion = await verificarFacultadDerivacion(
-          cliente,
-          actor,
-          contextoExp.areaActualId,
-          idPersonaActor,
-        );
+        const tieneFacultadDerivacion =
+          tesoreriaHabilitadaTupa ||
+          (await verificarFacultadDerivacion(
+            cliente,
+            actor,
+            contextoExp.areaActualId,
+            idPersonaActor,
+          ));
         if (!tieneFacultadDerivacion) {
           throw new ForbiddenError({
             code: 'SIN_FACULTAD_DERIVACION',
@@ -477,8 +763,8 @@ export function crearRouterDerivaciones(
               throw new DomainError({
                 code: 'DERIVACION_PREMATURA_EVALUACION_PENDIENTE',
                 message: !evidenciaTecnica.tieneAsignacion
-                  ? 'No se permite derivar el expediente hacia Dirección sin asignación formal y dictamen técnico obligatorio de la unidad responsable (SDA).'
-                  : 'No se permite derivar el expediente hacia Dirección sin dictamen técnico válido registrado en la unidad responsable (SDA).',
+                  ? 'No se permite derivar el expediente hacia la unidad resolutiva sin asignación formal y dictamen técnico obligatorio de la unidad responsable TUPA.'
+                  : 'No se permite derivar el expediente hacia la unidad resolutiva sin dictamen técnico válido registrado en la unidad responsable TUPA.',
               });
             }
             throw new DomainError({
@@ -487,9 +773,9 @@ export function crearRouterDerivaciones(
             });
           }
 
-          // Derivación correctiva o excepcional legítima: requiere jefatura/secretaría + justificación + auditoría
+          // Derivación correctiva o excepcional legítima: requiere jefatura/secretaría documental (nunca admin técnico sin custodia)
           const tieneAutoridadCorrectiva = actor.roles.some((r) =>
-            ['SECRETARIO', 'DIRECTOR', 'ADMINISTRADOR', 'SUPERADMINISTRADOR'].includes(r),
+            ['SECRETARIO', 'DIRECTOR'].includes(r),
           );
           if (!tieneAutoridadCorrectiva) {
             throw new ForbiddenError({
@@ -526,58 +812,244 @@ export function crearRouterDerivaciones(
           });
         }
 
-        await derivarExpediente(cliente, expedienteId, datos);
+        // 3.3 Emisión automática de Proveído de Derivación (si aplica) o validación de documento manual
+        let docSustento = null;
+        let proveidoEmitido: ProveidoEmitidoResumenDto | null = null;
+        let persistirStorageProveido: (() => Promise<void>) | null = null;
+        let compensarStorageProveido: (() => Promise<void>) | null = null;
 
-        const areaDestinoId = datos.destinos[0]?.area_destino_id;
-        let updateRes;
-        if (areaDestinoId) {
-          updateRes = await cliente.query(
-            `UPDATE sigd_tra.expediente
-                SET estado = 'DERIVADO', area_destino_id = $2::uuid
-              WHERE expediente_id = $1::uuid
-                AND estado IN ('REGISTRADO', 'RECEPCIONADO', 'EN_CALIFICACION', 'DERIVADO', 'EN_REVISION')`,
-            [expedienteId, areaDestinoId],
-          );
-        } else {
-          updateRes = await cliente.query(
-            `UPDATE sigd_tra.expediente
-                SET estado = 'DERIVADO'
-              WHERE expediente_id = $1::uuid
-                AND estado IN ('REGISTRADO', 'RECEPCIONADO', 'EN_CALIFICACION', 'DERIVADO', 'EN_REVISION')`,
-            [expedienteId],
-          );
+        const remitenteSnapshot = await resolverSnapshotSeguro(cliente, actor, contextoExp.areaActualId);
+        let areaDestinoSnapshot: {
+          areaId: string;
+          areaCodigo: string;
+          areaNombre: string;
+          destinatarioNombre: string | null;
+          destinatarioCargo: string | null;
+        } | null = null;
+
+        if (primerDestinoId) {
+          try {
+            areaDestinoSnapshot = await resolverDestinatarioArea(cliente, primerDestinoId);
+          } catch {
+            areaDestinoSnapshot = null;
+          }
         }
 
-        if ((updateRes?.rowCount ?? 0) !== 1) {
-          throw new ConflictError({
-            code: 'CONCURRENCY_CONFLICT_EXPEDIENTE_MUTATION',
-            message: `No se pudo actualizar el estado de expediente ${expedienteId}. Verifique concurrencia o existencia.`,
+        if (datos.generar_proveido_automatico === true && !datos.documento_interno_id) {
+          const areaOrigenEfectiva = contextoExp.areaActualId || remitenteSnapshot.areaId;
+          if (!areaOrigenEfectiva) {
+            throw new DomainError({
+              code: 'AREA_ORIGEN_NO_DETERMINADA',
+              message: 'No es posible emitir Proveído de Derivación sin unidad orgánica de origen válida.',
+            });
+          }
+          const evalAreaDest = mapaEnrutabilidad.get(primerDestinoId);
+          const destinoAuto = areaDestinoSnapshot ?? {
+            areaId: primerDestinoId,
+            areaCodigo: evalAreaDest?.codigo ?? 'DESTINO',
+            areaNombre: evalAreaDest?.nombre ?? 'Unidad Orgánica Destinataria',
+            destinatarioNombre: datos.destinatario_nombre ?? null,
+            destinatarioCargo: datos.destinatario_cargo ?? null,
+          };
+
+          const correlationId = getRequestContext()?.correlation_id ?? randomUUID();
+          const emisionProv = await emitirProveidoDerivacionEnTransaccion(cliente, {
+            expedienteId,
+            actorId: actor.id,
+            remitente: remitenteSnapshot,
+            areaOrigenId: areaOrigenEfectiva,
+            areaDestino: destinoAuto,
+            asunto: datos.asunto_proveido,
+            instruccion: datos.proveido,
+            destinatarioNombre: datos.destinatario_nombre ?? destinoAuto.destinatarioNombre,
+            destinatarioCargo: datos.destinatario_cargo ?? destinoAuto.destinatarioCargo,
+            claveIdempotenciaBase: datos.clave_idempotencia ?? null,
+            correlationId,
+          });
+
+          proveidoEmitido = emisionProv.proveido;
+          persistirStorageProveido = emisionProv.persistirStorageSeguro;
+          compensarStorageProveido = emisionProv.compensarStorage;
+          docSustento = {
+            documento_interno_id: emisionProv.proveido.documento_interno_id,
+            tipo_documental_codigo: 'PROV',
+            numero_documento: emisionProv.proveido.numero_documento,
+            estado: 'EMITIDO',
+            sha256_documento: emisionProv.proveido.sha256,
+            version_documental: 1,
+            estado_revision: null,
+          };
+        } else {
+          docSustento = await validarSustentoDocumentalParaActuacion(cliente, {
+            expedienteId,
+            accionRutaDoc: 'DERIVAR',
+            areaOrigenId: contextoExp.areaActualId,
+            areaDestinoId: primerDestinoId,
+            documentoInternoId: datos.documento_interno_id,
+            versionDocumentalEsperada: datos.version_documental_esperada ?? null,
+            sha256DocumentoEsperado: datos.sha256_documento_esperado ?? null,
           });
         }
 
-        // Si existe workflow activo, avanzar
         try {
-          await workflowSvc.avanzarPasoExpediente(
+          const resDeriv = await derivarExpediente(cliente, expedienteId, {
+            ...datos,
+            generar_proveido_automatico:
+              datos.generar_proveido_automatico === true && !datos.documento_interno_id,
+            documento_sustento_meta: docSustento,
+            remitente_snapshot: remitenteSnapshot,
+            area_origen_meta: proveidoEmitido
+              ? proveidoEmitido.area_origen
+              : {
+                  id: contextoExp.areaActualId || remitenteSnapshot.areaId,
+                  codigo: remitenteSnapshot.areaCodigo,
+                  nombre: remitenteSnapshot.areaNombre,
+                },
+            area_destino_meta: areaDestinoSnapshot
+              ? {
+                  id: areaDestinoSnapshot.areaId,
+                  codigo: areaDestinoSnapshot.areaCodigo,
+                  nombre: areaDestinoSnapshot.areaNombre,
+                  destinatarioNombre:
+                    datos.destinatario_nombre ?? areaDestinoSnapshot.destinatarioNombre,
+                  destinatarioCargo:
+                    datos.destinatario_cargo ?? areaDestinoSnapshot.destinatarioCargo,
+                }
+              : null,
+            proveido_meta: proveidoEmitido
+              ? {
+                  codigo_verificacion: proveidoEmitido.codigo_verificacion,
+                  asunto: proveidoEmitido.asunto,
+                  entrega_id: proveidoEmitido.entrega_id,
+                  fecha_emision: proveidoEmitido.fecha_emision,
+                  correlativo: proveidoEmitido.numero_correlativo,
+                  anio_fiscal: proveidoEmitido.anio_fiscal,
+                  sigla_emisor: proveidoEmitido.sigla_emisor,
+                }
+              : null,
+          });
+
+          if (resDeriv.idempotente) {
+            await cliente.query('COMMIT');
+            res.status(200).json({
+              ok: true,
+              idempotente: true,
+              estado: 'DERIVADO',
+              estadoRecepcion: 'EN_TRANSITO_PENDIENTE_RECEPCION',
+              areaOrigenId: contextoExp.areaActualId || null,
+              areaDestinoId: primerDestinoId || null,
+              mensaje: 'Derivación idempotente ya registrada previamente sin duplicación.',
+              expediente_id: expedienteId,
+              expedienteId,
+              derivacionId: resDeriv.movimientoIdExistente ?? expedienteId,
+              nuevoEstado: 'DERIVADO',
+              documento_sustento: docSustento,
+            });
+            return;
+          }
+
+          if (docSustento && resDeriv.movimientos.length > 0) {
+            for (let idx = 0; idx < resDeriv.movimientos.length; idx++) {
+              const mov = resDeriv.movimientos[idx];
+              await registrarVinculoMovimientoActuacion(cliente, {
+                documento: docSustento,
+                expedienteId,
+                accionRutaDoc: 'DERIVAR',
+                movimientoId: mov.movimientoId,
+                movimientoFechaHora: mov.fechaHora,
+                creadoPor: actor.id,
+                claveIdempotencia: datos.clave_idempotencia
+                  ? idx === 0
+                    ? `vinc:${datos.clave_idempotencia}`
+                    : `vinc:${datos.clave_idempotencia}:copia:${idx}`
+                  : null,
+                observacion: datos.proveido,
+              });
+            }
+          }
+
+          const areaDestinoId = datos.destinos[0]?.area_destino_id;
+          let updateRes;
+          if (areaDestinoId) {
+            updateRes = await cliente.query(
+              `UPDATE sigd_tra.expediente
+                  SET estado = 'DERIVADO', area_destino_id = $2::uuid
+                WHERE expediente_id = $1::uuid
+                  AND estado IN ('REGISTRADO', 'RECEPCIONADO', 'EN_CALIFICACION', 'DERIVADO', 'EN_REVISION')`,
+              [expedienteId, areaDestinoId],
+            );
+          } else {
+            updateRes = await cliente.query(
+              `UPDATE sigd_tra.expediente
+                  SET estado = 'DERIVADO'
+                WHERE expediente_id = $1::uuid
+                  AND estado IN ('REGISTRADO', 'RECEPCIONADO', 'EN_CALIFICACION', 'DERIVADO', 'EN_REVISION')`,
+              [expedienteId],
+            );
+          }
+
+          if ((updateRes?.rowCount ?? 0) !== 1) {
+            throw new ConflictError({
+              code: 'CONCURRENCY_CONFLICT_EXPEDIENTE_MUTATION',
+              message: `No se pudo actualizar el estado de expediente ${expedienteId}. Verifique concurrencia o existencia.`,
+            });
+          }
+
+          // Si el expediente cambia hacia otra área distinta a la de origen, limpiar asignación individual previa en la proyección actual
+          if (areaDestinoId && contextoExp.areaActualId && areaDestinoId !== contextoExp.areaActualId) {
+            await cliente.query(
+              `UPDATE sigd_rut.estado_actual_expediente
+                  SET persona_asignada_id = NULL,
+                      usuario_asignado_id = NULL
+                WHERE expediente_id = $1::uuid`,
+              [expedienteId],
+            );
+          }
+
+          // Si existe workflow activo, avanzar (protegido con SAVEPOINT para no abortar la transacción PG)
+          try {
+            await cliente.query('SAVEPOINT sp_wf_derivar');
+            await workflowSvc.avanzarPasoExpediente(
+              expedienteId,
+              actor.id,
+              areaDestinoId || contextoExp.areaActualId,
+              datos.es_correccion ? 'CORRECCION_DERIVACION' : 'DERIVACION',
+              datos.proveido,
+              cliente,
+            );
+            await cliente.query('RELEASE SAVEPOINT sp_wf_derivar');
+          } catch {
+            await rollbackSavepointSeguro(cliente, 'sp_wf_derivar');
+          }
+
+          if (persistirStorageProveido) {
+            await persistirStorageProveido();
+          }
+
+          await cliente.query('COMMIT');
+
+          res.status(200).json({
+            ok: true,
+            idempotente: false,
+            estado: 'DERIVADO',
+            estadoRecepcion: 'EN_TRANSITO_PENDIENTE_RECEPCION',
+            areaOrigenId: contextoExp.areaActualId || null,
+            areaDestinoId: areaDestinoId || null,
+            mensaje: 'Derivación procesada y registrada exitosamente. Expediente en tránsito pendiente de recepción formal en el área de destino.',
+            expediente_id: expedienteId,
             expedienteId,
-            actor.id,
-            areaDestinoId || contextoExp.areaActualId,
-            datos.es_correccion ? 'CORRECCION_DERIVACION' : 'DERIVACION',
-            datos.proveido,
-            cliente,
-          );
-        } catch {
-          // Sin workflow activo
+            derivacionId: resDeriv.movimientos[0]?.movimientoId ?? expedienteId,
+            movimiento_ids: resDeriv.movimientos.map((m) => m.movimientoId),
+            nuevoEstado: 'DERIVADO',
+            documento_sustento: docSustento,
+            ...(proveidoEmitido ? { proveido_emitido: proveidoEmitido } : {}),
+          });
+        } catch (errInner) {
+          if (compensarStorageProveido) {
+            await compensarStorageProveido().catch(() => undefined);
+          }
+          throw errInner;
         }
-
-        await cliente.query('COMMIT');
-
-        res.status(200).json({
-          ok: true,
-          mensaje: 'Derivación procesada y registrada exitosamente.',
-          expediente_id: expedienteId,
-          derivacionId: expedienteId,
-          nuevoEstado: 'DERIVADO',
-        });
       } catch (error) {
         try {
           await cliente.query('ROLLBACK');
@@ -606,6 +1078,9 @@ export function crearRouterDerivaciones(
       const actor = await resolverActor(req);
       if (!actor) {
         throw new UnauthorizedError({ detail: 'Autenticación requerida para consultar destino TUPA.' });
+      }
+      if (actor.puedeVerExpediente && !(await actor.puedeVerExpediente(expedienteId))) {
+        throw new ForbiddenError({ detail: 'No cuenta con autorización para consultar el destino TUPA de este expediente.' });
       }
 
       const destino = await tupaDestinoSvc.resolverDestinoTupa(expedienteId);
@@ -644,6 +1119,321 @@ export function crearRouterDerivaciones(
   });
 
   // ===========================================================================
+  // Endpoints: Derivación Documental Inteligente (Fase 1)
+  // ===========================================================================
+  router.get('/:id/derivacion-inteligente/contexto', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const expedienteId = String(req.params.id);
+      const actor = await resolverActor(req);
+      if (!actor) {
+        throw new UnauthorizedError({ detail: 'Autenticación requerida para consultar el contexto de derivación.' });
+      }
+      await asegurarAccesoLecturaDocumentalDerivacion(req, actor, expedienteId);
+      const contexto = await obtenerContextoDerivacionInteligente(pool, actor, expedienteId);
+      await registrarAuditoriaLecturaSiAuditor(pool, actor, expedienteId, 'derivacion_inteligente_contexto', {
+        estado_actual: contexto.expediente.estado_actual,
+      });
+      res.status(200).json(contexto);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:id/derivacion-inteligente/vista-previa-pdf', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const expedienteId = String(req.params.id);
+      const actor = await resolverActor(req);
+      if (!actor) {
+        throw new UnauthorizedError({ detail: 'Autenticación requerida para previsualizar el proveído.' });
+      }
+      validarActorNoAdministradoNiPersonal(
+        req,
+        actor,
+        'En contexto personal el usuario no dispone de facultades para previsualizar proveídos institucionales.',
+        'Los administrados no tienen autorización para generar proveídos internos.',
+      );
+      asegurarSinSoloPoderTecnicoNiFinanciero(
+        actor,
+        'ROL_FINANCIERO_SIN_FACULTAD_DERIVAR',
+        'El rol TESORERIA no posee facultades para previsualizar proveídos documentarios fuera de sus competencias.',
+      );
+      if (!actor.roles.some((r) => ROLES_NEGOCIO_DOCUMENTAL.includes(r))) {
+        throw new ForbiddenError({ detail: 'No cuenta con rol operativo habilitado para redactar proveídos de derivación.' });
+      }
+      const contextoExp = await consultarContextoExpediente(expedienteId);
+      const idPersonaActor = await resolverIdPersonaActor(actor);
+      asegurarNoAutoatencion(
+        actor,
+        idPersonaActor,
+        contextoExp.solicitanteId,
+        'AUTOATENCION_PROHIBIDA: El solicitante no puede generar proveídos sobre su propio expediente.',
+      );
+      const tieneCustodia = await tieneCustodiaEfectiva(pool, actor, contextoExp.areaActualId, {
+        permitirMesaEnAreaInicial: contextoExp.estadoActual === 'REGISTRADO',
+        idPersonaActor,
+      });
+      if (!tieneCustodia) {
+        throw new ForbiddenError({
+          code: 'BOLA_VIOLATION_CUSTODIA_AJENA',
+          detail: 'No pertenece al área de custodia actual para generar la vista previa del proveído.',
+        });
+      }
+
+      const parsed = VistaPreviaProveidoDerivacionSchema.parse(req.body);
+      const { pdfBuffer } = await generarVistaPreviaProveidoPdf(pool, actor, expedienteId, {
+        areaDestinoId: parsed.area_destino_id,
+        asunto: parsed.asunto_proveido,
+        instruccion: parsed.proveido,
+        destinatarioNombre: parsed.destinatario_nombre,
+        destinatarioCargo: parsed.destinatario_cargo,
+      });
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="proveido-vista-previa-${expedienteId.slice(0, 8)}.pdf"`);
+      res.setHeader('Content-Length', pdfBuffer.length);
+      res.setHeader('X-SIGD-Correlativo-Consumido', 'false');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.status(200).send(pdfBuffer);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/:id/derivaciones/:movimientoId/proveido/pdf', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const expedienteId = String(req.params.id);
+      const movimientoId = String(req.params.movimientoId);
+      const actor = await resolverActor(req);
+      if (!actor) {
+        throw new UnauthorizedError({ detail: 'Autenticación requerida para consultar el Proveído de Derivación.' });
+      }
+      await asegurarAccesoLecturaDocumentalDerivacion(req, actor, expedienteId);
+
+      const resProv = await pool.query<{
+        expediente_cut: string;
+        tupa_codigo: string | null;
+        tupa_nombre: string | null;
+        mov_datos: Record<string, unknown> | null;
+        doc_id: string;
+        numero_documento: string | null;
+        anio_fiscal: number | null;
+        asunto: string;
+        emitido_en: Date | string | null;
+        sha256_preliminar: string | null;
+        ao_codigo: string;
+        ao_nombre: string;
+        ad_codigo: string | null;
+        ad_nombre: string | null;
+        rem_nombre_live: string | null;
+        rec_fecha: Date | string | null;
+        rec_datos: Record<string, unknown> | null;
+        rec_mov_id: string | null;
+        rec_area_nombre: string | null;
+      }>(
+        `SELECT e.codigo_expediente AS expediente_cut,
+                COALESCE(tp.codigo_ref, rv.referencia_fila, v.codigo_ref) AS tupa_codigo,
+                COALESCE(tp.denominacion, rv.denominacion_original) AS tupa_nombre,
+                mt.datos AS mov_datos,
+                di.documento_interno_id::text AS doc_id,
+                di.numero_documento,
+                di.anio_fiscal,
+                di.asunto,
+                di.emitido_en,
+                di.sha256_preliminar,
+                ao.codigo AS ao_codigo,
+                ao.nombre AS ao_nombre,
+                ad.codigo AS ad_codigo,
+                ad.nombre AS ad_nombre,
+                COALESCE(NULLIF(TRIM(pn.nombre_completo), ''), cu.usuario) AS rem_nombre_live,
+                rec.fecha_hora AS rec_fecha,
+                rec.datos AS rec_datos,
+                rec.id_movimiento::text AS rec_mov_id,
+                a_rec.nombre AS rec_area_nombre
+           FROM sigd_rut.movimiento_tramite mt
+           JOIN sigd_tra.expediente e ON e.expediente_id = mt.expediente_id
+      LEFT JOIN sigd_doc.documento_interno_actuacion_vinculo diav
+             ON diav.movimiento_id = mt.id_movimiento AND diav.accion_rutadoc = 'DERIVAR'
+           JOIN sigd_doc.documento_interno di
+             ON di.documento_interno_id = COALESCE(
+                  diav.documento_interno_id,
+                  CASE
+                    WHEN COALESCE(mt.datos->>'documento_interno_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                      THEN (mt.datos->>'documento_interno_id')::uuid
+                    ELSE NULL
+                  END
+                )
+           JOIN sigd_org.area ao ON ao.area_id = di.area_emisora_id
+      LEFT JOIN sigd_org.area ad ON ad.area_id = di.area_destinataria_id
+      LEFT JOIN sigd_auth.cuenta_usuario cu ON cu.id_usuario = di.emitido_por
+      LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = cu.id_persona
+      LEFT JOIN sigd_doc.expediente_tupa_vinculo v
+             ON v.expediente_id = e.expediente_id AND v.reemplaza_vinculo_id IS NULL
+      LEFT JOIN sigd_doc.tupa_registro_version rv ON rv.registro_version_id = v.registro_version_id
+      LEFT JOIN sigd_doc.tupa_procedimiento tp ON tp.registro_version_id = rv.registro_version_id
+      LEFT JOIN LATERAL (
+        SELECT r.*
+          FROM sigd_rut.movimiento_tramite r
+         WHERE r.expediente_id = e.expediente_id
+           AND r.evento = 'RECEPCION'
+           AND r.estado_nuevo = 'EN_REVISION'
+           AND (r.datos->>'movimiento_derivacion_id' = mt.id_movimiento::text OR r.secuencia > mt.secuencia)
+         ORDER BY (r.datos->>'movimiento_derivacion_id' = mt.id_movimiento::text) DESC, (r.estado_anterior = 'DERIVADO') DESC, r.secuencia ASC
+         LIMIT 1
+      ) rec ON TRUE
+      LEFT JOIN sigd_org.area a_rec ON a_rec.area_id::text = COALESCE(rec.datos->>'area_recepcion_id', rec.datos->>'areaId')
+          WHERE mt.expediente_id = $1::uuid
+            AND (mt.id_movimiento = $2::uuid OR di.documento_interno_id = $2::uuid)
+          ORDER BY v.vinculado_en DESC NULLS LAST, tp.activo DESC NULLS LAST
+          LIMIT 1`,
+        [expedienteId, movimientoId],
+      );
+
+      if (resProv.rowCount === 0) {
+        throw new NotFoundError({ detail: 'No existe un Proveído de Derivación asociado a la actuación indicada.' });
+      }
+      const p = resProv.rows[0];
+      const md = p.mov_datos ?? {};
+      await registrarAuditoriaLecturaSiAuditor(pool, actor, expedienteId, 'proveido_derivacion_pdf', {
+        movimiento_id: movimientoId,
+        documento_interno_id: p.doc_id,
+        numero_documento: p.numero_documento,
+      });
+
+      const storage = new MemorandoStorageService();
+      let pdfBuffer: Buffer | null = null;
+      if (p.sha256_preliminar && !p.rec_mov_id) {
+        try {
+          pdfBuffer = await storage.obtenerPdfPreparado(p.doc_id, p.sha256_preliminar);
+        } catch {
+          pdfBuffer = null;
+        }
+      }
+
+      if (!pdfBuffer) {
+        const docs = await obtenerDocumentosVinculadosExpediente(pool, expedienteId);
+        const recDatos = p.rec_datos ?? {};
+        const recFechaIso = p.rec_fecha
+          ? p.rec_fecha instanceof Date
+            ? p.rec_fecha.toISOString()
+            : String(p.rec_fecha)
+          : null;
+        pdfBuffer = await renderizarProveidoDerivacionA4({
+          modo: 'EMITIDO',
+          numeroDocumento: p.numero_documento,
+          codigoVerificacion:
+            (typeof md.codigo_verificacion_proveido === 'string' && md.codigo_verificacion_proveido) ||
+            (p.anio_fiscal ? generarCodigoVerificacionProveido(p.anio_fiscal, p.doc_id) : 'SIGD-PROV'),
+          expedienteCut: p.expediente_cut,
+          procedimientoTupaCodigo: p.tupa_codigo,
+          procedimientoTupaNombre: p.tupa_nombre,
+          areaRemitenteCodigo: (typeof md.area_origen_codigo === 'string' && md.area_origen_codigo) || p.ao_codigo,
+          areaRemitenteNombre: (typeof md.area_origen_nombre === 'string' && md.area_origen_nombre) || p.ao_nombre,
+          remitenteNombre:
+            (typeof md.remitente_nombre === 'string' && md.remitente_nombre) || p.rem_nombre_live || 'Operador',
+          remitenteRol: (typeof md.remitente_rol === 'string' && md.remitente_rol) || 'PERSONAL',
+          remitenteCargo: (typeof md.remitente_cargo === 'string' && md.remitente_cargo) || 'Personal Institucional',
+          areaDestinatariaCodigo: (typeof md.area_destino_codigo === 'string' && md.area_destino_codigo) || p.ad_codigo || 'DESTINO',
+          areaDestinatariaNombre: (typeof md.area_destino_nombre === 'string' && md.area_destino_nombre) || p.ad_nombre || 'Área Destino',
+          destinatarioNombre: typeof md.destinatario === 'string' ? md.destinatario : null,
+          destinatarioCargo: null,
+          fechaEmisionIso: p.emitido_en
+            ? p.emitido_en instanceof Date
+              ? p.emitido_en.toISOString()
+              : String(p.emitido_en)
+            : null,
+          asunto: p.asunto,
+          instruccion: (typeof md.proveido === 'string' && md.proveido) || (typeof md.motivo === 'string' ? md.motivo : ''),
+          documentosVinculados: docs.map((d) => ({
+            nombreArchivo: d.nombreArchivo,
+            tipoDocumental: d.tipoDocumental,
+            folios: d.folios,
+            sha256: d.sha256,
+          })),
+          estadoRecepcion: p.rec_mov_id ? 'RECEPCIONADO' : 'EN_TRANSITO_PENDIENTE_RECEPCION',
+          recepcionResumen: p.rec_mov_id && recFechaIso
+            ? {
+                receptorNombre:
+                  (typeof recDatos.receptor_nombre === 'string' && recDatos.receptor_nombre) ||
+                  (typeof recDatos.usuarioNombre === 'string' && recDatos.usuarioNombre) ||
+                  'Personal de destino',
+                receptorCargo:
+                  (typeof recDatos.receptor_cargo === 'string' && recDatos.receptor_cargo) || 'Personal de recepción',
+                receptorRol: (typeof recDatos.receptor_rol === 'string' && recDatos.receptor_rol) || 'PERSONAL',
+                areaReceptoraNombre:
+                  (typeof recDatos.area_recepcion_nombre === 'string' && recDatos.area_recepcion_nombre) ||
+                  p.rec_area_nombre ||
+                  p.ad_nombre ||
+                  'Unidad Receptora',
+                fechaRecepcionIso: recFechaIso,
+                codigoAcuse: typeof recDatos.acuse_codigo === 'string' ? recDatos.acuse_codigo : 'ACUSE-INTERNO',
+              }
+            : null,
+        });
+      }
+
+      const esDescarga = req.query.descargar === '1' || req.query.descargar === 'true';
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `${esDescarga ? 'attachment' : 'inline'}; filename="proveido-${p.doc_id.slice(0, 8)}.pdf"`,
+      );
+      res.setHeader('Content-Length', pdfBuffer.length);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.status(200).send(pdfBuffer);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/:id/derivaciones/:movimientoId/acuse-recepcion', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const expedienteId = String(req.params.id);
+      const movimientoId = String(req.params.movimientoId);
+      const actor = await resolverActor(req);
+      if (!actor) {
+        throw new UnauthorizedError({ detail: 'Autenticación requerida para consultar el acuse de recepción.' });
+      }
+      await asegurarAccesoLecturaDocumentalDerivacion(req, actor, expedienteId);
+      const { acuse } = await construirPdfAcuseRecepcionInterna(pool, expedienteId, movimientoId);
+      await registrarAuditoriaLecturaSiAuditor(pool, actor, expedienteId, 'acuse_recepcion_detalle', {
+        movimiento_id: movimientoId,
+        codigo_acuse: acuse.codigo_acuse,
+      });
+      res.status(200).json({ ok: true, acuse_recepcion: acuse });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/:id/derivaciones/:movimientoId/acuse-recepcion/pdf', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const expedienteId = String(req.params.id);
+      const movimientoId = String(req.params.movimientoId);
+      const actor = await resolverActor(req);
+      if (!actor) {
+        throw new UnauthorizedError({ detail: 'Autenticación requerida para descargar el acuse de recepción.' });
+      }
+      await asegurarAccesoLecturaDocumentalDerivacion(req, actor, expedienteId);
+      const { pdfBuffer, acuse } = await construirPdfAcuseRecepcionInterna(pool, expedienteId, movimientoId);
+      await registrarAuditoriaLecturaSiAuditor(pool, actor, expedienteId, 'acuse_recepcion_pdf', {
+        movimiento_id: movimientoId,
+        codigo_acuse: acuse.codigo_acuse,
+      });
+      const esDescarga = req.query.descargar === '1' || req.query.descargar === 'true';
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `${esDescarga ? 'attachment' : 'inline'}; filename="acuse-${acuse.codigo_acuse}.pdf"`,
+      );
+      res.setHeader('Content-Length', pdfBuffer.length);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.status(200).send(pdfBuffer);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ===========================================================================
   // Endpoint: Recepción en Área de Destino (T-BE-RD-06 / 5G)
   // ===========================================================================
   const handlerRecepcionar = async (req: Request, res: Response, next: NextFunction) => {
@@ -662,9 +1452,18 @@ export function crearRouterDerivaciones(
       );
 
       const contextoExp = await consultarContextoExpediente(expedienteId);
-      asegurarSinSoloPoderTecnicoNiFinanciero(actor);
-      if (!actor.roles.some((r) => ROLES_NEGOCIO_DOCUMENTAL.includes(r))) {
-        throw new ForbiddenError({ detail: 'No cuenta con rol operativo habilitado para recepcionar expedientes.' });
+      const tesoreriaHabilitadaTupa = await esTesoreriaCompetenteComoUnidadResponsableTupa(
+        pool,
+        expedienteId,
+        actor,
+        contextoExp.areaActualId,
+        'EXPEDIENTE_RECIBIR',
+      );
+      if (!tesoreriaHabilitadaTupa) {
+        asegurarSinSoloPoderTecnicoNiFinanciero(actor);
+        if (!actor.roles.some((r) => ROLES_NEGOCIO_DOCUMENTAL.includes(r))) {
+          throw new ForbiddenError({ detail: 'No cuenta con rol operativo habilitado para recepcionar expedientes.' });
+        }
       }
 
       const idPersonaActor = await resolverIdPersonaActor(actor);
@@ -688,18 +1487,38 @@ export function crearRouterDerivaciones(
         });
       }
 
+      const bodyRecepcion = RecepcionarExpedienteSchema.parse(req.body ?? {});
+      const headerIdem =
+        typeof req.headers['idempotency-key'] === 'string'
+          ? req.headers['idempotency-key'].trim()
+          : undefined;
+      const correlationId = getRequestContext()?.correlation_id ?? randomUUID();
+
       const cliente = await pool.connect();
       try {
         await cliente.query('BEGIN');
         await bloquearExpedienteRutaDoc(cliente, expedienteId);
-        await recepcionarExpediente(cliente, expedienteId);
+        const receptorSnapshot = await resolverSnapshotSeguro(cliente, actor, contextoExp.areaActualId);
+        const resRec = await recepcionarExpediente(cliente, expedienteId, {
+          receptorSnapshot,
+          observacionRecepcion: bodyRecepcion?.observacion_recepcion ?? null,
+          claveIdempotencia: bodyRecepcion?.clave_idempotencia ?? headerIdem ?? null,
+          correlationId,
+          registrarAcuse: true,
+        });
         await cliente.query('COMMIT');
         res.status(200).json({
           ok: true,
-          mensaje: 'Expediente recepcionado exitosamente.',
+          idempotente: resRec.idempotente,
+          mensaje: resRec.idempotente
+            ? 'Recepción ya registrada previamente sin duplicación.'
+            : 'Expediente recepcionado exitosamente y acuse electrónico generado.',
           expediente_id: expedienteId,
           expedienteId,
-          nuevoEstado: 'EN_REVISION',
+          nuevoEstado: resRec.estadoNuevo,
+          movimientoId: resRec.movimientoId,
+          fechaHora: resRec.fechaHora,
+          ...(resRec.acuseRecepcion ? { acuse_recepcion: resRec.acuseRecepcion } : {}),
         });
       } catch (error) {
         try {
@@ -771,18 +1590,34 @@ export function crearRouterDerivaciones(
         });
       }
 
-      const esRolNoAtencion = actor.roles.some((r) => ['TESORERIA', 'MESA_PARTES'].includes(r)) &&
+      const tesoreriaHabilitadaTupa = await esTesoreriaCompetenteComoUnidadResponsableTupa(
+        pool,
+        expedienteId,
+        actor,
+        contextoExp.areaActualId,
+        'EXPEDIENTE_ATENDER',
+      );
+
+      const esRolNoAtencion =
+        !tesoreriaHabilitadaTupa &&
+        actor.roles.some((r) => ['TESORERIA', 'MESA_PARTES'].includes(r)) &&
         !actor.roles.some((r) => ['DIRECTOR', 'SECRETARIO', 'ESPECIALISTA'].includes(r));
-      if (esRolNoAtencion || !actor.roles.some((r) => ['DIRECTOR', 'SECRETARIO', 'ESPECIALISTA'].includes(r))) {
+      if (
+        esRolNoAtencion ||
+        (!tesoreriaHabilitadaTupa &&
+          !actor.roles.some((r) => ['DIRECTOR', 'SECRETARIO', 'ESPECIALISTA'].includes(r)))
+      ) {
         throw new ForbiddenError({
           code: 'ROL_SIN_FACULTAD_ATENCION',
           detail: 'El rol no dispone de facultades para registrar atención técnica o dictamen.',
         });
       }
 
-      // BOLA: Verificar pertenencia al área de custodia o encargatura vigente
+      // BOLA: Verificar pertenencia al área de custodia, encargatura o asignación nominal activa en BD
       const tieneCustodiaAtencion = await tieneCustodiaEfectiva(pool, actor, contextoExp.areaActualId, {
         idPersonaActor,
+        expedienteId,
+        permitirAsignadoIndividual: true,
       });
       if (!tieneCustodiaAtencion) {
         throw new ForbiddenError({
@@ -831,10 +1666,33 @@ export function crearRouterDerivaciones(
       try {
         await cliente.query('BEGIN');
         await bloquearExpedienteRutaDoc(cliente, expedienteId);
-        await atenderExpediente(cliente, expedienteId, datos);
 
-        // Avanzar workflow si existe
+        const docSustento = await validarSustentoDocumentalParaActuacion(cliente, {
+          expedienteId,
+          accionRutaDoc: 'ATENDER',
+          areaOrigenId: contextoExp.areaActualId,
+          documentoInternoId: datos.documento_interno_id ?? null,
+        });
+
+        await atenderExpediente(cliente, expedienteId, {
+          ...datos,
+          actor_roles: actor.roles,
+          actor_id_persona: idPersonaActor,
+        });
+
+        if (docSustento) {
+          await registrarVinculoMovimientoActuacion(cliente, {
+            documento: docSustento,
+            expedienteId,
+            accionRutaDoc: 'ATENDER',
+            creadoPor: actor.id,
+            observacion: datos.resultado_resumen,
+          });
+        }
+
+        // Avanzar workflow si existe (protegido con SAVEPOINT)
         try {
+          await cliente.query('SAVEPOINT sp_wf_atender');
           await workflowSvc.avanzarPasoExpediente(
             expedienteId,
             actor.id,
@@ -843,8 +1701,9 @@ export function crearRouterDerivaciones(
             datos.resultado_resumen,
             cliente,
           );
+          await cliente.query('RELEASE SAVEPOINT sp_wf_atender');
         } catch {
-          // Sin workflow
+          await rollbackSavepointSeguro(cliente, 'sp_wf_atender');
         }
 
         const resEstado = await cliente.query<{ estado: string }>(
@@ -856,6 +1715,58 @@ export function crearRouterDerivaciones(
         );
         const estadoFinal = resEstado.rows[0]?.estado || 'EN_REVISION';
         await cliente.query('COMMIT');
+
+        // Notificación fehaciente con PDF del Memorándum en caso de inasistencia / NSP (únicamente señal estructurada explícita)
+        const esInasistencia = datos.es_inasistencia_nsp === true;
+        if (esInasistencia) {
+          try {
+            const { generarMemorandumInasistenciaInstitucional } = await import('../docucore/resoluciones.service.js');
+            let cvdMemo: string | undefined;
+            try {
+              const memoPdf = await generarMemorandumInasistenciaInstitucional(
+                pool,
+                expedienteId,
+                actor.id,
+                datos.resultado_resumen,
+              );
+              cvdMemo = memoPdf.cvd;
+            } catch (errMemo) {
+              console.warn('Aviso: No se pudo generar PDF de Memorándum NSP:', errMemo);
+            }
+
+            const expData = await pool.query<{ correo: string | null; codigo: string; dni: string; nombre: string }>(
+              `SELECT COALESCE(pn.correo, cu.correo) as correo,
+                      e.codigo_expediente as codigo,
+                      p.id_documento as dni,
+                      COALESCE(pn.nombre_completo, pn.nombres || ' ' || pn.apellidos, p.id_documento) as nombre
+                 FROM sigd_tra.expediente e
+                 JOIN sigd_auth.persona p ON p.id_persona = e.solicitante_id
+                 LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = p.id_persona
+                 LEFT JOIN sigd_auth.cuenta_usuario cu ON cu.id_persona = p.id_persona
+                WHERE e.expediente_id = $1::uuid LIMIT 1`,
+              [expedienteId],
+            );
+            const row = expData.rows[0];
+            if (row && row.correo && row.correo.includes('@')) {
+              const frontendBase = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
+              const pdfUrl = cvdMemo
+                ? `${frontendBase}/api/v1/validador/cvd/${encodeURIComponent(cvdMemo)}/pdf`
+                : undefined;
+              void notificadorInstitucional.notificarInasistenciaEvaluacion({
+                correo: row.correo,
+                nombreSolicitante: row.nombre || 'Administrado',
+                cut: row.codigo || expedienteId,
+                motivo: datos.resultado_resumen,
+                cvd: cvdMemo,
+                documentoUrl: pdfUrl,
+                trackingUrl: `${frontendBase}/consulta/${encodeURIComponent(row.codigo || '')}?documento=${encodeURIComponent(row.dni || '')}`,
+              }).catch((e) => console.warn('Aviso: Fallo al enviar correo NSP:', e));
+            }
+          } catch {
+            // Ignorar error auxiliar de notificación NSP
+          }
+        }
+
         res.status(200).json({
           ok: true,
           mensaje: estadoFinal === 'RESUELTO'
@@ -901,11 +1812,29 @@ export function crearRouterDerivaciones(
         'Los administrados no tienen autorización para remitir a firma.',
       );
 
-      asegurarSinSoloPoderTecnicoNiFinanciero(actor);
+      const esSoloTesoreriaFirma =
+        actor.roles.includes('TESORERIA') &&
+        !actor.roles.some((r) => ROLES_NEGOCIO_DOCUMENTAL.includes(r));
+      const contextoExpPrevia = esSoloTesoreriaFirma
+        ? await consultarContextoExpediente(expedienteId)
+        : null;
+      const tesoreriaHabilitadaTupa =
+        esSoloTesoreriaFirma && contextoExpPrevia
+          ? await esTesoreriaCompetenteComoUnidadResponsableTupa(
+              pool,
+              expedienteId,
+              actor,
+              contextoExpPrevia.areaActualId,
+              'EXPEDIENTE_ATENDER',
+            )
+          : false;
 
-      const tieneFacultadDespacho = actor.roles.some((r) =>
-        ['SECRETARIO', 'DIRECTOR'].includes(r),
-      );
+      if (!tesoreriaHabilitadaTupa) {
+        asegurarSinSoloPoderTecnicoNiFinanciero(actor);
+      }
+
+      const tieneFacultadDespacho =
+        actor.roles.some((r) => ['SECRETARIO', 'DIRECTOR'].includes(r)) || tesoreriaHabilitadaTupa;
       const esEspecialista = actor.roles.includes('ESPECIALISTA');
       if (esEspecialista && !tieneFacultadDespacho) {
         throw new ForbiddenError({
@@ -925,6 +1854,29 @@ export function crearRouterDerivaciones(
         await cliente.query('BEGIN');
         await bloquearExpedienteRutaDoc(cliente, expedienteId);
 
+        const docSustentoIdRaw =
+          typeof req.body?.documento_interno_id === 'string'
+            ? req.body.documento_interno_id.trim()
+            : null;
+        const contextoFirmaExp = await consultarContextoExpediente(expedienteId);
+        const docSustento = await validarSustentoDocumentalParaActuacion(cliente, {
+          expedienteId,
+          accionRutaDoc: 'ENVIAR_A_FIRMA',
+          areaOrigenId: contextoFirmaExp.areaActualId,
+          documentoInternoId: docSustentoIdRaw,
+        });
+
+        const { pendientes: obsInternasPendientes } = await verificarObservacionesInternasPendientes(
+          pool,
+          expedienteId,
+        );
+        if (obsInternasPendientes > 0) {
+          throw new ConflictError({
+            code: 'OBSERVACION_INTERNA_PENDIENTE',
+            message: `Existen ${obsInternasPendientes} observación(es) interna(s) pendiente(s) de respuesta y verificación conforme antes de elevar a firma.`,
+          });
+        }
+
         const resultado = await enviarAFirmaExpediente(cliente, expedienteId, {
           resultado_resumen: req.body.resultado_resumen || 'Pase formal para emisión y firma de resolución',
           observacion_interna: req.body.observacion_interna,
@@ -933,10 +1885,24 @@ export function crearRouterDerivaciones(
           exigir_custodia: true,
           actor_id: actor.id,
           actor_id_persona: actor.idPersona ?? null,
+          documento_sustento_meta: docSustento,
         });
 
-        // Avanzar workflow a paso firma si existe
+        if (docSustento && resultado.movimiento_id && resultado.fecha_hora) {
+          await registrarVinculoMovimientoActuacion(cliente, {
+            documento: docSustento,
+            expedienteId,
+            accionRutaDoc: 'ENVIAR_A_FIRMA',
+            movimientoId: resultado.movimiento_id,
+            movimientoFechaHora: resultado.fecha_hora,
+            creadoPor: actor.id,
+            observacion: req.body.resultado_resumen || 'Pase a despacho de firma sustentado',
+          });
+        }
+
+        // Avanzar workflow a paso firma si existe (protegido con SAVEPOINT)
         try {
+          await cliente.query('SAVEPOINT sp_wf_enviar_firma');
           const contextoExp = await consultarContextoExpediente(expedienteId);
           await workflowSvc.avanzarPasoExpediente(
             expedienteId,
@@ -946,8 +1912,9 @@ export function crearRouterDerivaciones(
             req.body.resultado_resumen || 'Pase a despacho de firma',
             cliente,
           );
+          await cliente.query('RELEASE SAVEPOINT sp_wf_enviar_firma');
         } catch {
-          // Sin workflow
+          await rollbackSavepointSeguro(cliente, 'sp_wf_enviar_firma');
         }
 
         await cliente.query('COMMIT');
@@ -1035,10 +2002,46 @@ export function crearRouterDerivaciones(
         await cliente.query('BEGIN');
         await bloquearExpedienteRutaDoc(cliente, expedienteId);
 
+        const { pendientes: obsInternasPendientes } = await verificarObservacionesInternasPendientes(
+          pool,
+          expedienteId,
+        );
+        if (obsInternasPendientes > 0) {
+          throw new ConflictError({
+            code: 'OBSERVACION_INTERNA_PENDIENTE',
+            message: `Existen ${obsInternasPendientes} observación(es) interna(s) pendiente(s) de respuesta y verificación conforme antes de resolver el expediente.`,
+          });
+        }
+
         const resultado = await resolverExpedienteConFirma(cliente, expedienteId, datos);
 
-        // Avanzar workflow a resolución si existe
+        // Si existe flujo certificado en sigd_rut.expediente_flujo_certificado, actualizarlo a ATENDIDO_NOTIFICADO bajo SAVEPOINT
         try {
+          await cliente.query('SAVEPOINT sp_flujo_resolver');
+          await cliente.query(
+            `UPDATE sigd_rut.expediente_flujo_certificado
+                SET estado_flujo = CASE WHEN canal_entrega = 'PRESENCIAL' THEN 'LISTO_PARA_ENTREGA' ELSE 'ATENDIDO_NOTIFICADO' END,
+                    visto_bueno_direccion = true,
+                    visto_bueno_por = $2::uuid,
+                    visto_bueno_en = now(),
+                    firmado_digital_por = $2::uuid,
+                    firmado_digital_en = now(),
+                    documento_valido = true,
+                    descarga_habilitada = (canal_entrega = 'DIGITAL'),
+                    notificado_en = CASE WHEN canal_entrega = 'DIGITAL' THEN now() ELSE notificado_en END,
+                    finalizado_en = CASE WHEN canal_entrega = 'DIGITAL' THEN now() ELSE finalizado_en END,
+                    actualizado_en = now()
+              WHERE expediente_id = $1::uuid`,
+            [expedienteId, actor.id],
+          );
+          await cliente.query('RELEASE SAVEPOINT sp_flujo_resolver');
+        } catch {
+          await rollbackSavepointSeguro(cliente, 'sp_flujo_resolver');
+        }
+
+        // Avanzar workflow a resolución si existe (protegido con SAVEPOINT)
+        try {
+          await cliente.query('SAVEPOINT sp_wf_resolver');
           const contextoExp = await consultarContextoExpediente(expedienteId);
           await workflowSvc.avanzarPasoExpediente(
             expedienteId,
@@ -1048,8 +2051,9 @@ export function crearRouterDerivaciones(
             datos.resultado_resumen,
             cliente,
           );
+          await cliente.query('RELEASE SAVEPOINT sp_wf_resolver');
         } catch {
-          // Sin workflow
+          await rollbackSavepointSeguro(cliente, 'sp_wf_resolver');
         }
 
         await cliente.query('COMMIT');
@@ -1140,10 +2144,72 @@ export function crearRouterDerivaciones(
       try {
         await cliente.query('BEGIN');
         await bloquearExpedienteRutaDoc(cliente, expedienteId);
-        await archivarExpediente(cliente, expedienteId, datos);
 
-        // Avanzar workflow a paso final cierre si existe
+        const prevalidacion = await prevalidacionArchivo(cliente, {
+          expedienteId,
+          actor,
+          contextoOperacion: resolverContextoOperacion(req, actor),
+          idPersonaActor,
+          dbControl: pool,
+        });
+        if (!prevalidacion.elegible) {
+          const cod = prevalidacion.codigoBloqueoPrincipal ?? 'PREVALIDACION_ARCHIVO_BLOQUEADA';
+          const msg =
+            prevalidacion.motivoBloqueoPrincipal ??
+            'El expediente no cumple todas las condiciones obligatorias para ser archivado.';
+          if (
+            cod === 'VERIFICACION_OBSERVACIONES_INTERNAS_NO_DISPONIBLE' ||
+            cod === 'PREVALIDACION_ARCHIVO_NO_DISPONIBLE'
+          ) {
+            throw new AppError({ status: 503, code: cod, message: msg, detail: msg });
+          }
+          if (
+            [
+              'BOLA_VIOLATION_CUSTODIA_AJENA',
+              'SIN_FACULTAD_ARCHIVO',
+              'AUTOATENCION_PROHIBIDA',
+              'PODER_TECNICO_SIN_AUTORIDAD_NEGOCIO',
+              'CONTEXTO_PERSONAL_SIN_FACULTADES_INSTITUCIONALES',
+            ].includes(cod)
+          ) {
+            throw new ForbiddenError({ code: cod, detail: msg });
+          }
+          if (cod === 'ESTADO_INVALIDO' || cod === 'ESTADO_CONCLUIDO') {
+            throw new DomainError({ code: cod, message: msg });
+          }
+          throw new ConflictError({ code: cod, message: msg });
+        }
+
+        const docSustento = await validarSustentoDocumentalParaActuacion(cliente, {
+          expedienteId,
+          accionRutaDoc: 'ARCHIVAR',
+          areaOrigenId: contextoExp.areaActualId,
+          documentoInternoId: datos.documento_interno_id,
+          versionDocumentalEsperada: datos.version_documental_esperada ?? null,
+          sha256DocumentoEsperado: datos.sha256_documento_esperado ?? null,
+        });
+
+        const resArch = await archivarExpediente(cliente, expedienteId, {
+          ...datos,
+          documento_sustento_meta: docSustento,
+        });
+
+        if (docSustento) {
+          await registrarVinculoMovimientoActuacion(cliente, {
+            documento: docSustento,
+            expedienteId,
+            accionRutaDoc: 'ARCHIVAR',
+            movimientoId: resArch.movimiento_id,
+            movimientoFechaHora: resArch.fecha_hora,
+            creadoPor: actor.id,
+            observacion:
+              datos.observaciones?.trim() || 'Sustento documental opcional asociado al archivamiento del expediente',
+          });
+        }
+
+        // Avanzar workflow a paso final cierre si existe (protegido con SAVEPOINT)
         try {
+          await cliente.query('SAVEPOINT sp_wf_archivar');
           await workflowSvc.avanzarPasoExpediente(
             expedienteId,
             actor.id,
@@ -1152,8 +2218,9 @@ export function crearRouterDerivaciones(
             'Archivado formal del expediente',
             cliente,
           );
+          await cliente.query('RELEASE SAVEPOINT sp_wf_archivar');
         } catch {
-          // Sin workflow
+          await rollbackSavepointSeguro(cliente, 'sp_wf_archivar');
         }
 
         await cliente.query('COMMIT');
@@ -1162,7 +2229,9 @@ export function crearRouterDerivaciones(
           mensaje: 'Archivado físico registrado exitosamente.',
           expediente_id: expedienteId,
           expedienteId,
+          movimientoId: resArch.movimiento_id,
           nuevoEstado: 'ARCHIVADO',
+          documento_sustento: docSustento,
         });
       } catch (error) {
         try {
@@ -1181,6 +2250,34 @@ export function crearRouterDerivaciones(
 
   router.post('/:id/archivar', handlerArchivar);
   router.post('/:id/movimientos/archivar', handlerArchivar);
+
+  router.get('/:id/prevalidacion-archivo', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const expedienteId = String(req.params.id);
+      const actor = await resolverActor(req);
+      if (!actor) {
+        throw new UnauthorizedError({ detail: 'Autenticación requerida para prevalidar archivamiento.' });
+      }
+      if (actor.puedeVerExpediente) {
+        const autorizado = await actor.puedeVerExpediente(expedienteId);
+        if (!autorizado) {
+          throw new ForbiddenError({
+            detail: `No tiene autorización para consultar el expediente ${expedienteId}.`,
+          });
+        }
+      }
+      const idPersonaActor = await resolverIdPersonaActor(actor);
+      const prevalidacion = await prevalidacionArchivo(pool, {
+        expedienteId,
+        actor,
+        contextoOperacion: resolverContextoOperacion(req, actor),
+        idPersonaActor,
+      });
+      res.status(200).json(prevalidacion);
+    } catch (error) {
+      next(error);
+    }
+  });
 
   // ===========================================================================
   // Endpoint: Acumulación de Expedientes (Art. 160 LPAG)
@@ -1479,8 +2576,10 @@ export function crearRouterDerivaciones(
       try {
         await cliente.query('BEGIN');
         await bloquearExpedienteRutaDoc(cliente, expedienteId);
-        await subsanarExpediente(cliente, expedienteId, motivo, {
+        const resultadoSubsanacion = await subsanarExpediente(cliente, expedienteId, motivo, {
           personaId: idPersonaActor ?? undefined,
+          usuarioActorId: actor.id,
+          canalSubsanacion: esTitular ? 'CUENTA_AUTENTICADA' : 'VENTANILLA_MESA_PARTES',
         });
         await cliente.query('COMMIT');
 
@@ -1489,6 +2588,8 @@ export function crearRouterDerivaciones(
           mensaje: 'Subsanación registrada exitosamente. Pendiente de inicio de revisión institucional.',
           expedienteId,
           motivo,
+          numeroConstancia: resultadoSubsanacion.numeroConstancia,
+          movimientoId: resultadoSubsanacion.movimientoId,
           estado: 'SUBSANADO',
           estadoRutaDoc: 'SUBSANADO',
           pestana: 'EN_TRAMITE',
@@ -1573,6 +2674,9 @@ export function crearRouterDerivaciones(
         await cliente.query('BEGIN');
         await bloquearExpedienteRutaDoc(cliente, expedienteId);
         const { movimientoId } = await iniciarRevisionExpediente(cliente, expedienteId, motivo);
+        await new ExpedienteObservacionService(cliente as any)
+          .marcarEnRevisionPorExpediente(expedienteId, cliente)
+          .catch(() => undefined);
         await cliente.query('COMMIT');
 
         res.status(200).json({
@@ -1725,6 +2829,9 @@ export function crearRouterDerivaciones(
       if (!actor) {
         throw new UnauthorizedError({ detail: 'Autenticación requerida para consultar elegibilidad.' });
       }
+      if (actor.puedeVerExpediente && !(await actor.puedeVerExpediente(expedienteId))) {
+        throw new ForbiddenError({ detail: 'No cuenta con autorización para consultar la elegibilidad de este expediente.' });
+      }
       const elegibilidad = await evaluarElegibilidadDerivacion(pool, expedienteId);
       res.status(200).json(elegibilidad);
     } catch (error) {
@@ -1807,8 +2914,9 @@ export function crearRouterDerivaciones(
           cliente,
         );
 
-        // Avanzar workflow a paso de asignación si existe
+        // Avanzar workflow a paso de asignación si existe (protegido con SAVEPOINT)
         try {
+          await cliente.query('SAVEPOINT sp_wf_asignar');
           const contextoExp = await consultarContextoExpediente(expedienteId);
           await workflowSvc.avanzarPasoExpediente(
             expedienteId,
@@ -1818,8 +2926,9 @@ export function crearRouterDerivaciones(
             motivo,
             cliente,
           );
+          await cliente.query('RELEASE SAVEPOINT sp_wf_asignar');
         } catch {
-          // Sin workflow
+          await rollbackSavepointSeguro(cliente, 'sp_wf_asignar');
         }
 
         await cliente.query('COMMIT');
@@ -2137,6 +3246,1036 @@ export function crearRouterDerivaciones(
 
   router.get('/:id/acumulaciones', handlerListarAcumulaciones);
   router.get('/:id/movimientos/acumulaciones', handlerListarAcumulaciones);
+
+  // ===========================================================================
+  // Bloque 6A-4 — Observaciones Internas, Devolución Controlada y Respuestas
+  // (Circuito B entre unidades institucionales; no altera subsanación ciudadana C)
+  // ===========================================================================
+  async function validarBaseOperativaInstitucional(
+    req: Request,
+    expedienteId: string,
+    mensajePersonal: string,
+    mensajeAdmin: string,
+    mensajeAutoatencion: string,
+    clienteOrPool: Pool | PoolClient,
+  ): Promise<{
+    actor: ActorRutaDoc;
+    contextoExp: ContextoExpedienteRutaDoc;
+    idPersonaActor: string | null;
+    esTesoreria: boolean;
+    tesoreriaHabilitadaTupa: boolean;
+  }> {
+    const actor = await resolverActor(req);
+    if (!actor) {
+      throw new UnauthorizedError({ detail: 'Autenticación requerida para ejecutar esta actuación interna.' });
+    }
+    validarActorNoAdministradoNiPersonal(req, actor, mensajePersonal, mensajeAdmin);
+
+    const esTesoreria =
+      actor.roles.includes('TESORERIA') &&
+      !actor.roles.some((r) => ROLES_NEGOCIO_DOCUMENTAL.includes(r));
+    if (!esTesoreria) {
+      asegurarSinSoloPoderTecnicoNiFinanciero(
+        actor,
+        'ROL_FINANCIERO_SIN_FACULTAD_DERIVAR',
+        'El rol TESORERIA no posee facultades documentarias fuera de su unidad responsable TUPA.',
+      );
+      if (!actor.roles.some((r) => ROLES_NEGOCIO_DOCUMENTAL.includes(r))) {
+        throw new ForbiddenError({ detail: 'No cuenta con rol operativo habilitado.' });
+      }
+    }
+
+    const contextoExp = await consultarContextoExpediente(expedienteId);
+    const idPersonaActor = await resolverIdPersonaActor(actor);
+    asegurarNoAutoatencion(actor, idPersonaActor, contextoExp.solicitanteId, mensajeAutoatencion);
+
+    const tesoreriaHabilitadaTupa = esTesoreria
+      ? await esTesoreriaCompetenteComoUnidadResponsableTupa(
+          clienteOrPool,
+          expedienteId,
+          actor,
+          contextoExp.areaActualId,
+          'EXPEDIENTE_DERIVAR',
+        )
+      : false;
+    if (esTesoreria && !tesoreriaHabilitadaTupa) {
+      throw new ForbiddenError({
+        code: 'ROL_FINANCIERO_SIN_FACULTAD_DERIVAR',
+        detail: 'El rol TESORERIA no posee competencia sobre este expediente.',
+      });
+    }
+
+    return { actor, contextoExp, idPersonaActor, esTesoreria, tesoreriaHabilitadaTupa };
+  }
+
+  router.get('/:id/observaciones-internas', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const expedienteId = String(req.params.id);
+      const actor = await resolverActor(req);
+      if (!actor) {
+        throw new UnauthorizedError({ detail: 'Autenticación requerida para consultar observaciones internas.' });
+      }
+      validarActorNoAdministradoNiPersonal(
+        req,
+        actor,
+        'En contexto personal no puede consultar observaciones internas institucionales.',
+        'Los administrados no tienen acceso a observaciones internas entre unidades.',
+      );
+      if (actor.puedeVerExpediente) {
+        const autorizado = await actor.puedeVerExpediente(expedienteId);
+        if (!autorizado) {
+          throw new ForbiddenError({
+            detail: `No tiene autorización para consultar las observaciones internas del expediente ${expedienteId}.`,
+          });
+        }
+      }
+
+      const contextoExp = await consultarContextoExpediente(expedienteId);
+      const [observaciones, rutasDevolucion, notifRes] = await Promise.all([
+        listarObservacionesInternasExpediente(pool, expedienteId),
+        evaluarRutasDevolucionPermitidas(pool, expedienteId, contextoExp.areaActualId, enrutabilidadSvc, tupaDestinoSvc),
+        pool
+          .query<{
+            id: string;
+            asunto: string;
+            tipo_acto: string;
+            cut: string | null;
+            estado: string;
+            fecha_deposito: Date | string;
+            fecha_lectura: Date | string | null;
+            cuerpo: any;
+          }>(
+            `SELECT id::text, asunto, tipo_acto, cut, estado, fecha_deposito, fecha_lectura, cuerpo
+               FROM sigd_auth.notificacion_casilla
+              WHERE usuario_id = $1::uuid
+                AND referencia = $2
+                AND tipo_acto = ANY($3::text[])
+              ORDER BY fecha_deposito DESC
+              LIMIT 20`,
+            [actor.id, expedienteId, [...TIPOS_ACTO_CASILLERO_INTERNO_RUTADOC]],
+          )
+          .catch(() => ({ rows: [] as any[] })),
+      ]);
+
+      res.status(200).json({
+        ok: true,
+        observaciones,
+        total: observaciones.length,
+        rutasDevolucion,
+        notificacionesInternas: notifRes.rows.map((n) => ({
+          id: n.id,
+          asunto: n.asunto,
+          tipoActo: n.tipo_acto,
+          cut: n.cut ?? null,
+          estado: n.estado,
+          fechaDeposito:
+            typeof n.fecha_deposito === 'string' ? n.fecha_deposito : n.fecha_deposito.toISOString(),
+          fechaLectura:
+            n.fecha_lectura == null
+              ? null
+              : typeof n.fecha_lectura === 'string'
+                ? n.fecha_lectura
+                : n.fecha_lectura.toISOString(),
+          cuerpo: typeof n.cuerpo === 'object' && n.cuerpo ? n.cuerpo : {},
+        })),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  const handlerRegistrarObsInterna = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const expedienteId = String(req.params.id);
+      const datos = RegistrarObservacionInternaSchema.parse(req.body ?? {});
+      const headerIdem =
+        typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'].trim() : undefined;
+      if (headerIdem && datos.clave_idempotencia && headerIdem !== datos.clave_idempotencia) {
+        throw new ConflictError({
+          code: 'IDEMPOTENCY_CONFLICT',
+          message: 'Conflicto de idempotencia: Idempotency-Key difiere de clave_idempotencia.',
+        });
+      }
+      if (headerIdem && !datos.clave_idempotencia) {
+        datos.clave_idempotencia = headerIdem;
+      }
+
+      const cliente = await pool.connect();
+      try {
+        await cliente.query('BEGIN');
+        await bloquearExpedienteRutaDoc(cliente, expedienteId);
+
+        const { actor, contextoExp, idPersonaActor } = await validarBaseOperativaInstitucional(
+          req,
+          expedienteId,
+          'En contexto personal no puede registrar observaciones internas.',
+          'Los administrados no tienen autorización para registrar observaciones internas.',
+          'AUTOATENCION_PROHIBIDA: El solicitante no puede observar internamente su propio expediente.',
+          cliente,
+        );
+
+        const tieneCustodia = await tieneCustodiaEfectiva(cliente, actor, contextoExp.areaActualId, {
+          permitirMesaEnAreaInicial: contextoExp.estadoActual === 'EN_CALIFICACION',
+          idPersonaActor,
+        });
+        if (!tieneCustodia) {
+          throw new ForbiddenError({
+            code: 'BOLA_VIOLATION_CUSTODIA_AJENA',
+            detail: 'No tiene custodia vigente del expediente para registrar observaciones internas.',
+          });
+        }
+
+        const resExpCut = await cliente.query<{ codigo_expediente: string }>(
+          `SELECT codigo_expediente FROM sigd_tra.expediente WHERE expediente_id = $1::uuid`,
+          [expedienteId],
+        );
+        const cut = resExpCut.rows[0]?.codigo_expediente ?? expedienteId;
+
+        const out = await registrarObservacionInterna(cliente, {
+          expedienteId,
+          cut,
+          estadoActual: contextoExp.estadoActual,
+          areaActualId: contextoExp.areaActualId,
+          usuarioActorId: actor.id,
+          personaActorId: idPersonaActor ?? actor.id,
+          datos,
+          enrutabilidadSvc,
+          tupaDestinoSvc,
+        });
+
+        await cliente.query('COMMIT');
+        res.status(out.idempotente ? 200 : 201).json({
+          ok: true,
+          idempotente: out.idempotente,
+          observacion: out.observacion,
+          mensaje: out.idempotente
+            ? 'Observación interna idempotente recuperada sin duplicación.'
+            : 'Observación interna registrada exitosamente.',
+        });
+      } catch (error) {
+        await cliente.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      } finally {
+        cliente.release();
+      }
+    } catch (error) {
+      next(error);
+    }
+  };
+  router.post('/:id/observaciones-internas', handlerRegistrarObsInterna);
+  router.post('/:id/movimientos/observaciones-internas', handlerRegistrarObsInterna);
+
+  const handlerDevolverExpediente = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const expedienteId = String(req.params.id);
+      const datos = DevolverExpedienteSchema.parse(req.body ?? {});
+      const headerIdem =
+        typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'].trim() : undefined;
+      if (headerIdem && datos.clave_idempotencia && headerIdem !== datos.clave_idempotencia) {
+        throw new ConflictError({
+          code: 'IDEMPOTENCY_CONFLICT',
+          message: 'Conflicto de idempotencia: Idempotency-Key difiere de clave_idempotencia.',
+        });
+      }
+      if (headerIdem && !datos.clave_idempotencia) {
+        datos.clave_idempotencia = headerIdem;
+      }
+
+      const cliente = await pool.connect();
+      try {
+        await cliente.query('BEGIN');
+        await bloquearExpedienteRutaDoc(cliente, expedienteId);
+
+        const actor = await resolverActor(req);
+        if (!actor) {
+          throw new UnauthorizedError({ detail: 'Autenticación requerida para devolver el expediente.' });
+        }
+        validarActorNoAdministradoNiPersonal(
+          req,
+          actor,
+          'En contexto personal el usuario no dispone de facultades para devolver expedientes.',
+          'Los administrados no tienen autorización para devolver expedientes.',
+        );
+        const esTesoreria =
+          actor.roles.includes('TESORERIA') &&
+          !actor.roles.some((r) => ROLES_NEGOCIO_DOCUMENTAL.includes(r));
+        if (!esTesoreria) {
+          asegurarSinSoloPoderTecnicoNiFinanciero(
+            actor,
+            'ROL_FINANCIERO_SIN_FACULTAD_DERIVAR',
+            'El rol TESORERIA no posee facultades para devolver expedientes documentarios.',
+          );
+          if (!actor.roles.some((r) => ROLES_NEGOCIO_DOCUMENTAL.includes(r))) {
+            throw new ForbiddenError({ detail: 'No cuenta con rol operativo habilitado para devolver expedientes.' });
+          }
+        }
+
+        const contextoExp = await consultarContextoExpediente(expedienteId);
+        const idPersonaActor = await resolverIdPersonaActor(actor);
+        asegurarNoAutoatencion(
+          actor,
+          idPersonaActor,
+          contextoExp.solicitanteId,
+          'AUTOATENCION_PROHIBIDA: El solicitante no puede devolver su propio expediente personal.',
+        );
+
+        if (esTesoreria) {
+          const destinoTupaPre = await tupaDestinoSvc.resolverDestinoTupa(expedienteId, cliente);
+          if (
+            !destinoTupaPre.vinculadoTupa ||
+            !actor.unidadOrganicaId ||
+            destinoTupaPre.unidadResponsableId !== actor.unidadOrganicaId
+          ) {
+            throw new ForbiddenError({
+              code: 'ROL_FINANCIERO_SIN_FACULTAD_DERIVAR',
+              detail: 'El rol TESORERIA no posee competencia para devolver este expediente.',
+            });
+          }
+        }
+
+        // Reintento idempotente seguro tras transferencia de custodia por devolución
+        if (datos.clave_idempotencia) {
+          const retry = await consultarReintentoIdempotenteDevolucion(cliente, expedienteId, actor.id, {
+            clave_idempotencia: datos.clave_idempotencia,
+            area_destino_id: datos.area_destino_id,
+            motivo: datos.motivo,
+            observacion_interna_id: datos.observacion_interna_id ?? null,
+            documento_interno_id: datos.documento_interno_id ?? null,
+            version_documental_esperada: datos.version_documental_esperada ?? null,
+            sha256_documento_esperado: datos.sha256_documento_esperado ?? null,
+          });
+          if (retry) {
+            const areaOrigenRetry = retry.area_origen_id ?? contextoExp.areaActualId;
+            if (esTesoreria) {
+              const okTes = await esTesoreriaCompetenteComoUnidadResponsableTupa(
+                cliente,
+                expedienteId,
+                actor,
+                areaOrigenRetry,
+                'EXPEDIENTE_DERIVAR',
+              );
+              if (!okTes) {
+                throw new ForbiddenError({
+                  code: 'ROL_FINANCIERO_SIN_FACULTAD_DERIVAR',
+                  detail: 'El rol TESORERIA no posee facultades para devolver expedientes documentarios.',
+                });
+              }
+            } else {
+              const okFac = await verificarFacultadDerivacion(cliente, actor, areaOrigenRetry, idPersonaActor);
+              if (!okFac) {
+                throw new ForbiddenError({
+                  code: 'SIN_FACULTAD_DERIVACION',
+                  detail: 'No posee facultad explícita ni delegación vigente para devolver este expediente.',
+                });
+              }
+            }
+            const okPert = await tieneCustodiaEfectiva(cliente, actor, areaOrigenRetry, {
+              permitirMesaEnAreaInicial: actor.roles.includes('MESA_PARTES'),
+              idPersonaActor,
+            });
+            if (!okPert) {
+              throw new ForbiddenError({
+                code: 'BOLA_VIOLATION_CUSTODIA_AJENA',
+                detail: 'El operador no conserva pertenencia en la unidad que ejecutó la devolución.',
+              });
+            }
+
+            await cliente.query('COMMIT');
+            res.status(200).json({
+              ok: true,
+              idempotente: true,
+              estado: 'DERIVADO',
+              estadoRecepcion: 'EN_TRANSITO_PENDIENTE_RECEPCION',
+              areaOrigenId: retry.area_origen_id,
+              areaDestinoId: retry.area_destino_id,
+              movimientoId: retry.id_movimiento,
+              observacionInternaId: retry.observacion_interna_id,
+              expedienteId,
+              nuevoEstado: 'DERIVADO',
+              mensaje: 'Devolución controlada idempotente ya registrada previamente sin duplicación.',
+            });
+            return;
+          }
+        }
+
+        const tesOkActual = esTesoreria
+          ? await esTesoreriaCompetenteComoUnidadResponsableTupa(
+              cliente,
+              expedienteId,
+              actor,
+              contextoExp.areaActualId,
+              'EXPEDIENTE_DERIVAR',
+            )
+          : false;
+        if (esTesoreria && !tesOkActual) {
+          throw new ForbiddenError({
+            code: 'ROL_FINANCIERO_SIN_FACULTAD_DERIVAR',
+            detail: 'El rol TESORERIA no posee competencia en la custodia actual.',
+          });
+        }
+
+        const tieneFacultad =
+          tesOkActual ||
+          (await verificarFacultadDerivacion(cliente, actor, contextoExp.areaActualId, idPersonaActor));
+        if (!tieneFacultad) {
+          throw new ForbiddenError({
+            code: 'SIN_FACULTAD_DERIVACION',
+            detail: 'No posee facultad explícita ni delegación vigente para devolver este expediente.',
+          });
+        }
+
+        const tieneCustodia = await tieneCustodiaEfectiva(cliente, actor, contextoExp.areaActualId, {
+          idPersonaActor,
+        });
+        if (!tieneCustodia) {
+          throw new ForbiddenError({
+            code: 'BOLA_VIOLATION_CUSTODIA_AJENA',
+            detail: 'No pertenece al área de custodia actual para devolver el expediente.',
+          });
+        }
+
+        const resExpCut = await cliente.query<{ codigo_expediente: string }>(
+          `SELECT codigo_expediente FROM sigd_tra.expediente WHERE expediente_id = $1::uuid`,
+          [expedienteId],
+        );
+        const cut = resExpCut.rows[0]?.codigo_expediente ?? expedienteId;
+
+        const out = await devolverExpedienteControlado(cliente, {
+          expedienteId,
+          cut,
+          estadoActual: contextoExp.estadoActual,
+          areaActualId: contextoExp.areaActualId,
+          usuarioActorId: actor.id,
+          personaActorId: idPersonaActor ?? actor.id,
+          datos,
+          enrutabilidadSvc,
+          tupaDestinoSvc,
+        });
+
+        await cliente.query('COMMIT');
+        res.status(200).json({
+          ok: true,
+          idempotente: out.idempotente,
+          estado: 'DERIVADO',
+          estadoRecepcion: 'EN_TRANSITO_PENDIENTE_RECEPCION',
+          areaOrigenId: out.areaOrigenId,
+          areaDestinoId: out.areaDestinoId,
+          movimientoId: out.movimientoId,
+          observacionInterna: out.observacionInterna,
+          observacionInternaId: out.observacionInterna?.observacionInternaId ?? null,
+          documento_sustento: out.documentoSustento,
+          expedienteId,
+          nuevoEstado: 'DERIVADO',
+          mensaje: 'Devolución controlada registrada exitosamente hacia la unidad remitente inmediata.',
+        });
+      } catch (error) {
+        await cliente.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      } finally {
+        cliente.release();
+      }
+    } catch (error) {
+      next(error);
+    }
+  };
+  router.post('/:id/devolver', handlerDevolverExpediente);
+  router.post('/:id/movimientos/devolver', handlerDevolverExpediente);
+
+  router.post(
+    '/:id/observaciones-internas/:obsId/responder',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const expedienteId = String(req.params.id);
+        const observacionId = String(req.params.obsId);
+        const datos = ResponderObservacionInternaSchema.parse(req.body ?? {});
+        const headerIdem =
+          typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'].trim() : undefined;
+        if (headerIdem && datos.clave_idempotencia && headerIdem !== datos.clave_idempotencia) {
+          throw new ConflictError({
+            code: 'IDEMPOTENCY_CONFLICT',
+            message: 'Conflicto de idempotencia: Idempotency-Key difiere de clave_idempotencia.',
+          });
+        }
+        if (headerIdem && !datos.clave_idempotencia) {
+          datos.clave_idempotencia = headerIdem;
+        }
+
+        const cliente = await pool.connect();
+        try {
+          await cliente.query('BEGIN');
+          await bloquearExpedienteRutaDoc(cliente, expedienteId);
+
+          const actor = await resolverActor(req);
+          if (!actor) {
+            throw new UnauthorizedError({ detail: 'Autenticación requerida para responder observación interna.' });
+          }
+          validarActorNoAdministradoNiPersonal(
+            req,
+            actor,
+            'En contexto personal no puede responder observaciones internas institucionales.',
+            'Los administrados no pueden responder observaciones internas entre unidades; utilice su canal de subsanación ciudadana.',
+          );
+          const esTesoreria =
+            actor.roles.includes('TESORERIA') &&
+            !actor.roles.some((r) => ROLES_NEGOCIO_DOCUMENTAL.includes(r));
+          if (!esTesoreria) {
+            asegurarSinSoloPoderTecnicoNiFinanciero(
+              actor,
+              'ROL_FINANCIERO_SIN_FACULTAD_DERIVAR',
+              'El rol TESORERIA no posee facultades documentarias fuera de su unidad competente.',
+            );
+            if (!actor.roles.some((r) => ROLES_NEGOCIO_DOCUMENTAL.includes(r))) {
+              throw new ForbiddenError({ detail: 'No cuenta con rol operativo habilitado.' });
+            }
+          }
+
+          const contextoExp = await consultarContextoExpediente(expedienteId);
+          const idPersonaActor = await resolverIdPersonaActor(actor);
+          asegurarNoAutoatencion(
+            actor,
+            idPersonaActor,
+            contextoExp.solicitanteId,
+            'AUTOATENCION_PROHIBIDA: El solicitante no puede responder observaciones internas de su propio expediente.',
+          );
+
+          const resObsTarget = await cliente.query<{ area_destino_id: string }>(
+            `SELECT area_destino_id::text
+               FROM sigd_rut.observacion_interna_expediente
+              WHERE observacion_interna_id = $1::uuid AND expediente_id = $2::uuid`,
+            [observacionId, expedienteId],
+          );
+          if ((resObsTarget.rowCount ?? 0) === 0) {
+            throw new NotFoundError({ detail: 'Observación interna no encontrada para este expediente.' });
+          }
+          const areaObservadaId = resObsTarget.rows[0].area_destino_id;
+
+          if (esTesoreria) {
+            const okTes = await esTesoreriaCompetenteComoUnidadResponsableTupa(
+              cliente,
+              expedienteId,
+              actor,
+              areaObservadaId,
+              'EXPEDIENTE_DERIVAR',
+            );
+            if (!okTes) {
+              throw new ForbiddenError({
+                code: 'ROL_FINANCIERO_SIN_FACULTAD_DERIVAR',
+                detail: 'El rol TESORERIA no posee competencia sobre la unidad observada.',
+              });
+            }
+          }
+
+          const tienePertenenciaDestino = await tieneCustodiaEfectiva(cliente, actor, areaObservadaId, {
+            permitirMesaEnAreaInicial: false,
+            idPersonaActor,
+          });
+          const resExpCut = await cliente.query<{ codigo_expediente: string }>(
+            `SELECT codigo_expediente FROM sigd_tra.expediente WHERE expediente_id = $1::uuid`,
+            [expedienteId],
+          );
+          const cut = resExpCut.rows[0]?.codigo_expediente ?? expedienteId;
+
+          const out = await responderObservacionInterna(cliente, {
+            expedienteId,
+            cut,
+            estadoActual: contextoExp.estadoActual,
+            areaActualId: contextoExp.areaActualId,
+            observacionId,
+            usuarioActorId: actor.id,
+            personaActorId: idPersonaActor ?? actor.id,
+            actorUnidadOrganicaId: actor.unidadOrganicaId,
+            tienePertenenciaDestino,
+            datos,
+          });
+
+          await cliente.query('COMMIT');
+          res.status(200).json({
+            ok: true,
+            idempotente: out.idempotente,
+            observacion: out.observacion,
+            mensaje: out.idempotente
+              ? 'Respuesta interna idempotente recuperada sin duplicación.'
+              : 'Respuesta interna registrada. Pendiente de verificación por la unidad observadora.',
+          });
+        } catch (error) {
+          await cliente.query('ROLLBACK').catch(() => undefined);
+          throw error;
+        } finally {
+          cliente.release();
+        }
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/:id/observaciones-internas/:obsId/verificar',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const expedienteId = String(req.params.id);
+        const observacionId = String(req.params.obsId);
+        const datos = VerificarObservacionInternaSchema.parse(req.body ?? {});
+        const headerIdem =
+          typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'].trim() : undefined;
+        if (headerIdem && datos.clave_idempotencia && headerIdem !== datos.clave_idempotencia) {
+          throw new ConflictError({
+            code: 'IDEMPOTENCY_CONFLICT',
+            message: 'Conflicto de idempotencia: Idempotency-Key difiere de clave_idempotencia.',
+          });
+        }
+        if (headerIdem && !datos.clave_idempotencia) {
+          datos.clave_idempotencia = headerIdem;
+        }
+
+        const cliente = await pool.connect();
+        try {
+          await cliente.query('BEGIN');
+          await bloquearExpedienteRutaDoc(cliente, expedienteId);
+
+          const actor = await resolverActor(req);
+          if (!actor) {
+            throw new UnauthorizedError({ detail: 'Autenticación requerida para verificar la corrección.' });
+          }
+          validarActorNoAdministradoNiPersonal(
+            req,
+            actor,
+            'En contexto personal no puede verificar observaciones internas.',
+            'Los administrados no tienen autorización para verificar observaciones internas.',
+          );
+          asegurarSinSoloPoderTecnicoNiFinanciero(actor);
+          if (!actor.roles.some((r) => ROLES_NEGOCIO_DOCUMENTAL.includes(r))) {
+            throw new ForbiddenError({ detail: 'No cuenta con rol operativo habilitado.' });
+          }
+
+          const contextoExp = await consultarContextoExpediente(expedienteId);
+          const idPersonaActor = await resolverIdPersonaActor(actor);
+          asegurarNoAutoatencion(
+            actor,
+            idPersonaActor,
+            contextoExp.solicitanteId,
+            'AUTOATENCION_PROHIBIDA: El solicitante no puede verificar observaciones internas de su expediente.',
+          );
+
+          const resObsOrig = await cliente.query<{ area_emisora_id: string }>(
+            `SELECT area_emisora_id::text
+               FROM sigd_rut.observacion_interna_expediente
+              WHERE observacion_interna_id = $1::uuid AND expediente_id = $2::uuid`,
+            [observacionId, expedienteId],
+          );
+          if ((resObsOrig.rowCount ?? 0) === 0) {
+            throw new NotFoundError({ detail: 'Observación interna no encontrada para este expediente.' });
+          }
+          const areaEmisoraId = resObsOrig.rows[0].area_emisora_id;
+          const tienePertenenciaEmisora = await tieneCustodiaEfectiva(cliente, actor, areaEmisoraId, {
+            permitirMesaEnAreaInicial: false,
+            idPersonaActor,
+          });
+
+          const resExpCut = await cliente.query<{ codigo_expediente: string }>(
+            `SELECT codigo_expediente FROM sigd_tra.expediente WHERE expediente_id = $1::uuid`,
+            [expedienteId],
+          );
+          const cut = resExpCut.rows[0]?.codigo_expediente ?? expedienteId;
+
+          const out = await verificarObservacionInterna(cliente, {
+            expedienteId,
+            cut,
+            observacionId,
+            usuarioActorId: actor.id,
+            personaActorId: idPersonaActor ?? actor.id,
+            tienePertenenciaEmisora,
+            datos,
+          });
+
+          await cliente.query('COMMIT');
+          res.status(200).json({
+            ok: true,
+            idempotente: out.idempotente,
+            observacion: out.observacion,
+            mensaje:
+              datos.resultado === 'CONFORME'
+                ? 'Corrección interna verificada como conforme.'
+                : 'Corrección interna rechazada; la observación permanece abierta.',
+          });
+        } catch (error) {
+          await cliente.query('ROLLBACK').catch(() => undefined);
+          throw error;
+        } finally {
+          cliente.release();
+        }
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.patch(
+    '/:id/notificaciones-internas/:notifId/leida',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const actor = await resolverActor(req);
+        if (!actor) {
+          throw new UnauthorizedError({ detail: 'Autenticación requerida.' });
+        }
+        validarActorNoAdministradoNiPersonal(
+          req,
+          actor,
+          'No disponible en contexto personal.',
+          'No disponible para administrados.',
+        );
+        const upd = await pool.query(
+          `UPDATE sigd_auth.notificacion_casilla
+              SET estado = 'LEIDO',
+                  fecha_lectura = COALESCE(fecha_lectura, now())
+            WHERE id = $1::uuid
+              AND usuario_id = $2::uuid
+              AND referencia = $3
+              AND tipo_acto = ANY($4::text[])`,
+          [
+            String(req.params.notifId),
+            actor.id,
+            String(req.params.id),
+            [...TIPOS_ACTO_CASILLERO_INTERNO_RUTADOC],
+          ],
+        );
+        if ((upd.rowCount ?? 0) === 0) {
+          throw new NotFoundError({ detail: 'Notificación interna no encontrada.' });
+        }
+        res.status(200).json({ ok: true });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  // ===========================================================================
+  // Endpoint: Notificación y Entrega al Solicitante por Mesa de Partes
+  // ===========================================================================
+  const handlerNotificarEntrega = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const expedienteId = String(req.params.id);
+      const actor = await resolverActor(req);
+      if (!actor) {
+        throw new UnauthorizedError({ detail: 'Autenticación requerida para notificar y entregar expediente.' });
+      }
+
+      validarActorNoAdministradoNiPersonal(
+        req,
+        actor,
+        'En contexto personal no puede notificar entregas institucionales.',
+        'Los administrados no pueden notificar entregas institucionales.',
+      );
+
+      const tieneRolNotificacion = actor.roles.some((r) =>
+        ['MESA_PARTES', 'DIRECTOR', 'ADMINISTRADOR', 'SECRETARIO'].includes(r),
+      );
+      if (!tieneRolNotificacion) {
+        throw new ForbiddenError({
+          code: 'ROL_NO_AUTORIZADO_ENTREGA',
+          message: 'Solo el personal de Mesa de Partes o Dirección está autorizado para notificar y entregar el documento oficial.',
+        });
+      }
+
+      const cliente = await pool.connect();
+      try {
+        await cliente.query('BEGIN');
+        await bloquearExpedienteRutaDoc(cliente, expedienteId);
+
+        const expRes = await cliente.query<{
+          expediente_id: string;
+          codigo_expediente: string;
+          solicitante_id: string;
+          dni_solicitante: string | null;
+          nombre_solicitante: string;
+          correo: string | null;
+          asunto: string;
+        }>(
+          `SELECT e.expediente_id::text AS expediente_id,
+                  e.codigo_expediente,
+                  e.solicitante_id::text AS solicitante_id,
+                  p.id_documento AS dni_solicitante,
+                  COALESCE(pn.nombre_completo, pn.nombres || ' ' || pn.apellidos, p.id_documento) AS nombre_solicitante,
+                  COALESCE(pn.correo, cu.correo) AS correo,
+                  COALESCE(t.asunto, tp.denominacion, 'Trámite Documentario') AS asunto
+             FROM sigd_tra.expediente e
+             JOIN sigd_auth.persona p ON p.id_persona = e.solicitante_id
+             LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = p.id_persona
+             LEFT JOIN sigd_auth.cuenta_usuario cu ON cu.id_persona = p.id_persona
+             LEFT JOIN sigd_tra.tramite t ON t.expediente_id = e.expediente_id
+             LEFT JOIN sigd_doc.expediente_tupa_vinculo v ON v.expediente_id = e.expediente_id AND v.reemplaza_vinculo_id IS NULL
+             LEFT JOIN sigd_doc.tupa_procedimiento tp ON tp.registro_version_id = v.registro_version_id
+            WHERE e.expediente_id = $1::uuid
+            LIMIT 1`,
+          [expedienteId],
+        );
+
+        if (expRes.rowCount === 0) {
+          throw new NotFoundError({ detail: 'Expediente no encontrado.' });
+        }
+
+        const exp = expRes.rows[0];
+        const firmaRes = await cliente.query<{
+          cvd: string | null;
+          documento_id: string;
+          nombre_archivo: string;
+          s3_key: string;
+        }>(
+          `SELECT f.cvd, a.documento_adjunto_id::text AS documento_id, a.nombre_archivo, a.s3_key
+             FROM sigd_doc.firma_digital_documento f
+             JOIN sigd_doc.documento_adjunto a ON a.documento_adjunto_id = f.documento_id
+            WHERE (a.expediente_id = $1::uuid OR a.expediente_tra_id = $1::uuid)
+              AND f.estado = 'FIRMADO_DIGITALMENTE'
+            ORDER BY f.fecha_registro DESC
+            LIMIT 1`,
+          [expedienteId],
+        );
+
+        const firma = firmaRes.rows[0];
+        const cvd = firma?.cvd || 'CVD-2026-OFICIAL';
+        const frontendBase = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
+        const trackingUrl = `${frontendBase}/consulta/${encodeURIComponent(exp.codigo_expediente)}`;
+
+        await cliente.query(
+          `UPDATE sigd_rut.estado_actual_expediente
+              SET estado_nuevo = 'RESUELTO',
+                  evento = 'NOTIFICACION_Y_ENTREGA',
+                  fecha_hora = now()
+            WHERE expediente_id = $1::uuid`,
+          [expedienteId],
+        );
+
+        try {
+          await cliente.query('SAVEPOINT sp_flujo_notificar');
+          await cliente.query(
+            `UPDATE sigd_rut.expediente_flujo_certificado
+                SET estado_flujo = 'ATENDIDO_NOTIFICADO',
+                    descarga_habilitada = true,
+                    documento_valido = true,
+                    notificado_en = now(),
+                    finalizado_en = now(),
+                    actualizado_en = now()
+              WHERE expediente_id = $1::uuid`,
+            [expedienteId],
+          );
+          await cliente.query('RELEASE SAVEPOINT sp_flujo_notificar');
+        } catch {
+          await rollbackSavepointSeguro(cliente, 'sp_flujo_notificar');
+        }
+
+        await insertarEvento(cliente, {
+          agregado: 'Expediente',
+          tipo_evento: 'ExpedienteAtendido',
+          payload: {
+            cut: exp.codigo_expediente,
+            persona_id: exp.solicitante_id,
+            expediente_id: expedienteId,
+            documento_id: firma?.documento_id ?? null,
+            cvd,
+            asunto: `Notificación y Entrega Oficial: ${exp.codigo_expediente} — ${exp.asunto}`,
+            tipo_acto: 'RESOLUCION',
+            subtipo: 'ATENDIDO_NOTIFICADO',
+            resultado_resumen: `Documento oficial notificado y entregado formalmente al solicitante (${exp.nombre_solicitante}) por Mesa de Partes.`,
+            documento_url: firma?.s3_key ?? null,
+            identidad: {
+              expediente_id: expedienteId,
+              codigo_expediente: exp.codigo_expediente,
+              persona_id: exp.solicitante_id,
+            },
+            contexto: { usuario_actor_id: actor.id },
+          },
+        });
+
+        await cliente.query('COMMIT');
+
+        if (exp.correo && exp.correo.includes('@')) {
+          const pdfDirectUrl = `${frontendBase}/api/v1/validador/cvd/${encodeURIComponent(cvd)}/pdf`;
+          let adjuntosCert: Array<{ nombreArchivo: string; contenidoBuffer: Buffer; mimeType?: string }> = [];
+          try {
+            const { generarCertificadoOficialIestpSuizaBuffer } = await import('../docucore/resoluciones.service.js');
+            let calificacionVerificada: string | null = null;
+            try {
+              const flujoRes = await pool.query<{
+                idioma: string | null;
+                nota_evaluacion: string | null;
+                nivel_mcer: string | null;
+                resultado_evaluacion: string | null;
+              }>(
+                `SELECT idioma, nota_evaluacion::text, nivel_mcer, resultado_evaluacion
+                   FROM sigd_rut.expediente_flujo_certificado
+                  WHERE expediente_id = $1::uuid
+                  LIMIT 1`,
+                [expedienteId],
+              );
+              const f = flujoRes.rows[0];
+              if (f?.resultado_evaluacion === 'APROBADO' && f.nota_evaluacion) {
+                calificacionVerificada = `${f.idioma || 'IDIOMA'}: NOTA ${f.nota_evaluacion}${f.nivel_mcer ? ` · NIVEL ${f.nivel_mcer}` : ''} (REGISTRO ACADÉMICO)`;
+              }
+            } catch {
+              calificacionVerificada = null;
+            }
+            const bufCert = await generarCertificadoOficialIestpSuizaBuffer({
+              codigoExpediente: exp.codigo_expediente,
+              numeroResolucion: `RD-${new Date().getFullYear()}-${exp.codigo_expediente.slice(-6)}`,
+              cvd,
+              nombreProcedimiento: exp.asunto,
+              solicitanteNombre: exp.nombre_solicitante,
+              solicitanteTipoDoc: 'DNI',
+              solicitanteNumDoc: exp.dni_solicitante || '',
+              autoridadNombre: 'DIRECCIÓN GENERAL — IESTP "SUIZA"',
+              autoridadDni: '',
+              calificacionVerificada,
+              esDemostrativo: true,
+              portalPublico: frontendBase,
+            });
+            adjuntosCert = [
+              {
+                nombreArchivo: `Documento_Oficial_IESTP_Suiza_${exp.codigo_expediente}.pdf`,
+                contenidoBuffer: bufCert,
+                mimeType: 'application/pdf',
+              },
+            ];
+          } catch {
+            adjuntosCert = [];
+          }
+
+          void notificadorInstitucional
+            .notificarEntregaCertificado({
+              correo: exp.correo,
+              nombreSolicitante: exp.nombre_solicitante,
+              cut: exp.codigo_expediente,
+              denominacionTupa: exp.asunto,
+              cvd,
+              documentoUrl: pdfDirectUrl,
+              trackingUrl,
+              adjuntos: adjuntosCert,
+            })
+            .catch((err) => {
+              console.warn('[AVISO] No se pudo enviar el correo de entrega:', err);
+            });
+        }
+
+        res.status(200).json({
+          ok: true,
+          mensaje: 'Documento oficial notificado y entregado exitosamente al administrado.',
+          expedienteId,
+          cut: exp.codigo_expediente,
+          correoDestino: exp.correo,
+          cvd,
+          nuevoEstado: 'ATENDIDO_NOTIFICADO',
+        });
+      } catch (error) {
+        try {
+          await cliente.query('ROLLBACK');
+        } catch {
+          // Ignorar fallo de rollback
+        }
+        throw error;
+      } finally {
+        cliente.release();
+      }
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  router.post('/:id/notificar-entrega', handlerNotificarEntrega);
+  router.post('/:id/notificar-usuario', handlerNotificarEntrega);
+
+  async function construirActorOperativoSuiza(req: Request) {
+    const actor = await resolverActor(req);
+    if (!actor) {
+      throw new UnauthorizedError({ detail: 'Autenticación requerida para ejecutar esta actuación institucional.' });
+    }
+    const contextoOperacion = resolverContextoOperacion(req, actor);
+    if (contextoOperacion === 'PERSONAL') {
+      throw new ForbiddenError({
+        code: 'CONTEXTO_PERSONAL_SIN_FACULTADES_INSTITUCIONALES',
+        detail: 'Debe operar en contexto institucional para ejecutar este acto.',
+      });
+    }
+    if (actor.roles.some((r) => ['CIUDADANO', 'ESTUDIANTE'].includes(r))) {
+      throw new ForbiddenError({ detail: 'Los administrados externos no poseen autorización para esta acción interna.' });
+    }
+    let nombreCompleto = 'Responsable Institucional IESTP Suiza';
+    try {
+      const nRes = await pool.query<{ nombre: string }>(
+        `SELECT COALESCE(pn.nombre_completo, cu.usuario) AS nombre
+           FROM sigd_auth.cuenta_usuario cu
+           LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = cu.id_persona
+          WHERE cu.id_usuario = $1::uuid LIMIT 1`,
+        [actor.id],
+      );
+      if (nRes.rows[0]?.nombre) nombreCompleto = nRes.rows[0].nombre;
+    } catch {
+      // ignore
+    }
+    return {
+      idUsuario: actor.id,
+      nombreCompleto,
+      areaId: actor.unidadOrganicaId,
+      roles: actor.roles,
+    };
+  }
+
+  router.post('/:id/emitir-papeleta-salida', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const actorOp = await construirActorOperativoSuiza(req);
+      const resultado = await flujosSuizaSvc.emitirPapeletaSalidaBienProductivo(
+        String(req.params.id),
+        actorOp,
+        typeof req.body?.observaciones === 'string' ? req.body.observaciones : undefined,
+      );
+      res.status(200).json(resultado);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:id/confirmar-salida-vigilancia', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const actorOp = await construirActorOperativoSuiza(req);
+      const resultado = await flujosSuizaSvc.confirmarSalidaVigilanciaBienProductivo(
+        String(req.params.id),
+        actorOp,
+        typeof req.body?.observaciones === 'string' ? req.body.observaciones : undefined,
+      );
+      res.status(200).json(resultado);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:id/atender-abastecimiento', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const actorOp = await construirActorOperativoSuiza(req);
+      const resultado = await flujosSuizaSvc.atenderAbastecimientoConPecosa(
+        String(req.params.id),
+        actorOp,
+        typeof req.body?.observaciones === 'string' ? req.body.observaciones : undefined,
+      );
+      res.status(200).json(resultado);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:id/cerrar-interarea', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const actorOp = await construirActorOperativoSuiza(req);
+      const resultado = await flujosSuizaSvc.cerrarTramiteInterareaGeneral(
+        String(req.params.id),
+        actorOp,
+        typeof req.body?.resumen === 'string' ? req.body.resumen : 'Trámite interno atendido conforme.',
+      );
+      res.status(200).json(resultado);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Flujo de negocio detallado Certificado de Idiomas (extensible a otros trámites documentarios)
+  router.use(crearRouterFlujoCertificado(pool, actorProviderEfectivo, authSvc));
 
   return router;
 }

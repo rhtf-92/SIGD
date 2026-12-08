@@ -1,10 +1,12 @@
 import type { Pool, PoolClient } from 'pg';
 import type {
+  ContextoUnidadesTupaWorkflow,
   CrearWorkflowDefinicionInput,
   CrearWorkflowVersionInput,
   DtoWorkflowDefinicion,
   DtoWorkflowInstancia,
   DtoWorkflowVersion,
+  PasoWorkflow,
   RegistroHistorialPaso,
 } from './workflow.types.js';
 
@@ -283,6 +285,7 @@ export class WorkflowRepository {
         )
           AND c.activo = true
           AND v.activo = true
+        ORDER BY c.actualizado_en DESC, v.creado_en DESC
         LIMIT 1`,
       [idProcedimiento],
     );
@@ -304,13 +307,88 @@ export class WorkflowRepository {
     };
   }
 
+  async obtenerContextoUnidadesTupa(
+    idProcedimiento: string,
+    clienteParam?: PoolClient | Pool,
+  ): Promise<ContextoUnidadesTupaWorkflow | null> {
+    const db = clienteParam ?? this.pool;
+    const { rows } = await db.query<{
+      unidad_receptora_id: string | null;
+      unidad_receptora_codigo: string | null;
+      unidad_financiera_id: string | null;
+      unidad_financiera_codigo: string | null;
+      unidad_responsable_id: string | null;
+      unidad_responsable_codigo: string | null;
+      unidad_resolutiva_id: string | null;
+      unidad_resolutiva_codigo: string | null;
+      perfil_responsable_codigo: string | null;
+    }>(
+      `SELECT tp.unidad_receptora_id::text,
+              rec.codigo AS unidad_receptora_codigo,
+              tp.unidad_financiera_id::text,
+              fin.codigo AS unidad_financiera_codigo,
+              tp.unidad_responsable_id::text,
+              resp.codigo AS unidad_responsable_codigo,
+              tp.unidad_resolutiva_id::text,
+              resol.codigo AS unidad_resolutiva_codigo,
+              po.codigo AS perfil_responsable_codigo
+         FROM sigd_doc.tupa_procedimiento tp
+    LEFT JOIN sigd_org.area rec ON rec.area_id = tp.unidad_receptora_id
+    LEFT JOIN sigd_org.area fin ON fin.area_id = tp.unidad_financiera_id
+    LEFT JOIN sigd_org.area resp ON resp.area_id = tp.unidad_responsable_id
+    LEFT JOIN sigd_org.area resol ON resol.area_id = tp.unidad_resolutiva_id
+    LEFT JOIN sigd_org.perfil_operativo po ON po.perfil_id = tp.perfil_responsable_id
+        WHERE tp.id_procedimiento = $1::uuid OR tp.registro_version_id = $1::uuid
+        ORDER BY tp.activo DESC, tp.orden ASC
+        LIMIT 1`,
+      [idProcedimiento],
+    );
+
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      unidadReceptoraId: r.unidad_receptora_id,
+      unidadReceptoraCodigo: r.unidad_receptora_codigo,
+      unidadFinancieraId: r.unidad_financiera_id,
+      unidadFinancieraCodigo: r.unidad_financiera_codigo,
+      unidadResponsableId: r.unidad_responsable_id,
+      unidadResponsableCodigo: r.unidad_responsable_codigo,
+      unidadResolutivaId: r.unidad_resolutiva_id,
+      unidadResolutivaCodigo: r.unidad_resolutiva_codigo,
+      perfilResponsableCodigo: r.perfil_responsable_codigo,
+    };
+  }
+
   async crearInstancia(
     expedienteId: string,
     idVersionWorkflow: string,
     totalPasos: number,
     clienteParam?: PoolClient | Pool,
+    pasosSnapshot?: PasoWorkflow[] | null,
   ): Promise<DtoWorkflowInstancia> {
     const db = clienteParam ?? this.pool;
+    const tieneSnapshot = Array.isArray(pasosSnapshot) && pasosSnapshot.length > 0;
+    const sqlInsert = tieneSnapshot
+      ? `INSERT INTO sigd_rut.workflow_instancia (
+          expediente_id, id_version_workflow, paso_actual, total_pasos, estado_instancia, pasos_snapshot
+        ) VALUES ($1::uuid, $2::uuid, 1, $3, 'EN_CURSO', $4::jsonb)
+        ON CONFLICT (expediente_id) DO UPDATE SET
+          id_version_workflow = EXCLUDED.id_version_workflow,
+          total_pasos = EXCLUDED.total_pasos,
+          pasos_snapshot = EXCLUDED.pasos_snapshot
+        RETURNING id_instancia, expediente_id, id_version_workflow, paso_actual, total_pasos, estado_instancia, historial_pasos, pasos_snapshot, iniciado_en, finalizado_en`
+      : `INSERT INTO sigd_rut.workflow_instancia (
+          expediente_id, id_version_workflow, paso_actual, total_pasos, estado_instancia
+        ) VALUES ($1::uuid, $2::uuid, 1, $3, 'EN_CURSO')
+        ON CONFLICT (expediente_id) DO UPDATE SET
+          id_version_workflow = EXCLUDED.id_version_workflow,
+          total_pasos = EXCLUDED.total_pasos
+        RETURNING id_instancia, expediente_id, id_version_workflow, paso_actual, total_pasos, estado_instancia, historial_pasos, NULL::jsonb AS pasos_snapshot, iniciado_en, finalizado_en`;
+
+    const paramsInsert = tieneSnapshot
+      ? [expedienteId, idVersionWorkflow, totalPasos, JSON.stringify(pasosSnapshot)]
+      : [expedienteId, idVersionWorkflow, totalPasos];
+
     const { rows } = await db.query<{
       id_instancia: string;
       expediente_id: string;
@@ -319,18 +397,10 @@ export class WorkflowRepository {
       total_pasos: number;
       estado_instancia: string;
       historial_pasos: any;
+      pasos_snapshot: any;
       iniciado_en: Date;
       finalizado_en: Date | null;
-    }>(
-      `INSERT INTO sigd_rut.workflow_instancia (
-        expediente_id, id_version_workflow, paso_actual, total_pasos, estado_instancia
-      ) VALUES ($1::uuid, $2::uuid, 1, $3, 'EN_CURSO')
-      ON CONFLICT (expediente_id) DO UPDATE SET
-        id_version_workflow = EXCLUDED.id_version_workflow,
-        total_pasos = EXCLUDED.total_pasos
-      RETURNING id_instancia, expediente_id, id_version_workflow, paso_actual, total_pasos, estado_instancia, historial_pasos, iniciado_en, finalizado_en`,
-      [expedienteId, idVersionWorkflow, totalPasos],
-    );
+    }>(sqlInsert, paramsInsert);
 
     const r = rows[0];
     return {
@@ -341,6 +411,7 @@ export class WorkflowRepository {
       totalPasos: r.total_pasos,
       estadoInstancia: r.estado_instancia as any,
       historialPasos: r.historial_pasos ?? [],
+      pasosSnapshot: Array.isArray(r.pasos_snapshot) ? r.pasos_snapshot : null,
       iniciadoEn: formatearFechaIso(r.iniciado_en),
       finalizadoEn: formatearFechaIsoNullable(r.finalizado_en),
     };
@@ -360,11 +431,13 @@ export class WorkflowRepository {
       total_pasos: number;
       estado_instancia: string;
       historial_pasos: any;
+      pasos_snapshot: any;
       iniciado_en: Date;
       finalizado_en: Date | null;
     }>(
       `SELECT i.id_instancia, i.expediente_id, i.id_version_workflow, v.codigo_completo,
               i.paso_actual, i.total_pasos, i.estado_instancia, i.historial_pasos,
+              to_jsonb(i)->'pasos_snapshot' AS pasos_snapshot,
               i.iniciado_en, i.finalizado_en
          FROM sigd_rut.workflow_instancia i
          JOIN sigd_rut.workflow_version v ON v.id_version = i.id_version_workflow
@@ -384,6 +457,7 @@ export class WorkflowRepository {
       totalPasos: r.total_pasos,
       estadoInstancia: r.estado_instancia as any,
       historialPasos: r.historial_pasos ?? [],
+      pasosSnapshot: Array.isArray(r.pasos_snapshot) ? r.pasos_snapshot : null,
       iniciadoEn: formatearFechaIso(r.iniciado_en),
       finalizadoEn: formatearFechaIsoNullable(r.finalizado_en),
     };

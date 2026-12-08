@@ -17,10 +17,22 @@ export interface DocumentoValidacionCvd {
   urlDescargaAutentica: string;
 }
 
+export interface ReciboValidacionTesoreria {
+  codigoRecibo: string;
+  codigoPago: string;
+  concepto: string;
+  monto: number;
+  estado: string;
+  codigoExpediente: string | null;
+  fechaPago: string | null;
+}
+
 export interface ValidacionCVDResult {
   esValido: boolean;
+  tipoValidacion?: string;
   cvd: string;
   documento: DocumentoValidacionCvd | null;
+  recibo?: ReciboValidacionTesoreria | null;
   selloTiempoTsa: string | null;
   mensajeSeguridad: string;
   evidencia?: {

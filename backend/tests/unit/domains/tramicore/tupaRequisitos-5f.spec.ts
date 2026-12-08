@@ -1097,4 +1097,152 @@ describe('SIGD Fase 5F — Requisitos, Anexos, Evidencias y Subsanación TUPA', 
       expect(res.estadoValidacion).toBe('SUBSANADO');
     });
   });
+
+  // ---------------------------------------------------------------------------
+  // 7. HOMOLOGACIÓN TUPA: CONFIRMADOS VS PENDIENTES VS CONDICIONALES VS BOLA
+  // ---------------------------------------------------------------------------
+  describe('7. Clasificación explícita de homologación TUPA y reglas condicionales', () => {
+    const hacerRequisito = (overrides: Partial<DtoRequisitoTupa>): DtoRequisitoTupa => ({
+      idRequisito: overrides.idRequisito ?? ID_REQ_FUT,
+      idProcedimiento: ID_PROC_RECTIFICACION,
+      registroVersionId: null,
+      codigo: null,
+      nombre: overrides.nombre ?? 'Requisito prueba',
+      descripcion: null,
+      tipoRequisito: overrides.tipoRequisito ?? 'FINANCIERO',
+      esAnexoDigital: overrides.esAnexoDigital ?? false,
+      obligatorio: overrides.obligatorio ?? true,
+      orden: overrides.orden ?? 1,
+      formatosPermitidos: 'application/pdf',
+      activo: true,
+      fuenteOriginal: 'TUPA 2026',
+      proveniencia: 'OFICIAL_SUIZA',
+      estadoHomologacion: overrides.estadoHomologacion ?? 'HOMOLOGADO',
+      reglaCondicional: overrides.reglaCondicional ?? null,
+      idAnexo: null,
+      anexo: null,
+      ...overrides,
+    });
+
+    it('clasifica como HOMOLOGADO_SIN_ADJUNTOS solo cuando todos están homologados y ninguno exige PDF', async () => {
+      const reqFin = hacerRequisito({
+        idRequisito: ID_REQ_PAGO,
+        tipoRequisito: 'FINANCIERO',
+        esAnexoDigital: false,
+        estadoHomologacion: 'HOMOLOGADO',
+      });
+      const reqInt = hacerRequisito({
+        idRequisito: ID_REQ_INTERNO,
+        tipoRequisito: 'INTERNO',
+        esAnexoDigital: false,
+        estadoHomologacion: 'HOMOLOGADO',
+      });
+
+      vi.spyOn(service, 'obtenerRequisitosPorProcedimiento').mockResolvedValueOnce({
+        procedimientoId: ID_PROC_RECTIFICACION,
+        codigoRef: 'p4-fila-02',
+        denominacion: 'Constancia de No Adeudar',
+        generaExpediente: true,
+        totalRequisitos: 2,
+        totalAnexosDigitales: 0,
+        totalAnexosObligatorios: 0,
+        requisitos: [reqFin, reqInt],
+        anexosDigitales: [],
+      });
+
+      const resultado = await service.validarRequisitosObligatorios('p4-fila-02', []);
+      expect(resultado.valido).toBe(true);
+      expect(resultado.estadoHomologacionCatalogo).toBe('HOMOLOGADO_SIN_ADJUNTOS');
+      expect(resultado.advertencias).toEqual([]);
+    });
+
+    it('marca PENDIENTE_HOMOLOGACION con advertencia y nunca confirma exención sin homologación', async () => {
+      const reqFinPendiente = hacerRequisito({
+        idRequisito: ID_REQ_PAGO,
+        tipoRequisito: 'FINANCIERO',
+        esAnexoDigital: false,
+        estadoHomologacion: 'PENDIENTE_HOMOLOGACION',
+      });
+
+      vi.spyOn(service, 'obtenerRequisitosPorProcedimiento').mockResolvedValueOnce({
+        procedimientoId: ID_PROC_RECTIFICACION,
+        codigoRef: 'p4-fila-06',
+        denominacion: 'Certificado de Estudios Superiores',
+        generaExpediente: true,
+        totalRequisitos: 1,
+        totalAnexosDigitales: 0,
+        totalAnexosObligatorios: 0,
+        requisitos: [reqFinPendiente],
+        anexosDigitales: [],
+      });
+
+      const resultado = await service.validarRequisitosObligatorios('p4-fila-06', []);
+      expect(resultado.valido).toBe(true);
+      expect(resultado.estadoHomologacionCatalogo).toBe('PENDIENTE_HOMOLOGACION');
+      expect(resultado.advertencias).toContain('CONFIGURACION_REQUISITOS_NO_HOMOLOGADA');
+    });
+
+    it('evalúa requisito CONDICIONAL homologado: no exige cuando no aplica y bloquea cuando sí aplica', async () => {
+      const reqCondicional = hacerRequisito({
+        idRequisito: ID_REQ_PODER_REP,
+        nombre: 'Vigencia de Poder de Representante',
+        tipoRequisito: 'CONDICIONAL',
+        esAnexoDigital: true,
+        obligatorio: true,
+        estadoHomologacion: 'HOMOLOGADO',
+        reglaCondicional: { campo: 'tipoPersona', operador: 'EQ', valor: 'JURIDICA' },
+      });
+
+      vi.spyOn(service, 'obtenerRequisitosPorProcedimiento').mockResolvedValue({
+        procedimientoId: ID_PROC_RECTIFICACION,
+        codigoRef: 'p2-fila-03',
+        denominacion: 'Alquiler de Aulas',
+        generaExpediente: false,
+        totalRequisitos: 1,
+        totalAnexosDigitales: 1,
+        totalAnexosObligatorios: 1,
+        requisitos: [reqCondicional],
+        anexosDigitales: [reqCondicional],
+      });
+
+      const resNatural = await service.validarRequisitosObligatorios('p2-fila-03', [], undefined, {
+        datosContexto: { tipoPersona: 'NATURAL' },
+      });
+      expect(resNatural.valido).toBe(true);
+
+      await expect(
+        service.validarRequisitosObligatorios('p2-fila-03', [], undefined, {
+          datosContexto: { tipoPersona: 'JURIDICA' },
+        }),
+      ).rejects.toThrow(/REQUISITO_DOCUMENTAL_FALTANTE/);
+    });
+
+    it('rechaza idRequisito ajeno (BOLA) incluso si el procedimiento tiene cero obligatorios aplicables', async () => {
+      const reqOpcional = hacerRequisito({
+        idRequisito: ID_REQ_INTERNO,
+        tipoRequisito: 'DOCUMENTAL',
+        esAnexoDigital: true,
+        obligatorio: false,
+        estadoHomologacion: 'HOMOLOGADO',
+      });
+
+      vi.spyOn(service, 'obtenerRequisitosPorProcedimiento').mockResolvedValueOnce({
+        procedimientoId: ID_PROC_RECTIFICACION,
+        codigoRef: 'p4-fila-02',
+        denominacion: 'Prueba BOLA',
+        generaExpediente: true,
+        totalRequisitos: 1,
+        totalAnexosDigitales: 1,
+        totalAnexosObligatorios: 0,
+        requisitos: [reqOpcional],
+        anexosDigitales: [reqOpcional],
+      });
+
+      await expect(
+        service.validarRequisitosObligatorios('p4-fila-02', [
+          { idRequisito: ID_REQ_AJENO, nombreArchivo: 'ajeno.pdf' },
+        ]),
+      ).rejects.toThrow(/REQUISITO_AJENO_PROCEDIMIENTO/);
+    });
+  });
 });

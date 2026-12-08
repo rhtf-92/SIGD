@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   ShieldCheck,
   Scale,
@@ -9,7 +9,9 @@ import {
   Upload,
   Info,
   ExternalLink,
+  CheckCircle2,
 } from "lucide-react";
+import logoSuiza from "../../assets/sigd/logo-suiza.webp";
 
 import CvdIntegrityReport from "../../components/cvd/CvdIntegrityReport";
 import {
@@ -29,7 +31,13 @@ import { ContextualHelp } from "../../components/ui/ContextualHelp";
 const PATRON_CVD = /CVD-(?:19|20)\d{2}-(?:[A-Z]{2,6}-\d{6}-[A-F0-9]{4}|[A-Z0-9]{2,16}(?:-[A-Z0-9]{2,16})*)/;
 
 export default function ValidadorPublicoCvdPage() {
-  const [codigo, setCodigo] = useState("");
+  const params = useParams<{ cvd?: string; codigo?: string }>();
+  const [searchParams] = useSearchParams();
+  const codigoReciboUrl = params.codigo || searchParams.get("recibo") || "";
+  const cvdUrl = params.cvd || searchParams.get("cvd") || "";
+  const codigoInicialUrl = (cvdUrl || codigoReciboUrl).trim().toUpperCase();
+
+  const [codigo, setCodigo] = useState(codigoInicialUrl);
   const [mensaje, setMensaje] = useState<string | null>(null);
   const [camaraActiva, setCamaraActiva] = useState(false);
   const [camaraError, setCamaraError] = useState<string | null>(null);
@@ -50,20 +58,48 @@ export default function ValidadorPublicoCvdPage() {
 
   useEffect(() => () => detenerCamara(), []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const ultimoCodigoInicialRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!codigoInicialUrl || ultimoCodigoInicialRef.current === codigoInicialUrl) return;
+    ultimoCodigoInicialRef.current = codigoInicialUrl;
+    const esRecibo = /^(R-IESTP|REC|PAG)-[A-Z0-9-]{4,36}$/.test(codigoInicialUrl);
+    if (esRecibo) {
+      setCodigo(codigoInicialUrl);
+      setMensaje(null);
+      verificar(codigoInicialUrl);
+      return;
+    }
+    const chequeo = validarCvd(codigoInicialUrl);
+    setCodigo(chequeo.valido ? chequeo.normalizado : codigoInicialUrl);
+    if (chequeo.valido) {
+      setMensaje(null);
+      verificar(chequeo.normalizado);
+    } else {
+      setMensaje(chequeo.motivo ?? "Código CVD inválido.");
+    }
+  }, [codigoInicialUrl]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const verificarCodigo = (valor?: string) => {
     const crudo = (valor ?? codigo).trim().toUpperCase();
     if (!crudo) {
-      setMensaje("Ingrese un código CVD para verificar.");
+      setMensaje("Ingrese un código CVD o número de recibo para verificar.");
       return;
     }
-    const chequeo = validarCvd(crudo);
-    if (!chequeo.valido) {
-      setMensaje(chequeo.motivo ?? "Código CVD inválido.");
+    const esRecibo = /^(R-IESTP|REC|PAG)-[A-Z0-9-]{4,36}$/.test(crudo);
+    if (!esRecibo) {
+      const chequeo = validarCvd(crudo);
+      if (!chequeo.valido) {
+        setMensaje(chequeo.motivo ?? "Código CVD inválido.");
+        return;
+      }
+      setMensaje(null);
+      setCodigo(chequeo.normalizado);
+      verificar(chequeo.normalizado);
       return;
     }
     setMensaje(null);
-    setCodigo(chequeo.normalizado);
-    verificar(chequeo.normalizado);
+    setCodigo(crudo);
+    verificar(crudo);
   };
 
   const manejarArchivoPdf = (archivo: File) => {
@@ -178,6 +214,65 @@ export default function ValidadorPublicoCvdPage() {
       </header>
 
       <section className="mx-auto max-w-4xl px-4 py-8 sm:px-6 space-y-6">
+        {resultado?.esValido && resultado?.recibo && (
+          <div className="rounded-2xl border-2 border-emerald-300 bg-emerald-50/70 p-6 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-emerald-200 pb-4">
+              <div className="flex items-center gap-3">
+                <img
+                  src={logoSuiza}
+                  alt='Escudo Oficial IESTP "Suiza"'
+                  className="h-14 w-14 rounded-xl bg-white p-1.5 border border-emerald-200 shadow-2xs object-contain"
+                />
+                <div>
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-3 py-0.5 text-[11px] font-extrabold uppercase tracking-wider text-white">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Comprobante de Tesorería Verificado en SIGD
+                  </span>
+                  <h2 className="text-lg font-extrabold text-emerald-950 mt-1">
+                    IESTP &ldquo;Suiza&rdquo; de Pucallpa — Unidad de Tesorería y Caja
+                  </h2>
+                  <p className="text-xs text-emerald-800 font-medium">
+                    RUC: 20496155601 · R.D. N° 0778-2006-ED · TUPA 2026
+                  </p>
+                </div>
+              </div>
+              {resultado.recibo.codigoExpediente && (
+                <Link
+                  to={`/consulta/${encodeURIComponent(resultado.recibo.codigoExpediente)}`}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-900 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-950 transition"
+                >
+                  Ver Seguimiento del Expediente {resultado.recibo.codigoExpediente} →
+                </Link>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="rounded-xl bg-white p-3 border border-emerald-200">
+                <span className="text-[10px] font-bold uppercase text-slate-400 block">N° de Recibo</span>
+                <span className="font-mono font-extrabold text-sm text-emerald-900">{resultado.recibo.codigoRecibo}</span>
+              </div>
+              {resultado.recibo.codigoExpediente && (
+                <div className="rounded-xl bg-white p-3 border border-emerald-200">
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Expediente Vinculado (CUT)</span>
+                  <span className="font-mono font-extrabold text-sm text-blue-900">{resultado.recibo.codigoExpediente}</span>
+                </div>
+              )}
+              <div className="rounded-xl bg-white p-3 border border-emerald-200">
+                <span className="text-[10px] font-bold uppercase text-slate-400 block">Orden de Pago ({resultado.recibo.estado})</span>
+                <span className="font-mono font-bold text-sm text-slate-800">{resultado.recibo.codigoPago}</span>
+              </div>
+              <div className="rounded-xl bg-white p-3 border border-emerald-200">
+                <span className="text-[10px] font-bold uppercase text-slate-400 block">Importe Verificado</span>
+                <span className="font-mono font-extrabold text-sm text-emerald-800">S/ {resultado.recibo.monto.toFixed(2)}</span>
+              </div>
+            </div>
+
+            <p className="text-xs text-emerald-900 bg-white/80 rounded-xl p-3 border border-emerald-200">
+              {resultado.mensajeSeguridad}
+            </p>
+          </div>
+        )}
+
         {/* Panel Principal de Verificación */}
         <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-xs space-y-6">
           <div>
@@ -210,7 +305,7 @@ export default function ValidadorPublicoCvdPage() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter") verificarCodigo();
                 }}
-                placeholder="CVD-2026-RD-000412-892F"
+                placeholder="CVD-2026-2A15ED0907224802 o CVD-2026-RD-000412-892F"
                 spellCheck={false}
                 autoComplete="off"
                 maxLength={42}
@@ -234,7 +329,7 @@ export default function ValidadorPublicoCvdPage() {
 
             <p id="ayuda-cvd" className="mt-2 text-xs text-slate-500 flex items-center gap-1.5">
               <Info className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-              El código está impreso en la estampa lateral marginal del documento físico o digital.
+              Admite códigos segmentados (CVD-YYYY-RD-XXXXXX-XXXX), compactos hexadecimales (CVD-YYYY-XXXXXXXXXXXXXXXX) y recibos (R-IESTP-...).
             </p>
           </div>
 
@@ -349,7 +444,7 @@ export default function ValidadorPublicoCvdPage() {
             </div>
           )}
 
-          {resultado && !isValidando && (
+          {resultado && !resultado.recibo && !isValidando && (
             <div className="pt-2">
               <CvdIntegrityReport resultado={resultado} />
             </div>

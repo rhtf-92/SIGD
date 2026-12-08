@@ -638,6 +638,20 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
                                 {req.descripcion}
                               </p>
                             )}
+                            {req.anexo?.activo && req.anexo.esDescargable ? (
+                              <a
+                                href={`/api/v1/tramites/tupa/anexos/${encodeURIComponent(req.anexo.codigo)}/descargar`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline mt-0.5"
+                              >
+                                ⬇️ Descargar plantilla oficial ({req.anexo.nombreArchivo || req.anexo.codigo})
+                              </a>
+                            ) : req.esAnexoDigital ? (
+                              <p className="text-[11px] text-slate-400">
+                                Sin plantilla oficial descargable publicada; adjunte su documento en PDF.
+                              </p>
+                            ) : null}
                           </div>
 
                           <div className="shrink-0 flex items-center gap-2">

@@ -1,5 +1,8 @@
 import type { Request, Response, RequestHandler } from 'express';
 import type { Pool } from 'pg';
+import fs from 'node:fs';
+import path from 'node:path';
+import { PDFDocument } from 'pdf-lib';
 import { UnauthorizedError, ForbiddenError, NotFoundError } from '../../shared/domain/errors/index.js';
 import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
 import { headObject, generarUrlPresigned } from '../../core/storage/s3-storage.service.js';
@@ -19,6 +22,15 @@ import {
   consultarEstadoEtapaTecnicaTupa,
   evaluarCapacidadesExpediente,
 } from './derivaciones.service.js';
+import {
+  construirRecorridoInstitucional,
+  type RecorridoInstitucionalDto,
+} from './recorridoInstitucional.service.js';
+import {
+  ExpedienteObservacionService,
+  type DtoExpedienteObservacion,
+} from './expedienteObservacion.service.js';
+import { clasificarDocumentoExpediente } from '../docucore/clasificacionDocumental.util.js';
 
 /** El proveedor debe derivar el actor de una sesión/token verificado, nunca de headers libres. */
 export type ObtenerActorRutaDoc = (req: Request) => ActorRutaDoc | null | Promise<ActorRutaDoc | null>;
@@ -39,6 +51,7 @@ export function crearControladorRutaDoc(
   resumen: RequestHandler;
   revertir: RequestHandler;
   obtenerUrlArchivo: RequestHandler;
+  descargarArchivo: RequestHandler;
 } {
   const actorAutenticado = async (req: Request): Promise<ActorRutaDoc> => {
     const actor = await actorProvider.obtenerActor(req);
@@ -73,11 +86,17 @@ export function crearControladorRutaDoc(
                   COALESCE(tp.plazo_dias, 30)::int AS "plazoDias",
                   COALESCE(tp.monto, 0.00)::float AS "costo",
                   COALESCE(v.unidad_responsable_id, tp.unidad_responsable_id)::text AS "unidadResponsableId",
-                  resp.nombre AS "unidadResponsableNombre"
+                  resp.nombre AS "unidadResponsableNombre",
+                  resp.codigo AS "unidadResponsableCodigo",
+                  COALESCE(tp.version_codigo, v.tupa_codigo) AS "versionCodigo",
+                  tp.version_denominacion AS "versionDenominacion",
+                  tp.version_anio::int AS "versionAnio",
+                  tp.version_revision::int AS "versionRevision"
              FROM sigd_doc.expediente_tupa_vinculo v
              JOIN sigd_doc.tupa_registro_version rv ON rv.registro_version_id = v.registro_version_id
         LEFT JOIN LATERAL (
-          SELECT p.*, tv2.codigo AS version_codigo
+          SELECT p.*, tv2.codigo AS version_codigo, tv2.denominacion AS version_denominacion,
+                 tv2.anio AS version_anio, tv2.revision AS version_revision
             FROM sigd_doc.tupa_procedimiento p
             JOIN sigd_doc.tupa_version tv2 ON tv2.id_version = p.id_version
            WHERE (
@@ -151,20 +170,26 @@ export function crearControladorRutaDoc(
           const resDocs = await opciones.pool.query<{
             id_documento: string;
             nombre_archivo: string;
+            s3_key: string | null;
+            id_requisito: string | null;
             tamano_bytes: string;
             mime_type: string;
             sha256: string | null;
             creado_en: Date;
+            tipo_codigo: string | null;
             tipo_documental: string | null;
             folio_inicio: number | null;
             folio_fin: number | null;
           }>(
             `SELECT da.documento_adjunto_id::text AS id_documento,
                     da.nombre_archivo,
+                    da.s3_key,
+                    da.id_requisito::text AS id_requisito,
                     da.tamano_bytes::text,
                     da.mime_type,
                     da.sha256,
                     da.creado_en,
+                    td.codigo AS tipo_codigo,
                     td.nombre AS tipo_documental,
                     f.folio_inicio,
                     f.folio_fin
@@ -175,20 +200,34 @@ export function crearControladorRutaDoc(
               ORDER BY da.creado_en ASC`,
             [id],
           );
-          documentos = resDocs.rows.map((d) => ({
-            idDocumento: d.id_documento,
-            nombreArchivo: d.nombre_archivo,
-            tamanoBytes: Number(d.tamano_bytes),
-            mimeType: d.mime_type,
-            sha256: d.sha256 ? d.sha256.trim() : null,
-            tipoDocumental: d.tipo_documental ?? 'Documento Principal',
-            creadoEn: d.creado_en instanceof Date ? d.creado_en.toISOString() : String(d.creado_en),
-            foliado: d.folio_inicio !== null && d.folio_inicio !== undefined,
-            folios:
-              d.folio_inicio !== null && d.folio_inicio !== undefined
-                ? `F. ${String(d.folio_inicio).padStart(4, '0')} - F. ${String(d.folio_fin).padStart(4, '0')}`
-                : null,
-          }));
+          documentos = resDocs.rows.map((d) => {
+            const clasificado = clasificarDocumentoExpediente({
+              fuenteTabla: 'documento_adjunto',
+              tipoCodigoCatalogo: d.tipo_codigo,
+              tipoNombreCatalogo: d.tipo_documental,
+              nombreArchivo: d.nombre_archivo,
+              s3Key: d.s3_key,
+              idRequisito: d.id_requisito,
+            });
+            return {
+              idDocumento: d.id_documento,
+              nombreArchivo: d.nombre_archivo,
+              tamanoBytes: Number(d.tamano_bytes),
+              mimeType: d.mime_type,
+              sha256: d.sha256 ? d.sha256.trim() : null,
+              tipoDocumental: clasificado.etiquetaTipo,
+              categoriaDocumental: clasificado.categoriaDocumental,
+              origenDocumental: clasificado.origenDocumental,
+              origenEtiqueta: clasificado.origenEtiqueta,
+              clasificacionRectificada: clasificado.clasificacionRectificada,
+              creadoEn: d.creado_en instanceof Date ? d.creado_en.toISOString() : String(d.creado_en),
+              foliado: d.folio_inicio !== null && d.folio_inicio !== undefined,
+              folios:
+                d.folio_inicio !== null && d.folio_inicio !== undefined
+                  ? `F. ${String(d.folio_inicio).padStart(4, '0')} - F. ${String(d.folio_fin).padStart(4, '0')}`
+                  : null,
+            };
+          });
         } catch {
           documentos = [];
         }
@@ -207,6 +246,9 @@ export function crearControladorRutaDoc(
             correo: string | null;
             telefono: string | null;
             direccion: string | null;
+            condicion_actor: string | null;
+            estado_cuenta: string | null;
+            vinculos_json: Array<{ codigo: string; nombre: string; verificado: boolean }> | null;
           }>(
             `SELECT p.id_persona::text,
                     p.tipo,
@@ -214,11 +256,33 @@ export function crearControladorRutaDoc(
                     pn.nombre_completo,
                     pn.nombres,
                     pn.apellidos,
-                    pn.correo,
+                    COALESCE(pn.correo, cu.correo) AS correo,
                     pn.telefono,
-                    p.direccion
+                    p.direccion,
+                    cu.condicion_actor,
+                    cu.estado_cuenta,
+                    (
+                      SELECT COALESCE(json_agg(json_build_object(
+                               'codigo', tv.codigo,
+                               'nombre', tv.nombre,
+                               'verificado', COALESCE(vi.verificado, false)
+                             ) ORDER BY vi.creado_en DESC), '[]'::json)
+                        FROM sigd_auth.vinculo_institucional vi
+                        JOIN sigd_auth.tipo_vinculo_institucional tv ON tv.id_tipo_vinculo = vi.id_tipo_vinculo
+                       WHERE vi.id_persona = p.id_persona
+                         AND vi.estado = 'ACTIVO'
+                         AND vi.vigente_desde <= clock_timestamp()
+                         AND (vi.vigente_hasta IS NULL OR vi.vigente_hasta > clock_timestamp())
+                    ) AS vinculos_json
                FROM sigd_auth.persona p
           LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = p.id_persona
+          LEFT JOIN LATERAL (
+            SELECT c.condicion_actor, c.estado_cuenta, c.correo
+              FROM sigd_auth.cuenta_usuario c
+             WHERE c.id_persona = p.id_persona
+             ORDER BY c.activo DESC, c.creado_en DESC
+             LIMIT 1
+          ) cu ON TRUE
               WHERE p.id_persona = $1::uuid`,
             [expediente.solicitanteId],
           );
@@ -235,6 +299,26 @@ export function crearControladorRutaDoc(
               sol.nombre_completo ||
               (sol.nombres || sol.apellidos ? `${sol.nombres ?? ''} ${sol.apellidos ?? ''}`.trim() : null) ||
               'Administrado';
+            const vinculos = Array.isArray(sol.vinculos_json) ? sol.vinculos_json : [];
+            const condicionInstitucional =
+              vinculos.length > 0
+                ? vinculos.map((v) => v.nombre).join(' · ')
+                : sol.condicion_actor === 'INTERNO'
+                  ? 'Personal institucional'
+                  : sol.condicion_actor === 'EXTERNO'
+                    ? 'Administrado externo'
+                    : sol.tipo === 'JURIDICA'
+                      ? 'Persona jurídica externa'
+                      : 'Administrado externo';
+            const cuentaActiva = sol.estado_cuenta === 'ACTIVA';
+            const vinculoVerificado = vinculos.some((v) => v.verificado === true);
+            const estadoVinculacion: SolicitanteResumen['estadoVinculacion'] = vinculoVerificado
+              ? 'VINCULO_VERIFICADO'
+              : vinculos.length > 0
+                ? 'VINCULO_POR_VERIFICAR'
+                : cuentaActiva
+                  ? 'SOLO_CUENTA_CIUDADANA'
+                  : 'SIN_CUENTA';
 
             solicitanteResumen = {
               idPersona: sol.id_persona,
@@ -245,6 +329,12 @@ export function crearControladorRutaDoc(
               correo: sol.correo ?? null,
               telefono: sol.telefono ?? null,
               direccion: sol.direccion ?? null,
+              condicionInstitucional,
+              cuentaActiva,
+              vinculoVerificado,
+              cuentaVerificada: vinculoVerificado,
+              estadoVinculacion,
+              vinculosInstitucionales: vinculos,
             };
           }
         } catch {
@@ -370,9 +460,100 @@ export function crearControladorRutaDoc(
         expediente.resumenDocumentos.cantidadDocumentos = cantDocsEfectiva;
       }
 
+      const plazoAtencionVencido = Boolean(
+        slaData &&
+          slaData.diasHabilesTranscurridos > slaData.diasHabilesLimite &&
+          !['RESUELTO', 'ARCHIVADO'].includes(expediente.estadoActual),
+      );
+      let tieneInasistenciaRegistrada = false;
+      if (opciones.pool) {
+        try {
+          const resInas = await opciones.pool.query<{ existe: boolean }>(
+            `SELECT EXISTS (
+               SELECT 1
+                 FROM sigd_rut.expediente_observacion eo
+                WHERE eo.expediente_id = $1::uuid
+                  AND eo.motivo ILIKE '%inasistencia%'
+             ) OR EXISTS (
+               SELECT 1
+                 FROM sigd_rut.movimiento_tramite mt
+                WHERE mt.expediente_id = $1::uuid
+                  AND COALESCE(mt.datos->>'motivo', mt.datos->>'detalle', mt.datos->>'proveido', '') ILIKE '%inasistencia%'
+             ) AS existe`,
+            [id],
+          );
+          tieneInasistenciaRegistrada = Boolean(resInas.rows[0]?.existe);
+        } catch {
+          tieneInasistenciaRegistrada = false;
+        }
+      }
+
+      const incidenciaPlazo =
+        expediente.estadoActual === 'ARCHIVADO'
+          ? 'ARCHIVADO'
+          : expediente.estadoActual === 'RESUELTO'
+            ? 'RESUELTO'
+            : tieneInasistenciaRegistrada
+              ? 'INASISTENCIA_REGISTRADA'
+              : expediente.estadoActual === 'OBSERVADO'
+                ? 'OBSERVADO'
+                : expediente.estadoActual === 'SUBSANADO'
+                  ? 'SUBSANACION_PENDIENTE'
+                  : plazoAtencionVencido
+                    ? 'PLAZO_ATENCION_VENCIDO'
+                    : 'EN_PLAZO';
+
+      let recorridoInstitucional: RecorridoInstitucionalDto | null = null;
+      let historialObservaciones: DtoExpedienteObservacion[] = [];
+      if (opciones.pool) {
+        try {
+          recorridoInstitucional = await construirRecorridoInstitucional(opciones.pool, id);
+        } catch {
+          recorridoInstitucional = null;
+        }
+        try {
+          const obsSvc = new ExpedienteObservacionService(opciones.pool);
+          historialObservaciones = await obsSvc.listarObservacionesPorExpediente(id);
+        } catch {
+          historialObservaciones = [];
+        }
+      }
+      const observacionActual =
+        historialObservaciones.length > 0
+          ? historialObservaciones[historialObservaciones.length - 1]
+          : null;
+
+      const esUsuarioInstitucionalLectura =
+        actor.contextoOperacion !== 'PERSONAL' &&
+        actor.roles.some((rol) =>
+          ['ADMINISTRADOR', 'ADMINISTRADOR_SIGD', 'DIRECTOR', 'SECRETARIO', 'ESPECIALISTA', 'MESA_PARTES', 'TESORERIA', 'AUDITOR', 'AUDITOR_INSTITUCIONAL', 'SUPERADMINISTRADOR'].includes(rol.toUpperCase()),
+        );
+
+      const expedienteParaRespuesta = esUsuarioInstitucionalLectura
+        ? expediente
+        : {
+            ...expediente,
+            usuarioAsignadoId: null,
+            usuarioAsignadoNombre: null,
+            personaAsignadaId: null,
+            ultimoMovimiento: expediente.ultimoMovimiento
+              ? {
+                  ...expediente.ultimoMovimiento,
+                  operadorNombre: null,
+                  operadorCargo: null,
+                  operadorRol: null,
+                }
+              : null,
+          };
+
       res.json({
-        expediente,
+        expediente: expedienteParaRespuesta,
         estado: expediente.estadoActual,
+        incidenciaPlazo,
+        estadoEntrega: expediente.estadoEntrega ?? null,
+        estadoEntregaDetalle: expediente.estadoEntregaDetalle ?? null,
+        observacionActual,
+        historialObservaciones,
         slaResumen: slaData
           ? {
               estado: slaData.estado,
@@ -381,6 +562,17 @@ export function crearControladorRutaDoc(
               diasHabilesTranscurridos: slaData.diasHabilesTranscurridos,
               porcentaje: slaData.porcentaje,
               fechaLimite: slaData.fechaLimite,
+              ...(slaData.diasHabilesSuspendidos !== undefined
+                ? { diasHabilesSuspendidos: slaData.diasHabilesSuspendidos }
+                : {}),
+              ...(slaData.suspendidoActualmente !== undefined
+                ? { suspendidoActualmente: slaData.suspendidoActualmente }
+                : {}),
+              ...(slaData.estadoCalendario ? { estadoCalendario: slaData.estadoCalendario } : {}),
+              ...(slaData.notaCalendario !== undefined
+                ? { notaCalendario: slaData.notaCalendario }
+                : {}),
+              ...(slaData.feriadosExcluidos ? { feriadosExcluidos: slaData.feriadosExcluidos } : {}),
             }
           : null,
         foliacionResumen: {
@@ -394,6 +586,7 @@ export function crearControladorRutaDoc(
         pago: pagoResumen,
         elegibilidadDerivacion,
         flujoAtencion,
+        recorridoInstitucional,
         ...(accionesPermitidas ? { accionesPermitidas } : {}),
       });
     },
@@ -486,6 +679,94 @@ export function crearControladorRutaDoc(
         sha256: doc.sha256 ? doc.sha256.trim() : null,
         expiraEnSegundos: 900,
       });
+    },
+    descargarArchivo: async (req: Request, res: Response) => {
+      const actor = await actorAutenticado(req);
+      const id = idSchema.parse(req.params.id);
+      const documentoId = idSchema.parse(req.params.documentoId);
+
+      if (actor.puedeVerExpediente) {
+        const puede = await actor.puedeVerExpediente(id);
+        if (!puede) throw new ForbiddenError({ detail: 'No tiene permisos para ver documentos de este expediente.' });
+      } else {
+        const tieneRol = actor.roles.some((r) =>
+          ['ADMINISTRADOR', 'DIRECTOR', 'MESA_PARTES', 'SECRETARIO', 'ESPECIALISTA', 'TESORERIA', 'CIUDADANO'].includes(r),
+        );
+        if (!tieneRol) throw new ForbiddenError({ detail: 'No tiene permisos para ver documentos de este expediente.' });
+      }
+
+      if (!opciones.pool) {
+        throw new ForbiddenError({ detail: 'Conexión a base de datos requerida para verificar el documento.' });
+      }
+
+      const resDoc = await opciones.pool.query<{
+        nombre_archivo: string;
+        s3_bucket: string;
+        s3_key: string;
+        mime_type: string;
+      }>(
+        `SELECT nombre_archivo, s3_bucket, s3_key, mime_type
+           FROM sigd_doc.documento_adjunto
+          WHERE documento_adjunto_id = $1::uuid
+            AND (expediente_tra_id = $2::uuid OR expediente_id = $2::uuid)`,
+        [documentoId, id],
+      );
+
+      if (resDoc.rows.length === 0) {
+        throw new NotFoundError({ detail: 'El documento no existe o no se encuentra asociado al expediente indicado.' });
+      }
+
+      const doc = resDoc.rows[0];
+      const storage = new DocumentoStorageService();
+      let buffer: Buffer | null = null;
+
+      if (doc.s3_key.startsWith('certificados/')) {
+        const rutaCertLocal = path.resolve(
+          process.cwd(),
+          '.storage',
+          storage.canonicalBucket,
+          doc.s3_key.replace(/^[/\\]+/, ''),
+        );
+        if (!fs.existsSync(rutaCertLocal)) {
+          try {
+            const resHermano = await opciones.pool.query<{ s3_key: string; s3_bucket: string }>(
+              `SELECT s3_key, s3_bucket
+                 FROM sigd_doc.documento_adjunto
+                WHERE (expediente_tra_id = $1::uuid OR expediente_id = $1::uuid)
+                  AND s3_key LIKE 'resoluciones/%'
+                ORDER BY creado_en DESC
+                LIMIT 1`,
+              [id],
+            );
+            if (resHermano.rows[0]) {
+              const bufRes = await storage.obtenerObjetoS3(
+                resHermano.rows[0].s3_key,
+                resHermano.rows[0].s3_bucket,
+              );
+              const pdfOrigen = await PDFDocument.load(bufRes, { ignoreEncryption: true });
+              if (pdfOrigen.getPageCount() >= 2) {
+                const pdfCertSolo = await PDFDocument.create();
+                const [pagCert] = await pdfCertSolo.copyPages(pdfOrigen, [0]);
+                pdfCertSolo.addPage(pagCert);
+                buffer = Buffer.from(await pdfCertSolo.save());
+                await storage.subirDocumentoPdf({ s3Key: doc.s3_key, buffer });
+              }
+            }
+          } catch {
+            // Continuar con obtenerObjetoS3 normal si no aplica extracción
+          }
+        }
+      }
+
+      if (!buffer) {
+        buffer = await storage.obtenerObjetoS3(doc.s3_key, doc.s3_bucket);
+      }
+
+      const mime = doc.mime_type || 'application/pdf';
+      res.setHeader('Content-Type', mime);
+      res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(doc.nombre_archivo)}"`);
+      res.setHeader('Content-Length', buffer.length);
+      res.send(buffer);
     },
   };
 }

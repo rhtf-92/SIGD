@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   S3Client,
   PutObjectCommand,
@@ -30,6 +32,13 @@ export interface DatosCargoPdf {
   operadorMesa: string;
   canalRecepcion?: string | null;
   estadoInicial?: string | null;
+  codigoOrdenCargo?: string | null;
+  areaDestinoCodigo?: string | null;
+  areaDestinoNombre?: string | null;
+  areaResponsableCodigo?: string | null;
+  areaResponsableNombre?: string | null;
+  responsableReceptor?: string | null;
+  modalidadEntrega?: string | null;
   documentosPresentados?: readonly DocumentoPresentadoCargo[];
   observacionHorario?: string | null;
   hashRecepcion?: string | null;
@@ -77,6 +86,14 @@ export class DocumentoStorageService {
         },
         forcePathStyle: this.config.forcePathStyle,
       });
+  }
+
+  private usarAlmacenamientoLocal(): boolean {
+    return process.env.DISABLE_S3 === 'true' || process.env.STORAGE_DRIVER === 'local';
+  }
+
+  private resolverRutaLocal(bucket: string, s3Key: string): string {
+    return path.resolve(process.cwd(), '.storage', bucket, s3Key.replace(/^[/\\]+/, ''));
   }
 
   public get canonicalBucket(): string {
@@ -221,15 +238,32 @@ export class DocumentoStorageService {
       metadataTitle: `Cargo de Recepción - ${datos.cut}`,
     });
 
-    builder.drawSectionTitle('1. IDENTIFICACIÓN DEL EXPEDIENTE Y RECEPCIÓN');
+    builder.drawSectionTitle('1. IDENTIFICACIÓN DEL EXPEDIENTE Y ORDEN DE CARGO');
+    const destinoEtiqueta = [datos.areaDestinoCodigo, datos.areaDestinoNombre].filter(Boolean).join(' — ');
+    const areaRespEtiqueta = [datos.areaResponsableCodigo, datos.areaResponsableNombre].filter(Boolean).join(' — ');
     const filasExpediente = [
       { label: 'Código Único de Trámite (CUT)', value: datos.cut, mono: true, highlight: true },
+      ...(datos.codigoOrdenCargo
+        ? [{ label: 'N.º de Orden de Cargo', value: datos.codigoOrdenCargo, mono: true, highlight: true }]
+        : []),
       { label: 'Canal de recepción', value: canalLegible },
       { label: 'Fecha y hora de radicación', value: fechaFormateada },
       { label: 'Estado inicial registrado', value: datos.estadoInicial || 'REGISTRADO' },
       { label: 'Operador / canal registrante', value: datos.operadorMesa || canalLegible },
+      ...(destinoEtiqueta
+        ? [{ label: 'Unidad receptora', value: destinoEtiqueta }]
+        : []),
+      ...(areaRespEtiqueta
+        ? [{ label: 'Área responsable del trámite', value: areaRespEtiqueta }]
+        : []),
+      ...(datos.responsableReceptor
+        ? [{ label: 'Responsable asignado', value: datos.responsableReceptor }]
+        : []),
+      ...(datos.modalidadEntrega
+        ? [{ label: 'Canal de entrega al administrado', value: datos.modalidadEntrega }]
+        : []),
     ];
-    builder.drawKeyValueTable(filasExpediente);
+    builder.drawKeyValueTable(filasExpediente, 152, { compact: true });
 
     builder.drawSectionTitle('2. DATOS DEL ADMINISTRADO Y PROCEDIMIENTO');
     const filasSolicitante = [
@@ -248,7 +282,7 @@ export class DocumentoStorageService {
       { label: 'Asunto del expediente', value: datos.asunto },
       { label: 'Total de folios recibidos', value: `${datos.folios} folio(s)` },
     );
-    builder.drawKeyValueTable(filasSolicitante);
+    builder.drawKeyValueTable(filasSolicitante, 152, { compact: true });
 
     if (datos.documentosPresentados && datos.documentosPresentados.length > 0) {
       builder.drawSectionTitle('3. DOCUMENTACIÓN PRESENTADA');
@@ -256,7 +290,7 @@ export class DocumentoStorageService {
         label: `Documento ${idx + 1}`,
         value: `${d.nombre}${d.tipo ? ` (${d.tipo})` : ''}${d.folios ? ` · ${d.folios} folio(s)` : ''}`,
       }));
-      builder.drawKeyValueTable(filasDocs);
+      builder.drawKeyValueTable(filasDocs, 152, { compact: true });
     }
 
     if (datos.observacionHorario) {
@@ -374,6 +408,20 @@ export class DocumentoStorageService {
     const tamanoBytes = buffer.length;
     const magicBytes = buffer.subarray(0, 4).toString('hex').toUpperCase();
 
+    if (this.usarAlmacenamientoLocal()) {
+      const ruta = this.resolverRutaLocal(bucket, params.s3Key);
+      fs.mkdirSync(path.dirname(ruta), { recursive: true });
+      fs.writeFileSync(ruta, buffer);
+      return {
+        s3Bucket: bucket,
+        s3Key: params.s3Key,
+        tamanoBytes,
+        sha256,
+        magicBytes,
+        mimeType: 'application/pdf',
+      };
+    }
+
     await this.s3.send(
       new PutObjectCommand({
         Bucket: bucket,
@@ -419,6 +467,30 @@ export class DocumentoStorageService {
     }
     this.validarClaveS3(s3Key);
     const bucketReal = this.canonicalBucket;
+
+    if (this.usarAlmacenamientoLocal()) {
+      const ruta = this.resolverRutaLocal(bucketReal, s3Key);
+      if (!fs.existsSync(ruta)) {
+        throw new NotFoundError({
+          detail: `El archivo ${s3Key} no existe físicamente en el almacenamiento local (${bucketReal}).`,
+        });
+      }
+      const buf = fs.readFileSync(ruta);
+      if (buf.length < 5 || !buf.subarray(0, 5).equals(Buffer.from('%PDF-'))) {
+        throw new ValidationError({
+          message: 'El archivo almacenado localmente no es un documento PDF válido (%PDF- requerido).',
+          invalidParams: [{ name: 's3Key', reason: 'Magic bytes inválidos: %PDF- requerido' }],
+        });
+      }
+      return {
+        s3Bucket: bucketReal,
+        s3Key,
+        tamanoBytes: buf.length,
+        sha256: crypto.createHash('sha256').update(buf).digest('hex').toLowerCase(),
+        magicBytes: buf.subarray(0, 4).toString('hex').toUpperCase(),
+        mimeType: 'application/pdf',
+      };
+    }
 
     let s3Objeto;
     try {
@@ -486,6 +558,13 @@ export class DocumentoStorageService {
       });
     }
     this.validarClaveS3(s3Key);
+    if (this.usarAlmacenamientoLocal()) {
+      const ruta = this.resolverRutaLocal(this.canonicalBucket, s3Key);
+      if (!fs.existsSync(ruta)) {
+        throw new NotFoundError({ detail: `El objeto ${s3Key} no existe en almacenamiento local.` });
+      }
+      return fs.readFileSync(ruta);
+    }
     const command = new GetObjectCommand({
       Bucket: this.canonicalBucket,
       Key: s3Key,
@@ -513,6 +592,13 @@ export class DocumentoStorageService {
         });
       }
       this.validarClaveS3(s3Key);
+      if (this.usarAlmacenamientoLocal()) {
+        const ruta = this.resolverRutaLocal(this.canonicalBucket, s3Key);
+        if (fs.existsSync(ruta)) {
+          fs.unlinkSync(ruta);
+        }
+        return;
+      }
       await this.s3.send(
         new DeleteObjectCommand({
           Bucket: this.canonicalBucket,

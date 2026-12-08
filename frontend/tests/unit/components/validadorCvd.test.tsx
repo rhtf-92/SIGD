@@ -115,11 +115,19 @@ describe("Validador público CVD — ENT-M04-05 (F_ADRIANO)", () => {
     expect(screen.getByText(/Documento no reconocido o adulterado/i)).toBeInTheDocument();
   });
 
-  it("9. acepta y conserva intactos CVDs reales de resolución (16 hex y formato MOD)", () => {
+  it("9. acepta y conserva intactos CVDs reales de resolución (16 hex con o sin guiones al teclear y formato MOD)", () => {
+    expect(aplicarMascaraCvd("CVD-2026-2A15ED0907224802")).toBe("CVD-2026-2A15ED0907224802");
+    expect(aplicarMascaraCvd("cvd20262a15ed0907224802")).toBe("CVD-2026-2A15ED0907224802");
     expect(aplicarMascaraCvd("CVD-2026-E6EB33D4D4BC92EC")).toBe("CVD-2026-E6EB33D4D4BC92EC");
+    expect(aplicarMascaraCvd("cvd2026abcdef0123456789")).toBe("CVD-2026-ABCDEF0123456789");
     expect(aplicarMascaraCvd("CVD-2026-MOD-806593")).toBe("CVD-2026-MOD-806593");
+    expect(aplicarMascaraCvd("R-IESTP-2026-0001")).toBe("R-IESTP-2026-0001");
+    expect(validarCvd("CVD-2026-2A15ED0907224802").valido).toBe(true);
     expect(validarCvd("CVD-2026-E6EB33D4D4BC92EC").valido).toBe(true);
     expect(validarCvd("CVD-2026-MOD-806593").valido).toBe(true);
+    expect(
+      extraerCvdDeTexto("Verificar en https://sigd.suiza/validador-cvd/CVD-2026-2A15ED0907224802"),
+    ).toBe("CVD-2026-2A15ED0907224802");
   });
 
   it("10. muestra dictamen válido de firma de laboratorio cuando el backend devuelve evidencia sin objeto documento", () => {

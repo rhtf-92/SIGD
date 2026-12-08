@@ -550,7 +550,13 @@ export default function NotificationList({
                     </div>
 
                     <div className="flex items-center gap-2">
-                      {renderEstadoBadge(notif.estado)}
+                      {renderEstadoBadge(
+                        notif.estadoDetallado === "ACUSE_CONFIRMADO" || Boolean(notif.acuse)
+                          ? "NOTIFICADO"
+                          : notif.estadoDetallado === "DESCARGADA"
+                            ? "DESCARGADA"
+                            : notif.estado,
+                      )}
                     </div>
                   </div>
 

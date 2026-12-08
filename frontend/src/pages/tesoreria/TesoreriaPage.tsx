@@ -1,6 +1,23 @@
 import { useEffect, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Banknote,
+  CheckCircle2,
+  Clock,
+  FileText,
+  QrCode,
+  Receipt,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Smartphone,
+} from "lucide-react";
 import { ReciboPagoPrintable } from "../../components/tesoreria/ReciboPagoPrintable";
+import { descargarBoletaPagoA5Pdf } from "../../utils/generarBoletaPagoA5Pdf";
+import { canAccessRoute } from "../../config/navigation.config";
+import { useAuthStore } from "../../stores/authStore";
 import {
   tesoreriaService,
   type DtoConfiguracionDemoQr,
@@ -16,6 +33,47 @@ import {
 const YAPE_QR_SRC = import.meta.env.VITE_YAPE_QR_PATH || "/local-assets/qr_original.jpeg";
 
 export default function TesoreriaPage() {
+  const usuario = useAuthStore((state) => state.usuario);
+  const contextoActivo = useAuthStore((state) => state.contextoActivo);
+  const contextosDisponibles = useAuthStore((state) => state.contextosDisponibles);
+
+  const contextoEfectivo: "PERSONAL" | "INSTITUCIONAL" =
+    usuario?.contexto ??
+    (contextosDisponibles.length > 1
+      ? contextoActivo
+      : usuario && usuario.rol !== "CIUDADANO"
+        ? "INSTITUCIONAL"
+        : contextoActivo);
+
+  const puedeOperarCaja = Boolean(
+    usuario &&
+      contextoEfectivo === "INSTITUCIONAL" &&
+      (usuario.rol === "TESORERIA" || usuario.perfiles?.includes("GESTOR_TESORERIA")),
+  );
+  const puedeVerBandejaExpedientes = Boolean(
+    usuario &&
+      canAccessRoute(usuario.rol, "/expedientes", {
+        contexto: contextoEfectivo,
+        perfiles: usuario.perfiles,
+      }),
+  );
+  const puedeVerReportes = Boolean(
+    usuario &&
+      canAccessRoute(usuario.rol, "/reportes/dashboard", {
+        contexto: contextoEfectivo,
+        perfiles: usuario.perfiles,
+      }),
+  );
+  const puedeAbrirDetalleExpediente = (expedienteId?: string | null) =>
+    Boolean(
+      expedienteId &&
+        usuario &&
+        canAccessRoute(usuario.rol, `/expedientes/${expedienteId}`, {
+          contexto: contextoEfectivo,
+          perfiles: usuario.perfiles,
+        }),
+    );
+
   const [metricas, setMetricas] = useState<DtoResumenDashboardTesoreria>({
     pendientes: 0,
     confirmadosHoy: 0,
@@ -232,6 +290,7 @@ export default function TesoreriaPage() {
   };
 
   const handleAbrirConfirmar = (orden: DtoOrdenPago) => {
+    if (!puedeOperarCaja || orden.estado !== "PENDIENTE") return;
     setOrdenSeleccionada(orden);
     setMetodoPago("EFECTIVO");
     setMontoRecibido(String(orden.monto));
@@ -245,6 +304,7 @@ export default function TesoreriaPage() {
   };
 
   const handleAbrirRechazar = (orden: DtoOrdenPago) => {
+    if (!puedeOperarCaja || orden.estado !== "PENDIENTE") return;
     setOrdenSeleccionada(orden);
     setMotivoRechazo("");
     setErrorRechazo(null);
@@ -368,6 +428,7 @@ export default function TesoreriaPage() {
   };
 
   const handleAbrirEjecutarDev = (dev: DtoSolicitudDevolucion) => {
+    if (!puedeOperarCaja || dev.estado !== "PENDIENTE_TESORERIA") return;
     setDevSeleccionada(dev);
     setMetodoDevolucion("EFECTIVO");
     setObservacionDevolucion("");
@@ -419,91 +480,139 @@ export default function TesoreriaPage() {
 
   return (
     <main className="min-h-screen bg-slate-50 py-6 px-3.5 sm:px-6 sm:py-8 lg:px-8 text-slate-900">
-      <div className="mx-auto max-w-7xl space-y-6">
-        {/* Cabecera */}
-        <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 pb-5">
-          <div>
-            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-950 mb-1">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              Caja y Tesorería Institucional
+      <div className="mx-auto max-w-7xl space-y-5">
+        {/* Cabecera institucional compacta */}
+        <header className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-900">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" aria-hidden="true" />
+              IESTP «Suiza» · Caja y Tesorería
             </div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
-              Módulo de Tesorería — IESTP &quot;Suiza&quot;
+            <h1 className="mt-1.5 text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">
+              Tesorería Institucional
             </h1>
-            <p className="mt-1 text-xs sm:text-sm text-slate-500">
-              Control de órdenes de pago, recaudación presencial/digital y emisión de recibos oficiales.
+            <p className="mt-0.5 text-xs text-slate-600">
+              Control de órdenes de pago, recaudación en caja y constancias internas de tesorería.
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <Link
-              to="/expedientes"
-              className="inline-flex items-center rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 transition"
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                void cargarDashboard();
+                if (vistaActiva === "ORDENES") void cargarOrdenes();
+                else void cargarDevoluciones();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
             >
-              ← Bandeja de Expedientes
-            </Link>
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              Actualizar
+            </button>
+            {puedeVerBandejaExpedientes && (
+              <Link
+                to="/expedientes"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                Bandeja de Expedientes
+              </Link>
+            )}
+            {puedeVerReportes && (
+              <Link
+                to="/reportes/dashboard"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 transition"
+              >
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                Tablero Directivo
+              </Link>
+            )}
           </div>
         </header>
 
-        {/* Tarjetas Métricas Dashboard */}
-        <section aria-label="Métricas de recaudación" className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="rounded-2xl border border-amber-200 bg-gradient-to-br from-white to-amber-50/40 p-5 shadow-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-amber-700">Órdenes Pendientes</span>
-              <span className="rounded-full bg-amber-100 p-2 text-amber-800 text-sm">⏳</span>
+        {!puedeOperarCaja && (
+          <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900">
+            Vista de consulta: su sesión actual no cuenta con facultades activas para confirmar cobros ni desembolsos.
+          </div>
+        )}
+
+        {/* Tarjetas KPI financieras compactas (exclusivamente métricas reales del backend) */}
+        <section aria-label="Métricas de recaudación" className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+          <div className="rounded-2xl border border-slate-200 border-l-4 border-l-amber-500 bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                Órdenes Pendientes
+              </span>
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-50 text-amber-700">
+                <Clock className="h-4 w-4" aria-hidden="true" />
+              </span>
             </div>
-            <p className="mt-2 text-3xl font-extrabold text-amber-900">{metricas.pendientes}</p>
-            <p className="text-xs text-amber-700/80 mt-1">Por cobrar en ventanilla o confirmar</p>
+            <p className="mt-2 text-2xl font-extrabold tabular-nums text-slate-900">{metricas.pendientes}</p>
+            <p className="mt-0.5 text-[11px] text-slate-500">Por cobrar en ventanilla o confirmar</p>
           </div>
 
-          <div className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-white to-emerald-50/40 p-5 shadow-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">Confirmados Hoy</span>
-              <span className="rounded-full bg-emerald-100 p-2 text-emerald-800 text-sm">✓</span>
+          <div className="rounded-2xl border border-slate-200 border-l-4 border-l-emerald-600 bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                Confirmados Hoy
+              </span>
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              </span>
             </div>
-            <p className="mt-2 text-3xl font-extrabold text-emerald-900">{metricas.confirmadosHoy}</p>
-            <p className="text-xs text-emerald-700/80 mt-1">Pagos recaudados durante la jornada</p>
+            <p className="mt-2 text-2xl font-extrabold tabular-nums text-slate-900">{metricas.confirmadosHoy}</p>
+            <p className="mt-0.5 text-[11px] text-slate-500">Pagos validados durante la jornada</p>
           </div>
 
-          <div className="rounded-2xl border border-rose-200 bg-gradient-to-br from-white to-rose-50/40 p-5 shadow-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-rose-700">Órdenes Vencidas</span>
-              <span className="rounded-full bg-rose-100 p-2 text-rose-800 text-sm">⚠️</span>
+          <div className="rounded-2xl border border-slate-200 border-l-4 border-l-rose-600 bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                Órdenes Vencidas
+              </span>
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-rose-50 text-rose-700">
+                <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+              </span>
             </div>
-            <p className="mt-2 text-3xl font-extrabold text-rose-900">{metricas.vencidos}</p>
-            <p className="text-xs text-rose-700/80 mt-1">Plazo de 7 días hábiles expirado</p>
+            <p className="mt-2 text-2xl font-extrabold tabular-nums text-slate-900">{metricas.vencidos}</p>
+            <p className="mt-0.5 text-[11px] text-slate-500">Plazo de pago expirado</p>
           </div>
         </section>
 
         {/* Pestañas Principales: Órdenes de Cobro vs Devoluciones */}
-        <div className="flex border-b border-slate-200 gap-2">
+        <div role="tablist" aria-label="Operaciones de Tesorería" className="flex flex-wrap border-b border-slate-200 gap-1.5">
           <button
             type="button"
+            role="tab"
+            aria-selected={vistaActiva === "ORDENES"}
             onClick={() => setVistaActiva("ORDENES")}
-            className={`flex items-center gap-2 py-3 px-5 text-sm font-bold border-b-2 transition ${
+            className={`inline-flex items-center gap-2 py-2.5 px-4 text-xs sm:text-sm font-bold border-b-2 transition ${
               vistaActiva === "ORDENES"
-                ? "border-blue-700 text-blue-900 bg-white rounded-t-xl"
-                : "border-transparent text-slate-500 hover:text-slate-800"
+                ? "border-blue-800 text-blue-900 bg-white rounded-t-xl"
+                : "border-transparent text-slate-600 hover:text-slate-900"
             }`}
           >
-            <span>💰</span> Órdenes de Cobro
-            <span className="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 font-mono">
+            <Receipt className="h-4 w-4" aria-hidden="true" />
+            <span>Órdenes de Cobro</span>
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700 font-mono tabular-nums">
               {totalRegistros}
             </span>
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={vistaActiva === "DEVOLUCIONES"}
             onClick={() => {
               setVistaActiva("DEVOLUCIONES");
               setPaginaDev(1);
             }}
-            className={`flex items-center gap-2 py-3 px-5 text-sm font-bold border-b-2 transition ${
+            className={`inline-flex items-center gap-2 py-2.5 px-4 text-xs sm:text-sm font-bold border-b-2 transition ${
               vistaActiva === "DEVOLUCIONES"
-                ? "border-blue-700 text-blue-900 bg-white rounded-t-xl"
-                : "border-transparent text-slate-500 hover:text-slate-800"
+                ? "border-blue-800 text-blue-900 bg-white rounded-t-xl"
+                : "border-transparent text-slate-600 hover:text-slate-900"
             }`}
           >
-            <span>↩️</span> Devoluciones de Pago (DEV)
-            <span className="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 font-mono">
+            <RotateCcw className="h-4 w-4" aria-hidden="true" />
+            <span>Devoluciones de Pago (DEV)</span>
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700 font-mono tabular-nums">
               {totalRegistrosDev}
             </span>
           </button>
@@ -512,8 +621,8 @@ export default function TesoreriaPage() {
         {vistaActiva === "ORDENES" ? (
           <>
             {/* Barra de Filtros y Búsqueda de Órdenes */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-4">
-              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+            <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
                 {/* Pestañas de Estado */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(["TODOS", "PENDIENTE", "CONFIRMADO", "RECHAZADO", "VENCIDO"] as const).map((estado) => (
@@ -524,10 +633,10 @@ export default function TesoreriaPage() {
                         setFiltroEstado(estado);
                         setPagina(1);
                       }}
-                      className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                      className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
                         filtroEstado === estado
                           ? "bg-blue-800 text-white shadow-xs"
-                          : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                       }`}
                     >
                       {estado}
@@ -536,20 +645,37 @@ export default function TesoreriaPage() {
                 </div>
 
                 {/* Buscador */}
-                <form onSubmit={handleBuscar} className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    placeholder="Buscar por PAG-..., DNI, CUT..."
-                    value={busqueda}
-                    onChange={(e) => setBusqueda(e.target.value)}
-                    className="w-full sm:w-64 rounded-xl border border-slate-300 px-3 py-1.5 text-xs text-slate-800 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
-                  />
+                <form onSubmit={handleBuscar} className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                  <div className="relative flex-1 sm:w-64">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                    <input
+                      type="text"
+                      aria-label="Buscar órdenes de pago"
+                      placeholder="Buscar por PAG-..., DNI, CUT..."
+                      value={busqueda}
+                      onChange={(e) => setBusqueda(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 pl-8 pr-3 py-1.5 text-xs text-slate-800 focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700"
+                    />
+                  </div>
                   <button
                     type="submit"
                     className="rounded-xl bg-blue-800 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-blue-900 transition shadow-xs"
                   >
                     Buscar
                   </button>
+                  {(filtroEstado !== "TODOS" || busqueda.trim().length > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFiltroEstado("TODOS");
+                        setBusqueda("");
+                        setPagina(1);
+                      }}
+                      className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+                    >
+                      Limpiar
+                    </button>
+                  )}
                 </form>
               </div>
             </div>
@@ -582,24 +708,28 @@ export default function TesoreriaPage() {
                   </p>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs text-slate-600">
-                    <thead className="border-b border-slate-200 bg-slate-50 uppercase text-[11px] font-bold text-slate-700">
+                <div className="w-full overflow-x-auto">
+                  <table className="block md:table w-full text-left text-xs text-slate-600">
+                    <thead className="hidden md:table-header-group border-b border-slate-200 bg-slate-50 uppercase text-[11px] font-bold text-slate-700">
                       <tr>
-                        <th scope="col" className="px-4 py-3">Código Pago</th>
-                        <th scope="col" className="px-4 py-3">Expediente</th>
-                        <th scope="col" className="px-4 py-3">Administrado</th>
-                        <th scope="col" className="px-4 py-3">Concepto TUPA</th>
-                        <th scope="col" className="px-4 py-3">Monto</th>
-                        <th scope="col" className="px-4 py-3">Vencimiento</th>
-                        <th scope="col" className="px-4 py-3">Estado</th>
-                        <th scope="col" className="px-4 py-3 text-right">Acciones</th>
+                        <th scope="col" className="px-3.5 py-3">Código Pago</th>
+                        <th scope="col" className="px-3.5 py-3">Expediente</th>
+                        <th scope="col" className="px-3.5 py-3">Administrado</th>
+                        <th scope="col" className="px-3.5 py-3">Concepto TUPA</th>
+                        <th scope="col" className="px-3.5 py-3">Monto</th>
+                        <th scope="col" className="px-3.5 py-3">Vencimiento</th>
+                        <th scope="col" className="px-3.5 py-3">Estado</th>
+                        <th scope="col" className="px-3.5 py-3 text-right">Acciones</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="block md:table-row-group divide-y divide-slate-200 md:divide-slate-100">
                       {ordenes.map((ord) => (
-                        <tr key={ord.ordenPagoId} className="hover:bg-slate-50/80 transition">
-                          <td className="px-4 py-3 font-mono font-bold text-blue-900 whitespace-nowrap">
+                        <tr
+                          key={ord.ordenPagoId}
+                          className="block md:table-row p-3.5 md:p-0 hover:bg-slate-50/80 transition"
+                        >
+                          <td className="flex items-center justify-between gap-2 py-1 md:table-cell md:px-3.5 md:py-3 font-mono font-bold text-blue-900 whitespace-nowrap">
+                            <span className="text-[10px] font-sans font-semibold uppercase text-slate-400 md:hidden">Orden</span>
                             <div className="flex items-center gap-1.5">
                               <span>{ord.codigoPago}</span>
                               {ord.tipoOrden === "ADICIONAL" ? (
@@ -616,90 +746,110 @@ export default function TesoreriaPage() {
                               )}
                             </div>
                           </td>
-                          <td className="px-4 py-3 font-mono text-slate-700 whitespace-nowrap">
-                            <Link
-                              to={`/expedientes/${ord.expedienteId}`}
-                              className="hover:underline text-blue-700 font-semibold"
-                            >
-                              {ord.codigoExpediente}
-                            </Link>
-                          </td>
-                          <td className="px-4 py-3">
-                            <p className="font-semibold text-slate-800">{ord.solicitanteNombre}</p>
-                            <p className="text-[11px] text-slate-500 font-mono">{ord.documentoEnmascarado}</p>
-                          </td>
-                          <td className="px-4 py-3 max-w-xs">
-                            <p className="font-medium text-slate-800 truncate" title={ord.concepto}>
-                              {ord.concepto}
-                            </p>
-                            {ord.codigoTupa && (
-                              <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-mono text-slate-600">
-                                {ord.codigoTupa}
-                              </span>
+                          <td className="flex items-center justify-between gap-2 py-1 md:table-cell md:px-3.5 md:py-3 font-mono text-slate-700 whitespace-nowrap">
+                            <span className="text-[10px] font-sans font-semibold uppercase text-slate-400 md:hidden">Expediente</span>
+                            {puedeAbrirDetalleExpediente(ord.expedienteId) ? (
+                              <Link
+                                to={`/expedientes/${ord.expedienteId}`}
+                                className="hover:underline text-blue-700 font-semibold"
+                              >
+                                {ord.codigoExpediente}
+                              </Link>
+                            ) : (
+                              <span className="font-semibold text-slate-800">{ord.codigoExpediente}</span>
                             )}
                           </td>
-                          <td className="px-4 py-3 font-mono font-bold text-slate-900 whitespace-nowrap">
-                            {ord.moneda} {ord.monto.toFixed(2)}
+                          <td className="flex items-start justify-between gap-2 py-1 md:table-cell md:px-3.5 md:py-3">
+                            <span className="text-[10px] font-sans font-semibold uppercase text-slate-400 md:hidden">Administrado</span>
+                            <div className="text-right md:text-left">
+                              <p className="font-semibold text-slate-800">{ord.solicitanteNombre}</p>
+                              <p className="text-[11px] text-slate-500 font-mono">{ord.documentoEnmascarado}</p>
+                            </div>
                           </td>
-                          <td className="px-4 py-3 whitespace-nowrap text-slate-500">
-                            {formatearFecha(ord.fechaVencimiento)}
+                          <td className="flex items-start justify-between gap-2 py-1 md:table-cell md:px-3.5 md:py-3 md:max-w-[210px]">
+                            <span className="text-[10px] font-sans font-semibold uppercase text-slate-400 md:hidden">Concepto</span>
+                            <div className="text-right md:text-left min-w-0">
+                              <p className="font-medium text-slate-800 truncate" title={ord.concepto}>
+                                {ord.concepto}
+                              </p>
+                              {ord.codigoTupa && (
+                                <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-mono text-slate-600">
+                                  {ord.codigoTupa}
+                                </span>
+                              )}
+                            </div>
                           </td>
-                          <td className="px-4 py-3 whitespace-nowrap">
+                          <td className="flex items-center justify-between gap-2 py-1 md:table-cell md:px-3.5 md:py-3 font-mono font-bold tabular-nums text-slate-900 whitespace-nowrap">
+                            <span className="text-[10px] font-sans font-semibold uppercase text-slate-400 md:hidden">Monto</span>
+                            <span>{ord.moneda} {ord.monto.toFixed(2)}</span>
+                          </td>
+                          <td className="flex items-center justify-between gap-2 py-1 md:table-cell md:px-3.5 md:py-3 whitespace-nowrap text-slate-500">
+                            <span className="text-[10px] font-sans font-semibold uppercase text-slate-400 md:hidden">Vencimiento</span>
+                            <span>{formatearFecha(ord.fechaVencimiento)}</span>
+                          </td>
+                          <td className="flex items-center justify-between gap-2 py-1 md:table-cell md:px-3.5 md:py-3 whitespace-nowrap">
+                            <span className="text-[10px] font-sans font-semibold uppercase text-slate-400 md:hidden">Estado</span>
                             <span className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${badgeEstado(ord.estado)}`}>
                               {ord.estado}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
-                            {ord.estado === "PENDIENTE" && (
-                              <>
+                          <td className="block md:table-cell pt-2.5 md:px-3.5 md:py-3 md:text-right whitespace-nowrap">
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                              {ord.estado === "PENDIENTE" && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAbrirRecibo(ord)}
+                                    className="rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                                  >
+                                    Ver Orden
+                                  </button>
+                                  {puedeOperarCaja && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleAbrirConfirmar(ord)}
+                                        className="rounded-xl border border-emerald-700 bg-emerald-700 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 transition shadow-xs"
+                                      >
+                                        Cobrar
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleAbrirRechazar(ord)}
+                                        className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                                      >
+                                        Rechazar
+                                      </button>
+                                    </>
+                                  )}
+                                </>
+                              )}
+                              {ord.estado === "CONFIRMADO" && (
                                 <button
                                   type="button"
                                   onClick={() => handleAbrirRecibo(ord)}
-                                  className="rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                                  className="rounded-xl border border-blue-700 bg-blue-50 px-2.5 py-1.5 text-xs font-bold text-blue-800 hover:bg-blue-100 transition"
                                 >
-                                  Ver Orden
+                                  Ver Recibo
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleAbrirConfirmar(ord)}
-                                  className="rounded-xl border border-emerald-700 bg-emerald-700 px-2.5 py-1 text-xs font-bold text-white hover:bg-emerald-800 transition shadow-xs"
-                                >
-                                  Cobrar
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleAbrirRechazar(ord)}
-                                  className="rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
-                                >
-                                  Rechazar
-                                </button>
-                              </>
-                            )}
-                            {ord.estado === "CONFIRMADO" && (
-                              <button
-                                type="button"
-                                onClick={() => handleAbrirRecibo(ord)}
-                                className="rounded-xl border border-blue-700 bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-800 hover:bg-blue-100 transition"
-                              >
-                                Ver Recibo
-                              </button>
-                            )}
-                            {(ord.estado === "RECHAZADO" || ord.estado === "ANULADO" || ord.estado === "VENCIDO") && (
-                              <div className="inline-flex items-center gap-2">
-                                {ord.motivoRechazo && (
-                                  <span className="text-[11px] text-rose-600 italic truncate max-w-xs inline-block" title={ord.motivoRechazo}>
-                                    {ord.motivoRechazo}
-                                  </span>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => handleAbrirRecibo(ord)}
-                                  className="rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
-                                >
-                                  Ver Orden
-                                </button>
-                              </div>
-                            )}
+                              )}
+                              {(ord.estado === "RECHAZADO" || ord.estado === "ANULADO" || ord.estado === "VENCIDO") && (
+                                <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                                  {ord.motivoRechazo && (
+                                    <span className="text-[11px] text-rose-600 italic truncate max-w-[160px] inline-block" title={ord.motivoRechazo}>
+                                      {ord.motivoRechazo}
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAbrirRecibo(ord)}
+                                    className="rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                                  >
+                                    Ver Orden
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -769,20 +919,37 @@ export default function TesoreriaPage() {
                 </div>
 
                 {/* Buscador Devoluciones */}
-                <form onSubmit={handleBuscarDev} className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    placeholder="Buscar por DEV-..., CUT, DNI..."
-                    value={busquedaDev}
-                    onChange={(e) => setBusquedaDev(e.target.value)}
-                    className="w-full sm:w-64 rounded-xl border border-slate-300 px-3 py-1.5 text-xs text-slate-800 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
-                  />
+                <form onSubmit={handleBuscarDev} className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                  <div className="relative flex-1 sm:w-64">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                    <input
+                      type="text"
+                      aria-label="Buscar solicitudes de devolución"
+                      placeholder="Buscar por DEV-..., CUT, DNI..."
+                      value={busquedaDev}
+                      onChange={(e) => setBusquedaDev(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 pl-8 pr-3 py-1.5 text-xs text-slate-800 focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700"
+                    />
+                  </div>
                   <button
                     type="submit"
                     className="rounded-xl bg-blue-800 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-blue-900 transition shadow-xs"
                   >
                     Buscar
                   </button>
+                  {(filtroEstadoDev !== "TODAS" || busquedaDev.trim().length > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFiltroEstadoDev("TODAS");
+                        setBusquedaDev("");
+                        setPaginaDev(1);
+                      }}
+                      className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+                    >
+                      Limpiar
+                    </button>
+                  )}
                 </form>
               </div>
             </div>
@@ -837,12 +1004,16 @@ export default function TesoreriaPage() {
                             {dev.codigoDev}
                           </td>
                           <td className="px-4 py-3 font-mono text-slate-700 whitespace-nowrap">
-                            <Link
-                              to={`/expedientes/${dev.expedienteId}`}
-                              className="hover:underline text-blue-700 font-semibold"
-                            >
-                              {dev.codigoExpediente}
-                            </Link>
+                            {puedeAbrirDetalleExpediente(dev.expedienteId) ? (
+                              <Link
+                                to={`/expedientes/${dev.expedienteId}`}
+                                className="hover:underline text-blue-700 font-semibold"
+                              >
+                                {dev.codigoExpediente}
+                              </Link>
+                            ) : (
+                              <span className="font-semibold text-slate-800">{dev.codigoExpediente}</span>
+                            )}
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap">
                             <span className="font-mono text-slate-800 block">{dev.codigoPago}</span>
@@ -887,7 +1058,7 @@ export default function TesoreriaPage() {
                             )}
                           </td>
                           <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
-                            {dev.estado === "PENDIENTE_TESORERIA" ? (
+                            {dev.estado === "PENDIENTE_TESORERIA" && puedeOperarCaja ? (
                               <button
                                 type="button"
                                 onClick={() => handleAbrirEjecutarDev(dev)}
@@ -901,7 +1072,7 @@ export default function TesoreriaPage() {
                               </span>
                             ) : (
                               <span className="text-[11px] text-slate-400 italic">
-                                Trámite documental
+                                {dev.estado === "PENDIENTE_TESORERIA" ? "Solo caja autorizada" : "Trámite documental"}
                               </span>
                             )}
                           </td>
@@ -943,17 +1114,23 @@ export default function TesoreriaPage() {
 
       {/* MODAL 1: CONFIRMAR PAGO (EFECTIVO O YAPE ASISTIDO) */}
       {modalConfirmarAbierto && ordenSeleccionada && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-cobro-titulo"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+        >
           <div className={`w-full ${metodoPago === "YAPE" ? "max-w-2xl" : "max-w-lg"} max-h-[calc(100dvh-2rem)] overflow-x-hidden overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl p-6 space-y-5 animate-in fade-in zoom-in-95 duration-150`}>
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">Caja / Ventanilla</span>
-                <h2 className="text-lg font-bold text-slate-900">
+                <h2 id="modal-cobro-titulo" className="text-lg font-bold text-slate-900">
                   Confirmar Cobro — {ordenSeleccionada.codigoPago}
                 </h2>
               </div>
               <button
                 type="button"
+                aria-label="Cerrar modal de cobro"
                 onClick={() => setModalConfirmarAbierto(false)}
                 className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
@@ -996,7 +1173,10 @@ export default function TesoreriaPage() {
                       : "border-slate-200 hover:bg-slate-50"
                   }`}
                 >
-                  <p className="font-bold text-xs text-slate-900">💵 Efectivo en Ventanilla</p>
+                  <p className="inline-flex items-center gap-1.5 font-bold text-xs text-slate-900">
+                    <Banknote className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                    <span>Efectivo en Ventanilla</span>
+                  </p>
                   <p className="text-[11px] text-slate-500 mt-0.5">Control de monto y cálculo de vuelto</p>
                 </button>
                 <button
@@ -1008,7 +1188,10 @@ export default function TesoreriaPage() {
                       : "border-slate-200 hover:bg-slate-50"
                   }`}
                 >
-                  <p className="font-bold text-xs text-slate-900">📱 Yape / QR Asistido</p>
+                  <p className="inline-flex items-center gap-1.5 font-bold text-xs text-slate-900">
+                    <Smartphone className="h-3.5 w-3.5 text-purple-700" aria-hidden="true" />
+                    <span>Yape / QR Asistido</span>
+                  </p>
                   <p className="text-[11px] text-slate-500 mt-0.5">Validación de nro. de operación</p>
                 </button>
                 <button
@@ -1018,7 +1201,10 @@ export default function TesoreriaPage() {
                     ? "border-teal-600 bg-teal-50/70 ring-2 ring-teal-500/20"
                     : "border-slate-200 hover:bg-slate-50"}`}
                 >
-                  <p className="font-bold text-xs text-slate-900">QR Automático — Simulador</p>
+                  <p className="inline-flex items-center gap-1.5 font-bold text-xs text-slate-900">
+                    <QrCode className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                    <span>QR Automático — Simulador</span>
+                  </p>
                   <p className="text-[11px] text-slate-600 mt-0.5">Sandbox demo · no procesa dinero real</p>
                 </button>
               </div>
@@ -1308,10 +1494,15 @@ export default function TesoreriaPage() {
 
       {/* MODAL 2: RECHAZAR ORDEN DE PAGO */}
       {modalRechazarAbierto && ordenSeleccionada && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-rechazo-titulo"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+        >
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl p-6 space-y-4">
             <div className="border-b border-slate-100 pb-2">
-              <h2 className="text-base font-bold text-rose-900">
+              <h2 id="modal-rechazo-titulo" className="text-base font-bold text-rose-900">
                 Rechazar Orden de Pago — {ordenSeleccionada.codigoPago}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -1375,20 +1566,52 @@ export default function TesoreriaPage() {
               onClose={() => setModalReciboAbierto(false)}
               headingId="tesoreria-recibo-modal-titulo"
             />
+            <div className="pt-2 border-t border-slate-100 flex justify-end print:hidden">
+              <button
+                type="button"
+                onClick={() => void descargarBoletaPagoA5Pdf({
+                  codigoRecibo: reciboData.codigoRecibo,
+                  codigoPago: reciboData.codigoPago,
+                  codigoExpediente: reciboData.codigoExpediente || "",
+                  solicitanteNombre: reciboData.solicitanteNombre,
+                  documentoEnmascarado: reciboData.documentoEnmascarado || "",
+                  concepto: reciboData.concepto,
+                  codigoTupa: reciboData.codigoTupa,
+                  monto: reciboData.monto,
+                  metodoPago: reciboData.metodoPago,
+                  referenciaOperacion: reciboData.referenciaOperacion,
+                  paymentProvider: reciboData.paymentProvider,
+                  montoRecibido: reciboData.montoRecibido,
+                  vuelto: reciboData.vuelto,
+                  tesoreroNombre: reciboData.tesoreroNombre,
+                  fechaPago: reciboData.fechaPago,
+                  fechaCreacion: reciboData.fechaCreacion,
+                })}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-800 transition"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                Descargar Boleta A5 PDF (con QR)
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {/* MODAL 4: EJECUTAR DESEMBOLSO DE DEVOLUCIÓN (TESORERÍA) */}
       {modalEjecutarDevAbierto && devSeleccionada && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-dev-titulo"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+        >
           <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <span className="text-xs font-bold uppercase tracking-wider text-teal-700">
                   Tesorería / Desembolso Financiero
                 </span>
-                <h2 className="text-lg font-bold text-slate-900">
+                <h2 id="modal-dev-titulo" className="text-lg font-bold text-slate-900">
                   Ejecutar Devolución — {devSeleccionada.codigoDev}
                 </h2>
               </div>

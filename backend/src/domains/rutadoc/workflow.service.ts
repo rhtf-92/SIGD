@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { WorkflowRepository } from './workflow.repository.js';
+import { resolverPasosWorkflowPorTupa } from './workflow.types.js';
 import type {
   CrearWorkflowDefinicionInput,
   CrearWorkflowVersionInput,
@@ -88,7 +89,23 @@ export class WorkflowService {
     }
 
     const totalPasos = versionWf.pasos.length;
-    return this.repository.crearInstancia(expedienteId, versionWf.idVersion, totalPasos, clienteParam);
+    const usaParametrizacion = versionWf.pasos.some((p) => Boolean(p.rolUnidad));
+    let pasosSnapshot = null;
+    if (usaParametrizacion) {
+      const contextoUnidades = await this.repository.obtenerContextoUnidadesTupa(
+        idProcedimiento,
+        clienteParam,
+      );
+      pasosSnapshot = resolverPasosWorkflowPorTupa(versionWf.pasos, contextoUnidades);
+    }
+
+    return this.repository.crearInstancia(
+      expedienteId,
+      versionWf.idVersion,
+      totalPasos,
+      clienteParam,
+      pasosSnapshot,
+    );
   }
 
   async obtenerInstanciaPorExpediente(

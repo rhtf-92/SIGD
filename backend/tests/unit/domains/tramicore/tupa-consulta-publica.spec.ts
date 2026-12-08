@@ -128,6 +128,21 @@ describe('TramiCore — Consulta Pública del Catálogo TUPA para Usuarios Anón
     expect(categorias).not.toContain('ACTUACION_INTERNA');
   });
 
+  it('incluye ACTUACION_INTERNA cuando se solicita ?publico=true&incluirInternos=true (catálogo 72 completo)', async () => {
+    const res = await request(app).get('/api/v1/tramites/tupa?publico=true&incluirInternos=true');
+
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body)).toBe(true);
+    expect(res.body.length).toBe(3);
+    const categorias = res.body.map((item: any) => item.categoria);
+    expect(categorias).toContain('PROCEDIMIENTO_APROBADO');
+    expect(categorias).toContain('SERVICIO_ACADEMICO');
+    expect(categorias).toContain('ACTUACION_INTERNA');
+    const actInterna = res.body.find((item: any) => item.categoria === 'ACTUACION_INTERNA');
+    expect(actInterna.modalidadAtencion).toBe('USO_INTERNO');
+    expect(actInterna.generaExpediente).toBe(false);
+  });
+
   it('mantiene rechazo 403 con SOLICITUD_ACCESO_REQUERIDA si no hay query param ni token', async () => {
     const res = await request(app).get('/api/v1/tramites/tupa');
 

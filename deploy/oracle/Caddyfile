@@ -1,0 +1,11 @@
+{$PUBLIC_DOMAIN} {
+	encode zstd gzip
+
+	request_body {
+		max_size 55MB
+	}
+
+	reverse_proxy sigd:3000 {
+		flush_interval -1
+	}
+}

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Pool, PoolClient } from 'pg';
 import express from 'express';
@@ -9,6 +10,7 @@ import { ConflictError, ForbiddenError, ValidationError } from '../../../../src/
 import { firmarTokenAcceso } from '../../../../src/core/auth/jwt.service.js';
 import { crearRouterTramites } from '../../../../src/domains/tramicore/tramites.controller.js';
 import { errorMiddleware } from '../../../../src/middleware/error-middleware.js';
+import { DocumentoStorageService } from '../../../../src/core/storage/documento-storage.service.js';
 import { PDFDocument } from 'pdf-lib';
 
 describe('SIGD 2026 — Unificación Digital y Blindaje de Ventanilla Presencial', () => {
@@ -18,6 +20,17 @@ describe('SIGD 2026 — Unificación Digital y Blindaje de Ventanilla Presencial
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(DocumentoStorageService.prototype, 'subirDocumentoPdf').mockImplementation(
+      async ({ s3Key, buffer, bucket }) => ({
+        s3Bucket: bucket ?? 'sigd-test',
+        s3Key,
+        tamanoBytes: buffer.length,
+        sha256: crypto.createHash('sha256').update(buffer).digest('hex').toLowerCase(),
+        magicBytes: buffer.subarray(0, 4).toString('hex').toUpperCase(),
+        mimeType: 'application/pdf',
+      }),
+    );
+    vi.spyOn(DocumentoStorageService.prototype, 'eliminarObjetoS3').mockResolvedValue(undefined as never);
     mockQuery = vi.fn();
     mockClient = {
       query: mockQuery,
@@ -27,6 +40,10 @@ describe('SIGD 2026 — Unificación Digital y Blindaje de Ventanilla Presencial
       connect: vi.fn().mockResolvedValue(mockClient),
       query: mockQuery,
     } as unknown as Pool;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   async function generarPdfBase64(paginas = 1): Promise<string> {

@@ -13,7 +13,9 @@ import { apiClient } from "../api/client";
 import { ApiHttpError, type InvalidParamDetail } from "../types/api";
 import type {
   EstadoUsuario,
+  FichaPrivilegiosUsuario,
   FiltrosUsuarios,
+  PersonaIdentidadExistente,
   UpdateEstadoDTO,
   UpdateUsuarioDTO,
   Usuario,
@@ -52,8 +54,11 @@ function normalizarUsuario(valor: unknown): Usuario | null {
   if (idCrudo === undefined || idCrudo === null || idCrudo === "") return null;
   const id = String(idCrudo);
 
-  const nombre = toStringValue(registro.nombre ?? registro.nombreCompleto ?? registro.nombre_completo);
-  if (nombre === "") return null;
+  const nombre =
+    toStringValue(registro.nombre ?? registro.nombreCompleto ?? registro.nombre_completo).trim() ||
+    toStringValue(registro.usuario).trim() ||
+    toStringValue(registro.correo).trim() ||
+    id;
 
   return {
     id,
@@ -66,6 +71,13 @@ function normalizarUsuario(valor: unknown): Usuario | null {
     rol: toStringValue(registro.rol),
     estado: toEstadoUsuario(registro.estado),
     ultimoAcceso: toStringValue(registro.ultimoAcceso ?? registro.ultimo_acceso, "—"),
+    condicionActor:
+      toStringValue(registro.condicionActor ?? registro.condicion_actor).toUpperCase() === "INTERNO"
+        ? "INTERNO"
+        : "EXTERNO",
+    estadoCuenta: toStringValue(registro.estadoCuenta ?? registro.estado_cuenta),
+    vinculoPrincipal: toStringValue(registro.vinculoPrincipal ?? registro.vinculo_principal),
+    habilitacionEstado: toStringValue(registro.habilitacionEstado ?? registro.habilitacion_estado),
   };
 }
 
@@ -317,4 +329,71 @@ export function useOrganigramaAreasQuery() {
     queryFn: ({ signal }) => listarOrganigramaAreas(signal),
     staleTime: 5 * 60 * 1000,
   });
+}
+
+export async function buscarPersonaPorDocumento(documento: string): Promise<PersonaIdentidadExistente> {
+  const res = await apiClient.get<PersonaIdentidadExistente>(`${RUTA_CANONICA_USUARIOS}/buscar-persona`, {
+    params: { documento: documento.trim() },
+  });
+  return res.data;
+}
+
+export async function obtenerPrivilegiosUsuario(usuarioId: string): Promise<FichaPrivilegiosUsuario> {
+  const res = await apiClient.get<FichaPrivilegiosUsuario>(`${RUTA_CANONICA_USUARIOS}/${usuarioId}/privilegios`);
+  return res.data;
+}
+
+export async function otorgarHabilitacionUsuario(
+  usuarioId: string,
+  payload: {
+    rolId: string;
+    areaId?: string | null;
+    idVinculoOrigen?: string | null;
+    facultades?: string[];
+    fechaInicio?: string;
+    fechaFin?: string | null;
+    motivo: string;
+  },
+): Promise<FichaPrivilegiosUsuario> {
+  const res = await apiClient.post<FichaPrivilegiosUsuario>(`${RUTA_CANONICA_USUARIOS}/${usuarioId}/habilitaciones`, payload);
+  return res.data;
+}
+
+export async function cambiarEstadoHabilitacionUsuario(
+  usuarioId: string,
+  habilitacionId: string,
+  payload: { estado: "ACTIVA" | "SUSPENDIDA" | "REVOCADA"; motivo: string },
+): Promise<FichaPrivilegiosUsuario> {
+  const res = await apiClient.patch<FichaPrivilegiosUsuario>(
+    `${RUTA_CANONICA_USUARIOS}/${usuarioId}/habilitaciones/${habilitacionId}/estado`,
+    payload,
+  );
+  return res.data;
+}
+
+export async function cambiarEstadoCuentaUsuario(
+  usuarioId: string,
+  payload: { accion: "SUSPENDER" | "REACTIVAR"; motivo: string },
+): Promise<FichaPrivilegiosUsuario> {
+  const res = await apiClient.patch<FichaPrivilegiosUsuario>(`${RUTA_CANONICA_USUARIOS}/${usuarioId}/estado-cuenta`, payload);
+  return res.data;
+}
+
+export async function verificarVinculoUsuario(
+  usuarioId: string,
+  vinculoId: string,
+  payload: { fuenteVerificacion?: string; motivo?: string },
+): Promise<FichaPrivilegiosUsuario> {
+  const res = await apiClient.patch<FichaPrivilegiosUsuario>(
+    `${RUTA_CANONICA_USUARIOS}/${usuarioId}/vinculos/${vinculoId}/verificar`,
+    payload,
+  );
+  return res.data;
+}
+
+export async function listarAuditoriaGlobalPrivilegios(limite = 50): Promise<{ total: number; registros: any[] }> {
+  const res = await apiClient.get<{ total: number; registros: any[] }>("/api/v1/admin/autorizaciones/auditoria", {
+    params: { limite },
+  });
+  return res.data;
 }

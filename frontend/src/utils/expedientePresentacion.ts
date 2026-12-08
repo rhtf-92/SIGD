@@ -11,12 +11,78 @@ const etiquetas: Readonly<Record<string, string>> = {
   TITULACION_PROFESIONAL: "Titulación Profesional",
   RESOLUCION_DIRECTORAL: "Resolución directoral",
   MESA_DE_PARTES_VIRTUAL: "Mesa de Partes Virtual",
+  MESA_VIRTUAL: "Mesa de Partes Virtual",
   VENTANILLA_PRESENCIAL: "Ventanilla presencial",
+  MESA_PRESENCIAL: "Ventanilla presencial",
+  RECOJO_PRESENCIAL: "Recojo presencial con ticket",
+  DIGITAL_EMAIL: "Entrega digital por correo",
+  CASILLA_CUENTA: "Casilla Electrónica SIGD",
   MUY_URGENTE: "Muy urgente",
+  PROV: "Proveído",
+  MEM: "Memorando",
+  INF: "Informe",
+  OFI: "Oficio",
+  RES: "Resolución",
+  CONST: "Constancia",
+  CERT_ESTUDIOS: "Certificado de estudios",
+  REGISTRADO: "Registrado",
+  RECEPCIONADO: "Recepcionado",
+  EN_CALIFICACION: "En calificación",
+  EN_REVISION: "En revisión",
+  OBSERVADO: "Observado",
+  SUBSANADO: "Subsanado",
+  DERIVADO: "Derivado",
+  EN_FIRMA: "En firma",
+  RESUELTO: "Resuelto",
+  ARCHIVADO: "Archivado",
+  BORRADOR: "Borrador",
+  EMITIDO: "Emitido",
+  PENDIENTE_FIRMA: "Pendiente de firma",
+  FIRMADO: "Firmado",
+  ANULADO: "Anulado",
+  CONFIRMADO: "Confirmado",
+  PENDIENTE: "Pendiente",
+  RECHAZADO: "Rechazado",
+  REVISION_CONFORME: "Revisión conforme",
+  APROBADO: "Aprobado",
+  FINALIZADO: "Finalizado",
+  PENDIENTE_VALIDACION_INSTITUCIONAL: "Pendiente de validación institucional",
 };
 
 export function etiquetaExpediente(valor: string): string {
   return etiquetas[valor] ?? valor.charAt(0).toLocaleUpperCase("es") + valor.slice(1).toLocaleLowerCase("es").replaceAll("_", " ");
+}
+
+const formatoCortoLima = new Intl.DateTimeFormat("es-PE", {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+  timeZone: "America/Lima",
+});
+const formatoLargoLima24 = new Intl.DateTimeFormat("es-PE", {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+  timeZone: "America/Lima",
+});
+
+/**
+ * Formatea fechas civiles (YYYY-MM-DD sin desplazamiento UTC-5) o marcas ISO
+ * de manera uniforme en hora oficial America/Lima (formato 24h consistente).
+ */
+export function formatearFechaLima(valor?: string | null, conHora = true): string {
+  if (!valor) return "No disponible";
+  const civil = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor.trim());
+  if (civil) {
+    const dtCivil = new Date(Date.UTC(Number(civil[1]), Number(civil[2]) - 1, Number(civil[3]), 17, 0, 0));
+    return formatoCortoLima.format(dtCivil);
+  }
+  const fecha = new Date(valor);
+  if (Number.isNaN(fecha.getTime())) return valor;
+  return (conHora ? formatoLargoLima24 : formatoCortoLima).format(fecha);
 }
 
 const formatoFecha = new Intl.DateTimeFormat("es-PE", {

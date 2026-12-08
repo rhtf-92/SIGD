@@ -67,7 +67,7 @@ describe('CatalogoTupaPage — Consulta Pública TUPA y Acceso Institucional', (
 
     // Debe mostrar el catálogo público, no la pantalla de bloqueo
     await waitFor(() => {
-      expect(screen.getByText(/Catálogo de Procedimientos y Servicios/i)).toBeInTheDocument();
+      expect(screen.getByText(/Trámites y servicios/i)).toBeInTheDocument();
       expect(screen.getByText(/Certificado Modular \(I, II, III y IV\)/i)).toBeInTheDocument();
       expect(screen.getByText(/Alquiler del Galpón Agrícola/i)).toBeInTheDocument();
       expect(screen.queryByText(/Acceso Denegado \/ Solicitud Requerida/i)).not.toBeInTheDocument();
@@ -135,7 +135,7 @@ describe('CatalogoTupaPage — Consulta Pública TUPA y Acceso Institucional', (
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Catálogo de Procedimientos y Servicios/i)).toBeInTheDocument();
+      expect(screen.getByText(/Trámites y servicios/i)).toBeInTheDocument();
       expect(screen.getByText(/Certificado Modular \(I, II, III y IV\)/i)).toBeInTheDocument();
       expect(screen.queryByText(/Acceso Denegado \/ Solicitud Requerida/i)).not.toBeInTheDocument();
     });
@@ -192,7 +192,7 @@ describe('CatalogoTupaPage — Consulta Pública TUPA y Acceso Institucional', (
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Catálogo de Procedimientos y Servicios/i)).toBeInTheDocument();
+      expect(screen.getByText(/Trámites y servicios/i)).toBeInTheDocument();
       expect(screen.getByText(/Rol: MESA_PARTES/i)).toBeInTheDocument();
     });
 
@@ -210,7 +210,7 @@ describe('CatalogoTupaPage — Consulta Pública TUPA y Acceso Institucional', (
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Catálogo de Procedimientos y Servicios/i)).toBeInTheDocument();
+      expect(screen.getByText(/Trámites y servicios/i)).toBeInTheDocument();
     });
 
     // Filtro por texto
@@ -235,7 +235,7 @@ describe('CatalogoTupaPage — Consulta Pública TUPA y Acceso Institucional', (
     });
   });
 
-  it('para visitantes públicos, los conceptos no radicables muestran ficha informativa y NO botón de solicitud digital', async () => {
+  it('para visitantes públicos, habilita Solicitar servicio en comerciales/académicos y explica canal presencial en bienes productivos', async () => {
     render(
       <MemoryRouter>
         <CatalogoTupaPage />
@@ -243,21 +243,32 @@ describe('CatalogoTupaPage — Consulta Pública TUPA y Acceso Institucional', (
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Catálogo de Procedimientos y Servicios/i)).toBeInTheDocument();
+      expect(screen.getByText(/Trámites y servicios/i)).toBeInTheDocument();
     });
 
-    // Filtrar para encontrar el Galpón (servicio comercial no radicable)
+    // Servicio comercial/alquiler ahora permite solicitar en línea sin cuenta previa
     const inputBusqueda = screen.getByLabelText(/Buscar por denominación o código:/i);
     fireEvent.change(inputBusqueda, { target: { value: 'Galpón' } });
 
     await waitFor(() => {
       expect(screen.getByText(/Alquiler del Galpón Agrícola/i)).toBeInTheDocument();
-      // Debe mostrar la Ficha Informativa
-      expect(screen.getByText(/Ficha Informativa de Atención/i)).toBeInTheDocument();
-      expect(screen.getAllByText(/Centro de Producción de Bienes y Servicios/i).length).toBeGreaterThanOrEqual(1);
-      // NO debe ofrecer botón de solicitud digital a usuarios externos
-      expect(screen.queryByRole('button', { name: /Iniciar Trámite de Solicitud/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /Registrar en Ventanilla/i })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Solicitar servicio/i })).toBeInTheDocument();
+    });
+
+    // Piloto comercial Bloque 3 (Venta de Mangos p2-fila-09) habilita solicitud digital con confirmación previa de disponibilidad
+    fireEvent.change(inputBusqueda, { target: { value: 'Mangos' } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Venta de Mangos/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Solicitar servicio/i })).toBeInTheDocument();
+    });
+
+    // Venta de Porcino en Pie (p3-fila-06) fue homologado en M80 como solicitud comercial digital con atención productiva
+    fireEvent.change(inputBusqueda, { target: { value: 'Porcino en Pie' } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Venta de Porcino en Pie/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Solicitar servicio/i })).toBeInTheDocument();
     });
   });
 
@@ -283,7 +294,7 @@ describe('CatalogoTupaPage — Consulta Pública TUPA y Acceso Institucional', (
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Catálogo de Procedimientos y Servicios/i)).toBeInTheDocument();
+      expect(screen.getByText(/Trámites y servicios/i)).toBeInTheDocument();
     });
 
     // Filtrar para encontrar el Galpón
@@ -335,7 +346,7 @@ describe('CatalogoTupaPage — Consulta Pública TUPA y Acceso Institucional', (
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Catálogo de Procedimientos y Servicios/i)).toBeInTheDocument();
+      expect(screen.getByText(/Trámites y servicios/i)).toBeInTheDocument();
     });
 
     // Filtrar para encontrar "Reincorporación" (p5-fila-05, PROCEDIMIENTO_PENDIENTE)
@@ -344,9 +355,9 @@ describe('CatalogoTupaPage — Consulta Pública TUPA y Acceso Institucional', (
 
     await waitFor(() => {
       expect(screen.getByText(/Derecho de Reincorporación/i)).toBeInTheDocument();
-      expect(screen.getByText(/Radicación Digital No Habilitada/i)).toBeInTheDocument();
+      expect(screen.getByText(/No habilitado para solicitud en línea/i)).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Iniciar Trámite/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: /Iniciar Trámite con CUT/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /Iniciar trámite/i })).not.toBeInTheDocument();
     });
   });
 
@@ -358,7 +369,7 @@ describe('CatalogoTupaPage — Consulta Pública TUPA y Acceso Institucional', (
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Catálogo de Procedimientos y Servicios/i)).toBeInTheDocument();
+      expect(screen.getByText(/Trámites y servicios/i)).toBeInTheDocument();
     });
 
     // Filtrar para encontrar Certificado Modular
@@ -366,7 +377,7 @@ describe('CatalogoTupaPage — Consulta Pública TUPA y Acceso Institucional', (
     fireEvent.change(inputBusqueda, { target: { value: 'Modular' } });
 
     await waitFor(() => {
-      const linkCut = screen.getByRole('link', { name: /Iniciar Trámite con CUT/i });
+      const linkCut = screen.getByRole('link', { name: /Iniciar trámite/i });
       expect(linkCut).toBeInTheDocument();
       expect(linkCut).toHaveAttribute('href', expect.stringContaining('/mesa-partes?procedimiento='));
     });

@@ -157,7 +157,7 @@ describe("Suite de Pruebas de Ventanilla Presencial y Ticket Cargo CUT (ENT-M02-
 
     await user.type(screen.getByLabelText(/Número de Documento \*/i), "74561238");
     await user.type(screen.getByLabelText(/Apellidos y Nombres \*/i), "Sergio Serruche");
-    await user.type(screen.getByLabelText(/Correo Electrónico de Contacto \*/i), "sergio@correo.pe");
+    await user.type(screen.getByLabelText(/Correo Electrónico de Contacto/i), "sergio@correo.pe");
     await user.type(screen.getByLabelText(/Teléfono \/ Celular de Contacto \*/i), "961234567");
     await screen.findByRole("option", { name: /p1-fila-06.*Certificado de Inglés/i });
     await user.selectOptions(
@@ -187,7 +187,7 @@ describe("Suite de Pruebas de Ventanilla Presencial y Ticket Cargo CUT (ENT-M02-
 
     await user.type(screen.getByLabelText(/Número de Documento \*/i), "74561238");
     await user.type(screen.getByLabelText(/Apellidos y Nombres \*/i), "Sergio Serruche");
-    await user.type(screen.getByLabelText(/Correo Electrónico de Contacto \*/i), "sergio@correo.pe");
+    await user.type(screen.getByLabelText(/Correo Electrónico de Contacto/i), "sergio@correo.pe");
     await user.type(screen.getByLabelText(/Teléfono \/ Celular de Contacto \*/i), "961234567");
     await user.selectOptions(screen.getByLabelText(/Procedimiento TUPA 2026/i), "NO_TUPA");
     await user.type(screen.getByLabelText(/Asunto \/ Petitorio Concreto \*/i), "Solicitud documentaria general");

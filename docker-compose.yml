@@ -69,6 +69,25 @@ services:
           cpus: '0.5'
           memory: 256M
 
+  # 3.1 Sumidero SMTP de Laboratorio (Mailpit — sin salida a destinatarios reales)
+  mailpit:
+    image: axllent/mailpit:latest
+    profiles:
+      - lab
+    container_name: sigd_mailpit
+    ports:
+      - "1025:1025"   # SMTP local
+      - "8025:8025"   # Interfaz Web / API HTTP
+    environment:
+      MP_MAX_MESSAGES: "500"
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 128M
+
   # 4. API Backend y Worker Asíncrono de Auditoría Outbox
   backend:
     build:

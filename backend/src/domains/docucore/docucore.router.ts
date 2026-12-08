@@ -3,8 +3,15 @@ import { Router } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import {
+  AppError,
+  NotFoundError,
   ValidationError,
 } from '../../shared/domain/errors/index.js';
+import { setUsuarioId } from '../../shared/request-context/request-context.js';
+import {
+  autenticarActorDocuCore,
+  validarCustodiaYEstadoExpediente,
+} from './docucore.auth.js';
 
 import {
   asignarFoliacionContinua,
@@ -44,6 +51,9 @@ export function crearRouterDocuCore(pool: Pool): Router {
     '/v1/expedientes/:id/foliar-documento',
     async (req: Request, res: Response, next: NextFunction) => {
       try {
+        const actor = await autenticarActorDocuCore(pool, req);
+        setUsuarioId(actor.idUsuario);
+
         const idParam = req.params.id;
         if (Array.isArray(idParam)) {
           throw new ValidationError({
@@ -56,7 +66,47 @@ export function crearRouterDocuCore(pool: Pool): Router {
           });
         }
 
+        const expedienteId = idParam.trim();
+        const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if (!actor.esMockUnitarioSinBd && !uuidRe.test(expedienteId)) {
+          throw new ValidationError({
+            invalidParams: [{ name: 'id', reason: 'El ID de expediente debe ser un UUID válido.' }],
+          });
+        }
+
         const datos = foliacionSchema.parse(req.body);
+
+        await validarCustodiaYEstadoExpediente(pool, actor, expedienteId, {
+          bloquearCerrados: true,
+        });
+
+        if (!actor.esMockUnitarioSinBd) {
+          const docPertenece = await pool.query(
+            `SELECT 1
+               FROM sigd_doc.documento_adjunto
+              WHERE documento_adjunto_id = $1::uuid
+                AND (expediente_tra_id = $2::uuid OR expediente_id = $2::uuid)
+              LIMIT 1`,
+            [datos.documento_id, expedienteId],
+          ).catch(() => ({ rowCount: 0 }));
+
+          if ((docPertenece.rowCount ?? 0) === 0) {
+            throw new NotFoundError({
+              detail: 'El documento indicado no existe o no pertenece al expediente especificado.',
+            });
+          }
+
+          const tblFoliacion = await pool.query<{ existe: string | null }>(
+            `SELECT to_regclass('sigd_doc.foliacion_documento')::text AS existe`,
+          );
+          if (!tblFoliacion.rows[0]?.existe) {
+            throw new AppError({
+              status: 501,
+              code: 'ESQUEMA_FOLIACION_AUSENTE',
+              message: 'La tabla sigd_doc.foliacion_documento no está habilitada en el esquema actual.',
+            });
+          }
+        }
 
         const cliente = await pool.connect();
         try {
@@ -64,7 +114,7 @@ export function crearRouterDocuCore(pool: Pool): Router {
 
           const foliacion = await asignarFoliacionContinua(
             cliente,
-            idParam.trim(),
+            expedienteId,
             datos.documento_id,
             datos.total_folios,
           );

@@ -3,6 +3,8 @@ import type { Pool } from 'pg';
 import { resolverOperadorBigInt } from './derivaciones.service.js';
 import type { ActorRutaDoc } from './rutadoc.types.js';
 import { verificarTokenAcceso, type ClaimsJwt } from '../../core/auth/jwt.service.js';
+import { validarEstadoSesionJwt } from '../../core/auth/session-revocation.guard.js';
+import { AuthorizationService, esModoEstrictoAutorizacion } from '../../core/auth/authorization.service.js';
 
 /** Punto de conexión de IdentiCore: sólo acepta una sesión/token ya verificado. */
 export interface ActorProviderRutaDoc {
@@ -42,6 +44,19 @@ export function crearJwtActorProvider(pool: Pool): ActorProviderRutaDoc {
 
       const usuarioId = claims.sub;
       const roles = claims.roles ?? [];
+
+      const esPersonal = claims.ctx === 'PERSONAL';
+      const rolesInstitucionales = esPersonal
+        ? []
+        : roles.filter((r) => r.toUpperCase() !== 'CIUDADANO');
+
+      try {
+        await validarEstadoSesionJwt(pool, claims, {
+          exigirInstitucional: !esPersonal && rolesInstitucionales.length > 0,
+        });
+      } catch {
+        return null;
+      }
 
       let idPersona: string | null = null;
       let areaId: string | null = null;
@@ -84,11 +99,31 @@ export function crearJwtActorProvider(pool: Pool): ActorProviderRutaDoc {
         return null;
       }
 
-      const esAdminOInstitucional = roles.some((r) =>
-        ['ADMINISTRADOR', 'DIRECTOR'].includes(r),
-      );
+      const contextoOperacion: 'PERSONAL' | 'INSTITUCIONAL' =
+        claims.ctx === 'PERSONAL' ? 'PERSONAL' : 'INSTITUCIONAL';
+      const modoEstricto = esModoEstrictoAutorizacion();
+      let esSoloTecnicoSinAccesoExpedientes = false;
+      if (modoEstricto && contextoOperacion === 'INSTITUCIONAL') {
+        const resTecnico = await new AuthorizationService(pool).autorizar({
+          usuarioId,
+          rolesDeclarados: roles,
+          accion: 'EXPEDIENTE_VER',
+          contextoOperacion,
+          modoEstricto: true,
+        });
+        if (!resTecnico.autorizado && resTecnico.codigoDenegacion === 'PODER_TECNICO_SIN_ACCESO_EXPEDIENTES') {
+          esSoloTecnicoSinAccesoExpedientes = true;
+        }
+      }
+      const esAdminOInstitucional =
+        !modoEstricto &&
+        contextoOperacion === 'INSTITUCIONAL' &&
+        roles.some((r) => ['SUPERADMINISTRADOR', 'ADMINISTRADOR', 'DIRECTOR'].includes(r));
 
       const puedeVerExpediente = async (idExpediente: string): Promise<boolean> => {
+        if (esSoloTecnicoSinAccesoExpedientes) {
+          return false;
+        }
         if (esAdminOInstitucional) {
           return true;
         }
@@ -111,21 +146,124 @@ export function crearJwtActorProvider(pool: Pool): ActorProviderRutaDoc {
             return false;
           }
 
-          const exp = resExp.rows[0];
+          const exp = {
+            ...resExp.rows[0],
+            modalidad_entrega: null as string | null,
+            usuario_asignado_id: null as string | null,
+          };
+          try {
+            const resExtra = await pool.query<{
+              area_actual_id: string | null;
+              estado_nuevo: string | null;
+              usuario_asignado_id: string | null;
+              persona_asignada_id: string | null;
+              modalidad: string | null;
+            }>(
+              `SELECT u.area_actual_id,
+                      u.estado_nuevo,
+                      COALESCE(ea.id_usuario::text, u.usuario_asignado_id::text) AS usuario_asignado_id,
+                      COALESCE(ea.id_persona::text, u.persona_asignada_id::text) AS persona_asignada_id,
+                      ec.modalidad
+                 FROM sigd_tra.expediente e
+                 LEFT JOIN sigd_rut.estado_actual_expediente u ON u.expediente_id = e.expediente_id
+                 LEFT JOIN sigd_rut.expediente_asignacion ea ON ea.expediente_id = e.expediente_id AND ea.activo = true
+                 LEFT JOIN sigd_tra.expediente_entrega_configuracion ec ON ec.expediente_id = e.expediente_id
+                WHERE e.expediente_id = $1::uuid
+                ORDER BY ea.asignado_en DESC NULLS LAST
+                LIMIT 1`,
+              [idExpediente],
+            );
+            const extra = resExtra.rows?.[0];
+            if (extra) {
+              if (extra.area_actual_id) exp.area_destino_id = extra.area_actual_id;
+              if (extra.estado_nuevo) exp.estado = extra.estado_nuevo;
+              exp.usuario_asignado_id = extra.usuario_asignado_id ?? null;
+              (exp as { persona_asignada_id?: string | null }).persona_asignada_id = extra.persona_asignada_id ?? null;
+              exp.modalidad_entrega = extra.modalidad ?? null;
+            }
+          } catch {
+            // Entornos unitarios mockeados sin estado_actual_expediente / entrega_configuracion
+          }
 
           // 1. Titularidad del expediente (para administrados o cualquier usuario titular)
           if (idPersona && exp.solicitante_id === idPersona) {
             return true;
           }
 
-          // Si es rol exclusivo de administrado y no es el solicitante -> denegar acceso
-          if (roles.includes('CIUDADANO')) {
+          // En contexto PERSONAL no aplica ninguna facultad institucional ajena
+          if (contextoOperacion === 'PERSONAL') {
             return false;
           }
 
-          // 2. Operadores de Mesa de Partes / Ventanilla
+          if (modoEstricto) {
+            const authz = new AuthorizationService(pool);
+            const decision = await authz.autorizar({
+              usuarioId,
+              rolesDeclarados: roles,
+              accion: 'EXPEDIENTE_VER',
+              contextoOperacion,
+              modoEstricto: true,
+              recurso: {
+                tipo: 'EXPEDIENTE',
+                id: idExpediente,
+                areaId: exp.area_destino_id ?? undefined,
+                areaCustodiaActualId: exp.area_destino_id ?? undefined,
+                propietarioPersonaId: exp.solicitante_id ?? undefined,
+                expedienteAsignadoAUsuarioId: exp.usuario_asignado_id ?? undefined,
+              },
+            });
+            if (decision.autorizado) {
+              return true;
+            }
+            if (
+              decision.codigoDenegacion === 'PODER_TECNICO_SIN_ACCESO_EXPEDIENTES' ||
+              decision.reglaDenegacion === 'PODER_TECNICO_SIN_ACCESO_EXPEDIENTES' ||
+              decision.reglaDenegacion === 'TECNICO_SIN_LECTURA_SUSTANTIVA'
+            ) {
+              return false;
+            }
+            // Operadores de Mesa de Partes en fases de ingreso o entrega presencial en resueltos
+            if (roles.includes('MESA_PARTES')) {
+              if (['REGISTRADO', 'PENDIENTE_PAGO', 'RECEPCIONADO', 'EN_CALIFICACION'].includes(exp.estado)) {
+                return true;
+              }
+              if (exp.estado === 'RESUELTO' && exp.modalidad_entrega === 'RECOJO_PRESENCIAL') {
+                return true;
+              }
+            }
+            // Operador de área que intervino históricamente en movimientos del expediente
+            if (areaId) {
+              const resMov = await pool.query(
+                `SELECT 1 FROM sigd_rut.movimiento_tramite
+                  WHERE expediente_id = $1::uuid
+                    AND (
+                      datos->>'areaId' = $2::text OR
+                      datos->>'areaOrigenId' = $2::text OR
+                      datos->>'area_destino_id' = $2::text OR
+                      datos->>'area_origen_id' = $2::text OR
+                      usuario_operador_id = $3::bigint
+                    )
+                  LIMIT 1`,
+                [idExpediente, areaId, resolverOperadorBigInt(usuarioId)],
+              );
+              if (resMov.rows && resMov.rows.length > 0) {
+                return true;
+              }
+            }
+            return false;
+          }
+
+          // Si es rol exclusivo de administrado y no es el solicitante -> denegar acceso
+          if (roles.every((r) => ['CIUDADANO', 'ESTUDIANTE'].includes(r))) {
+            return false;
+          }
+
+          // 2. Operadores de Mesa de Partes / Ventanilla (fases de ingreso, su área, o entrega presencial en resueltos)
           if (roles.includes('MESA_PARTES')) {
             if (['REGISTRADO', 'PENDIENTE_PAGO', 'RECEPCIONADO', 'EN_CALIFICACION'].includes(exp.estado)) {
+              return true;
+            }
+            if (exp.estado === 'RESUELTO' && exp.modalidad_entrega === 'RECOJO_PRESENCIAL') {
               return true;
             }
             if (areaId && exp.area_destino_id === areaId) {
@@ -133,8 +271,19 @@ export function crearJwtActorProvider(pool: Pool): ActorProviderRutaDoc {
             }
           }
 
-          // 3. Operador asignado al área destino actual
+          // 3. Operador asignado al área destino/actual o asignación nominal activa en BD
           if (areaId && exp.area_destino_id === areaId) {
+            return true;
+          }
+          if (
+            !esSoloTecnicoSinAccesoExpedientes &&
+            roles.some((r) => ['ESPECIALISTA', 'SECRETARIO'].includes(r)) &&
+            (exp.usuario_asignado_id === usuarioId ||
+              Boolean(
+                idPersona &&
+                  (exp as { persona_asignada_id?: string | null }).persona_asignada_id === idPersona,
+              ))
+          ) {
             return true;
           }
 
@@ -168,8 +317,10 @@ export function crearJwtActorProvider(pool: Pool): ActorProviderRutaDoc {
         id: usuarioId,
         idPersona,
         roles,
+        contextoOperacion,
         unidadOrganicaId: areaId,
         puedeVerExpediente,
+        esSoloTecnicoSinAccesoExpedientes,
       };
     },
   };

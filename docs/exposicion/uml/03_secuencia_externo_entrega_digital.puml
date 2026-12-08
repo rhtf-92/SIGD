@@ -1,0 +1,125 @@
+@startuml
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam roundcorner 8
+skinparam sequenceMessageAlign center
+skinparam maxMessageSize 210
+skinparam ArrowColor #0F294A
+skinparam ArrowFontColor #1E293B
+skinparam ArrowFontSize 11
+
+skinparam participant {
+  BackgroundColor #F8FAFC
+  BorderColor #0F294A
+  FontColor #0F294A
+  FontStyle bold
+}
+
+skinparam actor {
+  BackgroundColor #EFF6FF
+  BorderColor #0F294A
+  FontColor #0F294A
+  FontStyle bold
+}
+
+skinparam box {
+  BackgroundColor #F1F5F9
+  BorderColor #CBD5E1
+  FontColor #0F294A
+}
+
+skinparam note {
+  BackgroundColor #EFF6FF
+  BorderColor #1D4ED8
+  FontColor #0F294A
+}
+
+title SIGD IESTP «SUIZA» — Diagrama 3: Secuencia (Ciudadano Sin Cuenta con Entrega Digital SMTP)
+
+actor "Ciudadano\n(Sin Cuenta)" as Ciudadano
+participant "React\n(SPA)" as React
+participant "API Express" as Express
+participant "TramiCore" as TramiCore
+database "PostgreSQL" as PG
+participant "RutaDoc\n(FSM)" as RutaDoc
+participant "DocuCore\n(Firma)" as DocuCore
+database "MinIO\n(S3)" as MinIO
+participant "Outbox\nWorker" as Outbox
+participant "SMTP /\nGmail" as SMTP
+
+== 1. Verificación OTP previa del correo externo ==
+Ciudadano -> React : Ingresa DNI, correo y elige\n«Entrega digital por correo verificado»
+React -> Express : POST /tramites/mesa-partes/verificacion-correo/solicitar
+Express -> TramiCore : solicitarVerificacionCorreo(correo, dni)
+TramiCore -> PG : INSERT verificacion_correo_contacto\n(codigo_hash SHA-256, expira 15 min)
+TramiCore -> SMTP : Envía código OTP de 6 dígitos (TLS)
+SMTP -->> Ciudadano : Correo con código OTP
+TramiCore --> React : 200 OK (OTP enviado)
+
+Ciudadano -> React : Ingresa código OTP recibido
+React -> Express : POST /tramites/mesa-partes/verificacion-correo/confirmar
+Express -> TramiCore : confirmarVerificacionCorreo(correo, dni, codigo)
+TramiCore -> PG : Verifica hash e intentos -> UPDATE verificado_en\ny emite tokenVerificacionCorreo (SHA-256)
+TramiCore --> React : 200 OK { tokenVerificacionCorreo }
+
+== 2. Radicación pública sin cuenta y emisión de CUT ==
+Ciudadano -> React : Envía solicitud TUPA y adjuntos PDF
+React -> Express : POST /tramites/mesa-partes\n(modalidadEntrega=DIGITAL_EMAIL, tokenVerificacionCorreo)
+Express -> TramiCore : radicarMesaPartesDigital(dto)
+TramiCore -> PG : Valida reglas TUPA + token OTP\ny resuelve persona sin crear cuenta_usuario
+TramiCore -> MinIO : PutObject adjuntos PDF y Cargo A4
+MinIO --> TramiCore : ETag + key S3
+TramiCore -> PG : BEGIN: INSERT expediente (CUT EXP-YYYY-XXXXXX),\nasiento_registro, expediente_entrega_configuracion\n(DIGITAL_EMAIL, correo_verificado=true), orden_pago
+TramiCore -> RutaDoc : Inicializa movimiento #1 -> REGISTRADO
+RutaDoc -> PG : INSERT movimiento_tramite (WORM)\n+ estado_actual_expediente -> COMMIT
+TramiCore --> React : 201 Created { cut: "EXP-...", cargoUrl }
+React --> Ciudadano : Muestra CUT y comprobante de radicación
+
+== 3. Tramitación interna, firma de laboratorio y publicación de evento ==
+note over RutaDoc, DocuCore
+  Ciclo interno: Confirmación de pago en Tesorería -> RECEPCION -> EN_CALIFICACION
+  -> DERIVACION a SDA -> RECEPCION (EN_REVISION) -> Asignación -> Dictamen Técnico
+  -> ENVIAR_A_FIRMA (EN_FIRMA en DIR).
+end note
+
+RutaDoc -> DocuCore : Proyecta acto resolutivo y registra firma\n(en laboratorio o certificado DNIe/ReFirma)
+DocuCore -> MinIO : PutObject PDF resolutivo firmado (firmados/*.pdf)
+MinIO --> DocuCore : PDF almacenado
+DocuCore -> PG : INSERT sigd_doc.resolucion + firma_digital_documento\n(WORM, SHA-256, CVD)
+RutaDoc -> PG : Transición FSM FIRMA -> RESUELTO\n+ INSERT sigd_audit.evento_outbox (ExpedienteAtendido)
+PG ->> Outbox : PG_NOTIFY sigd_evento_dominio (o polling cada 5 s)
+
+== 4. Comprobación física de PDF, enlace temporal y envío SMTP asíncrono ==
+Outbox -> PG : Selecciona evento PENDIENTE (FOR UPDATE SKIP LOCKED)
+Outbox ->> TramiCore : DestinoEmail -> procesarResultadoFinalParaEntrega(expId)
+TramiCore -> PG : Consulta modalidad=DIGITAL_EMAIL, correo_verificado=true\ny metadatos de resolución FIRMADO_DIGITALMENTE
+TramiCore -> MinIO : HeadObjectCommand(bucket, s3_key) [Comprobación física]
+MinIO --> TramiCore : 200 OK (PDF disponible físicamente)
+TramiCore -> PG : INSERT entrega_enlace_temporal\n(token_hash SHA-256, TTL 72 h)
+TramiCore -> SMTP : Envía correo con link /entrega-segura/:token + CVD
+SMTP --> TramiCore : 250 OK (smtp_message_id)
+TramiCore -> PG : INSERT/UPDATE entrega_registro_envio (ACEPTADO_SMTP)
+Outbox -> PG : Marca evento PROCESADO -> COMMIT
+SMTP -->> Ciudadano : Entrega correo con enlace seguro
+
+note over Ciudadano, SMTP
+  Regla de integridad implementada en ConsultaPublicaService:
+  **ACEPTADO_SMTP = NOTIFICADO**, nunca equivale a lectura ni a entrega efectiva.
+  La lectura/entrega acreditada solo ocurre tras validar al titular y descargar desde MinIO.
+end note
+
+== 5. Verificación de titular y descarga segura ==
+Ciudadano -> React : Abre /entrega-segura/:token e ingresa DNI/CE
+React -> Express : POST /tramites/entrega-segura/:token/descargar { documentoIdentidad }
+Express -> TramiCore : validarYDescargarPorEnlaceTemporal(token, documentoIdentidad)
+TramiCore -> PG : Valida token SHA-256 vigente (no caducado/no revocado)\ny coincidencia con documento del titular
+TramiCore -> MinIO : Verifica objeto y genera Presigned GET URL (900 s)
+MinIO --> TramiCore : URL prefirmada SigV4
+TramiCore -> PG : Registra primera descarga / entrega acreditada en auditoría
+TramiCore --> React : 200 OK { downloadUrl, numeroResolucion, cvd, sha256 }
+React -> MinIO : GET downloadUrl (descarga directa del PDF firmado)
+MinIO -->> Ciudadano : Archivo PDF resolutivo firmado
+
+@enduml

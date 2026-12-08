@@ -199,27 +199,56 @@ export const mesaPartesDigitalSchema = z
     razonSocial: z.string().trim().optional(),
     representanteLegal: z.string().trim().optional(),
     dniRepresentante: z.string().trim().optional(),
-    correo: z.string().trim().toLowerCase().email('El correo electrónico no tiene un formato válido.').max(150),
+    correo: z.string().trim().toLowerCase().max(150).optional().default(''),
     celular: z.string().trim().optional(),
     direccion: z.string().trim().optional(),
     ubigeoDistrito: z.string().trim().optional(),
     asunto: z.string().trim().min(5, 'El asunto debe tener al menos 5 caracteres.').max(500),
     registroVersionId: z.string().uuid('registroVersionId debe ser un UUID válido de tupa_registro_version.'),
+    programaEstudioId: z.string().uuid('programaEstudioId debe ser un UUID válido.').optional().nullable(),
+    programaEstudios: z.string().trim().max(100).optional().nullable(),
+    modalidadEntrega: z.enum(['CASILLA_CUENTA', 'DIGITAL_EMAIL', 'RECOJO_PRESENCIAL']).optional(),
+    verificacionCorreoId: z.string().uuid().optional(),
+    tokenVerificacionCorreo: z.string().trim().min(16).max(200).optional(),
     documentos: z
       .array(
         z.object({
           idRequisito: z.string().uuid().optional(),
           nombreArchivo: z.string().trim().min(1, 'El nombre de archivo es obligatorio.'),
-          mimeType: z.string().default('application/pdf'),
+          mimeType: z
+            .string()
+            .default('application/pdf')
+            .refine((m) => m.toLowerCase() === 'application/pdf', {
+              message: 'Solo se admiten archivos en formato PDF (application/pdf).',
+            }),
           hashSha256: z.string().optional(),
           tamanioBytes: z.number().int().optional(),
           base64Content: z.string().optional(),
           totalPaginas: z.number().int().min(1).optional(),
         })
       )
-      .min(1, 'Debe adjuntar al menos un documento o anexo.'),
+      .default([]),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    const correo = (data.correo ?? '').trim();
+    const exigeCorreo = data.modalidadEntrega !== 'RECOJO_PRESENCIAL';
+    if (exigeCorreo && !correo) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['correo'],
+        message: 'El correo electrónico es obligatorio salvo que elija recojo presencial sin correo.',
+      });
+      return;
+    }
+    if (correo && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['correo'],
+        message: 'El correo electrónico no tiene un formato válido.',
+      });
+    }
+  });
 
 export type MesaPartesDigitalInput = z.infer<typeof mesaPartesDigitalSchema>;
 
@@ -267,3 +296,58 @@ export const resolverVinculacionSchema = z
   );
 
 export type ResolverVinculacionInput = z.infer<typeof resolverVinculacionSchema>;
+
+export const solicitarVerificacionCorreoSchema = z
+  .object({
+    correo: z.string().trim().toLowerCase().email('El correo electrónico no tiene un formato válido.').max(150),
+    documentoIdentidad: z.string().trim().min(8, 'El documento de identidad es obligatorio.').max(20),
+  })
+  .strict();
+
+export const confirmarVerificacionCorreoSchema = z
+  .object({
+    verificacionId: z.string().uuid('El identificador de verificación no es válido.'),
+    correo: z.string().trim().toLowerCase().email('El correo electrónico no tiene un formato válido.').max(150),
+    documentoIdentidad: z.string().trim().min(8).max(20),
+    codigo: z.string().trim().regex(/^\d{6}$/, 'El código temporal debe tener exactamente 6 dígitos.'),
+  })
+  .strict();
+
+export const descargaEnlaceTemporalSchema = z
+  .object({
+    documentoIdentidad: z.string().trim().min(8, 'Debe ingresar su documento de identidad para validar titularidad.').max(20),
+    correo: z.string().trim().toLowerCase().email().max(150).optional(),
+  })
+  .strict();
+
+export const actualizarModalidadEntregaSchema = z
+  .object({
+    modalidad: z.enum(['CASILLA_CUENTA', 'DIGITAL_EMAIL', 'RECOJO_PRESENCIAL']),
+    correoDestino: z.string().trim().toLowerCase().email().max(150).optional(),
+    verificacionCorreoId: z.string().uuid().optional(),
+    tokenVerificacionCorreo: z.string().trim().min(16).max(200).optional(),
+  })
+  .strict();
+
+export const entregaPresencialSchema = z
+  .object({
+    codigoRecojo: z.string().trim().min(6).max(32),
+    receptorTipo: z.enum(['TITULAR', 'REPRESENTANTE_AUTORIZADO']),
+    receptorNombre: z.string().trim().min(3, 'Debe registrar el nombre completo de quien recibe el documento.').max(200),
+    receptorDocumento: z.string().trim().min(8, 'Debe registrar el documento de identidad del receptor.').max(20),
+    cartaPoderReferencia: z.string().trim().max(120).optional(),
+    observacion: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const reemitirTicketSchema = z
+  .object({
+    motivo: z.string().trim().min(8, 'Debe indicar el motivo de anulación o pérdida (mínimo 8 caracteres).').max(400),
+  })
+  .strict();
+
+export const anularTicketSchema = z
+  .object({
+    motivo: z.string().trim().min(8, 'Debe indicar el motivo de anulación del ticket (mínimo 8 caracteres).').max(400),
+  })
+  .strict();

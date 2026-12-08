@@ -10,6 +10,7 @@ import type {
   CrearVinculoInput,
   FiltroVinculosInput,
   FinalizarVinculoInput,
+  ResumenAutocompletadoVinculos,
   TipoVinculoInstitucional,
   VinculoInstitucional,
 } from './vinculoInstitucional.types.js';
@@ -186,6 +187,85 @@ export class VinculoInstitucionalService {
     const vinculos = await this.repo.listarVinculosPorPersona(this.pool, personaId, filtro);
     // Minimización de datos (Ley 29733): no exponer id_usuario administrativo al ciudadano
     return vinculos.map((v) => ({ ...v, anuladoPor: null }));
+  }
+
+  async obtenerContextoAutocompletadoPropio(
+    usuarioId: string,
+    fechaReferencia: Date = new Date(),
+  ): Promise<ResumenAutocompletadoVinculos> {
+    if (!usuarioId || !UUID_REGEX.test(usuarioId)) {
+      throw new ValidationError({
+        message: 'El identificador de usuario no es un UUID válido.',
+        invalidParams: [{ name: 'usuarioId', reason: 'UUID inválido' }],
+      });
+    }
+
+    const personaId = await this.repo.obtenerPersonaIdPorUsuarioId(this.pool, usuarioId);
+    if (!personaId) {
+      throw new NotFoundError({
+        message: 'La cuenta de usuario no tiene una persona civil vinculada.',
+      });
+    }
+
+    const vigentes = await this.repo.listarVinculosPorPersona(this.pool, personaId, {
+      soloVigentes: true,
+      fechaCorte: fechaReferencia,
+    });
+
+    const codigosAcademicos = new Set(['ESTUDIANTE_ACTIVO', 'EGRESADO', 'TITULADO', 'POSTULANTE']);
+    const academicosVigentes = vigentes.filter((v) =>
+      codigosAcademicos.has(v.codigoTipo.toUpperCase()),
+    );
+    const academicoVerificado =
+      academicosVigentes.find((v) => v.verificado === true) ?? null;
+
+    const esEstudianteActivo = academicosVigentes.some(
+      (v) => v.codigoTipo.toUpperCase() === 'ESTUDIANTE_ACTIVO',
+    );
+    const esEgresado = academicosVigentes.some(
+      (v) => v.codigoTipo.toUpperCase() === 'EGRESADO',
+    );
+    const esTitulado = academicosVigentes.some(
+      (v) => v.codigoTipo.toUpperCase() === 'TITULADO',
+    );
+
+    const tieneVinculoVigente = vigentes.length > 0;
+    const tieneVinculoVerificado = vigentes.some((v) => v.verificado === true);
+    const condicionAcademica: ResumenAutocompletadoVinculos['condicionAcademica'] =
+      esEstudianteActivo
+        ? 'ESTUDIANTE_ACTIVO'
+        : esEgresado
+          ? 'EGRESADO'
+          : esTitulado
+            ? 'TITULADO'
+            : 'SIN_VINCULO_ACADEMICO';
+
+    const estadoVinculacion: ResumenAutocompletadoVinculos['estadoVinculacion'] =
+      tieneVinculoVerificado
+        ? 'VINCULO_VERIFICADO'
+        : tieneVinculoVigente
+          ? 'VINCULO_POR_VERIFICAR'
+          : 'SOLO_CUENTA_CIUDADANA';
+
+    return {
+      cuentaCreada: true,
+      tieneVinculoVigente,
+      tieneVinculoVerificado,
+      esEstudianteActivo,
+      esEgresado,
+      esTitulado,
+      condicionAcademica,
+      estadoVinculacion,
+      autocompletadoAcademicoAutorizado: Boolean(academicoVerificado),
+      datosAutorizados: academicoVerificado
+        ? {
+            tipoVinculo: academicoVerificado.codigoTipo,
+            nombreVinculo: academicoVerificado.nombreTipo,
+            fuenteVerificacion: academicoVerificado.fuenteVerificacion,
+            verificadoEn: academicoVerificado.verificadoEn,
+          }
+        : null,
+    };
   }
 
   async finalizarVinculo(input: FinalizarVinculoInput): Promise<VinculoInstitucional> {

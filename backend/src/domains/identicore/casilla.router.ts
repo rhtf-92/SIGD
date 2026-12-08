@@ -12,14 +12,20 @@
  */
 
 import crypto from 'node:crypto';
+import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { Router, type Request, type Response } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { extraerTokenBearer, verificarTokenAcceso } from '../../core/auth/jwt.service.js';
+import { validarEstadoSesionJwt } from '../../core/auth/session-revocation.guard.js';
 import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError } from '../../shared/domain/errors/index.js';
 import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
 import { generarUrlPresigned } from '../../core/storage/s3-storage.service.js';
-import { asegurarCedulaAcusePersistida, persistirCedulaAcuse } from './cedulaAcuse.service.js';
+import {
+  asegurarCedulaAcusePersistida,
+  CLAUSULA_EXCLUIR_NOTIFICACIONES_INTERNAS_CASILLA,
+  persistirCedulaAcuse,
+} from './cedulaAcuse.service.js';
 
 const consultaPaginadaSchema = z
   .object({
@@ -47,9 +53,10 @@ interface FilaNotificacionCasilla {
   numero_documento: string | null;
   cuerpo: unknown;
   referencia: string | null;
-  estado: 'NO_LEIDO' | 'LEIDO' | 'PENDIENTE' | 'NOTIFICADO';
+  estado: 'NO_LEIDO' | 'LEIDO' | 'PENDIENTE' | 'NOTIFICADO' | 'PUESTA_A_DISPOSICION' | 'GENERADA';
   fecha_deposito: Date | string;
   fecha_lectura: Date | string | null;
+  fecha_descarga?: Date | string | null;
   hash_sha256: string | null;
   cvd: string | null;
   id_acuse: string | null;
@@ -79,6 +86,16 @@ export interface InfoComplementariaNotificacion {
   hashSha256?: string;
   nombreArchivoPdf?: string;
   tamanoArchivo?: string;
+  tamanoBytes?: number | null;
+  archivoDisponible?: boolean;
+  resumenResolutivo?: string;
+}
+
+function formatearTamanoBytes(bytes?: number | null): string | undefined {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return undefined;
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function mapearNotificacion(
@@ -121,7 +138,35 @@ function mapearNotificacion(
 
   const firmantes = infoComplementaria?.firmantes ?? [];
   const nombreArchivoPdf = infoComplementaria?.nombreArchivoPdf || (cut ? `Resolucion_${cut}.pdf` : 'acto_notificado.pdf');
-  const tamanoArchivo = infoComplementaria?.tamanoArchivo || (fila.tipo_acto === 'RESOLUCION' ? '1.8 MB' : 'No registrado');
+  const tamanoArchivo =
+    infoComplementaria?.tamanoArchivo ||
+    formatearTamanoBytes(infoComplementaria?.tamanoBytes) ||
+    'No registrado';
+  const fechaDescarga = fila.fecha_descarga
+    ? typeof fila.fecha_descarga === 'string'
+      ? fila.fecha_descarga
+      : fila.fecha_descarga.toISOString()
+    : null;
+  const estadoNormalizado =
+    fila.estado === 'LEIDO'
+      ? ('LEIDO' as const)
+      : fila.estado === 'NOTIFICADO'
+        ? ('NOTIFICADO' as const)
+        : fila.estado === 'PUESTA_A_DISPOSICION'
+          ? ('PUESTA_A_DISPOSICION' as const)
+          : ('NO_LEIDO' as const);
+  const estadoDetallado = fila.id_acuse
+    ? ('ACUSE_CONFIRMADO' as const)
+    : fechaDescarga
+      ? ('DESCARGADA' as const)
+      : fechaLectura || fila.estado === 'LEIDO'
+        ? ('LEIDA' as const)
+        : ('PUESTA_A_DISPOSICION' as const);
+  const resumenLegal =
+    infoComplementaria?.resumenResolutivo ||
+    (typeof cuerpoObj?.resultado_resumen === 'string' && cuerpoObj.resultado_resumen) ||
+    (typeof cuerpoObj?.resumen === 'string' && cuerpoObj.resumen) ||
+    (typeof fila.cuerpo === 'string' ? fila.cuerpo : fila.asunto);
 
   return {
     id: fila.id,
@@ -135,11 +180,14 @@ function mapearNotificacion(
     prioridad: 'NORMAL' as const,
     unidadEmisora,
     numeroDocumento,
-    estado: fila.estado === 'LEIDO' ? ('LEIDO' as const) : ('NO_LEIDO' as const),
+    estado: estadoNormalizado,
+    estadoDetallado,
     fechaDeposito,
     fechaDepositoIso: fechaDeposito,
     fechaLectura,
     fechaLecturaIso: fechaLectura,
+    fechaDescargaIso: fechaDescarga,
+    archivoDisponible: infoComplementaria?.archivoDisponible ?? true,
     fechaNotificadoIso: fila.id_acuse
       ? typeof fila.acuse_sellado_tiempo === 'string'
         ? fila.acuse_sellado_tiempo
@@ -161,9 +209,10 @@ function mapearNotificacion(
       numeroDocumento,
       anio,
       asunto: fila.asunto,
-      resumenLegal: typeof fila.cuerpo === 'string' ? fila.cuerpo : fila.asunto,
+      resumenLegal,
       nombreArchivoPdf,
       tamanoArchivo,
+      archivoDisponible: infoComplementaria?.archivoDisponible ?? true,
       hashIntegridadSha256: hashSha256,
       cvd,
       urlDescargaPdf: `/api/v1/casilla/notificaciones/${fila.id}/documento/descargar`,
@@ -192,8 +241,55 @@ function mapearNotificacion(
   };
 }
 
-export function crearRouterCasilla(pool: Pool): Router {
+export function crearRouterCasilla(pool: Pool, s3Client?: S3Client): Router {
   const router = Router();
+  const s3Efectivo: S3Client | undefined =
+    s3Client ??
+    (process.env.VITEST !== 'true' && process.env.NODE_ENV !== 'test'
+      ? (() => {
+          const cfg = obtenerConfiguracionS3();
+          return new S3Client({
+            endpoint: cfg.endpoint,
+            region: cfg.region,
+            credentials: { accessKeyId: cfg.accessKey, secretAccessKey: cfg.secretKey },
+            forcePathStyle: cfg.forcePathStyle,
+          });
+        })()
+      : undefined);
+
+  async function verificarArchivoS3(
+    bucket: string | undefined,
+    key: string | null | undefined,
+  ): Promise<{ disponible: boolean; tamanoBytes?: number }> {
+    const s3KeyNorm = (key ?? '').trim().replace(/^\/+/, '');
+    if (!s3KeyNorm || s3KeyNorm.startsWith('expedientes/')) {
+      return { disponible: false };
+    }
+    if (!s3Efectivo || s3KeyNorm.startsWith('http://') || s3KeyNorm.startsWith('https://')) {
+      return { disponible: true };
+    }
+    try {
+      const targetBucket = bucket || obtenerConfiguracionS3().bucket;
+      const head = await s3Efectivo.send(
+        new HeadObjectCommand({
+          Bucket: targetBucket,
+          Key: s3KeyNorm,
+        }),
+      );
+      const tamanoBytes = typeof head.ContentLength === 'number' ? head.ContentLength : undefined;
+      return {
+        disponible: tamanoBytes === undefined || tamanoBytes > 0,
+        tamanoBytes,
+      };
+    } catch (err: any) {
+      const status = err?.$metadata?.httpStatusCode;
+      const code = err?.name || err?.Code;
+      if (status === 404 || code === 'NotFound' || code === 'NoSuchKey') {
+        return { disponible: false };
+      }
+      throw err;
+    }
+  }
 
   async function obtenerDestinatario(usuarioId: string): Promise<DestinatarioCasilla> {
     const resultado = await pool.query<{
@@ -218,6 +314,10 @@ export function crearRouterCasilla(pool: Pool): Router {
   }
 
   function obtenerUsuarioId(req: Request): string {
+    const enReq = (req as any).usuarioId;
+    if (typeof enReq === 'string' && z.uuid().safeParse(enReq).success) {
+      return enReq;
+    }
     const token = extraerTokenBearer(req.get('authorization'));
     if (!token) throw new UnauthorizedError({ detail: 'Se requiere una sesión válida para consultar la Casilla.' });
     const usuarioId = verificarTokenAcceso(token).sub;
@@ -227,8 +327,21 @@ export function crearRouterCasilla(pool: Pool): Router {
     return usuarioId;
   }
 
-  router.use('/casilla', (req, _res, next) => {
-    try { obtenerUsuarioId(req); next(); } catch (error) { next(error); }
+  router.use('/casilla', async (req, _res, next) => {
+    try {
+      const token = extraerTokenBearer(req.get('authorization'));
+      if (!token) throw new UnauthorizedError({ detail: 'Se requiere una sesión válida para consultar la Casilla.' });
+      const claims = verificarTokenAcceso(token);
+      if (!z.uuid().safeParse(claims.sub).success) {
+        throw new UnauthorizedError({ detail: 'La sesión no identifica una cuenta válida.' });
+      }
+      await validarEstadoSesionJwt(pool, claims, { exigirInstitucional: false });
+      (req as any).usuarioId = claims.sub;
+      (req as any).user = claims;
+      next();
+    } catch (error) {
+      next(error);
+    }
   });
 
   // #7 — GET /casilla/notificaciones y alias /casilla/bandeja
@@ -238,10 +351,13 @@ export function crearRouterCasilla(pool: Pool): Router {
 
     const condiciones: string[] = [
       `(usuario_id = $1::uuid OR (usuario_id IS NULL AND cut IS NOT NULL AND cut IN (SELECT e.codigo_expediente FROM sigd_tra.solicitud_vinculacion_expediente sv JOIN sigd_tra.expediente e ON e.expediente_id = sv.expediente_id WHERE sv.id_usuario = $1::uuid AND sv.estado = 'APROBADA')))`,
+      CLAUSULA_EXCLUIR_NOTIFICACIONES_INTERNAS_CASILLA,
     ];
     const valores: unknown[] = [usuarioId];
 
-    if (query.estado !== 'TODOS') {
+    if (query.estado === 'NO_LEIDO') {
+      condiciones.push(`estado IN ('NO_LEIDO', 'PUESTA_A_DISPOSICION', 'PENDIENTE', 'GENERADA')`);
+    } else if (query.estado !== 'TODOS') {
       valores.push(query.estado);
       condiciones.push(`estado = $${valores.length}`);
     }
@@ -265,7 +381,7 @@ export function crearRouterCasilla(pool: Pool): Router {
     const itemsRes = await pool.query<FilaNotificacionCasilla>(
       `SELECT id, usuario_id, correo_destinatario, cut, asunto, tipo_acto,
               numero_documento, cuerpo, referencia, estado, fecha_deposito,
-              fecha_lectura, hash_sha256, cvd, id_acuse, acuse_hash_sha256,
+              fecha_lectura, fecha_descarga, hash_sha256, cvd, id_acuse, acuse_hash_sha256,
               acuse_sellado_tiempo, documento_url, creado_en
          FROM sigd_auth.notificacion_casilla
         WHERE ${whereClausula}
@@ -311,6 +427,7 @@ export function crearRouterCasilla(pool: Pool): Router {
     const resultado = await pool.query<FilaNotificacionCasilla>(
       `SELECT * FROM sigd_auth.notificacion_casilla
         WHERE id = $1::uuid
+          AND ${CLAUSULA_EXCLUIR_NOTIFICACIONES_INTERNAS_CASILLA}
           AND (usuario_id = $2::uuid OR (usuario_id IS NULL AND cut IS NOT NULL AND cut IN (SELECT e.codigo_expediente FROM sigd_tra.solicitud_vinculacion_expediente sv JOIN sigd_tra.expediente e ON e.expediente_id = sv.expediente_id WHERE sv.id_usuario = $2::uuid AND sv.estado = 'APROBADA')))`,
       [id, usuarioId],
     );
@@ -325,6 +442,9 @@ export function crearRouterCasilla(pool: Pool): Router {
     const destinatario = await obtenerDestinatario(usuarioId);
 
     let infoComplementaria: InfoComplementariaNotificacion | undefined;
+    let s3BucketDetalle: string | undefined;
+    let s3KeyDetalle: string | null = fila.documento_url;
+
     if (fila.cvd) {
       const resFirma = await pool.query<{
         firmante: string;
@@ -332,8 +452,10 @@ export function crearRouterCasilla(pool: Pool): Router {
         sha256_firmado: string;
         algoritmo_firma: string | null;
         estado: string;
+        s3_bucket?: string | null;
+        s3_key?: string | null;
       }>(
-        `SELECT firmante, fecha_sello_tsa, sha256_firmado, algoritmo_firma, estado
+        `SELECT firmante, fecha_sello_tsa, sha256_firmado, algoritmo_firma, estado, s3_bucket, s3_key
            FROM sigd_doc.firma_digital_documento
           WHERE cvd = $1
           LIMIT 1`,
@@ -342,6 +464,8 @@ export function crearRouterCasilla(pool: Pool): Router {
 
       if (resFirma.rows[0]) {
         const firma = resFirma.rows[0];
+        if (firma.s3_key) s3KeyDetalle = firma.s3_key;
+        if (firma.s3_bucket) s3BucketDetalle = firma.s3_bucket;
         const fechaFirmaIso = firma.fecha_sello_tsa
           ? typeof firma.fecha_sello_tsa === 'string'
             ? firma.fecha_sello_tsa
@@ -362,9 +486,20 @@ export function crearRouterCasilla(pool: Pool): Router {
           ],
           hashSha256: firma.sha256_firmado,
           nombreArchivoPdf: fila.cut ? `Resolucion_${fila.cut}.pdf` : 'acto_notificado.pdf',
-          tamanoArchivo: '1.8 MB',
         };
       }
+    }
+
+    if (s3KeyDetalle) {
+      const verif = await verificarArchivoS3(s3BucketDetalle, s3KeyDetalle).catch(() => ({
+        disponible: false,
+        tamanoBytes: undefined,
+      }));
+      infoComplementaria = {
+        ...(infoComplementaria ?? {}),
+        archivoDisponible: verif.disponible,
+        tamanoBytes: verif.tamanoBytes ?? null,
+      };
     }
 
     res.status(200).json(mapearNotificacion(fila, destinatario, infoComplementaria));
@@ -375,13 +510,14 @@ export function crearRouterCasilla(pool: Pool): Router {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const usuarioId = obtenerUsuarioId(req);
 
-    const resultado = await pool.query<{ id: string; estado: string; fecha_lectura: Date | string }>(
+    const resultado = await pool.query<FilaNotificacionCasilla>(
       `UPDATE sigd_auth.notificacion_casilla
           SET estado = 'LEIDO',
               fecha_lectura = COALESCE(fecha_lectura, now())
         WHERE id = $1::uuid
+          AND ${CLAUSULA_EXCLUIR_NOTIFICACIONES_INTERNAS_CASILLA}
           AND (usuario_id = $2::uuid OR (usuario_id IS NULL AND cut IS NOT NULL AND cut IN (SELECT e.codigo_expediente FROM sigd_tra.solicitud_vinculacion_expediente sv JOIN sigd_tra.expediente e ON e.expediente_id = sv.expediente_id WHERE sv.id_usuario = $2::uuid AND sv.estado = 'APROBADA')))
-        RETURNING id, estado, fecha_lectura`,
+        RETURNING *`,
       [id, usuarioId],
     );
 
@@ -392,9 +528,11 @@ export function crearRouterCasilla(pool: Pool): Router {
     }
 
     const row = resultado.rows[0];
-    const leidoEnIso = typeof row.fecha_lectura === 'string'
-      ? row.fecha_lectura
-      : row.fecha_lectura.toISOString();
+    const leidoEnIso = !row.fecha_lectura
+      ? new Date().toISOString()
+      : typeof row.fecha_lectura === 'string'
+        ? row.fecha_lectura
+        : row.fecha_lectura.toISOString();
 
     // Auditoría WORM de visualización fehaciente (PM-5J-14)
     await pool.query(
@@ -404,10 +542,18 @@ export function crearRouterCasilla(pool: Pool): Router {
       [row.id, JSON.stringify({ visualizadoEn: leidoEnIso }), req.ip ?? null],
     ).catch(() => undefined);
 
+    const destinatario = row.fecha_deposito
+      ? await obtenerDestinatario(usuarioId).catch(() => undefined)
+      : undefined;
+    const notificacion = row.fecha_deposito && row.asunto
+      ? mapearNotificacion(row, destinatario)
+      : undefined;
+
     res.status(200).json({
       idNotificacion: row.id,
       estado: row.estado,
       leidoEn: leidoEnIso,
+      ...(notificacion ? { notificacion } : {}),
     });
   });
 
@@ -419,6 +565,7 @@ export function crearRouterCasilla(pool: Pool): Router {
     const notifRes = await pool.query<FilaNotificacionCasilla>(
       `SELECT * FROM sigd_auth.notificacion_casilla
         WHERE id = $1::uuid
+          AND ${CLAUSULA_EXCLUIR_NOTIFICACIONES_INTERNAS_CASILLA}
           AND (usuario_id = $2::uuid OR (usuario_id IS NULL AND cut IS NOT NULL AND cut IN (SELECT e.codigo_expediente FROM sigd_tra.solicitud_vinculacion_expediente sv JOIN sigd_tra.expediente e ON e.expediente_id = sv.expediente_id WHERE sv.id_usuario = $2::uuid AND sv.estado = 'APROBADA')))`,
       [id, usuarioId],
     );
@@ -498,6 +645,7 @@ export function crearRouterCasilla(pool: Pool): Router {
               acuse_hash_sha256 = $2,
               acuse_sellado_tiempo = COALESCE(acuse_sellado_tiempo, $5::timestamptz)
         WHERE id = $3::uuid
+          AND ${CLAUSULA_EXCLUIR_NOTIFICACIONES_INTERNAS_CASILLA}
           AND (usuario_id = $4::uuid OR (usuario_id IS NULL AND cut IS NOT NULL AND cut IN (SELECT e.codigo_expediente FROM sigd_tra.solicitud_vinculacion_expediente sv JOIN sigd_tra.expediente e ON e.expediente_id = sv.expediente_id WHERE sv.id_usuario = $4::uuid AND sv.estado = 'APROBADA')))
           AND id_acuse IS NULL`,
       [idAcuse, hashAcuse, id, usuarioId, ahoraIso],
@@ -576,23 +724,26 @@ export function crearRouterCasilla(pool: Pool): Router {
   router.get('/casilla/estadisticas', async (req: Request, res: Response) => {
     const usuarioId = obtenerUsuarioId(req);
 
-    const resultado = await pool.query<{ no_leidas: string; total: string }>(
-      `SELECT COUNT(*) FILTER (WHERE estado IN ('NO_LEIDO', 'PUESTA_A_DISPOSICION', 'PENDIENTE'))::text AS no_leidas,
+    const resultado = await pool.query<{ no_leidas: string; total: string; con_acuse?: string }>(
+      `SELECT COUNT(*) FILTER (WHERE estado IN ('NO_LEIDO', 'PUESTA_A_DISPOSICION', 'PENDIENTE', 'GENERADA'))::text AS no_leidas,
+              COUNT(*) FILTER (WHERE id_acuse IS NOT NULL)::text AS con_acuse,
               COUNT(*)::text AS total
          FROM sigd_auth.notificacion_casilla
-        WHERE (usuario_id = $1::uuid OR (usuario_id IS NULL AND cut IS NOT NULL AND cut IN (SELECT e.codigo_expediente FROM sigd_tra.solicitud_vinculacion_expediente sv JOIN sigd_tra.expediente e ON e.expediente_id = sv.expediente_id WHERE sv.id_usuario = $1::uuid AND sv.estado = 'APROBADA')))`,
+        WHERE ${CLAUSULA_EXCLUIR_NOTIFICACIONES_INTERNAS_CASILLA}
+          AND (usuario_id = $1::uuid OR (usuario_id IS NULL AND cut IS NOT NULL AND cut IN (SELECT e.codigo_expediente FROM sigd_tra.solicitud_vinculacion_expediente sv JOIN sigd_tra.expediente e ON e.expediente_id = sv.expediente_id WHERE sv.id_usuario = $1::uuid AND sv.estado = 'APROBADA')))`,
       [usuarioId],
     );
 
     const noLeidas = Number(resultado.rows[0]?.no_leidas ?? 0);
     const total = Number(resultado.rows[0]?.total ?? 0);
+    const conAcuse = Number(resultado.rows[0]?.con_acuse ?? 0);
 
     res.status(200).json({
       noLeidas,
       noLeidos: noLeidas,
       total,
       leidos: Math.max(0, total - noLeidas),
-      notificados: total,
+      notificados: conAcuse,
       urgentes: 0,
       ultimosMovimientos: total > 0 ? 1 : 0,
     });
@@ -613,6 +764,7 @@ export function crearRouterCasilla(pool: Pool): Router {
       `SELECT documento_url, cut, tipo_acto, asunto, cvd, cuerpo
          FROM sigd_auth.notificacion_casilla
         WHERE id = $1::uuid
+          AND ${CLAUSULA_EXCLUIR_NOTIFICACIONES_INTERNAS_CASILLA}
           AND (usuario_id = $2::uuid OR (usuario_id IS NULL AND cut IS NOT NULL AND cut IN (SELECT e.codigo_expediente FROM sigd_tra.solicitud_vinculacion_expediente sv JOIN sigd_tra.expediente e ON e.expediente_id = sv.expediente_id WHERE sv.id_usuario = $2::uuid AND sv.estado = 'APROBADA')))`,
       [id, usuarioId],
     );
@@ -653,8 +805,9 @@ export function crearRouterCasilla(pool: Pool): Router {
       }
     }
 
-    // Resolución canónica de clave S3
+    // Resolución canónica de clave S3 y bucket real
     let s3Key = notif.documento_url;
+    let s3Bucket: string | undefined;
     if (!s3Key || s3Key.startsWith('/expedientes/') || !s3Key.toLowerCase().endsWith('.pdf')) {
       let cuerpoObj: any = {};
       try {
@@ -667,8 +820,8 @@ export function crearRouterCasilla(pool: Pool): Router {
       const cvdValido = typeof notif.cvd === 'string' && notif.cvd.trim() ? notif.cvd.trim() : null;
 
       if (cvdValido || validDocId) {
-        const resFirma = await pool.query<{ s3_key: string }>(
-          `SELECT s3_key FROM sigd_doc.firma_digital_documento
+        const resFirma = await pool.query<{ s3_key: string; s3_bucket?: string | null }>(
+          `SELECT s3_key, s3_bucket FROM sigd_doc.firma_digital_documento
             WHERE (($1::text IS NOT NULL AND cvd = $1) OR ($2::uuid IS NOT NULL AND documento_id = $2::uuid))
               AND estado = 'FIRMADO_DIGITALMENTE'
             LIMIT 1`,
@@ -676,12 +829,13 @@ export function crearRouterCasilla(pool: Pool): Router {
         );
         if (resFirma.rows[0]?.s3_key) {
           s3Key = resFirma.rows[0].s3_key;
+          if (resFirma.rows[0].s3_bucket) s3Bucket = resFirma.rows[0].s3_bucket;
         }
       }
 
       if ((!s3Key || s3Key.startsWith('/expedientes/')) && (validDocId || validExpId)) {
-        const adjRes = await pool.query<{ s3_key: string }>(
-          `SELECT s3_key FROM sigd_doc.documento_adjunto
+        const adjRes = await pool.query<{ s3_key: string; s3_bucket?: string | null }>(
+          `SELECT s3_key, s3_bucket FROM sigd_doc.documento_adjunto
             WHERE ($1::uuid IS NOT NULL AND documento_adjunto_id = $1::uuid)
                OR ($2::uuid IS NOT NULL AND (expediente_tra_id = $2::uuid OR expediente_id = $2::uuid))
             ORDER BY creado_en DESC LIMIT 1`,
@@ -689,6 +843,7 @@ export function crearRouterCasilla(pool: Pool): Router {
         );
         if (adjRes.rows[0]?.s3_key) {
           s3Key = adjRes.rows[0].s3_key;
+          if (adjRes.rows[0].s3_bucket) s3Bucket = adjRes.rows[0].s3_bucket;
         }
       }
     }
@@ -700,11 +855,19 @@ export function crearRouterCasilla(pool: Pool): Router {
     // Normalizar clave S3 (eliminar barras iniciales)
     s3Key = s3Key.replace(/^\/+/, '');
 
-    const configS3 = obtenerConfiguracionS3();
+    // Verificar existencia física real del PDF en MinIO cuando S3 está activo
+    const archivoReal = await verificarArchivoS3(s3Bucket, s3Key);
+    if (!archivoReal.disponible) {
+      throw new NotFoundError({
+        detail: 'El archivo PDF resolutivo no se encuentra disponible físicamente en el repositorio documental.',
+      });
+    }
+
+    const configS3Base = obtenerConfiguracionS3();
+    const configS3 = s3Bucket ? { ...configS3Base, bucket: s3Bucket } : configS3Base;
     const downloadUrl = generarUrlPresigned(s3Key, configS3, { metodo: 'GET', expiraSegundos: 900 });
 
-    // Registrar evento de descarga auditado con semántica exacta: ENLACE_DE_DESCARGA_GENERADO (PM-5J-15)
-    // No modifica el estado FSM del expediente (PM-5J-30)
+    // Emitir enlace prefirmado NO marca descarga física completada (PM-5J-15, PM-5J-30, PM-5J-36)
     await pool.query(
       `UPDATE sigd_auth.notificacion_casilla
           SET estado = CASE WHEN estado IN ('NO_LEIDO', 'GENERADA', 'PUESTA_A_DISPOSICION') THEN 'LEIDO' ELSE estado END
@@ -723,7 +886,59 @@ export function crearRouterCasilla(pool: Pool): Router {
       downloadUrl,
       url: downloadUrl,
       expiraEnSegundos: 900,
+      tamanoBytes: archivoReal.tamanoBytes ?? null,
       evento: 'ENLACE_DE_DESCARGA_GENERADO',
+    });
+  });
+
+  // #12b — POST /casilla/notificaciones/:id/descarga (confirmación explícita de descarga del PDF)
+  router.post('/casilla/notificaciones/:id/descarga', async (req: Request, res: Response) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const usuarioId = obtenerUsuarioId(req);
+
+    const resultado = await pool.query<FilaNotificacionCasilla>(
+      `UPDATE sigd_auth.notificacion_casilla
+          SET estado = CASE WHEN estado IN ('NO_LEIDO', 'GENERADA', 'PUESTA_A_DISPOSICION') THEN 'LEIDO' ELSE estado END,
+              fecha_lectura = COALESCE(fecha_lectura, now()),
+              fecha_descarga = COALESCE(fecha_descarga, now())
+        WHERE id = $1::uuid
+          AND ${CLAUSULA_EXCLUIR_NOTIFICACIONES_INTERNAS_CASILLA}
+          AND (usuario_id = $2::uuid OR (usuario_id IS NULL AND cut IS NOT NULL AND cut IN (SELECT e.codigo_expediente FROM sigd_tra.solicitud_vinculacion_expediente sv JOIN sigd_tra.expediente e ON e.expediente_id = sv.expediente_id WHERE sv.id_usuario = $2::uuid AND sv.estado = 'APROBADA')))
+        RETURNING *`,
+      [id, usuarioId],
+    );
+
+    if (resultado.rows.length === 0) {
+      throw new NotFoundError({
+        detail: `No existe la notificación de casilla para registrar descarga: ${id}`,
+      });
+    }
+
+    const row = resultado.rows[0];
+    const descargadoEnIso = row.fecha_descarga
+      ? typeof row.fecha_descarga === 'string'
+        ? row.fecha_descarga
+        : row.fecha_descarga.toISOString()
+      : new Date().toISOString();
+
+    await pool.query(
+      `INSERT INTO sigd_auth.notificacion_trazabilidad_evento (
+         notificacion_id, tipo_evento, canal, estado, detalles, ip_origen
+       ) VALUES ($1, 'ENLACE_DE_DESCARGA_GENERADO', 'CASILLA', 'EXITOSO', $2::jsonb, $3)`,
+      [row.id, JSON.stringify({ descargadoEn: descargadoEnIso, descargaConfirmada: true }), req.ip ?? null],
+    ).catch(() => undefined);
+
+    const destinatario = row.fecha_deposito
+      ? await obtenerDestinatario(usuarioId).catch(() => undefined)
+      : undefined;
+
+    res.status(200).json({
+      idNotificacion: row.id,
+      fechaDescarga: descargadoEnIso,
+      estadoDetallado: row.id_acuse ? 'ACUSE_CONFIRMADO' : 'DESCARGADA',
+      ...(row.fecha_deposito && row.asunto
+        ? { notificacion: mapearNotificacion(row, destinatario) }
+        : {}),
     });
   });
 

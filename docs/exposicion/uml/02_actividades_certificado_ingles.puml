@@ -1,0 +1,137 @@
+@startuml
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam roundcorner 8
+skinparam ArrowColor #0F294A
+skinparam ArrowFontColor #1E293B
+skinparam ArrowFontSize 11
+
+skinparam swimlane {
+  BorderColor #0F294A
+  TitleBackgroundColor #0F294A
+  TitleFontColor #FFFFFF
+  TitleFontStyle bold
+}
+
+skinparam activity {
+  BackgroundColor #F8FAFC
+  BorderColor #1D4ED8
+  FontColor #0F172A
+  DiamondBackgroundColor #EFF6FF
+  DiamondBorderColor #0F294A
+  StartColor #0F294A
+  EndColor #0F294A
+}
+
+skinparam note {
+  BackgroundColor #EFF6FF
+  BorderColor #1D4ED8
+  FontColor #0F294A
+}
+
+title SIGD IESTP «SUIZA» — Diagrama 2: Actividades con Carriles (Procedimiento Certificado de Inglés p1-fila-06)
+
+|Ciudadano|
+start
+:Selecciona procedimiento\n**Certificado de Inglés (p1-fila-06)**\ny modalidad de entrega;
+:Presenta solicitud y adjuntos\n(Digital o Ventanilla Presencial);
+
+|Mesa de Partes|
+:Radica expediente con **CUT**\nEstado FSM: **REGISTRADO**;
+
+if (¿Requiere pago?\nArancel TUPA p1-fila-06 = S/ 100.00) then (Sí)
+  :Emite **orden_pago** (**PENDIENTE_PAGO**)\nBloquea derivación hasta pago confirmado;
+  |Tesorería|
+  :Recibe pago (Efectivo / QR / TAYPI)\ny emite Recibo (**REC-...**);
+  if (¿Pago confirmado?) then (No)
+    :Mantiene bloqueo\n**409 PAGO_PENDIENTE**;
+    stop
+  else (Sí)
+    :Registra orden **CONFIRMADO**;
+  endif
+else (No / Gratuito)
+endif
+
+|Mesa de Partes|
+:Ejecuta **RECEPCION**\nEstado FSM: **RECEPCIONADO**;
+:Ejecuta **INICIAR_CALIFICACION**\nEstado FSM: **EN_CALIFICACION**;
+
+if (¿Requisitos completos?) then (No)
+  :Registra **OBSERVACION**\nEstado FSM: **OBSERVADO**;
+  |Ciudadano|
+  :Adjunta subsanación (**CORRECCION**)\nEstado FSM: **SUBSANADO**;
+  |Secretaría SDA|
+  :Ejecuta **INICIAR_REVISION**\nEstado FSM: **EN_REVISION**;
+else (Sí)
+  |Mesa de Partes|
+  :Ejecuta **DERIVACION** hacia área **SDA**\nEstado FSM: **DERIVADO**;
+  |Secretaría SDA|
+  :Ejecuta **RECEPCION** en **SDA**\nEstado FSM: **EN_REVISION**;
+endif
+
+:Asigna expediente al **Especialista**\n(Regla no-autoatención y custodia activa);
+
+|Especialista|
+:Evalúa antecedentes académicos\ny emite **Dictamen Técnico** (`atender`);
+
+if (¿Dictamen favorable?) then (No / Observado)
+  :Registra **OBSERVACION** -> **OBSERVADO**;
+  |Ciudadano|
+  :Subsanación **CORRECCION** -> **SUBSANADO**;
+  |Secretaría SDA|
+  :Reabre con **INICIAR_REVISION** -> **EN_REVISION**\n<i>(Reingresa al ciclo de asignación y dictamen en SDA)</i>;
+  detach
+else (Sí)
+  |Secretaría SDA|
+  :Eleva resolución a firma (**ENVIAR_A_FIRMA**)\nEstado FSM: **EN_FIRMA** (hacia **DIR**)\n<i>Vedado para Especialista</i>;
+endif
+
+|Dirección|
+:Proyecta Resolución Directoral\ny aplica **Firma Digital** + **CVD**\n(Sube PDF firmado a **MinIO** + tabla **WORM**);
+:Ejecuta evento **FIRMA**\nEstado FSM: **RESUELTO**;
+note right
+  **Diferenciación formal post-firma:**
+  1. **RESUELTO**: Acto FSM cerrado tras FIRMA.
+  2. **DOCUMENTO DISPONIBLE**: Solo si MinIO confirma PDF físico.
+  3. **NOTIFICADO**: Cédula en Casilla, **ACEPTADO_SMTP** o Ticket emitido.
+  4. **ENTREGADO**: Acuse/descarga verificada o entrega física en ventanilla.
+end note
+
+|Sistema de Entrega|
+:Worker **Outbox** procesa evento\n**ExpedienteAtendido**;
+if (¿Documento final emitido\ny PDF físico existe en MinIO?) then (No)
+  :Bloquea despacho externo y emisión\nde ticket (**DOCUMENTO_NO_ENTREGABLE**);
+  stop
+else (Sí)
+  :Marca **DOCUMENTO DISPONIBLE**;
+endif
+
+if (¿Entrega digital o presencial?) then (Casilla / Digital Email)
+  if (¿Tiene cuenta con Casilla?) then (Sí)
+    :Pone a disposición en **Casilla Electrónica**\nEstado formal: **NOTIFICADO**;
+    |Ciudadano|
+    :Lee/descarga resolución y firma acuse\nEstado formal: **ENTREGADO**;
+  else (Externo DIGITAL_EMAIL verificado)
+    :Genera enlace temporal **SHA-256** (72 h)\ny envía correo vía **SMTP** (**ACEPTADO_SMTP**)\nEstado formal: **NOTIFICADO**\n<i>Aceptación SMTP ≠ lectura o entrega efectiva</i>;
+    |Ciudadano|
+    :Valida DNI + correo en **/entrega-segura/:token**\ny descarga PDF desde MinIO\nEstado formal: **ENTREGADO**;
+  endif
+else (Externo RECOJO_PRESENCIAL)
+  :Emite **ticket_recojo_presencial**\n(**REC-SUIZA-...**, estado **DISPONIBLE_RECOJO**)\nEstado: **DOCUMENTO DISPONIBLE / NOTIFICADO**;
+  |Ciudadano|
+  :Presenta **CUT + DNI** (o **Carta Poder**)\nen ventanilla física;
+  |Mesa de Partes|
+  :Valida identidad del titular/representante,\nverifica no-duplicidad (**409** si ya entregado)\ny registra acta -> **ENTREGADO**;
+endif
+
+if (¿Documento entregado?) then (Sí)
+  :Traza final acreditada (**ENTREGADO**)\n<i>Opcional: evento FSM CIERRE -> ARCHIVADO</i>;
+  stop
+else (No aún)
+  :Permanece en estado **NOTIFICADO**\n(esperando descarga o recojo presencial);
+  stop
+endif
+
+@enduml

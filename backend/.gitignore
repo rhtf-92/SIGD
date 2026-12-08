@@ -17,6 +17,8 @@ tsconfig.tsbuildinfo
 .env
 .env.*
 !.env.example
+!.env.lab.example
+.lab-storage/
 
 # --- Cobertura de Pruebas y Reportes ---
 coverage/

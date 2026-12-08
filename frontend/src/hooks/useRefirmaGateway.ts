@@ -211,11 +211,6 @@ export function useRefirmaGateway(
             hashDocumento: string;
           }>("/api/v1/firma/invocar-refirma", {
             documentoId: String(doc.idDocumento),
-            firmante: {
-              id: firmanteDni,
-              nombre: "Director General",
-              documento: firmanteDni,
-            },
             hostPublico: typeof window !== "undefined" ? window.location.host : "localhost:3000",
           });
           uriProtocolarFinal = res.data.uriProtocolar;

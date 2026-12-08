@@ -16,6 +16,7 @@ import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
 import { generarUrlPresigned } from './s3-storage.service.js';
 import { ValidationError, UnauthorizedError, ForbiddenError, NotFoundError } from '../../shared/domain/errors/index.js';
 import { extraerTokenBearer, verificarTokenAcceso, type ClaimsJwt } from '../auth/jwt.service.js';
+import { validarEstadoSesionJwt } from '../auth/session-revocation.guard.js';
 
 const presignedInputSchema = z.preprocess(
   (val: any) => {
@@ -46,16 +47,21 @@ const confirmarInputSchema = z.object({
   origenExpediente: z.enum(['DOC', 'TRA']).default('DOC'),
 });
 
-function autenticarActorStorage(req: Request): ClaimsJwt {
+async function autenticarActorStorage(req: Request, pool?: Pool): Promise<ClaimsJwt> {
   const token = extraerTokenBearer(req.get('authorization'));
   if (!token) {
     throw new UnauthorizedError({ detail: 'Autenticación requerida para acceder al almacenamiento.' });
   }
+  let claims: ClaimsJwt;
   try {
-    return verificarTokenAcceso(token);
+    claims = verificarTokenAcceso(token);
   } catch {
     throw new UnauthorizedError({ detail: 'Token de acceso inválido o expirado.' });
   }
+  if (pool) {
+    await validarEstadoSesionJwt(pool, claims, { exigirInstitucional: false });
+  }
+  return claims;
 }
 
 async function validarAccesoExpediente(
@@ -107,7 +113,7 @@ export function crearRouterStorage(pool?: Pool, s3Client?: S3Client): Router {
 
   // #18 — POST /storage/presigned-url
   router.post('/storage/presigned-url', async (req: Request, res: Response) => {
-    const claims = autenticarActorStorage(req);
+    const claims = await autenticarActorStorage(req, pool);
     const datos = presignedInputSchema.parse(req.body);
 
     if (datos.idExpediente) {
@@ -143,7 +149,7 @@ export function crearRouterStorage(pool?: Pool, s3Client?: S3Client): Router {
 
   // #19 — POST /storage/confirmar-carga
   router.post('/storage/confirmar-carga', async (req: Request, res: Response) => {
-    const claims = autenticarActorStorage(req);
+    const claims = await autenticarActorStorage(req, pool);
     const datos = confirmarInputSchema.parse(req.body);
 
     if (!pool) {
@@ -362,7 +368,7 @@ export function crearRouterStorage(pool?: Pool, s3Client?: S3Client): Router {
 
   // GET /storage/download/:bucket/:key (soporta claves con barras con sintaxis path-to-regexp v8)
   router.get('/storage/download/:bucket{/*key}', async (req: Request, res: Response) => {
-    const claims = autenticarActorStorage(req);
+    const claims = await autenticarActorStorage(req, pool);
     const bucket = Array.isArray(req.params.bucket) ? req.params.bucket[0] : req.params.bucket;
     const rawKey = req.params.key;
     const key = Array.isArray(rawKey) ? rawKey.join('/') : rawKey;
@@ -374,7 +380,7 @@ export function crearRouterStorage(pool?: Pool, s3Client?: S3Client): Router {
     }
 
     // Validación de bucket institucional (impedir buckets arbitrarios)
-    if (bucket !== config.bucket) {
+    if (bucket !== config.bucket && bucket !== config.bucketDocumentos) {
       throw new ValidationError({
         invalidParams: [
           {
@@ -414,7 +420,7 @@ export function crearRouterStorage(pool?: Pool, s3Client?: S3Client): Router {
       throw new ForbiddenError({ detail: 'No tiene permisos para descargar documentos de este expediente.' });
     }
 
-    const configBucket = { ...config, bucket: config.bucket };
+    const configBucket = { ...config, bucket };
     const downloadUrl = generarUrlPresigned(key, configBucket, {
       metodo: 'GET',
       expiraSegundos: 900,

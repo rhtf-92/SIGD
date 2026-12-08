@@ -13,6 +13,7 @@ export interface DniePreparationStore {
   eliminar(preparacionId: string): Promise<void>;
   limpiar?(): Promise<void>;
   obtenerTtl?(preparacionId: string): Promise<number>;
+  cerrar?(): Promise<void>;
 }
 
 export class InMemoryDniePreparationStore implements DniePreparationStore {
@@ -59,6 +60,10 @@ export class InMemoryDniePreparationStore implements DniePreparationStore {
     const restante = Math.ceil((reg.expiraEnMs - this.reloj()) / 1000);
     return restante > 0 ? restante : -2;
   }
+
+  async cerrar(): Promise<void> {
+    // Sin recursos externos que liberar
+  }
 }
 
 export class RedisDniePreparationStore implements DniePreparationStore {
@@ -68,9 +73,10 @@ export class RedisDniePreparationStore implements DniePreparationStore {
     if (typeof urlOCliente === 'string') {
       const opciones: RedisOptions = {
         maxRetriesPerRequest: 1,
-        connectTimeout: 2000,
+        connectTimeout: 5000,
         enableReadyCheck: true,
         lazyConnect: false,
+        ...(urlOCliente.startsWith('rediss://') ? { tls: { rejectUnauthorized: false } } : {}),
       };
       this.redis = new Redis(urlOCliente, opciones);
       this.redis.on('error', () => {
@@ -164,14 +170,21 @@ export class RedisDniePreparationStore implements DniePreparationStore {
   }
 
   async cerrar(): Promise<void> {
-    await this.redis.quit().catch(() => {});
+    try {
+      await this.redis.quit();
+    } catch {
+      this.redis.disconnect();
+    }
   }
 }
 
 let almacenActivo: DniePreparationStore | null = null;
 
-export function obtenerDniePreparationStore(): DniePreparationStore {
-  if (almacenActivo) return almacenActivo;
+/**
+ * Crea una nueva instancia del almacén de preparaciones DNIe según entorno (fail-closed en producción).
+ * Útil cuando el ciclo de vida de la conexión es administrado por una instancia de App.
+ */
+export function crearDniePreparationStorePorDefecto(): DniePreparationStore {
   const isProduction = process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production';
   const redisUrl = process.env.REDIS_URL;
 
@@ -184,21 +197,28 @@ export function obtenerDniePreparationStore(): DniePreparationStore {
         message: 'El almacén distribuido Redis (REDIS_URL) es estrictamente obligatorio en producción para firma digital institucional.',
       });
     }
-    almacenActivo = new RedisDniePreparationStore(redisUrl);
-    return almacenActivo;
+    return new RedisDniePreparationStore(redisUrl);
   }
 
   // En desarrollo conectado a infraestructura o test con REDIS_URL explícita
   if (redisUrl && redisUrl.trim().length > 0) {
     try {
-      almacenActivo = new RedisDniePreparationStore(redisUrl);
-      return almacenActivo;
+      return new RedisDniePreparationStore(redisUrl);
     } catch {
       // Continuar a fallback de memoria si no estamos en producción
     }
   }
 
-  almacenActivo = new InMemoryDniePreparationStore();
+  return new InMemoryDniePreparationStore();
+}
+
+export function obtenerDniePreparationStoreActivo(): DniePreparationStore | null {
+  return almacenActivo;
+}
+
+export function obtenerDniePreparationStore(): DniePreparationStore {
+  if (almacenActivo) return almacenActivo;
+  almacenActivo = crearDniePreparationStorePorDefecto();
   return almacenActivo;
 }
 

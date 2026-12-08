@@ -1,3 +1,4 @@
+import { apiClient } from '../../api/client';
 import type {
   CertificadoDnieInfo,
   DniHardwareAdapter,
@@ -8,6 +9,19 @@ import type {
 export interface LocalBridgeConfig {
   bridgeUrl?: string;
   timeoutMs?: number;
+}
+
+function resolverMensajeErrorBridge(error: unknown, fallback: string): string {
+  if (error && typeof error === 'object') {
+    const e = error as {
+      response?: { data?: { message?: string; detail?: string } };
+      message?: string;
+    };
+    const apiMsg = e.response?.data?.message || e.response?.data?.detail;
+    if (apiMsg) return apiMsg;
+    if (e.message) return e.message;
+  }
+  return fallback;
 }
 
 /**
@@ -47,6 +61,13 @@ export class LocalBridgeDniProvider implements DniHardwareAdapter {
     }
 
     try {
+      if (this.bridgeUrl.startsWith('/api/')) {
+        const res = await apiClient.get<EstadoDispositivoDnie>(`${this.bridgeUrl}/estado`, {
+          timeout: Math.max(this.timeoutMs, 12000),
+        });
+        return res.data;
+      }
+
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
 
@@ -68,12 +89,15 @@ export class LocalBridgeDniProvider implements DniHardwareAdapter {
 
       const datos = (await resp.json()) as EstadoDispositivoDnie;
       return datos;
-    } catch {
-      // Bridge no instalado, servicio no iniciado o timeout
+    } catch (error) {
       return {
         estado: 'LECTOR_NO_PRESENTE',
-        mensaje:
-          'No se pudo conectar con el puente local DNIe en ' + this.bridgeUrl + '. Asegúrese de que el servicio local esté en ejecución.',
+        mensaje: resolverMensajeErrorBridge(
+          error,
+          'No se pudo conectar con el puente local DNIe en ' +
+            this.bridgeUrl +
+            '. Asegúrese de que el servicio local esté en ejecución.',
+        ),
         tarjetaDetectada: false,
         certificados: [],
       };
@@ -95,6 +119,28 @@ export class LocalBridgeDniProvider implements DniHardwareAdapter {
 
     // Por diseño de seguridad: el PIN NUNCA viaja por este contrato web.
     // El bridge nativo dispara directamente el diálogo seguro de PIN del middleware / SO.
+    if (this.bridgeUrl.startsWith('/api/')) {
+      try {
+        const res = await apiClient.post<ResultadoFirmaDnie>(
+          `${this.bridgeUrl}/firmar`,
+          {
+            hashSha256: hashHex,
+            certificadoId,
+            thumbprint: /^[0-9a-f]{40,64}$/i.test(certificadoId) ? certificadoId : undefined,
+          },
+          { timeout: 120000 },
+        );
+        return res.data;
+      } catch (error) {
+        throw new Error(
+          resolverMensajeErrorBridge(
+            error,
+            'Error al ejecutar la firma criptográfica en el lector DNIe local.',
+          ),
+        );
+      }
+    }
+
     const resp = await fetch(`${this.bridgeUrl}/firmar`, {
       method: 'POST',
       headers: {
@@ -102,8 +148,10 @@ export class LocalBridgeDniProvider implements DniHardwareAdapter {
       },
       body: JSON.stringify({
         hashHex,
+        hashSha256: hashHex,
         certificadoId,
       }),
+      signal: AbortSignal.timeout(120000),
     });
 
     if (!resp.ok) {

@@ -12,6 +12,14 @@ import {
 import { derivarExpediente } from '../domains/rutadoc/derivaciones.service.js';
 import type { ActorProviderRutaDoc } from '../domains/rutadoc/rutadoc.actor-provider.js';
 
+/**
+ * Router heredado de referencia utilizado exclusivamente por la suite base
+ * `backend/tests/e2e/e2e-01..e2e-10` mediante `tests/helpers/app.helper.ts`.
+ *
+ * SEGURIDAD (SEG-01): Prohibido montarlo en `src/app.ts` o en servidores
+ * operativos; toda mutación real debe pasar exclusivamente por `/api/v1`.
+ */
+
 const esquemaRadicacion = z.object({
   numero: z.string().min(1, 'El campo es obligatorio.'),
   dni_solicitante: z.string().regex(/^\d{8}$/, 'Formato de DNI inválido.'),

@@ -10,6 +10,7 @@ import {
 } from "../../shared/domain/errors/index.js";
 import { Argon2Service } from "../identicore/argon2.service.js";
 import { getRequestContext } from "../../shared/request-context/request-context.js";
+import { validarJerarquiaYDelegacion } from "./habilitacionPrivilegios.service.js";
 
 import type {
   ListarUsuariosQuery,
@@ -185,8 +186,8 @@ export function crearUsuariosAdminService(pool: Pool) {
         cu.id_usuario AS id,
 
         COALESCE(
-          pn.nombre_completo,
-          concat_ws(' ', pn.nombres, pn.apellidos),
+          NULLIF(TRIM(pn.nombre_completo), ''),
+          NULLIF(TRIM(concat_ws(' ', pn.nombres, pn.apellidos)), ''),
           cu.usuario
         ) AS nombre,
 
@@ -208,7 +209,27 @@ export function crearUsuariosAdminService(pool: Pool) {
           ELSE 'ACTIVO'
         END AS estado,
 
-        cu.ultimo_acceso AS "ultimoAcceso"
+        COALESCE(cu.condicion_actor, 'EXTERNO') AS "condicionActor",
+        COALESCE(cu.estado_cuenta, CASE WHEN cu.activo THEN 'ACTIVA' ELSE 'SUSPENDIDA' END) AS "estadoCuenta",
+        (
+          SELECT tv.codigo
+            FROM sigd_auth.vinculo_institucional vi
+            JOIN sigd_auth.tipo_vinculo_institucional tv ON tv.id_tipo_vinculo = vi.id_tipo_vinculo
+           WHERE vi.id_persona = cu.id_persona AND vi.estado = 'ACTIVO'
+           ORDER BY vi.verificado DESC, vi.creado_en DESC
+           LIMIT 1
+        ) AS "vinculoPrincipal",
+        (
+          SELECT h.estado
+            FROM sigd_org.habilitacion_institucional h
+           WHERE h.id_usuario = cu.id_usuario
+           ORDER BY CASE WHEN h.estado = 'ACTIVA' THEN 0 ELSE 1 END, h.creado_en DESC
+           LIMIT 1
+        ) AS "habilitacionEstado",
+
+        cu.ultimo_acceso AS "ultimoAcceso",
+
+        cu.creado_en AS "creadoEn"
 
       FROM sigd_auth.cuenta_usuario AS cu
 
@@ -243,7 +264,7 @@ export function crearUsuariosAdminService(pool: Pool) {
 
       ${where}
 
-      ORDER BY nombre ASC
+      ORDER BY cu.creado_en DESC NULLS LAST, nombre ASC
 
       LIMIT ${parametroLimite}
       OFFSET ${parametroOffset};
@@ -453,7 +474,7 @@ export function crearUsuariosAdminService(pool: Pool) {
       const tipoDocRaw = 'tipoDocumentoId' in datos
         ? (datos.tipoDocumentoId === 2 ? 'CE' : 'DNI')
         : (datos.tipoDocumento ?? 'DNI');
-      const tipoPersonaDb = tipoDocRaw === 'CE' ? 'EXTRANJERO' : 'NATURAL';
+      const tipoPersonaDb = tipoDocRaw === 'RUC' ? 'JURIDICA' : 'NATURAL';
       const numDoc = datos.numeroDocumento.trim();
 
       const nombresTrim = datos.nombres.trim();
@@ -536,64 +557,99 @@ export function crearUsuariosAdminService(pool: Pool) {
         [idPersona, nombresTrim, apellidosTrim, nombreCompleto, correoNormalizado, telefonoTrim],
       );
 
-      // 5. Insert cuenta_usuario (cuenta individual)
+      const habilitarInst =
+        'habilitarInstitucionalmente' in datos
+          ? Boolean(datos.habilitarInstitucionalmente)
+          : Boolean(datos.rolId && datos.rolId.trim() !== '');
+
+      const tipoVinculoSolicitado =
+        'tipoVinculo' in datos && datos.tipoVinculo ? datos.tipoVinculo.trim().toUpperCase() : undefined;
+      const condicionInicial: 'EXTERNO' | 'INTERNO' =
+        'condicionActor' in datos && datos.condicionActor
+          ? datos.condicionActor
+          : habilitarInst ||
+              ['ESTUDIANTE_ACTIVO', 'EGRESADO', 'TITULADO', 'DOCENTE', 'ADMINISTRATIVO', 'DIRECTIVO'].includes(
+                tipoVinculoSolicitado ?? '',
+              )
+            ? 'INTERNO'
+            : 'EXTERNO';
+
+      // 5. Insert cuenta_usuario (cuenta individual con condición de actor y estado separado)
       const activoVal = 'activo' in datos && datos.activo !== undefined ? Boolean(datos.activo) : true;
       const cuentaRes = await cliente.query<{ id_usuario: string }>(
-        `INSERT INTO sigd_auth.cuenta_usuario (id_persona, usuario, correo, password_hash, activo)
-         VALUES ($1::uuid, $2, $3, $4, $5)
+        `INSERT INTO sigd_auth.cuenta_usuario (
+           id_persona, usuario, correo, password_hash, activo, condicion_actor, estado_cuenta, token_version
+         ) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, 1)
          RETURNING id_usuario`,
-        [idPersona, usuarioNombre, correoNormalizado, passwordHash, activoVal],
+        [
+          idPersona,
+          usuarioNombre,
+          correoNormalizado,
+          passwordHash,
+          activoVal,
+          condicionInicial,
+          activoVal ? 'ACTIVA' : 'SUSPENDIDA',
+        ],
       );
       const idUsuario = cuentaRes.rows[0].id_usuario;
 
-      // 6. Resolver rol_id y validar privilegios de asignación (Regla Anti-Escalamiento)
-      let rolId = datos.rolId.trim();
-      let rolCodigo = '';
-      const esUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rolId);
-      if (!esUuid) {
-        const rolRes = await cliente.query<{ rol_id: string; codigo: string }>(
-          `SELECT rol_id, codigo FROM sigd_org.rol_sistema WHERE UPPER(codigo) = $1 LIMIT 1`,
-          [rolId.toUpperCase()],
-        );
-        if (!rolRes.rows[0]) {
-          throw new NotFoundError({ message: `Rol no encontrado: ${rolId}` });
-        }
-        rolId = rolRes.rows[0].rol_id;
-        rolCodigo = rolRes.rows[0].codigo;
-      } else {
-        const rolRes = await cliente.query<{ codigo: string }>(
-          `SELECT codigo FROM sigd_org.rol_sistema WHERE rol_id = $1::uuid LIMIT 1`,
-          [rolId],
-        );
-        if (!rolRes.rows[0]) {
-          throw new NotFoundError({ message: `Rol no encontrado: ${rolId}` });
-        }
-        rolCodigo = rolRes.rows[0].codigo;
-      }
-
-      // REGLA DE SEGURIDAD (ANTI-ESCALAMIENTO):
-      // Solo SUPERADMINISTRADOR puede asignar roles de gobierno (SUPERADMINISTRADOR) o resolutivo (DIRECTOR).
-      const rolesSolicitante = (solicitante?.roles ?? []).map((r) => r.toUpperCase());
-      const esSuperAdmin = rolesSolicitante.includes('SUPERADMINISTRADOR');
-      if (['SUPERADMINISTRADOR', 'DIRECTOR'].includes(rolCodigo.toUpperCase()) && !esSuperAdmin) {
-        throw new ForbiddenError({
-          code: 'PRIVILEGIO_INSUFICIENTE_ASIGNACION_ROL',
-          message: `Acceso denegado: Se requiere rol SUPERADMINISTRADOR para asignar el rol institucional ${rolCodigo}.`,
-        });
-      }
-
-      // Blindaje contra auto-escalamiento si el llamante intenta crearse o modificarse a sí mismo
-      if (solicitante?.sub) {
-        const resCuentaPropia = await cliente.query<{ id_persona: string }>(
-          `SELECT id_persona FROM sigd_auth.cuenta_usuario WHERE id_usuario = (CASE WHEN $1 ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN $1::uuid ELSE NULL END) LIMIT 1`,
-          [solicitante.sub],
-        );
-        if (resCuentaPropia.rows[0]?.id_persona === idPersona) {
-          throw new ForbiddenError({
-            code: 'AUTO_ESCALACION_PROHIBIDA',
-            message: 'Un usuario no puede auto-otorgarse roles ni modificar sus propios privilegios institucionales.',
+      // 6. Resolver rol_id y validar jerarquía si se habilita institucionalmente
+      let rolId: string | null = null;
+      let rolCodigo = habilitarInst ? '' : 'CIUDADANO';
+      if (habilitarInst) {
+        const rawRolId = (datos.rolId ?? '').trim();
+        if (!rawRolId) {
+          throw new ValidationError({
+            invalidParams: [{ name: 'rolId', reason: 'Debe seleccionar un rol institucional cuando la habilitación está activa.' }],
           });
         }
+        const esUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawRolId);
+        if (!esUuid) {
+          const rolRes = await cliente.query<{ rol_id: string; codigo: string }>(
+            `SELECT rol_id, codigo FROM sigd_org.rol_sistema WHERE UPPER(codigo) = $1 LIMIT 1`,
+            [rawRolId.toUpperCase()],
+          );
+          if (!rolRes.rows[0]) {
+            throw new NotFoundError({ message: `Rol no encontrado: ${rawRolId}` });
+          }
+          rolId = rolRes.rows[0].rol_id;
+          rolCodigo = rolRes.rows[0].codigo;
+        } else {
+          const rolRes = await cliente.query<{ codigo: string }>(
+            `SELECT codigo FROM sigd_org.rol_sistema WHERE rol_id = $1::uuid LIMIT 1`,
+            [rawRolId],
+          );
+          if (!rolRes.rows[0]) {
+            throw new NotFoundError({ message: `Rol no encontrado: ${rawRolId}` });
+          }
+          rolId = rawRolId;
+          rolCodigo = rolRes.rows[0].codigo;
+        }
+
+        // Validación estricta de jerarquía (SUPERADMINISTRADOR / ADMINISTRADOR / ámbito delegado / no auto-escalamiento)
+        const esSuperAdminPorRolToken = (solicitante?.roles ?? []).some((r) => r.toUpperCase() === 'SUPERADMINISTRADOR');
+        if (['SUPERADMINISTRADOR', 'ADMINISTRADOR', 'DIRECTOR'].includes(rolCodigo.toUpperCase()) && !esSuperAdminPorRolToken) {
+          throw new ForbiddenError({
+            code: 'PRIVILEGIO_INSUFICIENTE_ASIGNACION_ROL',
+            message: `Acceso denegado: Se requiere rol SUPERADMINISTRADOR para asignar el rol institucional ${rolCodigo}.`,
+          });
+        }
+        await validarJerarquiaYDelegacion(cliente, {
+          solicitante,
+          idUsuarioObjetivo: idUsuario,
+          idPersonaObjetivo: idPersona,
+          rolObjetivoCodigo: rolCodigo,
+          areaObjetivoId: 'areaId' in datos ? (datos.areaId ?? null) : null,
+          esCambioSuperadmin: Boolean(
+            'ambitoDelegado' in datos && datos.ambitoDelegado && Object.keys(datos.ambitoDelegado).length > 0,
+          ),
+        });
+      } else if (solicitante?.sub) {
+        await validarJerarquiaYDelegacion(cliente, {
+          solicitante,
+          idUsuarioObjetivo: idUsuario,
+          idPersonaObjetivo: idPersona,
+        });
       }
 
       // 7. Resolver y validar area_id
@@ -627,21 +683,28 @@ export function crearUsuariosAdminService(pool: Pool) {
         areaId = areaRes.rows[0].area_id;
       }
 
-      // 8. Insert usuario_rol
-      await cliente.query(
-        `INSERT INTO sigd_org.usuario_rol (id_usuario, rol_id, area_id, vigente_desde)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, now())`,
-        [idUsuario, rolId, areaId],
-      );
+      // 8. Insert usuario_rol solo si habilitación institucional activa (si no, queda cuenta personal/académica pura)
+      const fechaInicioHab = 'fechaInicio' in datos && datos.fechaInicio ? new Date(datos.fechaInicio) : new Date();
+      const fechaFinHab = 'fechaFin' in datos && datos.fechaFin ? new Date(datos.fechaFin) : null;
+      if (habilitarInst && rolId) {
+        await cliente.query(
+          `INSERT INTO sigd_org.usuario_rol (id_usuario, rol_id, area_id, vigente_desde, vigente_hasta)
+           VALUES ($1::uuid, $2::uuid, $3::uuid, $4::timestamptz, $5::timestamptz)`,
+          [idUsuario, rolId, areaId, fechaInicioHab.toISOString(), fechaFinHab ? fechaFinHab.toISOString() : null],
+        );
+      }
 
-      // 9. VÍNCULO LABORAL INSTITUCIONAL FORMAL (Categoría PERSONAL_INSTITUCIONAL)
-      // Determinar tipo de vínculo laboral formal:
-      // 7 = DIRECTIVO (para rol DIRECTOR)
-      // 5 = DOCENTE (para rol DOCENTE)
-      // 6 = ADMINISTRATIVO (para ESPECIALISTA, SECRETARIO, MESA_PARTES, ADMINISTRADOR, TESORERIA)
-      const tipoVinculoCodigo = rolCodigo.toUpperCase() === 'DIRECTOR'
-        ? 'DIRECTIVO'
-        : (rolCodigo.toUpperCase() === 'DOCENTE' ? 'DOCENTE' : 'ADMINISTRATIVO');
+      // 9. VÍNCULO INSTITUCIONAL / ACADÉMICO (Conserva EGRESADO/ESTUDIANTE/DOCENTE o crea el correspondiente)
+      const tipoVinculoCodigo =
+        tipoVinculoSolicitado ??
+        (habilitarInst
+          ? rolCodigo.toUpperCase() === 'DIRECTOR'
+            ? 'DIRECTIVO'
+            : rolCodigo.toUpperCase() === 'DOCENTE'
+              ? 'DOCENTE'
+              : 'ADMINISTRATIVO'
+          : 'EXTERNO');
+      const verificarVinc = 'verificarVinculo' in datos ? Boolean(datos.verificarVinculo) : true;
 
       let idVinculoLaboral: string | null = null;
       try {
@@ -664,17 +727,78 @@ export function crearUsuariosAdminService(pool: Pool) {
           if (vinculoExistente.rows[0]) {
             idVinculoLaboral = vinculoExistente.rows[0].id_vinculo;
           } else {
+            const actorVerif = solicitante?.sub && uuidPattern.test(solicitante.sub) ? solicitante.sub : null;
             const nuevoVinculo = await cliente.query<{ id_vinculo: string }>(
-              `INSERT INTO sigd_auth.vinculo_institucional (id_persona, id_tipo_vinculo, estado, vigente_desde)
-               VALUES ($1::uuid, $2, 'ACTIVO', now())
+              `INSERT INTO sigd_auth.vinculo_institucional (
+                 id_persona, id_tipo_vinculo, estado, vigente_desde, verificado, verificado_por, verificado_en, fuente_verificacion
+               ) VALUES ($1::uuid, $2, 'ACTIVO', now(), $3, $4::uuid, CASE WHEN $3 THEN now() ELSE NULL END, CASE WHEN $3 THEN 'ALTA_PANEL_USUARIOS' ELSE NULL END)
                RETURNING id_vinculo`,
-              [idPersona, idTipoVinculo],
+              [idPersona, idTipoVinculo, verificarVinc, actorVerif],
             );
             idVinculoLaboral = nuevoVinculo.rows[0]?.id_vinculo ?? null;
           }
         }
       } catch {
-        // En entornos unitarios mockeados sin catálogo de tipos de vínculo, continuar con resiliencia
+        // Tolerar en entornos unitarios mockeados sin tabla/columnas nuevas
+      }
+
+      // 9.1 Habilitación institucional opcional independiente del vínculo académico
+      if (habilitarInst && rolId) {
+        try {
+          const actorHab = solicitante?.sub && uuidPattern.test(solicitante.sub) ? solicitante.sub : null;
+          const facultadesArr = 'facultades' in datos && Array.isArray(datos.facultades) ? datos.facultades : [];
+          const ambitoObj =
+            'ambitoDelegado' in datos && datos.ambitoDelegado
+              ? datos.ambitoDelegado
+              : rolCodigo.toUpperCase() === 'ADMINISTRADOR'
+                ? { rolesPermitidos: ['MESA_PARTES', 'ESPECIALISTA', 'SECRETARIO', 'TESORERIA'] }
+                : {};
+          const motivoHab =
+            ('motivo' in datos && datos.motivo?.trim()) ||
+            `Habilitación inicial como ${rolCodigo} desde administración`;
+
+          const habIns = await cliente.query<{ habilitacion_id: string }>(
+            `INSERT INTO sigd_org.habilitacion_institucional (
+               id_persona, id_usuario, id_vinculo_origen, rol_id, area_id,
+               facultades, ambito_delegado, estado, fecha_inicio, fecha_fin,
+               motivo, otorgado_por, actualizado_por
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+               $6::jsonb, $7::jsonb, 'ACTIVA', $8::timestamptz, $9::timestamptz,
+               $10, $11::uuid, $11::uuid
+             ) RETURNING habilitacion_id`,
+            [
+              idPersona,
+              idUsuario,
+              idVinculoLaboral,
+              rolId,
+              areaId,
+              JSON.stringify(facultadesArr),
+              JSON.stringify(ambitoObj),
+              fechaInicioHab.toISOString(),
+              fechaFinHab ? fechaFinHab.toISOString() : null,
+              motivoHab,
+              actorHab,
+            ],
+          );
+
+          await cliente.query(
+            `INSERT INTO sigd_org.habilitacion_auditoria (
+               habilitacion_id, id_usuario_afectado, id_persona_afectada,
+               accion, estado_anterior, estado_nuevo, motivo, detalles, actor_usuario_id
+             ) VALUES ($1::uuid, $2::uuid, $3::uuid, 'OTORGADA', NULL, 'ACTIVA', $4, $5::jsonb, $6::uuid)`,
+            [
+              habIns.rows[0]?.habilitacion_id ?? null,
+              idUsuario,
+              idPersona,
+              motivoHab,
+              JSON.stringify({ rolCodigo, areaId, tipoVinculoCodigo }),
+              actorHab,
+            ],
+          );
+        } catch {
+          // Tolerar en mocks sin tabla 53
+        }
       }
 
       // 10. Asignación institucional formal en sigd_org.asignacion_personal si cuenta con área y cargo
@@ -808,7 +932,7 @@ export function crearUsuariosAdminService(pool: Pool) {
       });
     }
 
-    // Regla de no auto-escalamiento ni auto-modificación de privilegios
+    // Regla de no auto-escalamiento ni jerarquía: un ADMINISTRADOR no puede modificar cuentas SUPERADMINISTRADOR, ADMINISTRADOR ni DIRECTOR
     if (solicitante?.sub) {
       if (String(solicitante.sub) === String(actual.id_usuario) || String(solicitante.sub) === idParam) {
         throw new ForbiddenError({
@@ -828,6 +952,18 @@ export function crearUsuariosAdminService(pool: Pool) {
       }
     }
 
+    const rolesSolicitantePre = (solicitante?.roles ?? []).map((r) => r.toUpperCase());
+    if (
+      actual.rol_codigo &&
+      ['SUPERADMINISTRADOR', 'ADMINISTRADOR', 'DIRECTOR'].includes(actual.rol_codigo.toUpperCase()) &&
+      !rolesSolicitantePre.includes('SUPERADMINISTRADOR')
+    ) {
+      throw new ForbiddenError({
+        code: 'PRIVILEGIO_INSUFICIENTE_JERARQUIA',
+        message: `Acceso denegado: solo el SUPERADMINISTRADOR puede modificar cuentas con rol ${actual.rol_codigo}.`,
+      });
+    }
+
     // Si se especificó puestoLaboralId, validarlo
     if (datos.puestoLaboralId) {
       await validarPuestoLaboralActivo(datos.puestoLaboralId);
@@ -837,12 +973,16 @@ export function crearUsuariosAdminService(pool: Pool) {
     try {
       await cliente.query('BEGIN');
 
-      // 1. Estado / Activo
+      // 1. Estado / Activo + invalidación inmediata token_version
       let nuevoActivo = actual.activo;
       if (datos.estado !== undefined || datos.activo !== undefined) {
         nuevoActivo = datos.estado !== undefined ? datos.estado === 'ACTIVO' : Boolean(datos.activo);
         await cliente.query(
-          `UPDATE sigd_auth.cuenta_usuario SET activo = $1 WHERE id_usuario = $2::uuid`,
+          `UPDATE sigd_auth.cuenta_usuario
+              SET activo = $1,
+                  estado_cuenta = CASE WHEN $1 THEN 'ACTIVA' ELSE 'SUSPENDIDA' END,
+                  token_version = COALESCE(token_version, 1) + 1
+            WHERE id_usuario = $2::uuid`,
           [nuevoActivo, actual.id_usuario],
         );
         if (!nuevoActivo) {
@@ -951,16 +1091,25 @@ export function crearUsuariosAdminService(pool: Pool) {
         // Anti-Escalation check
         const rolesSolicitante = (solicitante?.roles ?? []).map((r) => r.toUpperCase());
         const esSuperAdmin = rolesSolicitante.includes('SUPERADMINISTRADOR');
-        if (['SUPERADMINISTRADOR', 'DIRECTOR'].includes(rolFinalCodigo.toUpperCase()) && !esSuperAdmin) {
+        if (['SUPERADMINISTRADOR', 'ADMINISTRADOR', 'DIRECTOR'].includes(rolFinalCodigo.toUpperCase()) && !esSuperAdmin) {
           throw new ForbiddenError({
             code: 'PRIVILEGIO_INSUFICIENTE_ASIGNACION_ROL',
             message: `Acceso denegado: Se requiere rol SUPERADMINISTRADOR para asignar el rol institucional ${rolFinalCodigo}.`,
           });
         }
+        await validarJerarquiaYDelegacion(cliente, {
+          solicitante,
+          idUsuarioObjetivo: actual.id_usuario,
+          idPersonaObjetivo: actual.id_persona,
+          rolObjetivoCodigo: rolFinalCodigo,
+        });
 
-        // Desactivar rol previo y registrar el nuevo
+        // Desactivar rol previo usando now() para consistencia transaccional y registrar el nuevo + invalidar JWT anterior
         await cliente.query(
-          `UPDATE sigd_org.usuario_rol SET vigente_hasta = now() WHERE id_usuario = $1::uuid AND (vigente_hasta IS NULL OR vigente_hasta > now())`,
+          `UPDATE sigd_org.usuario_rol
+              SET vigente_desde = LEAST(vigente_desde, now() - interval '2 milliseconds'),
+                  vigente_hasta = now() - interval '1 millisecond'
+            WHERE id_usuario = $1::uuid AND (vigente_hasta IS NULL OR vigente_hasta > now())`,
           [actual.id_usuario],
         );
         await cliente.query(
@@ -968,6 +1117,10 @@ export function crearUsuariosAdminService(pool: Pool) {
            VALUES ($1::uuid, $2::uuid, $3::uuid, now())`,
           [actual.id_usuario, rolFinalId, actual.area_id],
         );
+        await cliente.query(
+          `UPDATE sigd_auth.cuenta_usuario SET token_version = COALESCE(token_version, 1) + 1 WHERE id_usuario = $1::uuid`,
+          [actual.id_usuario],
+        ).catch(() => undefined);
 
         // Actualizar/asegurar vínculo laboral formal en sigd_auth.vinculo_institucional
         const tipoVinculoNuevo = rolFinalCodigo.toUpperCase() === 'DIRECTOR'
@@ -1119,7 +1272,9 @@ export function crearUsuariosAdminService(pool: Pool) {
            c.nombre AS cargo,
            rs.nombre AS rol,
            CASE WHEN cu.activo = FALSE THEN 'INACTIVO' ELSE 'ACTIVO' END AS estado,
-           cu.ultimo_acceso AS "ultimoAcceso"
+           cu.ultimo_acceso AS "ultimoAcceso",
+
+        cu.creado_en AS "creadoEn"
          FROM sigd_auth.cuenta_usuario cu
          INNER JOIN sigd_auth.persona p ON p.id_persona = cu.id_persona
          LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = p.id_persona

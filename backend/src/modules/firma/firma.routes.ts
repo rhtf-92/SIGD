@@ -1,8 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { Pool } from 'pg';
-import { AppError } from '../../shared/domain/errors/index.js';
-import { resolverIdentidad, verificarFacultadFirma } from '../../core/auth/auth.guard.js';
+import { autenticarActorDocuCore } from '../../domains/docucore/docucore.auth.js';
 import { extraerClaveDeReferencia, generarUrlPresigned } from '../../core/storage/s3-storage.service.js';
 import { obtenerConfiguracionS3, type ConfiguracionS3 } from '../../config/s3.config.js';
 
@@ -260,21 +259,9 @@ export function crearRouterFirma(pool: Pool): Router {
    */
   router.get('/pendientes', async (req: Request, res: Response) => {
     const parametros = esquemaConsulta.parse(req.query);
-    const identidad = resolverIdentidad(req);
-    const facultad = await verificarFacultadFirma(pool, identidad.idUsuario, identidad.roles);
+    const actor = await autenticarActorDocuCore(pool, req, { requiereFacultadFirma: true });
 
-    if (!facultad.puedeFirmar) {
-      throw new AppError({
-        status: 403,
-        code: 'USER_CANNOT_SIGN',
-        message: 'El funcionario no tiene facultad de despacho.',
-        detail:
-          facultad.motivo ??
-          'No existe facultad de despacho vigente ni encargo de suplencia registrado para su usuario.',
-      });
-    }
-
-    const cola = await listarPendientesFirma(pool, identidad.idUsuario, parametros);
+    const cola = await listarPendientesFirma(pool, actor.idUsuario, parametros);
     res.status(200).json(cola);
   });
 

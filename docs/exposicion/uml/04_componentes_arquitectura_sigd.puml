@@ -1,0 +1,141 @@
+@startuml
+left to right direction
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam roundcorner 8
+skinparam componentStyle rectangle
+skinparam packageStyle rectangle
+skinparam ArrowColor #0F294A
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 10
+
+skinparam package {
+  BackgroundColor #F8FAFC
+  BorderColor #94A3B8
+  FontColor #0F294A
+  FontStyle bold
+}
+
+skinparam component {
+  BackgroundColor #FFFFFF
+  BorderColor #1D4ED8
+  FontColor #0F172A
+}
+
+skinparam database {
+  BackgroundColor #EFF6FF
+  BorderColor #0F294A
+  FontColor #0F294A
+  FontStyle bold
+}
+
+skinparam node {
+  BackgroundColor #F1F5F9
+  BorderColor #475569
+  FontColor #0F294A
+}
+
+skinparam note {
+  BackgroundColor #EFF6FF
+  BorderColor #1D4ED8
+  FontColor #0F294A
+}
+
+title SIGD IESTP «SUIZA» — Diagrama 4: Componentes por Capas (Monolito Modular en Producción)
+
+package "Capa Frontend — SPA React 19 + TypeScript + Vite 6 (frontend/)" as CapaFront {
+  component "AppRouter y Guards\n(ProtectedRoute / Dual Context)" as FE_Router
+  component "authStore (Zustand)\nctx PERSONAL / INSTITUCIONAL" as FE_Auth
+  component "apiClient (Axios)\nJWT, Refresh, X-Contexto, ApiHttpError*" as FE_Api
+  component "Módulos Ciudadanos y Públicos\n(MesaPartes, ConsultaCUT, MisTrámites,\nCasilla, EntregaSegura, TicketPDF)" as FE_Pub
+  component "Módulos Operativos y Admin\n(Bandejas RutaDoc, Tesorería/Recibos,\nEntregasPresenciales, Usuarios/Privilegios, TUPA)" as FE_Op
+
+  FE_Pub --> FE_Api
+  FE_Op --> FE_Api
+  FE_Router --> FE_Auth
+  FE_Api --> FE_Auth
+}
+
+package "Capa Backend — Monolito Modular Node.js / Express 5 (backend/src/)" as CapaBack {
+  component "app.ts + Middlewares HTTP\nCORS, RateLimiter, ErrorMiddleware,\nJWT Auth + session-revocation (tv)*\n+ AuthorizationService" as BE_Gateway
+
+  package "Dominios Internos (Mismo Proceso Express)" as Dominios {
+    component "IdentiCore\nauth.router, casilla.router,\nvinculoInstitucional, registroCiudadano" as DOM_Identi
+    component "OrganiCore\nusuariosAdmin, habilitacionPrivilegios,\norganizacion, roles/áreas/vigencias" as DOM_Organi
+    component "TramiCore\ntramites.controller, TUPA 72,\nMesaPartes, Ventanilla, ConsultaPublica,\nEntregaExterna, TicketRecojoPdf" as DOM_Trami
+    component "RutaDoc\nderivaciones, rutadoc.fsm (10 estados),\ncustodia, asignaciones, SLA, workflow" as DOM_Ruta
+    component "DocuCore\nresoluciones, A4 PDF + QR/CVD,\nfirma, dnieFirma, callbackRefirma, ReFirma*" as DOM_Docu
+    component "Tesorería\ntesoreria.router/service,\nórdenes, recibos, TAYPI webhook, devoluciones" as DOM_Tes
+    component "CoreLink / Core\nstorage.router, realtime SSE,\nnotifications, cache, corelink" as DOM_Core
+  }
+
+  package "Auditoría y Despacho Asíncrono (audit/)" as ModAudit {
+    component "OutboxWorker + EventBus\n(Polling 5 s / Despachador:\nDestinoSse, DestinoCasilla, DestinoEmail)" as AUD_Outbox
+    component "BridgeNotificacion\n(PG LISTEN/NOTIFY -> Bus SSE)" as AUD_Bridge
+    component "BitacoraAuditoriaRepository\n(Trazas WORM)" as AUD_Bitacora
+  }
+
+  BE_Gateway --> DOM_Identi
+  BE_Gateway --> DOM_Organi
+  BE_Gateway --> DOM_Trami
+  BE_Gateway --> DOM_Ruta
+  BE_Gateway --> DOM_Docu
+  BE_Gateway --> DOM_Tes
+  BE_Gateway --> DOM_Core
+
+  DOM_Trami --> DOM_Ruta : inicializa FSM\ny valida elegibilidad
+  DOM_Ruta --> DOM_Docu : eleva a firma /\ngenera resolución
+  DOM_Ruta --> DOM_Tes : verifica pago\nCONFIRMADO
+  DOM_Trami --> AUD_Outbox : emite eventos\ny entrega externa
+  DOM_Ruta --> AUD_Outbox : ExpedienteAtendido
+  AUD_Outbox --> DOM_Identi : DestinoCasilla
+  AUD_Outbox --> DOM_Trami : DestinoEmail /\nTicket Presencial
+  AUD_Outbox --> AUD_Bridge : eventos SSE
+  AUD_Outbox --> AUD_Bitacora
+}
+
+package "Capa Infraestructura y Servicios Externos" as CapaInfra {
+  database "PostgreSQL 18\n(sigd_auth, sigd_org, sigd_tra,\nsigd_rut, sigd_doc, sigd_audit)\nTriggers WORM + Outbox" as INF_PG
+  database "Redis 7\nCaché, Rate-Limit Lua,\nSesiones Firma TTL 300s (GETDEL)" as INF_Redis
+  database "MinIO (S3 API)\nAdjuntos PDF, Cargos,\nResoluciones Firmadas y Presigned GET" as INF_MinIO
+  node "SMTP / Gmail\n(Nodemailer TLS)\nOTP + Enlaces Entrega" as EXT_SMTP
+  node "ReFirma / DNIe\ny Pasarela TAYPI" as EXT_Ext
+}
+
+FE_Api ==> BE_Gateway : REST JSON / PDF\nHTTPS + Bearer JWT\n+ SSE (/realtime)
+
+DOM_Identi --> INF_PG
+DOM_Organi --> INF_PG
+DOM_Trami --> INF_PG
+DOM_Ruta --> INF_PG
+DOM_Docu --> INF_PG
+DOM_Tes --> INF_PG
+AUD_Outbox --> INF_PG : FOR UPDATE SKIP LOCKED
+AUD_Bridge <-- INF_PG : LISTEN/NOTIFY
+
+DOM_Core --> INF_Redis
+DOM_Docu --> INF_Redis : Sesiones firma
+BE_Gateway --> INF_Redis : Rate limiting
+
+DOM_Trami --> INF_MinIO : S3 Put / HeadObject\n/ Presigned GET (900s)
+DOM_Docu --> INF_MinIO : S3 PDF Firmado
+DOM_Core --> INF_MinIO : storage.router
+
+AUD_Outbox --> EXT_SMTP : Envío OTP y\nEntregaExterna
+DOM_Trami --> EXT_SMTP : OTP verificación correo
+DOM_Docu <--> EXT_Ext : Firma digital /\ncallback ReFirma
+DOM_Tes <-- EXT_Ext : Webhook HMAC-SHA256
+
+note bottom of Dominios
+  Nota fiel de arquitectura (auditoría B_GERIC):
+  - Todos los dominios residen en un solo backend Express (no microservicios).
+  - (*) Brechas activas documentadas para remediación posterior:
+    1) Frontend: algunos módulos leen err.response en vez de ApiHttpError.
+    2) Backend: rutas de referencia, resoluciones/foliado e invocar-refirma sin auth completa;
+       tesoreria/casilla/storage pendientes de validarEstadoSesionJwt uniforme;
+       almacén temporal InMemoryAlmacenDocumentosFirmables y pendingCvdPorDocId en RAM.
+end note
+
+@enduml

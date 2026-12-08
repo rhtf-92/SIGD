@@ -86,19 +86,19 @@ export function ProcessStepper({
     );
   }
 
-  // Horizontal (default)
+  // Horizontal (responsive: en móvil se apila limpio sin desbordamiento; en escritorio fila ordenada sin colisiones)
   return (
     <nav aria-label="Progreso del proceso" className={`w-full ${className}`}>
-      <ol className="flex items-center justify-between gap-2 overflow-x-auto py-2">
+      <ol className="flex flex-col md:flex-row md:items-start gap-3 md:gap-1 py-2">
         {steps.map((step, idx) => {
           const isLast = idx === steps.length - 1;
 
           return (
             <li
               key={step.id}
-              className="flex items-center flex-1 min-w-[120px] last:flex-none"
+              className="flex items-start md:flex-1 md:basis-0 md:min-w-0"
             >
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-start gap-2.5 md:gap-2 min-w-0 flex-1">
                 <div
                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold transition ${
                     step.status === "completed"
@@ -120,9 +120,9 @@ export function ProcessStepper({
                   )}
                 </div>
 
-                <div className="min-w-0 pr-2">
+                <div className="min-w-0 flex-1">
                   <p
-                    className={`text-xs font-bold truncate leading-tight ${
+                    className={`text-xs font-bold leading-snug ${
                       step.status === "current"
                         ? "text-suiza-primary"
                         : step.status === "error"
@@ -133,7 +133,7 @@ export function ProcessStepper({
                     {step.title}
                   </p>
                   {step.description && (
-                    <p className="text-[10px] text-slate-400 truncate leading-tight">
+                    <p className="text-[11px] sm:text-[10px] text-slate-500 leading-snug mt-0.5">
                       {step.description}
                     </p>
                   )}
@@ -142,7 +142,7 @@ export function ProcessStepper({
 
               {!isLast && (
                 <div
-                  className={`h-0.5 flex-1 mx-2 ${
+                  className={`hidden md:block h-0.5 w-3 lg:w-4 shrink-0 mt-3.5 mx-1 ${
                     step.status === "completed" ? "bg-emerald-500" : "bg-slate-200"
                   }`}
                   aria-hidden="true"

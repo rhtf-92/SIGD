@@ -31,6 +31,11 @@ export const ROLES_INSTITUCIONALES: readonly RolCanonica[] = [
   'SUPERADMINISTRADOR', 'MESA_PARTES', 'ESPECIALISTA', 'SECRETARIO', 'DIRECTOR', 'ADMINISTRADOR', 'TESORERIA',
 ];
 
+/** Roles autorizados por backend RutaDoc para operar la Bandeja de Expedientes (/expedientes). */
+export const ROLES_BANDEJA_EXPEDIENTES: readonly RolCanonica[] = [
+  'SUPERADMINISTRADOR', 'ADMINISTRADOR', 'DIRECTOR', 'SECRETARIO', 'ESPECIALISTA', 'MESA_PARTES',
+];
+
 export const ROLES_VENTANILLA: readonly RolCanonica[] = ROLES_INSTITUCIONALES;
 export const ROLES_REPORTES: readonly RolCanonica[] = ['DIRECTOR', 'ADMINISTRADOR', 'SUPERADMINISTRADOR'];
 export const ROLES_ADMIN: readonly RolCanonica[] = ['ADMINISTRADOR', 'SUPERADMINISTRADOR'];
@@ -74,7 +79,20 @@ export function rolesPermitidosParaRuta(pathname: string): readonly RolCanonica[
   ) {
     return ROLES_CIUDADANO;
   }
-  if (ruta === '/expedientes' || ruta.startsWith('/expedientes/')) return ROLES_INSTITUCIONALES;
+  if (ruta === '/expedientes') return ROLES_BANDEJA_EXPEDIENTES;
+  if (ruta === '/bandeja-comercial') return ROLES_INSTITUCIONALES;
+  if (ruta === '/entregas-presenciales') return ROLES_BANDEJA_EXPEDIENTES;
+  if (ruta.startsWith('/expedientes/')) return ROLES_INSTITUCIONALES;
+  if (
+    ruta === '/documentos/memorandos' ||
+    ruta.startsWith('/documentos/memorandos/') ||
+    ruta === '/documentos/institucionales' ||
+    ruta.startsWith('/documentos/institucionales/') ||
+    ruta === '/requerimientos-internos' ||
+    ruta.startsWith('/requerimientos-internos/')
+  ) {
+    return ROLES_INSTITUCIONALES;
+  }
   if (ruta === '/tesoreria' || ruta.startsWith('/tesoreria/')) return ROLES_TESORERIA;
   if (ruta === '/reportes' || ruta.startsWith('/reportes/')) return ROLES_REPORTES;
   if (
@@ -128,7 +146,10 @@ export function canAccessRoute(
       ruta === '/tupa' ||
       ruta === '/consulta' ||
       ruta.startsWith('/consulta/') ||
+      ruta === '/consulta-comercial' ||
+      ruta.startsWith('/consulta-comercial/') ||
       ruta === '/validador-cvd' ||
+      ruta.startsWith('/entrega-segura/') ||
       ruta === '/flujo-validez-legal' ||
       ruta === '/solicitud-acceso-tupa' ||
       ruta === '/login' ||
@@ -229,6 +250,7 @@ export const NAV_ITEMS_POR_ROL: Record<RolCanonica, readonly NavItem[]> = {
   MESA_PARTES: [
     { etiqueta: 'Inicio', ruta: '/' },
     { etiqueta: 'Ventanilla Presencial', ruta: '/tramite/ventanilla-presencial' },
+    { etiqueta: 'Entregas Presenciales', ruta: '/entregas-presenciales' },
     { etiqueta: 'Bandeja de Expedientes', ruta: '/expedientes' },
     { etiqueta: 'Catálogo TUPA', ruta: '/tupa' },
     { etiqueta: 'Consulta CUT', ruta: '/consulta' },
@@ -236,12 +258,16 @@ export const NAV_ITEMS_POR_ROL: Record<RolCanonica, readonly NavItem[]> = {
   ESPECIALISTA: [
     { etiqueta: 'Inicio', ruta: '/' },
     { etiqueta: 'Bandeja de Expedientes', ruta: '/expedientes' },
+    { etiqueta: 'Documentos Institucionales', ruta: '/documentos/institucionales' },
+    { etiqueta: 'Requerimientos Internos', ruta: '/requerimientos-internos' },
     { etiqueta: 'Catálogo TUPA', ruta: '/tupa' },
     { etiqueta: 'Consulta CUT', ruta: '/consulta' },
   ],
   SECRETARIO: [
     { etiqueta: 'Inicio', ruta: '/' },
     { etiqueta: 'Bandeja de Expedientes', ruta: '/expedientes' },
+    { etiqueta: 'Documentos Institucionales', ruta: '/documentos/institucionales' },
+    { etiqueta: 'Requerimientos Internos', ruta: '/requerimientos-internos' },
     { etiqueta: 'Catálogo TUPA', ruta: '/tupa' },
     { etiqueta: 'Consulta CUT', ruta: '/consulta' },
   ],
@@ -249,6 +275,8 @@ export const NAV_ITEMS_POR_ROL: Record<RolCanonica, readonly NavItem[]> = {
     { etiqueta: 'Inicio', ruta: '/' },
     { etiqueta: 'Reportes y Tableros', ruta: '/reportes/dashboard' },
     { etiqueta: 'Bandeja de Expedientes', ruta: '/expedientes' },
+    { etiqueta: 'Documentos Institucionales', ruta: '/documentos/institucionales' },
+    { etiqueta: 'Requerimientos Internos', ruta: '/requerimientos-internos' },
     { etiqueta: 'Catálogo TUPA', ruta: '/tupa' },
     { etiqueta: 'Validador CVD', ruta: '/validador-cvd' },
   ],
@@ -256,6 +284,8 @@ export const NAV_ITEMS_POR_ROL: Record<RolCanonica, readonly NavItem[]> = {
     { etiqueta: 'Inicio', ruta: '/' },
     { etiqueta: 'Administración', ruta: '/administracion' },
     { etiqueta: 'Bandeja de Expedientes', ruta: '/expedientes' },
+    { etiqueta: 'Documentos Institucionales', ruta: '/documentos/institucionales' },
+    { etiqueta: 'Requerimientos Internos', ruta: '/requerimientos-internos' },
     { etiqueta: 'Ventanilla Presencial', ruta: '/tramite/ventanilla-presencial' },
     { etiqueta: 'Reportes', ruta: '/reportes/dashboard' },
     { etiqueta: 'Calendario Laboral', ruta: '/calendarizacion-institucional' },

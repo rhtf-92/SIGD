@@ -322,9 +322,9 @@ describe('ExpedienteDetallePage — Seguimiento End-to-End y Custodia Documental
 
     expect(await screen.findByText('EXP-2026-000014')).toBeInTheDocument();
 
-    // Ubicación Actual: Archivo Central (Custodia Física)
-    expect(screen.getByText('Archivo Central (Custodia Física)')).toBeInTheDocument();
-    expect(screen.getByText('Encargado de Archivo Central')).toBeInTheDocument();
+    // Ubicación Actual: Archivo Central (Custodia Pasiva — Historial Inmutable)
+    expect(screen.getByText('Archivo Central (Custodia Pasiva — Historial Inmutable)')).toBeInTheDocument();
+    expect(screen.getByText('Archivo Central (Solo consulta)')).toBeInTheDocument();
     expect(screen.getByText('Trámite concluido (custodia pasiva definitiva)')).toBeInTheDocument();
   });
 });

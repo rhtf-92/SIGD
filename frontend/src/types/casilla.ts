@@ -14,6 +14,12 @@ export type EstadoNotificacion =
   | "DESCARGADA"
   | "ERROR_ENVIO";
 
+export type EstadoDetalladoNotificacion =
+  | "PUESTA_A_DISPOSICION"
+  | "LEIDA"
+  | "DESCARGADA"
+  | "ACUSE_CONFIRMADO";
+
 export type TipoNotificacion =
   | "RESOLUCION"
   | "OFICIO"
@@ -28,8 +34,12 @@ export type PrioridadNotificacion = "NORMAL" | "ALTA" | "URGENTE";
 export interface FirmanteDocumento {
   nombre: string;
   cargo: string;
-  fechaFirma: string;
+  fechaFirma?: string;
+  fechaFirmaIso?: string | null;
   entidadCertificadora?: string;
+  entidad?: string;
+  algoritmo?: string;
+  valido?: boolean;
   selloTiempo?: string;
 }
 
@@ -42,6 +52,7 @@ export interface ActoAdministrativo {
   textoCompleto?: string;
   nombreArchivoPdf: string;
   tamanoArchivo: string;
+  archivoDisponible?: boolean;
   urlDescargaPdf?: string;
   hashIntegridadSha256: string; // SHA-256 del acto administrativo
   cvd: string; // Código de Verificación Digital (CVD-YYYY-TIP-XXXXXX-HASH)
@@ -82,12 +93,15 @@ export interface Notificacion {
   asunto: string;
   tipo: TipoNotificacion;
   estado: EstadoNotificacion;
+  estadoDetallado?: EstadoDetalladoNotificacion;
   prioridad: PrioridadNotificacion;
   unidadEmisora: string; // ej. "Secretaría Académica", "Dirección General"
   responsableEmision?: string;
   fechaDepositoIso: string; // Timestamp ISO-8601 de depósito en buzón
   fechaLecturaIso?: string | null; // Primer acceso
+  fechaDescargaIso?: string | null; // Primera descarga confirmada
   fechaNotificadoIso?: string | null; // Perfeccionamiento con acuse
+  archivoDisponible?: boolean;
   requiereAcuse: boolean;
   actoAdministrativo: ActoAdministrativo;
   acuse?: AcuseNotificacion | null;

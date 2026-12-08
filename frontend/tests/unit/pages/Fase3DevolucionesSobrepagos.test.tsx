@@ -376,7 +376,7 @@ describe('SIGD 2026 — FASE 3: Devoluciones, Sobrepagos y Prevención de Pagos 
     );
 
     // Cambiar a la pestaña de Devoluciones
-    const tabDevoluciones = await screen.findByRole('button', { name: /Devoluciones de Pago \(DEV\)/i });
+    const tabDevoluciones = await screen.findByRole('tab', { name: /Devoluciones de Pago \(DEV\)/i });
     fireEvent.click(tabDevoluciones);
 
     // Debe renderizar la solicitud DEV-2026-000099

@@ -59,6 +59,13 @@ export const CASILLA_ENDPOINTS = {
     `/api/v1/casilla/notificaciones/${id}/documento/descargar`,
 
   /**
+   * POST /api/v1/casilla/notificaciones/:id/descarga
+   * Registra la descarga efectiva del PDF resolutivo (DESCARGADA)
+   */
+  CONFIRMAR_DESCARGA: (id: string) =>
+    `/api/v1/casilla/notificaciones/${id}/descarga`,
+
+  /**
    * GET /api/v1/casilla/notificaciones/:id/acuse/descargar
    * Descarga la cédula oficial de acuse de recibo en PDF
    */
@@ -109,10 +116,10 @@ export const casillaService = {
    * Marca una notificación como LEÍDA tras su apertura en el modal
    */
   async marcarComoLeido(id: string): Promise<Notificacion> {
-    const response = await apiClient.patch<Notificacion>(
+    const response = await apiClient.patch<Notificacion & { notificacion?: Notificacion }>(
       CASILLA_ENDPOINTS.MARCAR_LEIDO(id),
     );
-    return response.data;
+    return response.data?.notificacion ?? response.data;
   },
 
   /**
@@ -181,6 +188,8 @@ export const casillaService = {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+
+    await apiClient.post(CASILLA_ENDPOINTS.CONFIRMAR_DESCARGA(notificacion.id)).catch(() => undefined);
   },
 
   async descargarAcuse(acuse: AcuseNotificacion): Promise<void> {

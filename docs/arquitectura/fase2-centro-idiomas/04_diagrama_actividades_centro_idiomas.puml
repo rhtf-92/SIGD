@@ -1,0 +1,119 @@
+@startuml
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 11
+skinparam roundcorner 8
+skinparam ArrowColor #0F294A
+skinparam ArrowFontColor #1E293B
+
+skinparam swimlane {
+  BorderColor #0F294A
+  TitleBackgroundColor #0F294A
+  TitleFontColor #FFFFFF
+  TitleFontStyle bold
+}
+
+skinparam activity {
+  BackgroundColor #F8FAFC
+  BorderColor #1D4ED8
+  FontColor #0F172A
+  DiamondBackgroundColor #EFF6FF
+  DiamondBorderColor #0F294A
+  StartColor #0F0F0F
+  EndColor #0F294A
+}
+
+skinparam note {
+  BackgroundColor #FEFCE8
+  BorderColor #CA8A04
+  FontColor #713F12
+}
+
+title SIGD Fase 2A (Corregido) — p1-fila-06 (EXP-*) vs p1-fila-09 (SOL-*), B/V Tesorería y Cierre Documental
+
+|Ciudadano|
+start
+:Presenta trámite TUPA;
+if (¿Procedimiento elegido?) then (p1-fila-09 Examen Suficiencia\ngenera_expediente = false)
+  :Registra solicitud **SOL-***\n(Flujo académico preservado) *(EXISTENTE)*;
+else (p1-fila-06 Certificado Inglés\ngenera_expediente = true)
+  :Radica expediente **EXP-*** (CUT)\nEstado FSM: **REGISTRADO** *(EXISTENTE)*;
+endif
+
+|Mesa de Partes / Tesorería (DIR)|
+:Tesorería recauda tasa (S/ 100 o S/ 300)\nEmite recibo interno **REC-*** *(EXISTENTE)*;
+note right
+  **Aclaración B/V vs V.º B.º:**
+  TUPA menciona "Emisión de la B/V" (= posible Boleta de Venta).
+  • **REC-*** es constancia interna SIGD, NO comprobante SUNAT.
+  • **B/V** NO es Visto Bueno (V.º B.º) académico.
+end note
+if (¿Flujo EXP-* en RutaDoc?) then (Sí — p1-fila-06)
+  :Califica requisitos -> **EN_CALIFICACION**\n(Observa/Subsana si falta anexo) *(EXISTENTE)*;
+  :Deriva a **SDA** con Proveído -> **DERIVADO** *(EXISTENTE)*;
+else (No — p1-fila-09 SOL-*)
+  :Continúa en bandeja de solicitud dinámica **SOL-***\n(Preservado sin romper flujo) *(EXISTENTE)*;
+endif
+
+|Gestión Académica / Centro de Idiomas (SDA)|
+:Recepciona atención en ámbito **SDA**\n(EXP-* -> **EN_REVISION** · SOL-* -> **EN_REVISION**);
+:Asigna especialista habilitado por idioma\n(INGLÉS / PORTUGUÉS · sin autoatención) *(PROPUESTO)*;
+
+if (¿Requiere evaluación según regla TUPA?\np1-fila-09: Sí · p1-fila-06: No por defecto) then (Sí — Evaluación requerida)
+  :Programa fecha, hora, modalidad y evaluador\n**[1. Evaluación pendiente]** *(PROPUESTO)*;
+  :Emite Citación (Casilla / SMTP) *(PROPUESTO)*;
+  |Ciudadano|
+  :Recibe citación y acude a fecha programada;
+  |Gestión Académica / Centro de Idiomas (SDA)|
+  :Registra asistencia en fecha de examen;
+  if (¿Asistió?) then (No — Inasistencia)
+    :**[5. Inasistencia]** (NO_ASISTIO) *(PROPUESTO)*;
+    note right
+      SIN vencimientos ni archivado automático.
+      Reprogramación desactivada por defecto.
+    end note
+    if (¿Regla institucional habilita reprogramación?) then (Sí — Cuando corresponda)
+      :**[6. Reprogramación]** (Nuevo intento controlado);
+      detach
+    else (No — Pasa a informe)
+      :Emite Acta de inasistencia + Informe\n**[7. Informe emitido]** *(PROPUESTO)*;
+    endif
+  else (Sí — Evaluado)
+    :**[2. Evaluación realizada]** -> Registra nota;
+    if (¿Resultado?) then (Favorable)
+      :**[3. Aprobado]**;
+    else (Desfavorable)
+      :**[4. Desaprobado]**;
+    endif
+    :Emite **Acta de Evaluación (ACT-*)** + SHA-256;
+    :Emite **Informe Académico (INF-*)**\n**[7. Informe emitido]** *(PROPUESTO)*;
+  endif
+else (No — Certificado p1-fila-06 por antecedentes)
+  :Verifica antecedentes académicos previos\n(Curso aprobado o Acta previa de suficiencia)\n*(Relación opcional evaluación <-> certificado)*;
+  :Emite **Informe Académico (INF-*)**\n(Favorable o Desfavorable motivado)\n**[7. Informe emitido]** *(PROPUESTO)*;
+endif
+
+|Subdirección Académica (SDA)|
+if (¿Procedimiento configurado con V.º B.º opcional?\nrequiere_vb_previo = true · falso por defecto) then (Sí — Opcional validado)
+  :Revisa y registra **Visto Bueno (VB-*)**\n*(Desvinculado de B/V)* *(REQUIERE VALIDACIÓN)*;
+else (No requerido)
+  :Continúa flujo sin compuerta V.º B.º adicional;
+endif
+
+if (¿Competencia resolutiva del procedimiento?) then (SDA / Cierre SOL-*)
+  :Emite acto resolutivo SDA o concluye **SOL-***\n**[8. Actuación administrativa resuelta]** *(RESUELTO / ATENDIDO)*;
+else (DIR — p1-fila-06)
+  :Ejecuta **ENVIAR_A_FIRMA** hacia **DIR** (**EN_FIRMA**);
+  |Dirección General (DIR)|
+  :Emite y firma **Resolución Directoral (RD-*)**\ny autoriza **Certificado (CERT-*)**\n*(Firmantes parametrizables)*;
+  :Ejecuta evento **FIRMA** -> **RESUELTO**\n**[8. Actuación administrativa resuelta]** *(EXISTENTE)*;
+endif
+
+|DocuCore / MinIO / Entrega|
+:Confirma existencia física (**HeadObject** MinIO)\n+ **SHA-256** + **CVD** en /validador-cvd\n**[9. Documento disponible]**;
+:Notifica y entrega por **Casilla**, **SMTP** o **Ticket**\n**[10. Documento entregado]** *(EXISTENTE)*;
+:Cierre manual por operador autorizado (evento **CIERRE**)\n**[11. Expediente archivado]** (**ARCHIVADO**)\n*(Prohibido archivado automático sin norma)*;
+stop
+
+@enduml

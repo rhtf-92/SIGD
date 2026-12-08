@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { crearUsuariosAdminService } from "./usuariosAdmin.service.js";
 import { crearUsuariosAdminController } from "./usuariosAdmin.controller.js";
 import { extraerTokenBearer, verificarTokenAcceso } from "../../core/auth/jwt.service.js";
+import { validarEstadoSesionJwt } from "../../core/auth/session-revocation.guard.js";
 import { UnauthorizedError, ForbiddenError } from "../../shared/domain/errors/index.js";
 
 /**
@@ -44,7 +45,20 @@ export function requireAdminUsuarios(req: Request, _res: Response, next: NextFun
     });
   }
 
+  if (claims.ctx === "PERSONAL") {
+    throw new ForbiddenError({
+      detail: "Se requiere contexto operativo institucional para administrar usuarios.",
+    });
+  }
+
   (req as any).user = claims;
+  const pool = req.app?.locals?.__sigdPool;
+  if (pool) {
+    void validarEstadoSesionJwt(pool, claims, { exigirInstitucional: true })
+      .then(() => next())
+      .catch(next);
+    return;
+  }
   next();
 }
 
@@ -80,6 +94,54 @@ export function crearUsuariosAdminRouter(pool: Pool): Router {
   router.post(
     "/",
     controller.crearUsuario,
+  );
+
+  /**
+   * Búsqueda de persona existente por documento antes de crear otra identidad.
+   */
+  router.get(
+    "/buscar-persona",
+    controller.buscarPersona,
+  );
+
+  /**
+   * Ficha completa de identidad, condición, vínculos, habilitaciones, permisos efectivos y auditoría.
+   */
+  router.get(
+    "/:id/privilegios",
+    controller.obtenerPrivilegios,
+  );
+
+  /**
+   * Otorgamiento opcional de habilitación institucional temporal/vigente.
+   */
+  router.post(
+    "/:id/habilitaciones",
+    controller.otorgarHabilitacion,
+  );
+
+  /**
+   * Activar, suspender o revocar habilitación institucional sin destruir cuenta ni vínculo personal.
+   */
+  router.patch(
+    "/:id/habilitaciones/:habilitacionId/estado",
+    controller.cambiarEstadoHabilitacion,
+  );
+
+  /**
+   * Suspender o reactivar la cuenta completa (operación separada, motivada y auditable).
+   */
+  router.patch(
+    "/:id/estado-cuenta",
+    controller.cambiarEstadoCuenta,
+  );
+
+  /**
+   * Verificar vínculo institucional existente.
+   */
+  router.patch(
+    "/:id/vinculos/:vinculoId/verificar",
+    controller.verificarVinculo,
   );
 
   /**

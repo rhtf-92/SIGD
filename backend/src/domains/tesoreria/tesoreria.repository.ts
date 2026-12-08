@@ -27,7 +27,8 @@ export interface ContextoExpedientePago {
 
 export interface InsertarOrdenPagoParams {
   codigoPago: string;
-  expedienteId: string;
+  expedienteId: string | null;
+  solicitudDinamicaId?: string | null;
   registroVersionId: string | null;
   solicitanteId: string;
   concepto: string;
@@ -157,6 +158,65 @@ export class TesoreriaRepository {
     };
   }
 
+  async obtenerOrdenActivaPorSolicitudDinamica(
+    cliente: PoolClient | Pool,
+    solicitudDinamicaId: string,
+  ): Promise<FilaOrdenPago | null> {
+    const query = `
+      SELECT op.*,
+             sd.codigo_solicitud AS codigo_expediente,
+             sd.codigo_solicitud,
+             pers.id_documento AS dni_solicitante,
+             pers.id_documento AS numero_documento_solicitante,
+             CASE
+               WHEN pers.tipo = 'JURIDICA' THEN 'RUC'
+               WHEN pers.id_documento ~ '^[0-9]{8}$' THEN 'DNI'
+               ELSE 'CE'
+             END AS tipo_documento_solicitante,
+             COALESCE(pn.nombre_completo, pj.razon_social, sd.nombre_solicitante, 'Administrado') AS nombre_solicitante
+        FROM sigd_tra.orden_pago op
+        JOIN sigd_doc.solicitud_tramite_dinamico sd ON sd.id_solicitud = op.solicitud_dinamica_id
+        JOIN sigd_auth.persona pers ON pers.id_persona = op.solicitante_id
+        LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = pers.id_persona
+        LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = pers.id_persona
+       WHERE op.solicitud_dinamica_id = $1::uuid
+         AND op.tipo_orden = 'PRINCIPAL'
+         AND op.estado IN ('PENDIENTE', 'CONFIRMADO')
+       ORDER BY op.fecha_creacion DESC
+       LIMIT 1
+    `;
+    const res = await cliente.query<FilaOrdenPago>(query, [solicitudDinamicaId]);
+    return res.rows[0] ?? null;
+  }
+
+  async obtenerOrdenesPorSolicitudDinamica(
+    cliente: PoolClient | Pool,
+    solicitudDinamicaId: string,
+  ): Promise<FilaOrdenPago[]> {
+    const query = `
+      SELECT op.*,
+             sd.codigo_solicitud AS codigo_expediente,
+             sd.codigo_solicitud,
+             pers.id_documento AS dni_solicitante,
+             pers.id_documento AS numero_documento_solicitante,
+             CASE
+               WHEN pers.tipo = 'JURIDICA' THEN 'RUC'
+               WHEN pers.id_documento ~ '^[0-9]{8}$' THEN 'DNI'
+               ELSE 'CE'
+             END AS tipo_documento_solicitante,
+             COALESCE(pn.nombre_completo, pj.razon_social, sd.nombre_solicitante, 'Administrado') AS nombre_solicitante
+        FROM sigd_tra.orden_pago op
+        JOIN sigd_doc.solicitud_tramite_dinamico sd ON sd.id_solicitud = op.solicitud_dinamica_id
+        JOIN sigd_auth.persona pers ON pers.id_persona = op.solicitante_id
+        LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = pers.id_persona
+        LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = pers.id_persona
+       WHERE op.solicitud_dinamica_id = $1::uuid
+       ORDER BY op.fecha_creacion ASC
+    `;
+    const res = await cliente.query<FilaOrdenPago>(query, [solicitudDinamicaId]);
+    return res?.rows ?? [];
+  }
+
   async obtenerOrdenActivaPorExpediente(
     cliente: PoolClient | Pool,
     expedienteId: string
@@ -244,17 +304,19 @@ export class TesoreriaRepository {
   ): Promise<FilaOrdenPago | null> {
     const query = `
       SELECT op.*,
-             e.codigo_expediente,
-             e.dni_solicitante,
+             COALESCE(e.codigo_expediente, sd.codigo_solicitud) AS codigo_expediente,
+             sd.codigo_solicitud,
+             COALESCE(e.dni_solicitante, pers.id_documento) AS dni_solicitante,
              pers.id_documento AS numero_documento_solicitante,
              CASE
                WHEN pers.tipo = 'JURIDICA' THEN 'RUC'
                WHEN pers.id_documento ~ '^[0-9]{8}$' THEN 'DNI'
                ELSE 'CE'
              END AS tipo_documento_solicitante,
-             COALESCE(pn.nombre_completo, pj.razon_social, 'Administrado') AS nombre_solicitante
+             COALESCE(pn.nombre_completo, pj.razon_social, sd.nombre_solicitante, 'Administrado') AS nombre_solicitante
         FROM sigd_tra.orden_pago op
-        JOIN sigd_tra.expediente e ON e.expediente_id = op.expediente_id
+        LEFT JOIN sigd_tra.expediente e ON e.expediente_id = op.expediente_id
+        LEFT JOIN sigd_doc.solicitud_tramite_dinamico sd ON sd.id_solicitud = (to_jsonb(op)->>'solicitud_dinamica_id')::uuid
         JOIN sigd_auth.persona pers ON pers.id_persona = op.solicitante_id
         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = pers.id_persona
         LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = pers.id_persona
@@ -271,17 +333,19 @@ export class TesoreriaRepository {
   ): Promise<FilaOrdenPago | null> {
     const query = `
       SELECT op.*,
-             e.codigo_expediente,
-             e.dni_solicitante,
+             COALESCE(e.codigo_expediente, sd.codigo_solicitud) AS codigo_expediente,
+             sd.codigo_solicitud,
+             COALESCE(e.dni_solicitante, pers.id_documento) AS dni_solicitante,
              pers.id_documento AS numero_documento_solicitante,
              CASE
                WHEN pers.tipo = 'JURIDICA' THEN 'RUC'
                WHEN pers.id_documento ~ '^[0-9]{8}$' THEN 'DNI'
                ELSE 'CE'
              END AS tipo_documento_solicitante,
-             COALESCE(pn.nombre_completo, pj.razon_social, 'Administrado') AS nombre_solicitante
+             COALESCE(pn.nombre_completo, pj.razon_social, sd.nombre_solicitante, 'Administrado') AS nombre_solicitante
         FROM sigd_tra.orden_pago op
-        JOIN sigd_tra.expediente e ON e.expediente_id = op.expediente_id
+        LEFT JOIN sigd_tra.expediente e ON e.expediente_id = op.expediente_id
+        LEFT JOIN sigd_doc.solicitud_tramite_dinamico sd ON sd.id_solicitud = (to_jsonb(op)->>'solicitud_dinamica_id')::uuid
         JOIN sigd_auth.persona pers ON pers.id_persona = op.solicitante_id
         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = pers.id_persona
         LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = pers.id_persona
@@ -297,6 +361,44 @@ export class TesoreriaRepository {
     cliente: PoolClient,
     datos: InsertarOrdenPagoParams
   ): Promise<FilaOrdenPago> {
+    if (datos.solicitudDinamicaId) {
+      const query = `
+        INSERT INTO sigd_tra.orden_pago (
+          codigo_pago,
+          expediente_id,
+          solicitud_dinamica_id,
+          registro_version_id,
+          solicitante_id,
+          concepto,
+          codigo_tupa,
+          monto,
+          moneda,
+          estado,
+          fecha_vencimiento,
+          fecha_creacion,
+          tipo_orden,
+          motivo_adicional
+        ) VALUES ($1, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8, $9, 'PENDIENTE', $10, COALESCE($11, now()), $12, $13)
+        RETURNING *
+      `;
+      const res = await cliente.query<FilaOrdenPago>(query, [
+        datos.codigoPago,
+        datos.expedienteId,
+        datos.solicitudDinamicaId,
+        datos.registroVersionId,
+        datos.solicitanteId,
+        datos.concepto,
+        datos.codigoTupa,
+        datos.monto,
+        datos.moneda,
+        datos.fechaVencimiento,
+        datos.fechaCreacion ?? null,
+        datos.tipoOrden ?? 'PRINCIPAL',
+        datos.motivoAdicional ?? null,
+      ]);
+      return res.rows[0];
+    }
+
     const query = `
       INSERT INTO sigd_tra.orden_pago (
         codigo_pago,
@@ -413,17 +515,19 @@ export class TesoreriaRepository {
   ): Promise<FilaOrdenPago | null> {
     const query = `
       SELECT op.*,
-             e.codigo_expediente,
-             e.dni_solicitante,
+             COALESCE(e.codigo_expediente, sd.codigo_solicitud) AS codigo_expediente,
+             sd.codigo_solicitud,
+             COALESCE(e.dni_solicitante, pers.id_documento) AS dni_solicitante,
              pers.id_documento AS numero_documento_solicitante,
              CASE
                WHEN pers.tipo = 'JURIDICA' THEN 'RUC'
                WHEN pers.id_documento ~ '^[0-9]{8}$' THEN 'DNI'
                ELSE 'CE'
              END AS tipo_documento_solicitante,
-             COALESCE(pn.nombre_completo, pj.razon_social, 'Administrado') AS nombre_solicitante
+             COALESCE(pn.nombre_completo, pj.razon_social, sd.nombre_solicitante, 'Administrado') AS nombre_solicitante
         FROM sigd_tra.orden_pago op
-        JOIN sigd_tra.expediente e ON e.expediente_id = op.expediente_id
+        LEFT JOIN sigd_tra.expediente e ON e.expediente_id = op.expediente_id
+        LEFT JOIN sigd_doc.solicitud_tramite_dinamico sd ON sd.id_solicitud = (to_jsonb(op)->>'solicitud_dinamica_id')::uuid
         JOIN sigd_auth.persona pers ON pers.id_persona = op.solicitante_id
         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = pers.id_persona
         LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = pers.id_persona
@@ -440,17 +544,19 @@ export class TesoreriaRepository {
   ): Promise<FilaOrdenPago | null> {
     const query = `
       SELECT op.*,
-             e.codigo_expediente,
-             e.dni_solicitante,
+             COALESCE(e.codigo_expediente, sd.codigo_solicitud) AS codigo_expediente,
+             sd.codigo_solicitud,
+             COALESCE(e.dni_solicitante, pers.id_documento) AS dni_solicitante,
              pers.id_documento AS numero_documento_solicitante,
              CASE
                WHEN pers.tipo = 'JURIDICA' THEN 'RUC'
                WHEN pers.id_documento ~ '^[0-9]{8}$' THEN 'DNI'
                ELSE 'CE'
              END AS tipo_documento_solicitante,
-             COALESCE(pn.nombre_completo, pj.razon_social, 'Administrado') AS nombre_solicitante
+             COALESCE(pn.nombre_completo, pj.razon_social, sd.nombre_solicitante, 'Administrado') AS nombre_solicitante
         FROM sigd_tra.orden_pago op
-        JOIN sigd_tra.expediente e ON e.expediente_id = op.expediente_id
+        LEFT JOIN sigd_tra.expediente e ON e.expediente_id = op.expediente_id
+        LEFT JOIN sigd_doc.solicitud_tramite_dinamico sd ON sd.id_solicitud = (to_jsonb(op)->>'solicitud_dinamica_id')::uuid
         JOIN sigd_auth.persona pers ON pers.id_persona = op.solicitante_id
         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = pers.id_persona
         LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = pers.id_persona
@@ -467,17 +573,19 @@ export class TesoreriaRepository {
   ): Promise<FilaOrdenPago | null> {
     const query = `
       SELECT op.*,
-             e.codigo_expediente,
-             e.dni_solicitante,
+             COALESCE(e.codigo_expediente, sd.codigo_solicitud) AS codigo_expediente,
+             sd.codigo_solicitud,
+             COALESCE(e.dni_solicitante, pers.id_documento) AS dni_solicitante,
              pers.id_documento AS numero_documento_solicitante,
              CASE
                WHEN pers.tipo = 'JURIDICA' THEN 'RUC'
                WHEN pers.id_documento ~ '^[0-9]{8}$' THEN 'DNI'
                ELSE 'CE'
              END AS tipo_documento_solicitante,
-             COALESCE(pn.nombre_completo, pj.razon_social, 'Administrado') AS nombre_solicitante
+             COALESCE(pn.nombre_completo, pj.razon_social, sd.nombre_solicitante, 'Administrado') AS nombre_solicitante
         FROM sigd_tra.orden_pago op
-        JOIN sigd_tra.expediente e ON e.expediente_id = op.expediente_id
+        LEFT JOIN sigd_tra.expediente e ON e.expediente_id = op.expediente_id
+        LEFT JOIN sigd_doc.solicitud_tramite_dinamico sd ON sd.id_solicitud = (to_jsonb(op)->>'solicitud_dinamica_id')::uuid
         JOIN sigd_auth.persona pers ON pers.id_persona = op.solicitante_id
         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = pers.id_persona
         LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = pers.id_persona
@@ -542,6 +650,7 @@ export class TesoreriaRepository {
       condiciones.push(`(
         op.codigo_pago ILIKE $${contador} OR
         e.codigo_expediente ILIKE $${contador} OR
+        sd.codigo_solicitud ILIKE $${contador} OR
         pers.id_documento ILIKE $${contador} OR
         pn.nombre_completo ILIKE $${contador} OR
         pj.razon_social ILIKE $${contador} OR
@@ -556,7 +665,8 @@ export class TesoreriaRepository {
     const countQuery = `
       SELECT COUNT(*)::int AS total
         FROM sigd_tra.orden_pago op
-        JOIN sigd_tra.expediente e ON e.expediente_id = op.expediente_id
+        LEFT JOIN sigd_tra.expediente e ON e.expediente_id = op.expediente_id
+        LEFT JOIN sigd_doc.solicitud_tramite_dinamico sd ON sd.id_solicitud = (to_jsonb(op)->>'solicitud_dinamica_id')::uuid
         JOIN sigd_auth.persona pers ON pers.id_persona = op.solicitante_id
         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = pers.id_persona
         LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = pers.id_persona
@@ -567,17 +677,19 @@ export class TesoreriaRepository {
 
     const dataQuery = `
       SELECT op.*,
-             e.codigo_expediente,
-             e.dni_solicitante,
+             COALESCE(e.codigo_expediente, sd.codigo_solicitud) AS codigo_expediente,
+             sd.codigo_solicitud,
+             COALESCE(e.dni_solicitante, pers.id_documento) AS dni_solicitante,
              pers.id_documento AS numero_documento_solicitante,
              CASE
                WHEN pers.tipo = 'JURIDICA' THEN 'RUC'
                WHEN pers.id_documento ~ '^[0-9]{8}$' THEN 'DNI'
                ELSE 'CE'
              END AS tipo_documento_solicitante,
-             COALESCE(pn.nombre_completo, pj.razon_social, 'Administrado') AS nombre_solicitante
+             COALESCE(pn.nombre_completo, pj.razon_social, sd.nombre_solicitante, 'Administrado') AS nombre_solicitante
         FROM sigd_tra.orden_pago op
-        JOIN sigd_tra.expediente e ON e.expediente_id = op.expediente_id
+        LEFT JOIN sigd_tra.expediente e ON e.expediente_id = op.expediente_id
+        LEFT JOIN sigd_doc.solicitud_tramite_dinamico sd ON sd.id_solicitud = (to_jsonb(op)->>'solicitud_dinamica_id')::uuid
         JOIN sigd_auth.persona pers ON pers.id_persona = op.solicitante_id
         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = pers.id_persona
         LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = pers.id_persona

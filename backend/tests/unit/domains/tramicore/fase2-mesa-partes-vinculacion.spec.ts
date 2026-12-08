@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import crypto from 'node:crypto';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Pool, PoolClient } from 'pg';
 import { MesaPartesDigitalService } from '../../../../src/domains/tramicore/mesaPartesDigital.service.js';
 import { VinculacionHistoricaService } from '../../../../src/domains/tramicore/vinculacionHistorica.service.js';
@@ -6,6 +7,7 @@ import { ConsultaPublicaService } from '../../../../src/domains/tramicore/consul
 import { RegistroCiudadanoService } from '../../../../src/domains/identicore/registroCiudadano.service.js';
 import { registroCiudadanoSchema } from '../../../../src/domains/identicore/registro.schemas.js';
 import { NotFoundError, ForbiddenError, ValidationError } from '../../../../src/shared/domain/errors/index.js';
+import { DocumentoStorageService } from '../../../../src/core/storage/documento-storage.service.js';
 import { PDFDocument } from 'pdf-lib';
 
 describe('SIGD 2026 — FASE 2: Mesa Digital Pública, Persona sin Cuenta y Vinculación Histórica', () => {
@@ -15,6 +17,17 @@ describe('SIGD 2026 — FASE 2: Mesa Digital Pública, Persona sin Cuenta y Vinc
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(DocumentoStorageService.prototype, 'subirDocumentoPdf').mockImplementation(
+      async ({ s3Key, buffer, bucket }) => ({
+        s3Bucket: bucket ?? 'sigd-test',
+        s3Key,
+        tamanoBytes: buffer.length,
+        sha256: crypto.createHash('sha256').update(buffer).digest('hex').toLowerCase(),
+        magicBytes: buffer.subarray(0, 4).toString('hex').toUpperCase(),
+        mimeType: 'application/pdf',
+      }),
+    );
+    vi.spyOn(DocumentoStorageService.prototype, 'eliminarObjetoS3').mockResolvedValue(undefined as never);
     mockQuery = vi.fn();
     mockClient = {
       query: mockQuery,
@@ -24,6 +37,10 @@ describe('SIGD 2026 — FASE 2: Mesa Digital Pública, Persona sin Cuenta y Vinc
       connect: vi.fn().mockResolvedValue(mockClient),
       query: mockQuery,
     } as unknown as Pool;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   describe('1. Mesa de Partes Digital Pública (Radicación sin cuenta)', () => {
@@ -115,7 +132,7 @@ describe('SIGD 2026 — FASE 2: Mesa Digital Pública, Persona sin Cuenta y Vinc
       expect(resultado.cut).toBe('EXP-2026-000050');
       expect(resultado.totalFolios).toBe(2);
       expect(resultado.trackingUrl).toContain('EXP-2026-000050');
-      expect(resultado.trackingUrl).toContain('77889900');
+      expect(resultado.trackingUrl).not.toContain('77889900');
 
       // Verificar que el insert de expediente tuvo NULL en id_usuario_creador
       const insertExpQuery = mockQueries.find((q) => q.includes('INSERT INTO sigd_tra.expediente'));
@@ -129,7 +146,9 @@ describe('SIGD 2026 — FASE 2: Mesa Digital Pública, Persona sin Cuenta y Vinc
       expect(insertAsientoQuery).toContain('MESA_VIRTUAL');
 
       // Verificar que NUNCA se intentó insertar en cuenta_usuario
-      const insertCuenta = mockQueries.find((q) => q.includes('sigd_auth.cuenta_usuario'));
+      const insertCuenta = mockQueries.find(
+        (q) => q.includes('INSERT') && q.includes('sigd_auth.cuenta_usuario'),
+      );
       expect(insertCuenta).toBeUndefined();
     });
   });

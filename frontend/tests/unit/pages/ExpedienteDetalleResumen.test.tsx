@@ -143,4 +143,105 @@ describe("ExpedienteDetallePage - Consumo consolidado de /resumen y foliación b
     });
     expect(await screen.findByText("Sin eventos registrados para este expediente.")).toBeInTheDocument();
   });
+
+  it("B. presenta datos institucionales legibles, fechas Lima consistentes y cero UUIDs visibles", async () => {
+    const expUuid = "fb4f6f72-b80f-4fc1-b970-ce3a51024975";
+    const solUuid = "3a5cabb2-52f3-47f2-9e09-582a5bb4b15c";
+    const verUuid = "be8a5473-4426-4634-9f51-128411f23e52";
+
+    vi.spyOn(apiClient, "get").mockImplementation(async (url: string) => {
+      const ruta = new URL(url, "http://localhost:3000").pathname;
+      if (ruta === `/api/v1/expedientes/${expUuid}/resumen`) {
+        return {
+          data: {
+            expediente: {
+              idExpediente: expUuid,
+              cut: "EXP-2026-000036",
+              asunto: "Solicitud de Certificado de Estudios Superiores - DSI",
+              fechaPresentacion: "2026-12-03T22:04:36.752Z",
+              fechaRadicacion: "2026-12-04T13:00:00.000Z",
+              fueraDeHorario: true,
+              canalIngreso: "MESA_VIRTUAL",
+              numeroRegistro: "10126",
+              programaEstudioCodigo: "DSI",
+              programaEstudioNombre: "Desarrollo de Sistemas de Información",
+              modalidadEntrega: "RECOJO_PRESENCIAL",
+              estadoActual: "EN_REVISION",
+              areaActualId: "a0000000-0000-0000-0000-000000000012",
+              areaActualNombre: "Secretaría Académica",
+              areaActualCodigo: "SEC_ACAD",
+              solicitanteId: solUuid,
+              resumenDocumentos: { cantidadDocumentos: 2, totalFolios: 2, cantidadFoliados: 2 },
+              ultimoMovimiento: {
+                idMovimiento: "4cc7b2b3-fd0d-41ce-9d47-70785fee11e1",
+                evento: "RECEPCION",
+                estadoNuevo: "EN_REVISION",
+                fechaHora: "2026-12-03T22:22:57.280Z",
+                usuarioOperadorId: "1079537512412357717",
+                operadorNombre: "Secretario Académico [LABORATORIO]",
+                operadorCargo: "[LABORATORIO] Secretario Académico",
+                operadorRol: "Secretario Académico",
+              },
+            },
+            estado: "EN_REVISION",
+            slaResumen: {
+              estado: "VERDE",
+              diasHabilesRestantes: 15,
+              porcentaje: 0,
+              fechaLimite: "2026-12-25",
+            },
+            foliacionResumen: { cantidadDocumentos: 2, totalFolios: 2, cantidadFoliados: 2 },
+            tupaResumen: {
+              registroVersionId: verUuid,
+              codigo: "p4-fila-06",
+              denominacion: "Certificado de Estudios Superiores (6 Semestres)",
+              clasificacion: "PROCEDIMIENTO_APROBADO",
+              plazoDias: 15,
+              costo: 124,
+              unidadResponsableNombre: "Secretaría Académica",
+              unidadResponsableCodigo: "SEC_ACAD",
+              versionCodigo: "TUPA-2026",
+              versionRevision: 1,
+            },
+            solicitanteResumen: {
+              idPersona: solUuid,
+              nombreCompleto: "Ciudadano Solicitante [LABORATORIO]",
+              tipoDocumento: "DNI",
+              numeroDocumento: "90000010",
+              documentoEnmascarado: "90***010",
+              correo: "ciudadano.lab@sigd-lab.local",
+              condicionInstitucional: "Administrado externo",
+              cuentaVerificada: true,
+            },
+            documentos: [],
+          },
+        } as any;
+      }
+      return { data: {} } as any;
+    });
+
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[`/expedientes/${expUuid}`]}>
+          <Routes>
+            <Route path="/expedientes/:id" element={<ExpedienteDetallePage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText("EXP-2026-000036")).toBeInTheDocument();
+    expect(screen.getAllByText(/Secretaría Académica \(SEC_ACAD\)/i).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Desarrollo de Sistemas de Información \(DSI\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Fuera de horario/i)).toBeInTheDocument();
+    expect(screen.getByText("Administrado externo")).toBeInTheDocument();
+    expect(screen.getByText(/TUPA-2026 · Rev\. 1/i)).toBeInTheDocument();
+    // Fecha civil 2026-12-25 no se desplaza al día anterior (24 dic.) por UTC-5
+    expect(screen.getAllByText(/25 dic\. 2026/i).length).toBeGreaterThan(0);
+
+    // Ningún UUID técnico debe aparecer en el DOM renderizado
+    const uuidRegex = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+    expect(container.textContent).not.toMatch(uuidRegex);
+    expect(container.textContent).not.toContain("1079537512412357717");
+  });
 });

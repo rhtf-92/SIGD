@@ -1,16 +1,30 @@
 import dotenv from 'dotenv';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-dotenv.config();
-dotenv.config({ path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.env') });
+const __archivoServer = fileURLToPath(import.meta.url);
+const __dirServer = path.dirname(__archivoServer);
+const archivoEnvExplicito = (process.env.SIGD_ENV_FILE ?? '').trim();
+if (archivoEnvExplicito) {
+  dotenv.config({ path: path.resolve(__dirServer, '..', archivoEnvExplicito), override: true });
+} else {
+  dotenv.config();
+  dotenv.config({ path: path.resolve(__dirServer, '../.env') });
+}
+
+import { validarAislamientoLaboratorio } from './tools/lab/labIsolationGuard.js';
+if ((process.env.SIGD_LAB_MODE ?? '').trim().toLowerCase() === 'true') {
+  validarAislamientoLaboratorio(process.env, { exigirPuertosLab: true });
+  console.log('[LAB] Guardia de aislamiento verificada: sigd_lab + buckets lab + Redis/2 + Mailpit.');
+}
 
 import { spawn } from 'node:child_process';
 import { crearPool } from './database.js';
 import { construirApp } from './app.js';
 import { API_PREFIX } from './config/rutas.js';
 import { BusSse, HEARTBEAT_SEGUNDOS } from './modules/corelink/sseStream.service.js';
-import { ejecutarMigraciones } from './db/migrate.js';
+import { debeEjecutarMigracionesEnArranque, ejecutarMigraciones } from './db/migrate.js';
 import { OutboxWorker } from './audit/outbox-worker.js';
 import { crearDespachadorPorDefecto } from './audit/despachador-notificaciones.js';
 import { BridgeNotificacion } from './core/realtime/bridge-notificacion.js';
@@ -21,11 +35,22 @@ const databaseUrl =
   process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/sigd_prueba';
 const port = Number(process.env.PORT ?? 3000);
 
+if (process.env.RENDER_EXTERNAL_URL && !process.env.FRONTEND_URL) {
+  process.env.FRONTEND_URL = process.env.RENDER_EXTERNAL_URL;
+}
+if (process.env.RENDER_EXTERNAL_URL && !process.env.DEMO_QR_PUBLIC_URL) {
+  process.env.DEMO_QR_PUBLIC_URL = process.env.RENDER_EXTERNAL_URL;
+}
+
 const pool = crearPool(databaseUrl);
 const busSse = new BusSse();
 
-if (process.env.MIGRATE_ON_BOOT !== 'false') {
+if (debeEjecutarMigracionesEnArranque(process.env)) {
   await ejecutarMigraciones(pool);
+} else {
+  console.log(
+    '[MIGRATE] Ejecución automática en arranque deshabilitada por defecto (use npm run migrate o MIGRATE_ON_BOOT=true).',
+  );
 }
 
 // DOC-01: Verificación estricta fail-fast de conectividad con Redis en producción
@@ -43,8 +68,8 @@ if (process.env.NODE_ENV === 'production') {
 }
 
 const app = construirApp(pool, busSse);
-const servidor = app.listen(port, () => {
-  console.log(`SIGD Backend escuchando en http://localhost:${port}`);
+const servidor = app.listen(port, '0.0.0.0', () => {
+  console.log(`SIGD Backend escuchando en http://0.0.0.0:${port}`);
   console.log(`API canónica: http://localhost:${port}${API_PREFIX}`);
   console.log(`Sondas: http://localhost:${port}/health · http://localhost:${port}/ready`);
 });
@@ -73,9 +98,13 @@ const cicloOutbox = outboxWorker.iniciar();
 cicloOutbox.catch((error: unknown) => console.error('[OUTBOX] El poller terminó con error:', error));
 
 // Refresco inicial no bloqueante de las vistas materializadas MGD si existen datos nuevos
-void new RepositorioMgdAnalytics(pool)
-  .refrescarVistasMgd()
-  .catch((err: unknown) => console.warn('[MGD] Refresco inicial de vistas omitido:', err));
+if ((process.env.SKIP_MGD_REFRESH_ON_BOOT ?? '').trim().toLowerCase() !== 'true') {
+  void new RepositorioMgdAnalytics(pool)
+    .refrescarVistasMgd()
+    .catch((err: unknown) => console.warn('[MGD] Refresco inicial de vistas omitido:', err));
+} else {
+  console.log('[MGD] Refresco inicial de vistas omitido por SKIP_MGD_REFRESH_ON_BOOT=true');
+}
 
 const apagar = (senal: string): void => {
   console.log(`[SERVER] Señal ${senal} recibida; cerrando conexiones SSE.`);
@@ -93,15 +122,31 @@ const __dirname = path.dirname(__filename);
 const frontendDir = path.resolve(__dirname, '../../frontend');
 const viteBin = path.resolve(frontendDir, 'node_modules/vite/bin/vite.js');
 
+const frontendPort = String(process.env.FRONTEND_PORT ?? '5173').trim() || '5173';
+const esLabMode = (process.env.SIGD_LAB_MODE ?? '').trim().toLowerCase() === 'true';
+const skipEmbeddedVite = (process.env.SKIP_EMBEDDED_VITE ?? '').trim().toLowerCase() === 'true';
+const argsVite = [viteBin, '--port', frontendPort, '--host', '0.0.0.0'];
+if (esLabMode) {
+  argsVite.push('--mode', 'lab');
+}
+
 let viteProc: ReturnType<typeof spawn> | null = null;
-try {
-  viteProc = spawn(process.execPath, [viteBin, '--port', '5173', '--host', '0.0.0.0'], {
+if (
+  !skipEmbeddedVite &&
+  process.env.NODE_ENV !== 'production' &&
+  process.env.SERVE_STATIC_FRONTEND !== 'true' &&
+  process.env.DISABLE_EMBEDDED_VITE !== 'true' &&
+  fs.existsSync(viteBin)
+) try {
+  viteProc = spawn(process.execPath, argsVite, {
     cwd: frontendDir,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {
       ...process.env,
       VITE_API_BASE_URL: `http://localhost:${port}${API_PREFIX}`,
+      VITE_API_PROXY_TARGET: `http://127.0.0.1:${port}`,
       VITE_ENABLE_MOCKS: process.env.VITE_ENABLE_MOCKS ?? 'false',
+      ...(esLabMode ? { VITE_LAB_MODE: 'true' } : {}),
     },
   });
 

@@ -94,7 +94,7 @@ describe('SIGD 2026 — FASE 2: Mesa de Partes Digital Pública, Consulta Segura
     });
 
     it('realiza la consulta con ambos parámetros y presenta la información de seguimiento amigable', async () => {
-      vi.mocked(apiClient.get).mockResolvedValueOnce({
+      vi.mocked(apiClient.post).mockResolvedValueOnce({
         data: {
           cut: 'EXP-2026-000020',
           anioFiscal: 2026,
@@ -134,16 +134,16 @@ describe('SIGD 2026 — FASE 2: Mesa de Partes Digital Pública, Consulta Segura
       );
 
       await waitFor(() => {
-        expect(apiClient.get).toHaveBeenCalledWith(
-          '/api/v1/tramites/consulta-publica/EXP-2026-000020',
-          { params: { documento: '45678123' } }
+        expect(apiClient.post).toHaveBeenCalledWith(
+          '/api/v1/tramites/consulta-publica',
+          { cut: 'EXP-2026-000020', documento: '45678123' }
         );
       });
 
       expect(screen.getByText('EXP-2026-000020')).toBeInTheDocument();
       expect(screen.getByText('Subdirección Académica')).toBeInTheDocument();
       expect(screen.getByText(/5 folios certificados/i)).toBeInTheDocument();
-      expect(screen.getByText(/Tasa Pagada/i)).toBeInTheDocument();
+      expect(screen.getByText(/Pago Confirmado/i)).toBeInTheDocument();
       expect(screen.getByText('solicitud.pdf')).toBeInTheDocument();
     });
   });

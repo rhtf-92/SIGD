@@ -21,6 +21,10 @@ export interface FolioExpediente {
 
 export interface RepositorioFoliacionRutaDoc {
   existeExpediente(idExpediente: string): Promise<boolean>;
-  listar(idExpediente: string): Promise<readonly Omit<FolioExpediente,
-    'nombre' | 'tipo' | 'rango' | 'checksumSha256'>[]>;
+  listar(idExpediente: string): Promise<readonly (Omit<FolioExpediente,
+    'nombre' | 'tipo' | 'rango' | 'checksumSha256'> & {
+    nombre?: string | null;
+    tipo?: string | null;
+    checksumSha256?: string | null;
+  })[]>;
 }

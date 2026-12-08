@@ -1385,4 +1385,178 @@ describe('SIGD Fase 5D — Autorización Contextual, Perfiles Operativos, BOLA y
       expect(resultado.scopeAplicado).toBe('GLOBAL_TECNICO');
     });
   });
+
+  // ===========================================================================
+  // 7. ASIGNACIÓN NOMINAL DE ESPECIALISTA EN OTRA UNIDAD (CUSTODIA CRUZADA ACOTADA)
+  // ===========================================================================
+
+  describe('7. Asignación Nominal de Especialista en Otra Unidad', () => {
+    const AREA_SDA_ID = 'a0000000-0000-0000-0000-000000000001';
+    const AREA_CI_ID = 'a0000000-0000-0000-0000-000000000013';
+    const EXPEDIENTE_ASIGNADO_ID = 'a9f76b2c-0169-41e4-9318-79ac1b8f8223';
+    const EXPEDIENTE_NO_ASIGNADO_ID = 'd9f76b2c-0169-41e4-9318-79ac1b8f8299';
+
+    function crearMockEspecialistaAsignado(opciones: { asignarEnBd: boolean; esAdminSigd?: boolean }) {
+      return {
+        query: vi.fn().mockImplementation((sql: string, params?: unknown[]) => {
+          const s = String(sql);
+          if (s.includes('FROM sigd_auth.cuenta_usuario')) {
+            return {
+              rows: [{
+                id_usuario: opciones.esAdminSigd ? USUARIO_ADMIN_ID : USUARIO_ID,
+                usuario: opciones.esAdminSigd ? 'admin_tech_lab' : 'especialista_lab',
+                correo: 'esp@sigd-lab.local',
+                activo: true,
+              }],
+            };
+          }
+          if (s.includes('asignacion_perfil_operativo')) {
+            if (opciones.esAdminSigd) {
+              return {
+                rows: [{
+                  id_asignacion_perfil: ASIGNACION_PERFIL_ID,
+                  perfil_id: 1,
+                  perfil_codigo: 'ADMINISTRADOR_SIGD',
+                  perfil_nombre: 'Administrador SIGD',
+                  area_id: null,
+                  scope: 'GLOBAL_TECNICO',
+                  id_responsabilidad: null,
+                  estado: 'ACTIVO',
+                  vigente_desde: '2026-01-01',
+                  vigente_hasta: null,
+                  permisos: ['ORGANIZACION_GESTIONAR', 'CUENTA_GESTIONAR', 'EXPEDIENTE_VER', 'EXPEDIENTE_ATENDER'],
+                  alcance: null,
+                }],
+              };
+            }
+            return {
+              rows: [{
+                id_asignacion_perfil: ASIGNACION_PERFIL_ID,
+                perfil_id: 4,
+                perfil_codigo: 'GESTOR_AREA_ACADEMICA',
+                perfil_nombre: 'Gestor Área Académica',
+                area_id: AREA_SDA_ID,
+                scope: 'AREA',
+                id_responsabilidad: null,
+                estado: 'ACTIVO',
+                vigente_desde: '2026-01-01',
+                vigente_hasta: null,
+                permisos: [
+                  'EXPEDIENTE_VER',
+                  'EXPEDIENTE_LEER',
+                  'EXPEDIENTE_ATENDER',
+                  'EXPEDIENTE_CALIFICAR',
+                  'EXPEDIENTE_DERIVAR',
+                  'EXPEDIENTE_RESOLVER',
+                ],
+                alcance: null,
+              }],
+            };
+          }
+          if (s.includes('usuario_rol')) {
+            return { rows: [{ codigo: opciones.esAdminSigd ? 'ADMINISTRADOR' : 'ESPECIALISTA' }] };
+          }
+          if (s.includes('sigd_rut.expediente_asignacion')) {
+            const expParam = String(params?.[0] ?? '');
+            if (opciones.asignarEnBd && expParam === EXPEDIENTE_ASIGNADO_ID) {
+              return { rowCount: 1, rows: [{ id_usuario: USUARIO_ID, id_persona: PERSONA_ID }] };
+            }
+            return { rowCount: 0, rows: [] };
+          }
+          return { rows: [] };
+        }),
+      } as unknown as Pool;
+    }
+
+    it('permite EXPEDIENTE_VER y EXPEDIENTE_ATENDER al especialista de SDA solo sobre el expediente con asignación activa en CI', async () => {
+      const service = new AuthorizationService(crearMockEspecialistaAsignado({ asignarEnBd: true }));
+
+      const resVer = await service.autorizar({
+        usuarioId: USUARIO_ID,
+        accion: 'EXPEDIENTE_VER',
+        recurso: {
+          tipo: 'EXPEDIENTE',
+          id: EXPEDIENTE_ASIGNADO_ID,
+          areaId: AREA_CI_ID,
+          areaCustodiaActualId: AREA_CI_ID,
+        },
+      });
+      expect(resVer.autorizado).toBe(true);
+
+      const resAtender = await service.autorizar({
+        usuarioId: USUARIO_ID,
+        accion: 'EXPEDIENTE_ATENDER',
+        recurso: {
+          tipo: 'EXPEDIENTE',
+          id: EXPEDIENTE_ASIGNADO_ID,
+          areaId: AREA_CI_ID,
+          areaCustodiaActualId: AREA_CI_ID,
+        },
+      });
+      expect(resAtender.autorizado).toBe(true);
+    });
+
+    it('deniega EXPEDIENTE_DERIVAR y EXPEDIENTE_RESOLVER aunque exista asignación nominal en CI', async () => {
+      const service = new AuthorizationService(crearMockEspecialistaAsignado({ asignarEnBd: true }));
+
+      const resDerivar = await service.autorizar({
+        usuarioId: USUARIO_ID,
+        accion: 'EXPEDIENTE_DERIVAR',
+        recurso: {
+          tipo: 'EXPEDIENTE',
+          id: EXPEDIENTE_ASIGNADO_ID,
+          areaId: AREA_CI_ID,
+          areaCustodiaActualId: AREA_CI_ID,
+        },
+      });
+      expect(resDerivar.autorizado).toBe(false);
+
+      const resResolver = await service.autorizar({
+        usuarioId: USUARIO_ID,
+        accion: 'EXPEDIENTE_RESOLVER',
+        recurso: {
+          tipo: 'EXPEDIENTE',
+          id: EXPEDIENTE_ASIGNADO_ID,
+          areaId: AREA_CI_ID,
+          areaCustodiaActualId: AREA_CI_ID,
+        },
+      });
+      expect(resResolver.autorizado).toBe(false);
+    });
+
+    it('deniega otro expediente en CI sin fila activa en expediente_asignacion aunque el llamador envíe expedienteAsignadoAUsuarioId falso', async () => {
+      const service = new AuthorizationService(crearMockEspecialistaAsignado({ asignarEnBd: false }));
+
+      const resSpoofed = await service.autorizar({
+        usuarioId: USUARIO_ID,
+        accion: 'EXPEDIENTE_ATENDER',
+        recurso: {
+          tipo: 'EXPEDIENTE',
+          id: EXPEDIENTE_NO_ASIGNADO_ID,
+          areaId: AREA_CI_ID,
+          areaCustodiaActualId: AREA_CI_ID,
+          expedienteAsignadoAUsuarioId: USUARIO_ID,
+        },
+      });
+      expect(resSpoofed.autorizado).toBe(false);
+    });
+
+    it('mantiene segregación para ADMINISTRADOR_SIGD sin otorgar bypass por asignación nominal', async () => {
+      const service = new AuthorizationService(crearMockEspecialistaAsignado({ asignarEnBd: true, esAdminSigd: true }));
+
+      const resAdmin = await service.autorizar({
+        usuarioId: USUARIO_ADMIN_ID,
+        rolesDeclarados: ['ADMINISTRADOR'],
+        accion: 'EXPEDIENTE_ATENDER',
+        recurso: {
+          tipo: 'EXPEDIENTE',
+          id: EXPEDIENTE_ASIGNADO_ID,
+          areaId: AREA_CI_ID,
+          areaCustodiaActualId: AREA_CI_ID,
+        },
+      });
+      expect(resAdmin.autorizado).toBe(false);
+      expect(resAdmin.codigoDenegacion).toBe('PODER_TECNICO_SIN_AUTORIDAD_NEGOCIO');
+    });
+  });
 });

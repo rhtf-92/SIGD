@@ -27,6 +27,9 @@ interface FilaVinculo {
   nombre_tipo: string;
   categoria_actor: string;
   estado: string;
+  verificado?: boolean | null;
+  verificado_en?: Date | string | null;
+  fuente_verificacion?: string | null;
   vigente_desde: Date;
   vigente_hasta: Date | null;
   motivo_finalizacion: string | null;
@@ -78,6 +81,9 @@ function mapearVinculo(fila: FilaVinculo): VinculoInstitucional {
     nombreTipo: fila.nombre_tipo,
     categoriaActor: fila.categoria_actor as CategoriaActor,
     estado: fila.estado as EstadoVinculo,
+    verificado: Boolean(fila.verificado),
+    verificadoEn: aIsoStringNullable(fila.verificado_en ?? null),
+    fuenteVerificacion: fila.fuente_verificacion ?? null,
     vigenteDesde: aIsoString(fila.vigente_desde),
     vigenteHasta: aIsoStringNullable(fila.vigente_hasta),
     motivoFinalizacion: fila.motivo_finalizacion,
@@ -152,7 +158,8 @@ export class VinculoInstitucionalRepository {
          (SELECT codigo FROM sigd_auth.tipo_vinculo_institucional WHERE id_tipo_vinculo = $2) AS codigo_tipo,
          (SELECT nombre FROM sigd_auth.tipo_vinculo_institucional WHERE id_tipo_vinculo = $2) AS nombre_tipo,
          (SELECT categoria_actor FROM sigd_auth.tipo_vinculo_institucional WHERE id_tipo_vinculo = $2) AS categoria_actor,
-         estado, vigente_desde, vigente_hasta, motivo_finalizacion, motivo_anulacion,
+         estado, COALESCE(verificado, FALSE) AS verificado, verificado_en, fuente_verificacion,
+         vigente_desde, vigente_hasta, motivo_finalizacion, motivo_anulacion,
          anulado_en, anulado_por, creado_en, actualizado_en`,
       [params.personaId, params.idTipoVinculo, params.vigenteDesde, params.vigenteHasta, params.estado],
     );
@@ -175,7 +182,8 @@ export class VinculoInstitucionalRepository {
       `SELECT
          v.id_vinculo, v.id_persona, v.id_tipo_vinculo,
          t.codigo AS codigo_tipo, t.nombre AS nombre_tipo, t.categoria_actor,
-         v.estado, v.vigente_desde, v.vigente_hasta, v.motivo_finalizacion,
+         v.estado, COALESCE(v.verificado, FALSE) AS verificado, v.verificado_en, v.fuente_verificacion,
+         v.vigente_desde, v.vigente_hasta, v.motivo_finalizacion,
          v.motivo_anulacion, v.anulado_en, v.anulado_por, v.creado_en, v.actualizado_en
        FROM sigd_auth.vinculo_institucional v
        JOIN sigd_auth.tipo_vinculo_institucional t ON v.id_tipo_vinculo = t.id_tipo_vinculo
@@ -210,7 +218,8 @@ export class VinculoInstitucionalRepository {
       `SELECT
          v.id_vinculo, v.id_persona, v.id_tipo_vinculo,
          t.codigo AS codigo_tipo, t.nombre AS nombre_tipo, t.categoria_actor,
-         v.estado, v.vigente_desde, v.vigente_hasta, v.motivo_finalizacion,
+         v.estado, COALESCE(v.verificado, FALSE) AS verificado, v.verificado_en, v.fuente_verificacion,
+         v.vigente_desde, v.vigente_hasta, v.motivo_finalizacion,
          v.motivo_anulacion, v.anulado_en, v.anulado_por, v.creado_en, v.actualizado_en
        FROM sigd_auth.vinculo_institucional v
        JOIN sigd_auth.tipo_vinculo_institucional t ON v.id_tipo_vinculo = t.id_tipo_vinculo

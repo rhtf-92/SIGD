@@ -205,7 +205,7 @@ describe('Mesa de Partes Digital — Paso 3: Documentos, Anexos y Requisitos TUP
     vi.clearAllMocks();
   });
 
-  it('1. Certificado de Inglés (p1-fila-06): muestra Solicitud Principal (Art. 113 LPAG — D.S. 006-2026-JUS), separa financieros e internos, y no muestra descargas falsas', async () => {
+  it('1. Certificado de Inglés (p1-fila-06): permite 0 archivos al no tener adjuntos obligatorios, separa financieros e internos, y no muestra descargas falsas', async () => {
     vi.spyOn(procedService, 'obtenerCatalogoProcedimientosTupa').mockResolvedValueOnce([
       mockProcedimientoIngles as any,
     ]);
@@ -249,27 +249,25 @@ describe('Mesa de Partes Digital — Paso 3: Documentos, Anexos y Requisitos TUP
       expect(screen.getByText('Documentos y requisitos')).toBeInTheDocument();
     });
 
-    // A) Solicitud Principal Obligatoria según Art. 113 LPAG (D.S. 006-2026-JUS)
-    expect(screen.getByText(/1\. Solicitud o Escrito de Petición \(Documento Principal\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Base legal: Art\. 113 del TUO de la Ley N° 27444/i)).toBeInTheDocument();
+    // A) NO exige solicitud PDF duplicada ni muestra textos técnicos de homologación pendiente
+    expect(screen.queryByText(/1\. Solicitud o Escrito de Petición \(Documento Principal\)/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Este procedimiento no exige documentos adjuntos obligatorios/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Homologación TUPA pendiente/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/No se requieren documentos adjuntos obligatorios/i)).toBeInTheDocument();
 
-    // B) Requisitos documentales específicos: comunica que no hay adicionales en TUPA
-    expect(screen.getByText(/Este procedimiento no contempla requisitos documentales específicos adicionales conforme al TUPA oficial vigente/i)).toBeInTheDocument();
+    // B) Derecho de trámite separado y simplificado
+    expect(screen.getByText(/Derecho de Trámite en Tesorería/i)).toBeInTheDocument();
+    expect(screen.getByText(/La boleta se adjuntará o validará una vez realizado el pago en Tesorería/i)).toBeInTheDocument();
 
-    // C) Requisitos Financieros separados
-    expect(screen.getByText(/Información Financiera y Orden de Pago Oficial/i)).toBeInTheDocument();
-    expect(screen.getByText(/Pago en el Área de Tesorería/i)).toBeInTheDocument();
-    expect(screen.getByText(/El pago previo no es obligatorio para presentar su trámite/i)).toBeInTheDocument();
-
-    // D) Actuaciones Internas separadas
-    expect(screen.getByText(/Actuaciones y Verificaciones Internas Institucionales/i)).toBeInTheDocument();
+    // C) Gestión interna separada en línea compacta
+    expect(screen.getByText(/Gestión Interna Institucional/i)).toBeInTheDocument();
     expect(screen.getByText(/Emisión de la B\/V/i)).toBeInTheDocument();
 
-    // E) No muestra botones de descarga falsos
+    // D) No muestra botones de descarga falsos
     expect(screen.queryByText(/Descargar plantilla oficial/i)).not.toBeInTheDocument();
   });
 
-  it('2. Bloquea avance a Paso 4 si falta la solicitud principal u obligatorios y muestra error explícito', async () => {
+  it('2. Permite continuar con cero archivos en p1-fila-06 (sin obligatorios) y bloquea cuando sí hay requisito obligatorio homologado', async () => {
     vi.spyOn(procedService, 'obtenerCatalogoProcedimientosTupa').mockResolvedValueOnce([
       mockProcedimientoIngles as any,
     ]);
@@ -294,16 +292,18 @@ describe('Mesa de Partes Digital — Paso 3: Documentos, Anexos y Requisitos TUP
     fireEvent.change(screen.getByPlaceholderText('987654321'), { target: { value: '987654321' } });
     fireEvent.click(screen.getByRole('button', { name: /Continuar: Elegir trámite/i }));
 
-    // Paso 2 -> Paso 3
+    // Paso 2 -> Paso 3 (p1-fila-06 Certificado de Inglés NO pide Programa de estudios)
     await waitFor(() => screen.getByRole('button', { name: /Continuar: Adjuntar documentos/i }));
     fireEvent.click(screen.getByRole('button', { name: /Continuar: Adjuntar documentos/i }));
 
     // Paso 3
     await waitFor(() => screen.getByText('Documentos y requisitos'));
 
-    // Botón Continuar deshabilitado si no hay adjuntos
+    // Botón Continuar HABILITADO con 0 archivos cuando no existen adjuntos obligatorios
     const btnContinuar = screen.getByRole('button', { name: /Continuar: Revisar y presentar/i });
-    expect(btnContinuar).toBeDisabled();
+    expect(btnContinuar).not.toBeDisabled();
+    fireEvent.click(btnContinuar);
+    await waitFor(() => expect(screen.getByText('Confirmación de la solicitud')).toBeInTheDocument());
   });
 
   it('3. Procedimiento con obligatorios y opcionales: distingue badges, asocia idRequisito y no muestra descarga inactiva', async () => {
@@ -331,8 +331,11 @@ describe('Mesa de Partes Digital — Paso 3: Documentos, Anexos y Requisitos TUP
     fireEvent.change(screen.getByPlaceholderText('987654321'), { target: { value: '987654321' } });
     fireEvent.click(screen.getByRole('button', { name: /Continuar: Elegir trámite/i }));
 
-    // Paso 2 -> Paso 3
-    await waitFor(() => screen.getByRole('button', { name: /Continuar: Adjuntar documentos/i }));
+    // Paso 2 -> Paso 3 (p5-fila-21 requiere seleccionar Programa de estudios)
+    await waitFor(() => screen.getByLabelText(/Programa de estudios/i));
+    fireEvent.change(screen.getByLabelText(/Programa de estudios/i), {
+      target: { value: 'DSI' },
+    });
     fireEvent.click(screen.getByRole('button', { name: /Continuar: Adjuntar documentos/i }));
 
     // Paso 3
@@ -427,8 +430,8 @@ describe('Mesa de Partes Digital — Paso 3: Documentos, Anexos y Requisitos TUP
     // Paso 3
     await waitFor(() => screen.getByText('Documentos y requisitos'));
 
-    // Simular carga de archivo PDF para la Solicitud Principal
-    const inputSolicitud = screen.getByLabelText(/Adjuntar Solicitud en PDF/i);
+    // Simular carga de archivo PDF de respaldo opcional, cálculo de folios (F. 1 a 2)
+    const inputSolicitud = screen.getByLabelText(/Adjuntar documento de respaldo en PDF/i);
     const fakeFile = new File(['%PDF-1.4 mock content'], 'solicitud_ingles.pdf', {
       type: 'application/pdf',
     });
@@ -452,5 +455,40 @@ describe('Mesa de Partes Digital — Paso 3: Documentos, Anexos y Requisitos TUP
       expect(screen.getByText(/2 folios/i)).toBeInTheDocument();
       expect(screen.getByText(/Declaración Jurada de Veracidad/i)).toBeInTheDocument();
     });
+  });
+
+  it('6. Recupera catálogo TUPA al entrar a Paso 2 si falló en montaje inicial y muestra botón Reintentar ante fallo persistente', async () => {
+    const spyCatalogo = vi
+      .spyOn(procedService, 'obtenerCatalogoProcedimientosTupa')
+      .mockRejectedValueOnce(new Error('Backend aún arrancando'))
+      .mockRejectedValueOnce(new Error('Backend aún no responde'))
+      .mockResolvedValueOnce([mockProcedimientoIngles as any]);
+
+    render(
+      <MemoryRouter initialEntries={['/mesa-partes']}>
+        <Routes>
+          <Route path="/mesa-partes" element={<MesaPartesDigitalPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(spyCatalogo).toHaveBeenCalledTimes(1));
+    await waitFor(() => screen.getByPlaceholderText('45872315'));
+    fireEvent.change(screen.getByPlaceholderText('45872315'), { target: { value: '45872315' } });
+    fireEvent.change(screen.getByPlaceholderText('ejemplo@correo.com'), {
+      target: { value: 'solicitante@test.pe' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('987654321'), { target: { value: '987654321' } });
+    fireEvent.click(screen.getByRole('button', { name: /Continuar: Elegir trámite/i }));
+
+    // Al entrar a Paso 2 reintenta automáticamente una vez y si vuelve a fallar muestra mensaje + botón Reintentar carga
+    await waitFor(() => expect(spyCatalogo).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Reintentar carga/i })).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/No se encontraron trámites coincidentes/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Reintentar carga/i }));
+    await waitFor(() => expect(screen.getByText('Certificado de Inglés')).toBeInTheDocument());
   });
 });

@@ -13,7 +13,7 @@ export default function MainLayout({ children }: MainLayoutProps) {
     <div className="min-h-screen min-h-dvh bg-[#edf8ff] text-slate-900 flex flex-col selection:bg-blue-100 selection:text-blue-900 overflow-x-hidden">
       {/* 1. Header Institucional Oficial */}
       <HeaderInstitucional />
-      <div className="flex-1 w-full flex flex-col">
+      <div className="flex-1 w-full min-w-0 flex flex-col">
         {children}
       </div>
 

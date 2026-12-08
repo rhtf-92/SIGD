@@ -15,18 +15,58 @@ const titulosMovimiento: Record<string, string> = {
   ARCHIVAR: 'Expediente archivado',
 };
 
-function eventoDeMovimiento(actuacion: Omit<ActuacionTrazabilidad, 'duracionMs' | 'duracionMinutos'>): EventoTrazabilidad {
+function eventoDeMovimiento(
+  actuacion: Omit<ActuacionTrazabilidad, 'duracionMs' | 'duracionMinutos'>,
+  paraPublico = false,
+): EventoTrazabilidad {
   const destino = actuacion.areaDestinoNombre?.trim();
+  const origen = actuacion.areaAnteriorNombre?.trim();
+  const esRecepcionInicial =
+    actuacion.evento === 'RECEPCION' &&
+    actuacion.estadoAnterior === 'REGISTRADO' &&
+    actuacion.estadoNuevo === 'RECEPCIONADO';
+  const esRecepcionFormal =
+    actuacion.evento === 'RECEPCION' &&
+    actuacion.estadoNuevo === 'EN_REVISION';
+
+  const partesDetalle: string[] = [];
+  if (origen && destino && origen !== destino) {
+    partesDetalle.push(`${origen} → ${destino}`);
+  } else if (destino) {
+    partesDetalle.push(`Custodia: ${destino}`);
+  }
+  if (actuacion.estadoRecepcion === 'EN_TRANSITO_PENDIENTE_RECEPCION') {
+    partesDetalle.push('En tránsito (recepción pendiente)');
+  } else if (esRecepcionInicial) {
+    partesDetalle.push('Recepción automática inicial');
+  } else if (actuacion.estadoRecepcion === 'RECIBIDO') {
+    partesDetalle.push('Recibido formalmente');
+  }
+  if (!paraPublico && actuacion.motivo) {
+    partesDetalle.push(`Motivo: ${actuacion.motivo}`);
+  }
+  if (!paraPublico && actuacion.documentoRelacionado) {
+    partesDetalle.push(`Doc.: ${actuacion.documentoRelacionado}`);
+  }
+  if (!paraPublico && actuacion.acuseRecepcionCodigo) {
+    partesDetalle.push(`Acuse: ${actuacion.acuseRecepcionCodigo}`);
+  }
+
+  const titulo =
+    actuacion.evento === 'DERIVACION' && destino
+      ? `Derivado a ${destino}`
+      : esRecepcionFormal && destino
+        ? `Recepción formal en ${destino}`
+        : actuacion.evento === 'RECEPCION' && destino
+          ? `Recepción inicial en ${destino}`
+          : titulosMovimiento[actuacion.evento] ?? 'Actuación administrativa registrada';
+
   return {
     id: `MOVIMIENTO:${actuacion.movimientoId}`,
     tipo: 'MOVIMIENTO',
     fechaHora: actuacion.fechaHora,
-    titulo: actuacion.evento === 'DERIVACION' && destino
-      ? `Derivado a ${destino}`
-      : actuacion.evento === 'RECEPCION' && destino
-        ? `Recibido por ${destino}`
-        : titulosMovimiento[actuacion.evento] ?? 'Actuación administrativa registrada',
-    detalle: null,
+    titulo,
+    detalle: partesDetalle.length > 0 ? partesDetalle.join(' · ') : null,
   };
 }
 
@@ -49,8 +89,11 @@ export class ServicioTrazabilidadRutaDoc {
     });
     // La actuación abierta no tiene duración de ciclo cerrada; no se extiende a “ahora”.
     if (eventosOrigen === null) return { expedienteId: idExpediente, actuaciones };
+    const esCiudadano =
+      actor.roles.length > 0 &&
+      actor.roles.every((rol) => ['CIUDADANO', 'ESTUDIANTE'].includes(rol.toUpperCase()));
     const eventosUnicos = new Map<string, EventoTrazabilidad>();
-    for (const evento of [...eventosOrigen, ...historial.map(eventoDeMovimiento)]) {
+    for (const evento of [...eventosOrigen, ...historial.map((h) => eventoDeMovimiento(h, esCiudadano))]) {
       eventosUnicos.set(evento.id, evento);
     }
     const prioridad: Record<EventoTrazabilidad['tipo'], number> = {
@@ -76,8 +119,6 @@ export class ServicioTrazabilidadRutaDoc {
       || prioridad[a.tipo] - prioridad[b.tipo]
       || compararSecuencia(a, b)
       || a.id.localeCompare(b.id));
-    const esCiudadano = actor.roles.includes('CIUDADANO') &&
-      !actor.roles.some((rol) => rol !== 'CIUDADANO');
     return { expedienteId: idExpediente, actuaciones: esCiudadano ? [] : actuaciones, eventos };
   }
 }

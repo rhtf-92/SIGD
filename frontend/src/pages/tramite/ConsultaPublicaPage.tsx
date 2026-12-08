@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
+import { TicketRecojoComprobante } from '../../components/tramite/TicketRecojoComprobante';
 import {
   FileText,
   Image as ImageIcon,
@@ -15,6 +16,11 @@ import { Input } from '../../components/ui/Input';
 import { Badge } from '../../components/ui/Badge';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { ProcessStepper, type ProcessStep } from '../../components/ui/ProcessStepper';
+import { RecorridoTramiteStepper } from '../../components/expedientes/RecorridoTramiteStepper';
+import type { RecorridoInstitucionalDto } from '../expedientes/rutadoc/rutadoc.service';
+import { ConsultaCutIllustration } from '../../components/tramite/ConsultaCutIllustration';
+import SubsanacionCiudadanaModal from '../../components/tramite/SubsanacionCiudadanaModal';
+import { subsanacionCiudadanaService } from '../../services/subsanacionCiudadana.service';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { TechnicalDetails } from '../../components/ui/TechnicalDetails';
 import { SkeletonCard } from '../../components/ui/Skeleton';
@@ -33,6 +39,50 @@ export interface DtoProveidoPublico {
   resumen: string;
 }
 
+export type EstadoNotificacionPublica =
+  | 'NO_EMITIDA'
+  | 'PUESTA_A_DISPOSICION'
+  | 'ENVIADO_SMTP_SIN_CONFIRMAR_LECTURA'
+  | 'LEIDA'
+  | 'DESCARGADA'
+  | 'ACUSE_CONFIRMADO'
+  | 'ERROR_ENVIO';
+
+export interface DtoTicketRecojoPublico {
+  codigoRecojo: string;
+  tipoDocumento: string;
+  unidadResponsable: string;
+  fechaDisponibilidad: string;
+  instrucciones: string;
+  estado: 'DISPONIBLE_RECOJO' | 'ENTREGADO' | 'ANULADO';
+  fechaEntrega: string | null;
+  receptorTipo: string | null;
+  qrUrlConsulta: string;
+}
+
+export interface DtoResultadoPublico {
+  resolucionEmitida: boolean;
+  estadoResolucion: string | null;
+  numeroResolucion: string | null;
+  archivoDisponible: boolean;
+  cvd: string | null;
+  notificacionEmitida: boolean;
+  estadoNotificacion: EstadoNotificacionPublica;
+  entregaEfectivaAcreditada: boolean;
+  requiereIdentificacionAdicionalParaDescarga: boolean;
+  canalEntregaDisponible:
+    | 'CASILLA_VINCULADA'
+    | 'DIGITAL_EMAIL_VERIFICADO'
+    | 'RECOJO_PRESENCIAL_TICKET'
+    | 'VINCULACION_O_VENTANILLA';
+  canalCorreoVerificable: boolean;
+  modalidadEntrega?: 'CASILLA_CUENTA' | 'DIGITAL_EMAIL' | 'RECOJO_PRESENCIAL' | 'NO_DEFINIDA';
+  correoVerificado?: boolean;
+  estadoEnvioSmtp?: 'NO_APLICA' | 'PENDIENTE' | 'ACEPTADO_SMTP' | 'FALLIDO' | 'NO_CONFIGURADO';
+  smtpAceptadoEn?: string | null;
+  ticketRecojo?: DtoTicketRecojoPublico | null;
+}
+
 export interface DtoConsultaPublica {
   cut: string;
   anioFiscal: number;
@@ -47,12 +97,14 @@ export interface DtoConsultaPublica {
   areaActual?: string;
   pasoSiguiente: string;
   estadoPago: string;
+  resultadoPublico?: DtoResultadoPublico | null;
   administrado?: {
     documentoEnmascarado?: string | null;
     nombreEnmascarado?: string | null;
   };
   documentos: DtoDocumentoPublico[];
   proveidos: DtoProveidoPublico[];
+  recorridoPublico?: RecorridoInstitucionalDto | null;
   mensajeLegal: string;
 }
 
@@ -78,6 +130,46 @@ export default function ConsultaPublicaPage() {
   const [resultado, setResultado] = useState<DtoConsultaPublica | null>(null);
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [descargandoTicketPdf, setDescargandoTicketPdf] = useState(false);
+
+  // Flujo de verificación OTP para subsanación pública sin cuenta
+  const [correoOtp, setCorreoOtp] = useState('');
+  const [verificacionOtpId, setVerificacionOtpId] = useState<string | null>(null);
+  const [codigoOtp, setCodigoOtp] = useState('');
+  const [cargandoOtp, setCargandoOtp] = useState(false);
+  const [errorOtp, setErrorOtp] = useState<string | null>(null);
+  const [mensajeOtp, setMensajeOtp] = useState<string | null>(null);
+  const [accesoSubsanacion, setAccesoSubsanacion] = useState<{
+    cut: string;
+    expedienteId: string;
+    tokenSubsanacion: string;
+    abierto: boolean;
+  } | null>(null);
+
+  const handleDescargarTicketPdf = async () => {
+    if (!resultado?.cut || !documentoInput.trim()) return;
+    setDescargandoTicketPdf(true);
+    try {
+      const resp = await apiClient.post(
+        '/api/v1/tramites/consulta-publica/ticket-pdf',
+        { cut: resultado.cut, documento: documentoInput.trim().replace(/[-\s]/g, '') },
+        { responseType: 'blob' },
+      );
+      const blob = new Blob([resp.data], { type: 'application/pdf' });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Ticket_Recojo_${resultado.cut}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      setError('No se pudo descargar el comprobante PDF del ticket en este momento.');
+    } finally {
+      setDescargandoTicketPdf(false);
+    }
+  };
 
   useEffect(() => {
     if (cut) {
@@ -85,10 +177,12 @@ export default function ConsultaPublicaPage() {
       const docParam = searchParams.get('documento');
       if (docParam) {
         setDocumentoInput(docParam);
-        consultar(cut, docParam);
+        // Limpiar documento de la barra de direcciones/historial (Protección Ley 29733)
+        navigate(`/consulta/${encodeURIComponent(cut)}`, { replace: true });
+        void consultar(cut, docParam);
       }
     }
-  }, [cut, searchParams]);
+  }, [cut, searchParams, navigate]);
 
   const consultar = async (codigoCut: string, documento: string) => {
     const trimmedCut = codigoCut.trim().toUpperCase();
@@ -108,13 +202,16 @@ export default function ConsultaPublicaPage() {
     setError(null);
 
     try {
-      const res = await apiClient.get<DtoConsultaPublica>(
-        `/api/v1/tramites/consulta-publica/${encodeURIComponent(trimmedCut)}`,
-        {
-          params: { documento: trimmedDoc },
-        }
-      );
+      const res = await apiClient.post<DtoConsultaPublica>('/api/v1/tramites/consulta-publica', {
+        cut: trimmedCut,
+        documento: trimmedDoc,
+      });
       setResultado(res.data);
+      setAccesoSubsanacion((prev) => (prev && prev.cut === res.data.cut ? prev : null));
+      setVerificacionOtpId(null);
+      setCodigoOtp('');
+      setErrorOtp(null);
+      setMensajeOtp(null);
     } catch {
       setResultado(null);
       setError(
@@ -139,30 +236,74 @@ export default function ConsultaPublicaPage() {
     const trimmedCut = cutInput.trim().toUpperCase();
     const trimmedDoc = documentoInput.trim().replace(/[-\s]/g, '');
 
-    navigate(`/consulta/${encodeURIComponent(trimmedCut)}?documento=${encodeURIComponent(trimmedDoc)}`);
-    consultar(trimmedCut, trimmedDoc);
+    navigate(`/consulta/${encodeURIComponent(trimmedCut)}`);
+    void consultar(trimmedCut, trimmedDoc);
   };
 
   const formatearEstadoPago = (estado: string) => {
-    switch (estado) {
+    switch ((estado || '').toUpperCase()) {
       case 'PAGADO':
       case 'CONFIRMADO':
-        return { label: 'Tasa Pagada', variant: 'success' as const };
+        return { label: 'Pago Confirmado', variant: 'success' as const };
       case 'PENDIENTE':
       case 'PENDIENTE_PAGO':
+      case 'PENDIENTE_ORDEN':
         return { label: 'Pago Pendiente', variant: 'warning' as const };
+      case 'RECHAZADO':
+      case 'ANULADO':
+      case 'VENCIDO':
+        return { label: 'Pago No Confirmado', variant: 'warning' as const };
+      case 'GRATUITO':
+        return { label: 'Procedimiento Gratuito', variant: 'neutral' as const };
       case 'EXONERADO':
+        return { label: 'Exonerado', variant: 'neutral' as const };
       case 'NO_APLICA':
+      case 'NO_VERIFICADO':
       default:
-        return { label: 'Gratuito / No Aplica', variant: 'neutral' as const };
+        return { label: 'Estado de pago por verificar', variant: 'neutral' as const };
     }
   };
 
-  // Construir etapas de progreso psicológico real
+  const describirNotificacionPublica = (rp?: DtoResultadoPublico | null): string => {
+    if (!rp || !rp.resolucionEmitida) {
+      return 'Pendiente de emisión de resolución';
+    }
+    if (!rp.archivoDisponible) {
+      return 'Resolución registrada; documento PDF pendiente de disponibilidad en repositorio';
+    }
+    switch (rp.estadoNotificacion) {
+      case 'ACUSE_CONFIRMADO':
+        return rp.ticketRecojo?.estado === 'ENTREGADO'
+          ? 'Documento entregado físicamente al receptor autorizado'
+          : 'Notificación y acuse digital confirmados';
+      case 'DESCARGADA':
+        return 'Documento descargado por el titular';
+      case 'LEIDA':
+        return 'Leída en Casilla Electrónica (descarga/acuse pendientes)';
+      case 'ENVIADO_SMTP_SIN_CONFIRMAR_LECTURA':
+        return 'Aviso enviado por correo SMTP (lectura y descarga aún no confirmadas)';
+      case 'PUESTA_A_DISPOSICION':
+        return 'Puesta a disposición en sede digital (entrega al titular pendiente)';
+      case 'ERROR_ENVIO':
+        return 'Puesta a disposición con incidencia de canal externo';
+      case 'NO_EMITIDA':
+      default:
+        return rp.ticketRecojo?.estado === 'DISPONIBLE_RECOJO'
+          ? 'Disponible para recojo presencial mediante ticket (no entregado aún)'
+          : 'Resolución emitida; notificación digital pendiente';
+    }
+  };
+
+  // Construir etapas de progreso real sin inferencias optimistas
   const calcularEtapas = (r: DtoConsultaPublica): ProcessStep[] => {
     const estado = (r.estadoTramite || '').toUpperCase();
     const pago = (r.estadoPago || '').toUpperCase();
-    const pagoCompletado = pago === 'CONFIRMADO' || pago === 'PAGADO' || pago === 'EXONERADO' || pago === 'NO_APLICA';
+    const pagoCompletado =
+      pago === 'CONFIRMADO' || pago === 'PAGADO' || pago === 'GRATUITO' || pago === 'EXONERADO';
+    const rp = r.resultadoPublico;
+    const resolucionLista = rp
+      ? rp.resolucionEmitida && rp.archivoDisponible
+      : estado === 'RESUELTO' || estado === 'ATENDIDO';
 
     return [
       {
@@ -174,7 +315,13 @@ export default function ConsultaPublicaPage() {
       {
         id: '2',
         title: 'Pago institucional',
-        description: pagoCompletado ? 'Arancel confirmado' : 'Pendiente de pago',
+        description: pagoCompletado
+          ? pago === 'GRATUITO'
+            ? 'Procedimiento gratuito'
+            : 'Arancel confirmado en Tesorería'
+          : pago === 'PENDIENTE' || pago === 'PENDIENTE_PAGO' || pago === 'PENDIENTE_ORDEN'
+            ? 'Pendiente de pago o confirmación'
+            : 'Por verificar en Tesorería',
         status: pagoCompletado ? 'completed' : 'current',
       },
       {
@@ -186,31 +333,43 @@ export default function ConsultaPublicaPage() {
             ? 'completed'
             : estado === 'OBSERVADO'
             ? 'error'
-            : estado === 'EN_TRAMITE' || estado === 'ASIGNADO' || estado === 'EN_REVISION'
+            : estado === 'EN_TRAMITE' || estado === 'ASIGNADO' || estado === 'EN_REVISION' || estado === 'EN PROCESO'
             ? 'current'
             : 'pending',
       },
       {
         id: '4',
-        title: 'Pendiente de resolución',
-        description: 'Acto resolutivo formal',
-        status:
-          estado === 'RESUELTO' || estado === 'ARCHIVADO'
+        title: 'Acto resolutivo',
+        description: rp
+          ? rp.resolucionEmitida
+            ? rp.numeroResolucion
+              ? `Emitido (${rp.numeroResolucion})`
+              : 'Acto resolutivo suscrito'
+            : 'En elaboración o firma'
+          : estado === 'RESUELTO' || estado === 'ARCHIVADO'
+            ? 'Acto resolutivo registrado'
+            : 'Pendiente de resolución',
+        status: rp
+          ? rp.resolucionEmitida
+            ? 'completed'
+            : estado === 'POR_FIRMAR' || estado === 'EN_FIRMA'
+              ? 'current'
+              : 'pending'
+          : estado === 'RESUELTO' || estado === 'ARCHIVADO'
             ? 'completed'
             : estado === 'POR_FIRMAR'
-            ? 'current'
-            : 'pending',
+              ? 'current'
+              : 'pending',
       },
       {
         id: '5',
         title: 'Resultado disponible',
-        description: 'Notificación oficial emitida',
-        status:
-          estado === 'RESUELTO' || estado === 'ATENDIDO'
-            ? 'completed'
-            : estado === 'RECHAZADO'
-            ? 'error'
-            : 'pending',
+        description: describirNotificacionPublica(rp),
+        status: resolucionLista
+          ? 'completed'
+          : estado === 'RECHAZADO'
+          ? 'error'
+          : 'pending',
       },
     ];
   };
@@ -305,15 +464,7 @@ export default function ConsultaPublicaPage() {
             </form>
 
             <div className="hidden lg:flex lg:col-span-4 justify-center items-center p-2">
-              <img
-                src={consultaCutImg}
-                alt="Consulta CUT SIGD"
-                width={176}
-                height={176}
-                loading="lazy"
-                decoding="async"
-                className="h-44 w-auto object-contain drop-shadow-xs aspect-square"
-              />
+              <ConsultaCutIllustration className="h-44 w-auto drop-shadow-xs" />
             </div>
           </div>
 
@@ -366,10 +517,14 @@ export default function ConsultaPublicaPage() {
             <div className="bg-slate-50/80 px-6 py-4 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
               <div>
                 <span className="font-bold uppercase tracking-wider text-slate-400 block text-[10px]">
-                  Área Responsable
+                  {resultado.areaActual ? 'Área Responsable' : 'Canal de Ingreso / Atención'}
                 </span>
                 <p className="font-bold text-slate-900 mt-0.5 text-sm">
-                  {resultado.areaActual ?? 'Área de Trámite General'}
+                  {resultado.areaActual
+                    ? resultado.areaActual
+                    : resultado.canalRecepcion === 'VENTANILLA_PRESENCIAL'
+                      ? 'Ventanilla Presencial (IESTP Suiza)'
+                      : 'Mesa de Partes Digital (área interna en reserva)'}
                 </p>
               </div>
 
@@ -394,12 +549,189 @@ export default function ConsultaPublicaPage() {
               </div>
             </div>
 
-            {/* 3. Progreso por Etapas Reales (ProcessStepper) */}
-            <div className="p-6 border-b border-slate-200">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-4">
-                Progreso del Procedimiento
-              </h3>
-              <ProcessStepper steps={calcularEtapas(resultado)} />
+            {/* 3. Progreso por Etapas Reales (Recorrido Institucional o ProcessStepper) */}
+            <div className="p-6 border-b border-slate-200 space-y-5">
+              {resultado.recorridoPublico ? (
+                <RecorridoTramiteStepper
+                  recorrido={resultado.recorridoPublico}
+                  modoPublico
+                />
+              ) : (
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-4">
+                    Progreso del Procedimiento
+                  </h3>
+                  <ProcessStepper steps={calcularEtapas(resultado)} />
+                </div>
+              )}
+
+              {resultado.resultadoPublico && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-4 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        Entrega Segura de Resultado Oficial
+                      </p>
+                      <p className="text-sm font-bold text-slate-900 mt-0.5">
+                        {describirNotificacionPublica(resultado.resultadoPublico)}
+                      </p>
+                    </div>
+                    {resultado.resultadoPublico.numeroResolucion && (
+                      <Badge variant="info" className="font-mono">
+                        {resultado.resultadoPublico.numeroResolucion}
+                      </Badge>
+                    )}
+                  </div>
+
+                  {/* Desglose explícito y separado (Fase 5) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-lg border border-slate-200 bg-white p-3">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">Resultado emitido</span>
+                      <span className="font-semibold text-slate-900">
+                        {resultado.resultadoPublico.resolucionEmitida
+                          ? resultado.resultadoPublico.numeroResolucion || 'Emitido y firmado'
+                          : 'Pendiente de emisión'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">Modalidad de entrega</span>
+                      <span className="font-semibold text-slate-900">
+                        {resultado.resultadoPublico.modalidadEntrega === 'DIGITAL_EMAIL'
+                          ? resultado.resultadoPublico.correoVerificado
+                            ? 'Correo verificado (Sin cuenta)'
+                            : 'Correo declarado sin verificar'
+                          : resultado.resultadoPublico.modalidadEntrega === 'RECOJO_PRESENCIAL'
+                            ? 'Recojo presencial con ticket'
+                            : resultado.resultadoPublico.modalidadEntrega === 'CASILLA_CUENTA'
+                              ? 'Casilla Electrónica SIGD'
+                              : 'No definida'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">Disponibilidad</span>
+                      <span className="font-semibold text-slate-900">
+                        {!resultado.resultadoPublico.resolucionEmitida
+                          ? 'No emitido'
+                          : !resultado.resultadoPublico.archivoDisponible
+                            ? 'Archivo PDF pendiente en repositorio'
+                            : resultado.resultadoPublico.ticketRecojo?.estado === 'ENTREGADO'
+                              ? 'Entregado físicamente'
+                              : resultado.resultadoPublico.ticketRecojo?.estado === 'DISPONIBLE_RECOJO'
+                                ? 'Disponible para recojo'
+                                : resultado.resultadoPublico.entregaEfectivaAcreditada
+                                  ? 'Accedido / Descargado por titular'
+                                  : 'Disponible (entrega al titular pendiente)'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {resultado.resultadoPublico.estadoEnvioSmtp &&
+                    resultado.resultadoPublico.estadoEnvioSmtp !== 'NO_APLICA' && (
+                      <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-700">
+                        <strong>Estado envío de correo SMTP:</strong>{' '}
+                        {resultado.resultadoPublico.estadoEnvioSmtp === 'ACEPTADO_SMTP'
+                          ? `Aceptado por servidor SMTP${resultado.resultadoPublico.smtpAceptadoEn ? ` el ${new Date(resultado.resultadoPublico.smtpAceptadoEn).toLocaleString('es-PE')}` : ''}. No acredita lectura ni descarga hasta verificación del titular.`
+                          : resultado.resultadoPublico.estadoEnvioSmtp === 'NO_CONFIGURADO'
+                            ? 'Servidor SMTP no configurado en este entorno.'
+                            : resultado.resultadoPublico.estadoEnvioSmtp === 'FALLIDO'
+                              ? 'Error en el envío SMTP (en reintento o requiere canal alternativo).'
+                              : 'Pendiente de despacho.'}
+                      </div>
+                    )}
+
+                  {resultado.resultadoPublico.resolucionEmitida &&
+                  !resultado.resultadoPublico.archivoDisponible ? (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
+                      La resolución figura registrada, pero el archivo PDF firmado todavía no se encuentra disponible en el repositorio documental institucional.
+                    </div>
+                  ) : resultado.resultadoPublico.resolucionEmitida ? (
+                    <p className="text-slate-700 leading-relaxed">
+                      {resultado.resultadoPublico.entregaEfectivaAcreditada
+                        ? 'El titular acreditado ya registró acceso o recepción formal del documento oficial.'
+                        : 'El acto resolutivo está emitido y firmado digitalmente, pendiente de entrega o acceso del titular.'}
+                    </p>
+                  ) : (
+                    <p className="text-slate-700 leading-relaxed">
+                      El documento resolutivo aún no se encuentra emitido ni disponible para descarga.
+                    </p>
+                  )}
+
+                  {resultado.resultadoPublico.ticketRecojo && (
+                    <TicketRecojoComprobante
+                      ticket={{
+                        cut: resultado.cut,
+                        ...resultado.resultadoPublico.ticketRecojo,
+                      }}
+                      onDescargarPdf={handleDescargarTicketPdf}
+                      descargandoPdf={descargandoTicketPdf}
+                    />
+                  )}
+
+                  {resultado.resultadoPublico.canalEntregaDisponible === 'DIGITAL_EMAIL_VERIFICADO' && (
+                    <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-slate-800">
+                      El envío digital se realiza al correo verificado con enlace temporal seguro. Revise su bandeja de entrada o spam e ingrese su documento de identidad en el enlace recibido para descargar el documento.
+                    </div>
+                  )}
+
+                  {resultado.resultadoPublico.canalEntregaDisponible === 'VINCULACION_O_VENTANILLA' &&
+                    resultado.resultadoPublico.resolucionEmitida && (
+                      <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3 space-y-1.5 text-slate-800">
+                        <p className="font-semibold text-blue-950">
+                          Este trámite fue presentado sin cuenta ciudadana ni correo verificado (protección de documentos personales — Ley N° 29733):
+                        </p>
+                        <ul className="list-disc pl-4 space-y-1 text-slate-700">
+                          <li>
+                            <strong>Opción 1 (Digital):</strong> Ingrese o regístrese en su cuenta SIGD, vaya a{' '}
+                            <Link to="/mis-expedientes" className="font-semibold text-blue-700 hover:underline">
+                              Mis Expedientes
+                            </Link>{' '}
+                            y solicite la vinculación formal del código <span className="font-mono font-semibold">{resultado.cut}</span> para acceder al PDF desde{' '}
+                            <Link to="/casilla" className="font-semibold text-blue-700 hover:underline">
+                              Casilla Electrónica
+                            </Link>.
+                          </li>
+                          <li>
+                            <strong>Opción 2 (Presencial):</strong> Acuda a Secretaría Académica o Mesa de Partes del IESTP «Suiza» presentando su documento de identidad original y el código CUT.
+                          </li>
+                        </ul>
+                      </div>
+                    )}
+
+                  {resultado.resultadoPublico.canalEntregaDisponible === 'CASILLA_VINCULADA' && (
+                    <div className="flex flex-wrap gap-2">
+                      <Link
+                        to="/casilla"
+                        className="inline-flex items-center rounded-lg bg-suiza-primary px-3 py-1.5 font-semibold text-white hover:bg-suiza-hover transition"
+                      >
+                        Ir a Casilla Electrónica
+                      </Link>
+                      <Link
+                        to="/mis-expedientes"
+                        className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 transition"
+                      >
+                        Ver en Mis Expedientes
+                      </Link>
+                    </div>
+                  )}
+
+                  {resultado.resultadoPublico.cvd && (
+                    <div className="pt-1 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="text-slate-600">
+                        CVD registrado:{' '}
+                        <span className="font-mono font-semibold text-slate-900">
+                          {resultado.resultadoPublico.cvd}
+                        </span>
+                      </span>
+                      <Link
+                        to={`/validador-cvd?cvd=${encodeURIComponent(resultado.resultadoPublico.cvd)}`}
+                        className="font-semibold text-blue-700 hover:underline"
+                      >
+                        Verificar autenticidad del documento →
+                      </Link>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* 4. Próximo Paso y Datos del Solicitante */}
@@ -412,6 +744,156 @@ export default function ConsultaPublicaPage() {
                   {resultado.pasoSiguiente}
                 </p>
               </div>
+
+              {(resultado.estadoTramite === 'OBSERVADO' || resultado.estadoTramite === 'SUBSANADO') && (
+                <div className="rounded-xl border-2 border-amber-300 bg-amber-50/70 p-4 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-amber-900 block">
+                        {resultado.estadoTramite === 'OBSERVADO'
+                          ? '⚠ Trámite Observado — Subsanación en Línea'
+                          : '✓ Subsanación Registrada — Ver Constancia'}
+                      </span>
+                      <p className="text-slate-700 mt-0.5">
+                        {resultado.estadoTramite === 'OBSERVADO'
+                          ? 'Valida tu identidad mediante código OTP enviado a tu correo registrado para consultar el detalle exacto de la observación y enviar tu subsanación.'
+                          : 'Valida tu identidad con código OTP para consultar el detalle de la subsanación enviada y descargar tu constancia PDF.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {accesoSubsanacion && accesoSubsanacion.cut === resultado.cut ? (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAccesoSubsanacion((prev) => (prev ? { ...prev, abierto: true } : prev))
+                        }
+                        className="rounded-xl bg-amber-600 hover:bg-amber-700 px-4 py-2 font-bold text-white shadow-xs transition cursor-pointer"
+                      >
+                        {resultado.estadoTramite === 'OBSERVADO'
+                          ? 'Abrir Formulario de Subsanación →'
+                          : 'Ver Subsanación y Descargar Constancia →'}
+                      </button>
+                    </div>
+                  ) : !verificacionOtpId ? (
+                    <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                      <input
+                        type="email"
+                        value={correoOtp}
+                        onChange={(e) => setCorreoOtp(e.target.value)}
+                        placeholder="Ingresa el correo electrónico registrado en tu trámite"
+                        aria-label="Correo registrado para verificación OTP"
+                        className="flex-1 rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-amber-600 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={cargandoOtp}
+                        onClick={async () => {
+                          setErrorOtp(null);
+                          setMensajeOtp(null);
+                          if (!correoOtp.trim()) {
+                            setErrorOtp('Ingresa el correo electrónico registrado en el trámite.');
+                            return;
+                          }
+                          setCargandoOtp(true);
+                          try {
+                            const r = await subsanacionCiudadanaService.solicitarAccesoPublico(
+                              resultado.cut,
+                              {
+                                numeroDocumento: documentoInput.trim().replace(/[-\s]/g, ''),
+                                correo: correoOtp.trim(),
+                              },
+                            );
+                            setVerificacionOtpId(r.verificacionId);
+                            setMensajeOtp(
+                              r.smtpAceptado
+                                ? `Se envió un código de 6 dígitos a ${r.correo}. Revisa tu correo e ingrésalo para continuar.`
+                                : r.mensaje,
+                            );
+                          } catch (err: unknown) {
+                            const msg =
+                              (err as { response?: { data?: { message?: string; detail?: string } } })?.response?.data?.message ||
+                              (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+                              'No se pudo enviar el código de verificación.';
+                            setErrorOtp(msg);
+                          } finally {
+                            setCargandoOtp(false);
+                          }
+                        }}
+                        className="rounded-lg bg-amber-600 hover:bg-amber-700 px-4 py-2 font-bold text-white transition disabled:opacity-60 cursor-pointer shrink-0"
+                      >
+                        {cargandoOtp ? 'Enviando código...' : 'Solicitar código OTP'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2 pt-1">
+                      {mensajeOtp && (
+                        <p className="text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                          {mensajeOtp}
+                        </p>
+                      )}
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={codigoOtp}
+                          onChange={(e) => setCodigoOtp(e.target.value)}
+                          maxLength={6}
+                          placeholder="Código OTP de 6 dígitos"
+                          aria-label="Código OTP de 6 dígitos"
+                          className="flex-1 rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-mono text-slate-900 focus:border-amber-600 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={cargandoOtp}
+                          onClick={async () => {
+                            setErrorOtp(null);
+                            if (!/^[0-9]{6}$/.test(codigoOtp.trim())) {
+                              setErrorOtp('El código OTP debe tener exactamente 6 dígitos numéricos.');
+                              return;
+                            }
+                            setCargandoOtp(true);
+                            try {
+                              const conf = await subsanacionCiudadanaService.confirmarAccesoPublico(
+                                resultado.cut,
+                                {
+                                  numeroDocumento: documentoInput.trim().replace(/[-\s]/g, ''),
+                                  correo: correoOtp.trim(),
+                                  verificacionId: verificacionOtpId,
+                                  codigo: codigoOtp.trim(),
+                                },
+                              );
+                              setAccesoSubsanacion({
+                                cut: conf.cut,
+                                expedienteId: conf.expedienteId,
+                                tokenSubsanacion: conf.tokenSubsanacion,
+                                abierto: true,
+                              });
+                            } catch (err: unknown) {
+                              const msg =
+                                (err as { response?: { data?: { message?: string; detail?: string } } })?.response?.data?.message ||
+                                (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+                                'Código OTP incorrecto o expirado.';
+                              setErrorOtp(msg);
+                            } finally {
+                              setCargandoOtp(false);
+                            }
+                          }}
+                          className="rounded-lg bg-blue-700 hover:bg-blue-800 px-4 py-2 font-bold text-white transition disabled:opacity-60 cursor-pointer shrink-0"
+                        >
+                          {cargandoOtp ? 'Verificando...' : 'Confirmar y Abrir Observación'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {errorOtp && (
+                    <p role="alert" className="text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                      {errorOtp}
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                 <div>
@@ -511,6 +993,22 @@ export default function ConsultaPublicaPage() {
               </div>
             )}
           </section>
+        )}
+
+        {accesoSubsanacion && accesoSubsanacion.abierto && (
+          <SubsanacionCiudadanaModal
+            isOpen={accesoSubsanacion.abierto}
+            expedienteId={accesoSubsanacion.expedienteId}
+            tokenSubsanacion={accesoSubsanacion.tokenSubsanacion}
+            onClose={() =>
+              setAccesoSubsanacion((prev) => (prev ? { ...prev, abierto: false } : prev))
+            }
+            onSubsanadoSuccess={() => {
+              if (resultado?.cut && documentoInput.trim()) {
+                void consultar(resultado.cut, documentoInput);
+              }
+            }}
+          />
         )}
       </div>
     </main>

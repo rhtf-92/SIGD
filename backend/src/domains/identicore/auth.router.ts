@@ -22,6 +22,7 @@ import { Router, type Request, type Response } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { firmarTokenAcceso, extraerTokenBearer, verificarTokenAcceso } from '../../core/auth/jwt.service.js';
+import { validarEstadoSesionJwt } from '../../core/auth/session-revocation.guard.js';
 import { AppError, UnauthorizedError } from '../../shared/domain/errors/index.js';
 import { Argon2Service } from './argon2.service.js';
 import { loginRateLimiter } from '../../middleware/rate-limiter.middleware.js';
@@ -45,6 +46,298 @@ function hashRefreshToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
+const ORDEN_JERARQUIA_ROL_SQL = `CASE r.codigo
+  WHEN 'SUPERADMINISTRADOR' THEN 0 WHEN 'ADMINISTRADOR' THEN 1 WHEN 'DIRECTOR' THEN 2
+  WHEN 'SECRETARIO' THEN 3 WHEN 'ESPECIALISTA' THEN 4
+  WHEN 'TESORERIA' THEN 5 WHEN 'MESA_PARTES' THEN 5 WHEN 'CIUDADANO' THEN 6 ELSE 7 END`;
+
+interface VinculoResumenAuth {
+  idVinculo: string;
+  codigo: string;
+  nombre: string;
+  categoriaActor: string;
+  estado: string;
+  verificado: boolean;
+  fuenteVerificacion: string | null;
+}
+
+interface HabilitacionResumenAuth {
+  habilitacionId: string;
+  rolCodigo: string;
+  areaId: string | null;
+  facultades: string[];
+  ambitoDelegado: Record<string, unknown>;
+  fechaInicio: string;
+  fechaFin: string | null;
+  motivo: string;
+}
+
+interface CapacidadesContextoUsuario {
+  condicionActor: 'EXTERNO' | 'INTERNO';
+  tieneCapacidadInstitucional: boolean;
+  rolInstitucional?: string;
+  areaIdInstitucional?: string | null;
+  perfiles: string[];
+  permisos: string[];
+  vinculos: VinculoResumenAuth[];
+  habilitacionesActivas: HabilitacionResumenAuth[];
+  ambitoDelegado: Record<string, unknown>;
+  contextosDisponibles: Array<{
+    tipo: 'PERSONAL' | 'INSTITUCIONAL';
+    descripcion: string;
+    rol?: string;
+    areaId?: string;
+    perfiles?: string[];
+  }>;
+}
+
+/**
+ * Resuelve condición del actor, vínculos institucionales verificados, habilitaciones
+ * laborales/operativas vigentes, perfiles y delegaciones activas para descubrimiento
+ * seguro de contextos y sincronización de sesión.
+ */
+async function resolverCapacidadesUsuario(
+  pool: Pool,
+  idUsuario: string,
+  idPersona: string | null,
+  fallbackRol?: string | null,
+  fallbackAreaId?: string | null,
+  condicionCuentaDirecta?: string | null,
+): Promise<CapacidadesContextoUsuario> {
+  const safeQuery = async <T = any>(sql: string, params: any[]): Promise<{ rows: T[] }> => {
+    try {
+      const r = await pool.query(sql, params);
+      return r && Array.isArray(r.rows) ? (r as { rows: T[] }) : { rows: [] };
+    } catch {
+      return { rows: [] };
+    }
+  };
+
+  let condicionActor: 'EXTERNO' | 'INTERNO' =
+    condicionCuentaDirecta === 'INTERNO' ? 'INTERNO' : 'EXTERNO';
+  let vinculos: VinculoResumenAuth[] = [];
+  let habilitacionesActivas: HabilitacionResumenAuth[] = [];
+  let sistemaHabilitacionesActivo = false;
+  let tieneHistorialHabilitacion = false;
+
+  const { rows: rolesRows } = await safeQuery<{ codigo: string; area_id: string | null }>(
+    `SELECT r.codigo, ur.area_id
+       FROM sigd_org.usuario_rol ur
+       JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id
+      WHERE ur.id_usuario = $1::uuid
+        AND ur.vigente_desde <= now()
+        AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+      ORDER BY ${ORDEN_JERARQUIA_ROL_SQL}`,
+    [idUsuario],
+  );
+
+  const { rows: perfilesRows } = await safeQuery<{
+    codigo: string;
+    area_id: string | null;
+    scope: string;
+    permisos: string[];
+  }>(
+    `SELECT p.codigo,
+            ap.area_id,
+            ap.scope,
+            COALESCE(
+              array_agg(ps.codigo) FILTER (WHERE ps.codigo IS NOT NULL),
+              '{}'::text[]
+            ) AS permisos
+       FROM sigd_org.asignacion_perfil_operativo ap
+       JOIN sigd_org.perfil_operativo p ON p.perfil_id = ap.perfil_id
+       LEFT JOIN sigd_org.perfil_permiso pp ON pp.perfil_id = p.perfil_id
+       LEFT JOIN sigd_org.permiso_sistema ps ON ps.permiso_id = pp.permiso_id
+      WHERE ap.id_usuario = $1::uuid
+        AND ap.estado = 'ACTIVO'
+        AND p.vigente = TRUE
+        AND ap.vigente_desde <= now()
+        AND (ap.vigente_hasta IS NULL OR ap.vigente_hasta > now())
+      GROUP BY ap.id_asignacion_perfil, p.codigo, ap.area_id, ap.scope`,
+    [idUsuario],
+  );
+
+  const permisosSet = new Set<string>(perfilesRows.flatMap((p) => p.permisos ?? []));
+  const { rows: delegRows } = await safeQuery<{ tipo_actuacion: string | null }>(
+    `SELECT UPPER(COALESCE(rt.alcance->>'tipoActuacion', '')) AS tipo_actuacion
+       FROM sigd_org.responsabilidad_temporal rt
+      WHERE (rt.id_usuario = $1::uuid OR ($2::uuid IS NOT NULL AND rt.id_persona = $2::uuid))
+        AND rt.estado = 'ACTIVO'
+        AND rt.tipo_responsabilidad = 'DELEGACION'
+        AND rt.vigente_desde <= now()
+        AND (rt.vigente_hasta IS NULL OR rt.vigente_hasta > now())`,
+    [idUsuario, idPersona],
+  );
+
+  for (const del of delegRows) {
+    if (del.tipo_actuacion === 'DERIVACION' || del.tipo_actuacion === 'TODAS') {
+      permisosSet.add('EXPEDIENTE_DERIVAR');
+    }
+    if (del.tipo_actuacion === 'FIRMA' || del.tipo_actuacion === 'TODAS') {
+      permisosSet.add('FIRMA_FIRMAR');
+    }
+  }
+
+  const { rows: asigRows } = await safeQuery<{ area_id: string }>(
+    `SELECT a.area_id
+       FROM sigd_org.asignacion_personal a
+      WHERE (a.id_usuario = $1::uuid OR ($2::uuid IS NOT NULL AND a.id_persona = $2::uuid))
+        AND a.estado = 'ACTIVO'
+        AND a.vigente_desde <= now()
+        AND (a.vigente_hasta IS NULL OR a.vigente_hasta > now())`,
+    [idUsuario, idPersona],
+  );
+
+  if (idPersona) {
+    const vincRes = await safeQuery<{
+      id_vinculo: string;
+      codigo: string;
+      nombre: string;
+      categoria_actor: string;
+      estado: string;
+      verificado: boolean;
+      fuente_verificacion: string | null;
+    }>(
+      `SELECT vi.id_vinculo, tv.codigo, tv.nombre, tv.categoria_actor,
+              vi.estado, COALESCE(vi.verificado, FALSE) AS verificado, vi.fuente_verificacion
+         FROM sigd_auth.vinculo_institucional vi
+         JOIN sigd_auth.tipo_vinculo_institucional tv ON tv.id_tipo_vinculo = vi.id_tipo_vinculo
+        WHERE vi.id_persona = $1::uuid
+          AND vi.estado = 'ACTIVO'
+          AND (vi.vigente_hasta IS NULL OR vi.vigente_hasta > now())
+        ORDER BY vi.verificado DESC, vi.creado_en DESC`,
+      [idPersona],
+    );
+    vinculos = vincRes.rows.map((v) => ({
+      idVinculo: v.id_vinculo,
+      codigo: v.codigo,
+      nombre: v.nombre,
+      categoriaActor: v.categoria_actor,
+      estado: v.estado,
+      verificado: Boolean(v.verificado),
+      fuenteVerificacion: v.fuente_verificacion ?? null,
+    }));
+  }
+
+  const metaHabRes = await safeQuery<{
+    sistema_habilitaciones_activo: boolean;
+    tiene_historial_habilitacion: boolean;
+  }>(
+    `SELECT EXISTS (SELECT 1 FROM sigd_org.habilitacion_institucional) AS sistema_habilitaciones_activo,
+            EXISTS (SELECT 1 FROM sigd_org.habilitacion_institucional WHERE id_usuario = $1::uuid) AS tiene_historial_habilitacion`,
+    [idUsuario],
+  );
+  sistemaHabilitacionesActivo = Boolean(metaHabRes.rows[0]?.sistema_habilitaciones_activo);
+  tieneHistorialHabilitacion = Boolean(metaHabRes.rows[0]?.tiene_historial_habilitacion);
+
+  if (sistemaHabilitacionesActivo) {
+    const habRes = await safeQuery<{
+      habilitacion_id: string;
+      rol_codigo: string;
+      area_id: string | null;
+      facultades: unknown;
+      ambito_delegado: unknown;
+      fecha_inicio: Date;
+      fecha_fin: Date | null;
+      motivo: string;
+    }>(
+      `SELECT h.habilitacion_id, r.codigo AS rol_codigo, h.area_id,
+              h.facultades, h.ambito_delegado, h.fecha_inicio, h.fecha_fin, h.motivo
+         FROM sigd_org.habilitacion_institucional h
+         JOIN sigd_org.rol_sistema r ON r.rol_id = h.rol_id
+        WHERE h.id_usuario = $1::uuid
+          AND h.estado = 'ACTIVA'
+          AND h.fecha_inicio <= clock_timestamp()
+          AND (h.fecha_fin IS NULL OR h.fecha_fin > clock_timestamp())
+        ORDER BY ${ORDEN_JERARQUIA_ROL_SQL}, h.creado_en DESC`,
+      [idUsuario],
+    );
+    habilitacionesActivas = habRes.rows.map((h) => ({
+      habilitacionId: h.habilitacion_id,
+      rolCodigo: h.rol_codigo,
+      areaId: h.area_id ?? null,
+      facultades: Array.isArray(h.facultades) ? h.facultades.map((f) => String(f)) : [],
+      ambitoDelegado:
+        h.ambito_delegado && typeof h.ambito_delegado === 'object'
+          ? (h.ambito_delegado as Record<string, unknown>)
+          : {},
+      fechaInicio: new Date(h.fecha_inicio).toISOString(),
+      fechaFin: h.fecha_fin ? new Date(h.fecha_fin).toISOString() : null,
+      motivo: h.motivo,
+    }));
+  }
+
+  for (const hab of habilitacionesActivas) {
+    for (const fac of hab.facultades) {
+      permisosSet.add(fac);
+    }
+  }
+
+  // Regla estricta cuando el sistema de habilitaciones está activo (BD real):
+  // ser ESTUDIANTE, EGRESADO, TITULADO, POSTULANTE o DOCENTE sin habilitación institucional vigente
+  // NO concede acceso institucional ni bandeja de expedientes.
+  const capacidadPorTablaHabilitacion = habilitacionesActivas.length > 0;
+  const capacidadLegacySinTablaHabilitacion =
+    !sistemaHabilitacionesActivo &&
+    !tieneHistorialHabilitacion &&
+    (Boolean(fallbackRol && fallbackRol !== 'CIUDADANO') ||
+      rolesRows.some((r) => r.codigo !== 'CIUDADANO') ||
+      perfilesRows.length > 0 ||
+      asigRows.length > 0);
+
+  const tieneCapacidadInstitucional =
+    capacidadPorTablaHabilitacion || capacidadLegacySinTablaHabilitacion;
+
+  const rolInstitucional = tieneCapacidadInstitucional
+    ? (habilitacionesActivas[0]?.rolCodigo ??
+      rolesRows.find((r) => r.codigo !== 'CIUDADANO')?.codigo ??
+      (fallbackRol && fallbackRol !== 'CIUDADANO' ? fallbackRol : undefined))
+    : undefined;
+
+  const areaIdInstitucional = tieneCapacidadInstitucional
+    ? (habilitacionesActivas[0]?.areaId ??
+      rolesRows.find((r) => r.codigo !== 'CIUDADANO')?.area_id ??
+      fallbackAreaId ??
+      perfilesRows.find((p) => p.area_id)?.area_id ??
+      asigRows[0]?.area_id ??
+      null)
+    : null;
+
+  const perfiles = tieneCapacidadInstitucional ? perfilesRows.map((p) => p.codigo) : [];
+  const permisos = tieneCapacidadInstitucional ? Array.from(permisosSet) : [];
+  const ambitoDelegado = habilitacionesActivas[0]?.ambitoDelegado ?? {};
+  const contextosDisponibles: CapacidadesContextoUsuario['contextosDisponibles'] = [];
+
+  if (tieneCapacidadInstitucional) {
+    contextosDisponibles.push({
+      tipo: 'INSTITUCIONAL',
+      descripcion: 'Gestión institucional, despacho y operación funcional',
+      rol: rolInstitucional ?? 'ESPECIALISTA',
+      areaId: areaIdInstitucional ?? undefined,
+      perfiles,
+    });
+  }
+
+  contextosDisponibles.push({
+    tipo: 'PERSONAL',
+    descripcion: 'Trámites personales, consulta ciudadana y casilla electrónica',
+    rol: 'CIUDADANO',
+  });
+
+  return {
+    condicionActor,
+    tieneCapacidadInstitucional,
+    rolInstitucional,
+    areaIdInstitucional,
+    perfiles,
+    permisos,
+    vinculos,
+    habilitacionesActivas,
+    ambitoDelegado,
+    contextosDisponibles,
+  };
+}
+
 export function crearRouterAuth(pool: Pool): Router {
   const router = Router();
 
@@ -55,6 +348,9 @@ export function crearRouterAuth(pool: Pool): Router {
     const query = `
       SELECT c.id_usuario, c.id_persona, c.usuario, c.correo,
              c.password_hash, c.activo,
+             COALESCE(c.token_version, 1) AS token_version,
+             COALESCE(c.condicion_actor, 'EXTERNO') AS condicion_actor,
+             COALESCE(c.estado_cuenta, CASE WHEN c.activo THEN 'ACTIVA' ELSE 'SUSPENDIDA' END) AS estado_cuenta,
              COALESCE(pn.nombre_completo, pj.razon_social, c.usuario) AS nombre_completo,
              COALESCE(r.codigo, 'CIUDADANO') AS rol_codigo,
              COALESCE(ur.area_id, p.area_id) AS area_id
@@ -65,10 +361,7 @@ export function crearRouterAuth(pool: Pool): Router {
         LEFT JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id
         LEFT JOIN sigd_auth.perfil_usuario p ON p.id_usuario = c.id_usuario
        WHERE (c.usuario = $1 OR c.correo = $1)
-       ORDER BY CASE r.codigo
-         WHEN 'ADMINISTRADOR' THEN 1 WHEN 'DIRECTOR' THEN 2
-         WHEN 'SECRETARIO' THEN 3 WHEN 'ESPECIALISTA' THEN 4
-         WHEN 'TESORERIA' THEN 5 WHEN 'MESA_PARTES' THEN 5 WHEN 'CIUDADANO' THEN 6 ELSE 7 END
+       ORDER BY ${ORDEN_JERARQUIA_ROL_SQL}
        LIMIT 1;
     `;
 
@@ -81,7 +374,7 @@ export function crearRouterAuth(pool: Pool): Router {
       });
     }
 
-    if (!usuario.activo) {
+    if (usuario.activo === false || (typeof usuario.estado_cuenta === 'string' && usuario.estado_cuenta !== 'ACTIVA')) {
       throw new AppError({
         status: 403,
         code: 'ACCOUNT_DISABLED',
@@ -98,120 +391,26 @@ export function crearRouterAuth(pool: Pool): Router {
     }
 
     const rol = usuario.rol_codigo ?? 'CIUDADANO';
-    // Descubrimiento no arbitrario de roles y contextos vigentes
-    const { rows: rolesRows } = await pool.query<{ codigo: string; area_id: string | null }>(
-      `SELECT r.codigo, ur.area_id
-         FROM sigd_org.usuario_rol ur
-         JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id
-        WHERE ur.id_usuario = $1::uuid
-          AND ur.vigente_desde <= now()
-          AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
-        ORDER BY CASE r.codigo
-          WHEN 'ADMINISTRADOR' THEN 1 WHEN 'DIRECTOR' THEN 2
-          WHEN 'SECRETARIO' THEN 3 WHEN 'ESPECIALISTA' THEN 4
-          WHEN 'TESORERIA' THEN 5 WHEN 'MESA_PARTES' THEN 5 WHEN 'CIUDADANO' THEN 6 ELSE 7 END`,
-      [usuario.id_usuario]
+    const capacidadesLogin = await resolverCapacidadesUsuario(
+      pool,
+      usuario.id_usuario,
+      usuario.id_persona,
+      rol,
+      usuario.area_id,
+      usuario.condicion_actor,
     );
-
-    // Descubrimiento de perfiles operativos y permisos asignados vigentes
-    const { rows: perfilesRows } = await pool.query<{
-      codigo: string;
-      area_id: string | null;
-      scope: string;
-      permisos: string[];
-    }>(
-      `SELECT p.codigo,
-              ap.area_id,
-              ap.scope,
-              COALESCE(
-                array_agg(ps.codigo) FILTER (WHERE ps.codigo IS NOT NULL),
-                '{}'::text[]
-              ) AS permisos
-         FROM sigd_org.asignacion_perfil_operativo ap
-         JOIN sigd_org.perfil_operativo p ON p.perfil_id = ap.perfil_id
-         LEFT JOIN sigd_org.perfil_permiso pp ON pp.perfil_id = p.perfil_id
-         LEFT JOIN sigd_org.permiso_sistema ps ON ps.permiso_id = pp.permiso_id
-        WHERE ap.id_usuario = $1::uuid
-          AND ap.estado = 'ACTIVO'
-          AND p.vigente = TRUE
-          AND ap.vigente_desde <= now()
-          AND (ap.vigente_hasta IS NULL OR ap.vigente_hasta > now())
-        GROUP BY ap.id_asignacion_perfil, p.codigo, ap.area_id, ap.scope`,
-      [usuario.id_usuario]
-    );
-
-    const permisosSet = new Set<string>(perfilesRows.flatMap((p) => p.permisos ?? []));
-    const { rows: delegRows } = await pool.query<{ tipo_actuacion: string | null }>(
-      `SELECT UPPER(COALESCE(rt.alcance->>'tipoActuacion', '')) AS tipo_actuacion
-         FROM sigd_org.responsabilidad_temporal rt
-        WHERE (rt.id_usuario = $1::uuid OR ($2::uuid IS NOT NULL AND rt.id_persona = $2::uuid))
-          AND rt.estado = 'ACTIVO'
-          AND rt.tipo_responsabilidad = 'DELEGACION'
-          AND rt.vigente_desde <= now()
-          AND (rt.vigente_hasta IS NULL OR rt.vigente_hasta > now())`,
-      [usuario.id_usuario, usuario.id_persona],
-    ).catch(() => ({ rows: [] as Array<{ tipo_actuacion: string | null }> }));
-    for (const del of delegRows) {
-      if (del.tipo_actuacion === 'DERIVACION' || del.tipo_actuacion === 'TODAS') {
-        permisosSet.add('EXPEDIENTE_DERIVAR');
-      }
-      if (del.tipo_actuacion === 'FIRMA' || del.tipo_actuacion === 'TODAS') {
-        permisosSet.add('FIRMA_FIRMAR');
-      }
-    }
-    const perfilesInstitucionales = perfilesRows.map((p) => p.codigo);
-    const permisosInstitucionales = Array.from(permisosSet);
-
-    // Descubrimiento de asignaciones ordinarias y responsabilidades
-    const { rows: asigRows } = await pool.query<{ area_id: string }>(
-      `SELECT a.area_id
-         FROM sigd_org.asignacion_personal a
-        WHERE (a.id_usuario = $1::uuid OR a.id_persona = $2::uuid)
-          AND a.estado = 'ACTIVO'
-          AND a.vigente_desde <= now()
-          AND (a.vigente_hasta IS NULL OR a.vigente_hasta > now())`,
-      [usuario.id_usuario, usuario.id_persona]
-    );
-
-    const tieneCapacidadInstitucional =
-      (usuario.rol_codigo && usuario.rol_codigo !== 'CIUDADANO') ||
-      rolesRows.some((r) => r.codigo !== 'CIUDADANO') ||
-      perfilesRows.length > 0 ||
-      asigRows.length > 0;
-
-    const contextosDisponibles: Array<{
-      tipo: 'PERSONAL' | 'INSTITUCIONAL';
-      descripcion: string;
-      rol?: string;
-      areaId?: string;
-      perfiles?: string[];
-    }> = [];
-
-    let rolInstitucional =
-      rolesRows.find((r) => r.codigo !== 'CIUDADANO')?.codigo ??
-      (usuario.rol_codigo !== 'CIUDADANO' ? usuario.rol_codigo : undefined);
-    let areaIdInstitucional =
-      rolesRows.find((r) => r.codigo !== 'CIUDADANO')?.area_id ??
-      usuario.area_id ??
-      perfilesRows.find((p) => p.area_id)?.area_id ??
-      asigRows[0]?.area_id;
-
-    if (tieneCapacidadInstitucional) {
-      contextosDisponibles.push({
-        tipo: 'INSTITUCIONAL',
-        descripcion: 'Gestión institucional, despacho y operación funcional',
-        rol: rolInstitucional ?? 'ESPECIALISTA',
-        areaId: areaIdInstitucional ?? undefined,
-        perfiles: perfilesRows.map((p) => p.codigo),
-      });
-    }
-
-    // Contexto PERSONAL: habilitado para trámites personales y casilla ciudadana
-    contextosDisponibles.push({
-      tipo: 'PERSONAL',
-      descripcion: 'Trámites personales, consulta ciudadana y casilla electrónica',
-      rol: 'CIUDADANO',
-    });
+    const {
+      condicionActor,
+      tieneCapacidadInstitucional,
+      rolInstitucional,
+      areaIdInstitucional,
+      perfiles: perfilesInstitucionales,
+      permisos: permisosInstitucionales,
+      vinculos,
+      habilitacionesActivas,
+      ambitoDelegado,
+      contextosDisponibles,
+    } = capacidadesLogin;
 
     // Selección de contexto legítimo y seguro
     const contextoSolicitado = datos.contexto;
@@ -229,16 +428,13 @@ export function crearRouterAuth(pool: Pool): Router {
           status: 403,
           code: 'INSTITUTIONAL_CONTEXT_NOT_AVAILABLE',
           message: 'Contexto institucional no disponible.',
-          detail: 'La cuenta no posee roles, asignaciones ni perfiles operativos institucionales vigentes.',
+          detail: 'La cuenta no posee una habilitación institucional activa ni facultades operativas vigentes.',
         });
       }
       contextoEfectivo = 'INSTITUCIONAL';
       rolEfectivo = rolInstitucional ?? 'ESPECIALISTA';
       areaIdEfectivo = areaIdInstitucional ?? undefined;
     } else {
-      // Sin solicitud explícita de contexto:
-      // Si el usuario posee facultades institucionales, entra por defecto en INSTITUCIONAL;
-      // si es una cuenta puramente ciudadana, entra en PERSONAL.
       if (tieneCapacidadInstitucional) {
         contextoEfectivo = 'INSTITUCIONAL';
         rolEfectivo = rolInstitucional ?? 'ESPECIALISTA';
@@ -250,10 +446,13 @@ export function crearRouterAuth(pool: Pool): Router {
       }
     }
 
+    const tokenVersion = Number(usuario.token_version ?? 1);
     const accessToken = firmarTokenAcceso({
       sub: usuario.id_usuario,
       roles: [rolEfectivo],
       expiraSegundos: 900,
+      tv: tokenVersion,
+      ctx: contextoEfectivo,
     });
 
     const refreshToken = crypto.randomBytes(32).toString('hex');
@@ -285,6 +484,10 @@ export function crearRouterAuth(pool: Pool): Router {
         rol: rolEfectivo,
         contexto: contextoEfectivo,
         areaId: areaIdEfectivo,
+        condicionActor,
+        vinculos,
+        habilitacionesActivas: contextoEfectivo === 'INSTITUCIONAL' ? habilitacionesActivas : [],
+        ambitoDelegado: contextoEfectivo === 'INSTITUCIONAL' ? ambitoDelegado : {},
         perfiles: contextoEfectivo === 'INSTITUCIONAL' ? perfilesInstitucionales : [],
         permisos: contextoEfectivo === 'INSTITUCIONAL' ? permisosInstitucionales : [],
       },
@@ -298,6 +501,8 @@ export function crearRouterAuth(pool: Pool): Router {
       throw new UnauthorizedError({ detail: 'Token de acceso no proporcionado.' });
     }
     const claims = verificarTokenAcceso(token);
+    await validarEstadoSesionJwt(pool, claims, { exigirInstitucional: false });
+
     const schema = z.object({
       contexto: z.enum(['PERSONAL', 'INSTITUCIONAL']),
     });
@@ -309,9 +514,13 @@ export function crearRouterAuth(pool: Pool): Router {
       usuario: string;
       correo: string;
       activo: boolean;
+      estado_cuenta: string;
+      token_version: number;
       nombre_completo: string;
     }>(
       `SELECT c.id_usuario, c.id_persona, c.usuario, c.correo, c.activo,
+              COALESCE(c.estado_cuenta, CASE WHEN c.activo THEN 'ACTIVA' ELSE 'SUSPENDIDA' END) AS estado_cuenta,
+              COALESCE(c.token_version, 1) AS token_version,
               COALESCE(pn.nombre_completo, pj.razon_social, c.usuario) AS nombre_completo
          FROM sigd_auth.cuenta_usuario c
          LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = c.id_persona
@@ -320,7 +529,7 @@ export function crearRouterAuth(pool: Pool): Router {
       [claims.sub]
     );
     const user = uRows[0];
-    if (!user || !user.activo) {
+    if (!user || user.activo === false || (typeof user.estado_cuenta === 'string' && user.estado_cuenta !== 'ACTIVA')) {
       throw new AppError({
         status: 403,
         code: 'ACCOUNT_DISABLED',
@@ -328,84 +537,69 @@ export function crearRouterAuth(pool: Pool): Router {
       });
     }
 
+    const tokenVersion = Number(user.token_version ?? 1);
+    const capacidades = await resolverCapacidadesUsuario(
+      pool,
+      user.id_usuario,
+      user.id_persona,
+    );
+
     if (contexto === 'PERSONAL') {
       const nuevoToken = firmarTokenAcceso({
         sub: user.id_usuario,
         roles: ['CIUDADANO'],
         expiraSegundos: 900,
+        tv: tokenVersion,
+        ctx: 'PERSONAL',
       });
       res.status(200).json({
         ok: true,
         accessToken: nuevoToken,
         contextoActivo: 'PERSONAL',
+        contextos: capacidades.contextosDisponibles,
         usuario: {
           id: user.id_usuario,
           idPersona: user.id_persona,
           nombreCompleto: user.nombre_completo,
           rol: 'CIUDADANO',
           contexto: 'PERSONAL',
+          areaId: null,
+          cargoId: null,
+          condicionActor: capacidades.condicionActor,
+          vinculos: capacidades.vinculos,
+          habilitacionesActivas: [],
+          ambitoDelegado: {},
+          perfiles: [],
+          permisos: [],
         },
       });
       return;
     }
 
-    // Contexto INSTITUCIONAL: verificar que posea credenciales activas
-    const { rows: rRows } = await pool.query<{ codigo: string; area_id: string | null }>(
-      `SELECT r.codigo, ur.area_id
-         FROM sigd_org.usuario_rol ur
-         JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id
-        WHERE ur.id_usuario = $1::uuid
-          AND ur.vigente_desde <= now()
-          AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
-        ORDER BY CASE r.codigo
-          WHEN 'ADMINISTRADOR' THEN 1 WHEN 'DIRECTOR' THEN 2
-          WHEN 'SECRETARIO' THEN 3 WHEN 'ESPECIALISTA' THEN 4
-          WHEN 'TESORERIA' THEN 5 WHEN 'MESA_PARTES' THEN 5 ELSE 6 END`,
-      [user.id_usuario]
-    );
-
-    const { rows: apRows } = await pool.query<{ codigo: string; area_id: string | null; permisos: string[] }>(
-      `SELECT p.codigo,
-              ap.area_id,
-              COALESCE(
-                array_agg(ps.codigo) FILTER (WHERE ps.codigo IS NOT NULL),
-                '{}'::text[]
-              ) AS permisos
-         FROM sigd_org.asignacion_perfil_operativo ap
-         JOIN sigd_org.perfil_operativo p ON p.perfil_id = ap.perfil_id
-         LEFT JOIN sigd_org.perfil_permiso pp ON pp.perfil_id = p.perfil_id
-         LEFT JOIN sigd_org.permiso_sistema ps ON ps.permiso_id = pp.permiso_id
-        WHERE ap.id_usuario = $1::uuid
-          AND ap.estado = 'ACTIVO'
-          AND p.vigente = TRUE
-          AND ap.vigente_desde <= now()
-          AND (ap.vigente_hasta IS NULL OR ap.vigente_hasta > now())
-        GROUP BY ap.id_asignacion_perfil, p.codigo, ap.area_id`,
-      [user.id_usuario]
-    );
-
-    if (rRows.length === 0 && apRows.length === 0) {
+    if (!capacidades.tieneCapacidadInstitucional) {
       throw new AppError({
         status: 403,
         code: 'INSTITUTIONAL_CONTEXT_NOT_AVAILABLE',
-        message: 'No posee facultades institucionales activas.',
+        message: 'No posee habilitación ni facultades institucionales activas.',
       });
     }
 
-    const rolInst = rRows.find((r) => r.codigo !== 'CIUDADANO')?.codigo ?? 'ESPECIALISTA';
-    const areaInst = rRows.find((r) => r.codigo !== 'CIUDADANO')?.area_id ?? apRows[0]?.area_id;
-    const permisosCtx = new Set<string>(apRows.flatMap((p) => p.permisos ?? []));
+    const rolInst = capacidades.rolInstitucional ?? 'ESPECIALISTA';
+    const areaInst = capacidades.areaIdInstitucional;
 
     const nuevoToken = firmarTokenAcceso({
       sub: user.id_usuario,
       roles: [rolInst],
       expiraSegundos: 900,
+      tv: tokenVersion,
+      ctx: 'INSTITUCIONAL',
     });
 
     res.status(200).json({
       ok: true,
       accessToken: nuevoToken,
       contextoActivo: 'INSTITUCIONAL',
+      contextos: capacidades.contextosDisponibles,
       usuario: {
         id: user.id_usuario,
         idPersona: user.id_persona,
@@ -413,8 +607,12 @@ export function crearRouterAuth(pool: Pool): Router {
         rol: rolInst,
         contexto: 'INSTITUCIONAL',
         areaId: areaInst ?? undefined,
-        perfiles: apRows.map((p) => p.codigo),
-        permisos: Array.from(permisosCtx),
+        condicionActor: capacidades.condicionActor,
+        vinculos: capacidades.vinculos,
+        habilitacionesActivas: capacidades.habilitacionesActivas,
+        ambitoDelegado: capacidades.ambitoDelegado,
+        perfiles: capacidades.perfiles,
+        permisos: capacidades.permisos,
       },
     });
   });
@@ -449,17 +647,16 @@ export function crearRouterAuth(pool: Pool): Router {
       await cliente.query('BEGIN');
 
       const query = `
-        SELECT s.id_usuario, s.expira_en, s.revocado_en, c.activo,
+        SELECT s.id_usuario, s.expira_en, s.revocado_en, c.activo, c.id_persona,
+               COALESCE(c.token_version, 1) AS token_version,
+               COALESCE(c.estado_cuenta, CASE WHEN c.activo THEN 'ACTIVA' ELSE 'SUSPENDIDA' END) AS estado_cuenta,
                COALESCE(r.codigo, 'CIUDADANO') AS rol_codigo
           FROM sigd_auth.sesion_usuario s
           JOIN sigd_auth.cuenta_usuario c ON c.id_usuario = s.id_usuario
           LEFT JOIN sigd_org.usuario_rol ur ON ur.id_usuario = s.id_usuario AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
           LEFT JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id
          WHERE (s.refresh_token = $1 OR s.refresh_token = $2)
-         ORDER BY CASE r.codigo
-           WHEN 'ADMINISTRADOR' THEN 1 WHEN 'DIRECTOR' THEN 2
-           WHEN 'SECRETARIO' THEN 3 WHEN 'ESPECIALISTA' THEN 4
-            WHEN 'TESORERIA' THEN 5 WHEN 'MESA_PARTES' THEN 5 WHEN 'CIUDADANO' THEN 6 ELSE 7 END
+         ORDER BY ${ORDEN_JERARQUIA_ROL_SQL}
          FOR UPDATE OF s
          LIMIT 1;
       `;
@@ -474,7 +671,7 @@ export function crearRouterAuth(pool: Pool): Router {
         });
       }
 
-      if (sesion.activo === false) {
+      if (sesion.activo === false || (sesion.estado_cuenta && sesion.estado_cuenta !== 'ACTIVA')) {
         await cliente.query('ROLLBACK');
         throw new AppError({
           status: 403,
@@ -484,10 +681,25 @@ export function crearRouterAuth(pool: Pool): Router {
         });
       }
 
+      const capacidadesRefresh = await resolverCapacidadesUsuario(
+        pool,
+        sesion.id_usuario,
+        sesion.id_persona ?? null,
+        sesion.rol_codigo,
+      );
+      const ctxRefresh: 'PERSONAL' | 'INSTITUCIONAL' =
+        capacidadesRefresh.tieneCapacidadInstitucional ? 'INSTITUCIONAL' : 'PERSONAL';
+      const rolRefresh =
+        ctxRefresh === 'INSTITUCIONAL'
+          ? (capacidadesRefresh.rolInstitucional ?? sesion.rol_codigo ?? 'CIUDADANO')
+          : 'CIUDADANO';
+
       const nuevoAccessToken = firmarTokenAcceso({
         sub: sesion.id_usuario,
-        roles: [sesion.rol_codigo],
+        roles: [rolRefresh],
         expiraSegundos: 900,
+        tv: Number(sesion.token_version ?? 1),
+        ctx: ctxRefresh,
       });
 
       const nuevoRefreshToken = crypto.randomBytes(32).toString('hex');
@@ -530,9 +742,11 @@ export function crearRouterAuth(pool: Pool): Router {
     }
 
     const claims = verificarTokenAcceso(token);
+    await validarEstadoSesionJwt(pool, claims, { exigirInstitucional: false });
 
     const query = `
-      SELECT c.id_usuario, c.id_persona, c.usuario, c.correo,
+      SELECT c.id_usuario, c.id_persona, c.usuario, c.correo, c.activo,
+             COALESCE(c.estado_cuenta, CASE WHEN c.activo THEN 'ACTIVA' ELSE 'SUSPENDIDA' END) AS estado_cuenta,
              COALESCE(pn.nombre_completo, pj.razon_social, c.usuario) AS nombre_completo,
              pers.id_documento AS numero_documento,
              CASE WHEN pers.tipo = 'JURIDICA' THEN 'RUC'
@@ -552,19 +766,30 @@ export function crearRouterAuth(pool: Pool): Router {
         LEFT JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id
         LEFT JOIN sigd_auth.perfil_usuario p ON p.id_usuario = c.id_usuario
        WHERE c.id_usuario = $1
-       ORDER BY CASE r.codigo
-         WHEN 'ADMINISTRADOR' THEN 1 WHEN 'DIRECTOR' THEN 2
-         WHEN 'SECRETARIO' THEN 3 WHEN 'ESPECIALISTA' THEN 4
-         WHEN 'TESORERIA' THEN 5 WHEN 'MESA_PARTES' THEN 5 WHEN 'CIUDADANO' THEN 6 ELSE 7 END
+       ORDER BY ${ORDEN_JERARQUIA_ROL_SQL}
        LIMIT 1;
     `;
 
     const resultado = await pool.query(query, [claims.sub]);
     const usuario = resultado.rows[0];
 
-    if (!usuario) {
-      throw new UnauthorizedError({ detail: 'Usuario no encontrado o sesión caducada.' });
+    if (!usuario || usuario.activo === false || (typeof usuario.estado_cuenta === 'string' && usuario.estado_cuenta !== 'ACTIVA')) {
+      throw new UnauthorizedError({ detail: 'Usuario no encontrado, suspendido o sesión caducada.' });
     }
+
+    const capacidades = await resolverCapacidadesUsuario(
+      pool,
+      usuario.id_usuario,
+      usuario.id_persona,
+      usuario.rol_codigo,
+      usuario.area_id,
+    );
+
+    const tokenEnPersonal =
+      (claims.roles ?? []).length > 0 &&
+      claims.roles.every((r) => r.toUpperCase() === 'CIUDADANO');
+    const contextoActivo: 'PERSONAL' | 'INSTITUCIONAL' =
+      tokenEnPersonal || !capacidades.tieneCapacidadInstitucional ? 'PERSONAL' : 'INSTITUCIONAL';
 
     res.status(200).json({
       id: usuario.id_usuario,
@@ -574,15 +799,23 @@ export function crearRouterAuth(pool: Pool): Router {
       usernameConfigurado: Boolean(usuario.usuario && usuario.usuario !== usuario.numero_documento),
       nombreCompleto: usuario.nombre_completo,
       correo: usuario.correo,
-      rol: usuario.rol_codigo,
-      areaId: usuario.area_id,
-      cargoId: usuario.cargo_id,
+      rol: contextoActivo === 'INSTITUCIONAL' ? (capacidades.rolInstitucional ?? usuario.rol_codigo) : 'CIUDADANO',
+      areaId: tokenEnPersonal || !capacidades.tieneCapacidadInstitucional ? null : (capacidades.areaIdInstitucional ?? usuario.area_id),
+      cargoId: tokenEnPersonal || !capacidades.tieneCapacidadInstitucional ? null : usuario.cargo_id,
       telefono: usuario.telefono,
       tipoDocumento: usuario.tipo_documento,
       numeroDocumento: usuario.numero_documento,
       nombres: usuario.nombres,
       apellidos: usuario.apellidos ?? '',
       direccion: usuario.direccion,
+      condicionActor: capacidades.condicionActor,
+      vinculos: capacidades.vinculos,
+      habilitacionesActivas: contextoActivo === 'INSTITUCIONAL' ? capacidades.habilitacionesActivas : [],
+      ambitoDelegado: contextoActivo === 'INSTITUCIONAL' ? capacidades.ambitoDelegado : {},
+      contextoActivo,
+      contextos: capacidades.contextosDisponibles,
+      perfiles: tokenEnPersonal || !capacidades.tieneCapacidadInstitucional ? [] : capacidades.perfiles,
+      permisos: tokenEnPersonal || !capacidades.tieneCapacidadInstitucional ? [] : capacidades.permisos,
     });
   };
 
@@ -590,24 +823,33 @@ export function crearRouterAuth(pool: Pool): Router {
   router.get('/auth/perfil', handlerPerfil);
 
   const perfilCiudadano = new PerfilCiudadanoService(pool);
-  const idUsuarioAutenticado = (req: Request): string => {
+  const idUsuarioAutenticado = async (req: Request): Promise<string> => {
     const token = extraerTokenBearer(req.get('authorization'));
     if (!token) throw new UnauthorizedError({ detail: 'Token de acceso no proporcionado.' });
-    const sub = verificarTokenAcceso(token).sub;
-    if (!z.uuid().safeParse(sub).success) throw new UnauthorizedError({ detail: 'La sesión no identifica una cuenta válida.' });
-    return sub;
+    const claims = verificarTokenAcceso(token);
+    if (!z.uuid().safeParse(claims.sub).success) throw new UnauthorizedError({ detail: 'La sesión no identifica una cuenta válida.' });
+    await validarEstadoSesionJwt(pool, claims, { exigirInstitucional: false });
+    return claims.sub;
   };
 
-  router.patch('/auth/me', async (req: Request, res: Response) => {
-    const idUsuario = idUsuarioAutenticado(req);
-    await perfilCiudadano.actualizar(idUsuario, actualizarPerfilSchema.parse(req.body));
-    res.status(204).end();
+  router.patch('/auth/me', async (req: Request, res: Response, next) => {
+    try {
+      const idUsuario = await idUsuarioAutenticado(req);
+      await perfilCiudadano.actualizar(idUsuario, actualizarPerfilSchema.parse(req.body));
+      res.status(204).end();
+    } catch (error) {
+      next(error);
+    }
   });
 
-  router.patch('/auth/me/password', async (req: Request, res: Response) => {
-    const idUsuario = idUsuarioAutenticado(req);
-    await perfilCiudadano.cambiarPassword(idUsuario, cambiarPasswordSchema.parse(req.body));
-    res.status(204).end();
+  router.patch('/auth/me/password', async (req: Request, res: Response, next) => {
+    try {
+      const idUsuario = await idUsuarioAutenticado(req);
+      await perfilCiudadano.cambiarPassword(idUsuario, cambiarPasswordSchema.parse(req.body));
+      res.status(204).end();
+    } catch (error) {
+      next(error);
+    }
   });
 
   return router;

@@ -4,8 +4,14 @@ import request from 'supertest';
 import type { Pool, PoolClient } from 'pg';
 import { crearRouterDocuCore } from '../../../../src/domains/docucore/docucore.router.js';
 import { errorMiddleware } from '../../../../src/middleware/error-middleware.js';
+import { firmarTokenAcceso } from '../../../../src/core/auth/jwt.service.js';
 
 describe('docucore.router.ts — Adversarial Route Parameter Verification', () => {
+  const tokenInst = firmarTokenAcceso({
+    sub: '11111111-1111-4111-8111-111111111111',
+    roles: ['SECRETARIO'],
+    ctx: 'INSTITUCIONAL',
+  });
   const validBody = {
     documento_id: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
     total_folios: 3,
@@ -98,10 +104,39 @@ describe('docucore.router.ts — Adversarial Route Parameter Verification', () =
   }
 
   describe('RFC 7807 and ValidationError compliance', () => {
+    it('rejects unauthenticated request (401) and PERSONAL/ADMIN technical roles (403) before validating params', async () => {
+      const { app } = setupApp();
+      const anon = await request(app).post('/v1/expedientes/valid-exp-uuid/foliar-documento').send(validBody);
+      expect(anon.status).toBe(401);
+
+      const tokenPersonal = firmarTokenAcceso({
+        sub: '11111111-1111-4111-8111-111111111111',
+        roles: ['SECRETARIO'],
+        ctx: 'PERSONAL',
+      });
+      const resPersonal = await request(app)
+        .post('/v1/expedientes/valid-exp-uuid/foliar-documento')
+        .set('Authorization', `Bearer ${tokenPersonal}`)
+        .send(validBody);
+      expect(resPersonal.status).toBe(403);
+
+      const tokenAdmin = firmarTokenAcceso({
+        sub: '22222222-2222-4222-8222-222222222222',
+        roles: ['ADMINISTRADOR'],
+        ctx: 'INSTITUCIONAL',
+      });
+      const resAdmin = await request(app)
+        .post('/v1/expedientes/valid-exp-uuid/foliar-documento')
+        .set('Authorization', `Bearer ${tokenAdmin}`)
+        .send(validBody);
+      expect(resAdmin.status).toBe(403);
+    });
+
     it('returns 201 for valid expediente id and valid body', async () => {
       const { app } = setupApp();
       const res = await request(app)
         .post('/v1/expedientes/valid-exp-uuid/foliar-documento')
+        .set('Authorization', `Bearer ${tokenInst}`)
         .send(validBody);
 
       expect(res.status).toBe(201);
@@ -117,6 +152,7 @@ describe('docucore.router.ts — Adversarial Route Parameter Verification', () =
 
       const res = await request(app)
         .post('/v1/expedientes/placeholder/foliar-documento')
+        .set('Authorization', `Bearer ${tokenInst}`)
         .send(validBody);
 
       expect(res.status).toBe(400);
@@ -136,6 +172,7 @@ describe('docucore.router.ts — Adversarial Route Parameter Verification', () =
 
       const res = await request(app)
         .post('/v1/expedientes/placeholder/foliar-documento')
+        .set('Authorization', `Bearer ${tokenInst}`)
         .send(validBody);
 
       expect(res.status).toBe(400);
@@ -155,6 +192,7 @@ describe('docucore.router.ts — Adversarial Route Parameter Verification', () =
 
       const res = await request(app)
         .post('/v1/expedientes/placeholder/foliar-documento')
+        .set('Authorization', `Bearer ${tokenInst}`)
         .send(validBody);
 
       expect(res.status).toBe(400);
@@ -172,6 +210,7 @@ describe('docucore.router.ts — Adversarial Route Parameter Verification', () =
       // Sending URL encoded spaces as :id: /v1/expedientes/%20%20%20/foliar-documento
       const res = await request(app)
         .post('/v1/expedientes/%20%20%20/foliar-documento')
+        .set('Authorization', `Bearer ${tokenInst}`)
         .send(validBody);
 
       // We expect 400 with VALIDATION_ERROR and invalid_params for 'id'
@@ -192,6 +231,7 @@ describe('docucore.router.ts — Adversarial Route Parameter Verification', () =
 
       const res = await request(app)
         .post('/v1/expedientes/placeholder/foliar-documento')
+        .set('Authorization', `Bearer ${tokenInst}`)
         .send(validBody);
 
       // An array of IDs is not a valid single expediente ID and must be rejected with 400 ValidationError

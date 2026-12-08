@@ -86,6 +86,19 @@ describe('Coherencia Integral de Autorización, Custodia, Asignación y Capacida
       return { rowCount: 0, rows: [] };
     }
 
+    if (s.includes('FROM sigd_tra.expediente e') && s.includes('estado_actual_expediente') && !s.includes('solicitante_id')) {
+      return {
+        rowCount: 1,
+        rows: [{
+          area_actual_id: areaActualId,
+          estado_nuevo: estadoActual,
+          usuario_asignado_id: usuarioAsignadoId,
+          persona_asignada_id: personaAsignadaId,
+          modalidad: null,
+        }],
+      };
+    }
+
     if (s.includes('sigd_rut.expediente_asignacion')) {
       if (usuarioAsignadoId) {
         return {
@@ -414,5 +427,110 @@ describe('Coherencia Integral de Autorización, Custodia, Asignación y Capacida
     expect(detalle).not.toBeNull();
     expect(detalle?.estadoActual).toBe('EN_REVISION');
     expect(detalle?.areaActualId).toBe(AREA_SDA);
+  });
+
+  it('ESPECIALISTA de SDA asignado nominalmente a expediente en custodia de otra unidad puede verlo y atenderlo, pero otro expediente no asignado en esa unidad queda en 403', async () => {
+    const app = buildApp();
+    areaActualId = AREA_OTRA;
+    usuarioAsignadoId = USER_ESPECIALISTA_SDA;
+    personaAsignadaId = PERSONA_ESPECIALISTA_SDA;
+
+    const tokEspSda = firmarTokenAcceso({ sub: USER_ESPECIALISTA_SDA, roles: ['ESPECIALISTA'] });
+    const actorProvider = crearJwtActorProvider(fakePool);
+    const actorEspSda: ActorRutaDoc =
+      (await actorProvider.obtenerActor({
+        headers: { authorization: `Bearer ${tokEspSda}` },
+      } as any)) ?? {
+        id: USER_ESPECIALISTA_SDA,
+        roles: ['ESPECIALISTA'],
+        areaId: AREA_SDA,
+        nombre: 'Especialista SDA',
+      };
+
+    // 1. Asignado nominalmente -> puede ver y atender
+    expect(await actorEspSda.puedeVerExpediente?.(ID_EXPEDIENTE)).toBe(true);
+    const capAsignado = await evaluarCapacidadesExpediente(fakePool, ID_EXPEDIENTE, actorEspSda, 'INSTITUCIONAL', {
+      estadoActual: 'EN_REVISION',
+      areaActualId: AREA_OTRA,
+      etapaTecnica: {
+        requiereEvaluacionTecnica: true,
+        tieneAsignacion: true,
+        tieneDictamenTecnico: false,
+        completada: false,
+        areaActualId: AREA_OTRA,
+        areaResponsableId: AREA_OTRA,
+        areaResolutivaId: AREA_DIR,
+      },
+    });
+    expect(capAsignado.atender.visible).toBe(true);
+    expect(capAsignado.atender.habilitado).toBe(true);
+    expect(capAsignado.derivar.habilitado).toBe(false);
+    expect(capAsignado.enviarAFirma.habilitado).toBe(false);
+    expect(capAsignado.resolver.habilitado).toBe(false);
+
+    // 2. Sin asignación en ese expediente -> denegado (puedeVer false y HTTP /atender 403)
+    usuarioAsignadoId = null;
+    personaAsignadaId = null;
+    expect(await actorEspSda.puedeVerExpediente?.(ID_EXPEDIENTE)).toBe(false);
+
+    const resSinAsig = await request(app)
+      .post(`/api/v1/expedientes/${ID_EXPEDIENTE}/atender`)
+      .set('Authorization', `Bearer ${tokEspSda}`)
+      .send({ resultado_resumen: 'Intento sin asignación ni custodia' });
+    expect(resSinAsig.status).toBe(403);
+  });
+
+  it('ADMINISTRADOR técnico en modo estricto RBAC-02 recibe puedeVerExpediente=false incluso con movimientos históricos en su área', async () => {
+    const prevStrict = process.env.RBAC_STRICT_MODE;
+    process.env.RBAC_STRICT_MODE = 'true';
+    try {
+      const poolStrictAdmin = {
+        ...fakePool,
+        query: async (sql: string, params?: unknown[]) => {
+          const s = String(sql);
+          if (s.includes('FROM sigd_auth.cuenta_usuario') && s.includes('activo')) {
+            return {
+              rowCount: 1,
+              rows: [{ id_usuario: USER_ADMIN, id_persona: '20000000-0000-4000-8000-000000000006', usuario: 'admin_tech_lab', correo: 'adm@sigd-lab.local', activo: true, area_id: AREA_DIR }],
+            };
+          }
+          if (s.includes('asignacion_perfil_operativo')) {
+            return {
+              rowCount: 1,
+              rows: [{
+                id_asignacion_perfil: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+                perfil_id: 1,
+                perfil_codigo: 'ADMINISTRADOR_SIGD',
+                perfil_nombre: 'Administrador SIGD',
+                area_id: null,
+                scope: 'GLOBAL_TECNICO',
+                id_responsabilidad: null,
+                estado: 'ACTIVO',
+                vigente_desde: '2026-01-01',
+                vigente_hasta: null,
+                permisos: ['ORGANIZACION_GESTIONAR', 'CUENTA_GESTIONAR'],
+                alcance: null,
+              }],
+            };
+          }
+          if (s.includes('sigd_rut.movimiento_tramite')) {
+            return { rowCount: 1, rows: [{ '?column?': 1 }] };
+          }
+          return handleQuery(sql, params);
+        },
+      } as unknown as Pool;
+
+      const tokAdmin = firmarTokenAcceso({ sub: USER_ADMIN, roles: ['ADMINISTRADOR'], ctx: 'INSTITUCIONAL' });
+      const actorProvider = crearJwtActorProvider(poolStrictAdmin);
+      const actorAdmin = await actorProvider.obtenerActor({
+        headers: { authorization: `Bearer ${tokAdmin}` },
+      } as any);
+      expect(actorAdmin).not.toBeNull();
+      expect(actorAdmin?.esSoloTecnicoSinAccesoExpedientes).toBe(true);
+      expect(await actorAdmin?.puedeVerExpediente?.(ID_EXPEDIENTE)).toBe(false);
+    } finally {
+      if (prevStrict === undefined) delete process.env.RBAC_STRICT_MODE;
+      else process.env.RBAC_STRICT_MODE = prevStrict;
+    }
   });
 });

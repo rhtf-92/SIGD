@@ -1,0 +1,218 @@
+[
+  {
+    "id": "EMAIL-1796690639327",
+    "para": "ciudadano@gmail.com",
+    "asunto": "Sin transporte",
+    "cuerpoTexto": "Prueba sin SMTP",
+    "fecha": "2026-12-08T00:43:59.327Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796690639320",
+    "para": "solicitante@iestpsuiza.edu.pe",
+    "asunto": "Confirmación de trámite",
+    "cuerpoTexto": "Su trámite fue registrado.",
+    "fecha": "2026-12-08T00:43:59.320Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796690639310",
+    "para": "ciudadano@gmail.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000777",
+    "cuerpoTexto": "ESTIMADO(A) ROSA VILLACORTA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000777\n- Procedimiento: Certificado de Estudios\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 10:30:00 a. m.\n- Folios Totales Foliados: 2\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd-iestp-suiza.onrender.com/consulta/EXP-2026-000777?documento=71234567\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-08T00:43:59.310Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796690495883",
+    "para": "ciudadano@gmail.com",
+    "asunto": "Sin transporte",
+    "cuerpoTexto": "Prueba sin SMTP",
+    "fecha": "2026-12-08T00:41:35.883Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796690495863",
+    "para": "solicitante@iestpsuiza.edu.pe",
+    "asunto": "Confirmación de trámite",
+    "cuerpoTexto": "Su trámite fue registrado.",
+    "fecha": "2026-12-08T00:41:35.863Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796690495852",
+    "para": "ciudadano@gmail.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000777",
+    "cuerpoTexto": "ESTIMADO(A) ROSA VILLACORTA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000777\n- Procedimiento: Certificado de Estudios\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 10:30:00 a. m.\n- Folios Totales Foliados: 2\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd-iestp-suiza.onrender.com/consulta/EXP-2026-000777?documento=71234567\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-08T00:41:35.852Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796661820992",
+    "para": "ciudadano@gmail.com",
+    "asunto": "Sin transporte",
+    "cuerpoTexto": "Prueba sin SMTP",
+    "fecha": "2026-12-07T16:43:40.992Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796661820983",
+    "para": "solicitante@iestpsuiza.edu.pe",
+    "asunto": "Confirmación de trámite",
+    "cuerpoTexto": "Su trámite fue registrado.",
+    "fecha": "2026-12-07T16:43:40.983Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796661820974",
+    "para": "ciudadano@gmail.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000777",
+    "cuerpoTexto": "ESTIMADO(A) ROSA VILLACORTA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000777\n- Procedimiento: Certificado de Estudios\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 10:30:00 a. m.\n- Folios Totales Foliados: 2\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd-iestp-suiza.onrender.com/consulta/EXP-2026-000777?documento=71234567\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-07T16:43:40.974Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796660611973",
+    "para": "ciudadano@gmail.com",
+    "asunto": "Sin transporte",
+    "cuerpoTexto": "Prueba sin SMTP",
+    "fecha": "2026-12-07T16:23:31.973Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796660611964",
+    "para": "solicitante@iestpsuiza.edu.pe",
+    "asunto": "Confirmación de trámite",
+    "cuerpoTexto": "Su trámite fue registrado.",
+    "fecha": "2026-12-07T16:23:31.964Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796660611946",
+    "para": "ciudadano@gmail.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000777",
+    "cuerpoTexto": "ESTIMADO(A) ROSA VILLACORTA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000777\n- Procedimiento: Certificado de Estudios\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 10:30:00 a. m.\n- Folios Totales Foliados: 2\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd-iestp-suiza.onrender.com/consulta/EXP-2026-000777?documento=71234567\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-07T16:23:31.946Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796586153728",
+    "para": "ciudadano@gmail.com",
+    "asunto": "Sin transporte",
+    "cuerpoTexto": "Prueba sin SMTP",
+    "fecha": "2026-12-06T19:42:33.728Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796586153722",
+    "para": "solicitante@iestpsuiza.edu.pe",
+    "asunto": "Confirmación de trámite",
+    "cuerpoTexto": "Su trámite fue registrado.",
+    "fecha": "2026-12-06T19:42:33.722Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796586153713",
+    "para": "ciudadano@gmail.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000777",
+    "cuerpoTexto": "ESTIMADO(A) ROSA VILLACORTA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000777\n- Procedimiento: Certificado de Estudios\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 10:30:00 a. m.\n- Folios Totales Foliados: 2\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd-iestp-suiza.onrender.com/consulta/EXP-2026-000777?documento=71234567\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-06T19:42:33.713Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796585736737",
+    "para": "ciudadano@gmail.com",
+    "asunto": "Sin transporte",
+    "cuerpoTexto": "Prueba sin SMTP",
+    "fecha": "2026-12-06T19:35:36.737Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796585736731",
+    "para": "solicitante@iestpsuiza.edu.pe",
+    "asunto": "Confirmación de trámite",
+    "cuerpoTexto": "Su trámite fue registrado.",
+    "fecha": "2026-12-06T19:35:36.731Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796585736724",
+    "para": "ciudadano@gmail.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000777",
+    "cuerpoTexto": "ESTIMADO(A) ROSA VILLACORTA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000777\n- Procedimiento: Certificado de Estudios\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 10:30:00 a. m.\n- Folios Totales Foliados: 2\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd-iestp-suiza.onrender.com/consulta/EXP-2026-000777?documento=71234567\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-06T19:35:36.724Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796583941405",
+    "para": "ciudadano@gmail.com",
+    "asunto": "Sin transporte",
+    "cuerpoTexto": "Prueba sin SMTP",
+    "fecha": "2026-12-06T19:05:41.405Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796583941399",
+    "para": "solicitante@iestpsuiza.edu.pe",
+    "asunto": "Confirmación de trámite",
+    "cuerpoTexto": "Su trámite fue registrado.",
+    "fecha": "2026-12-06T19:05:41.399Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796583941391",
+    "para": "ciudadano@gmail.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000777",
+    "cuerpoTexto": "ESTIMADO(A) ROSA VILLACORTA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000777\n- Procedimiento: Certificado de Estudios\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 10:30:00 a. m.\n- Folios Totales Foliados: 2\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd-iestp-suiza.onrender.com/consulta/EXP-2026-000777?documento=71234567\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-06T19:05:41.391Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796496438923",
+    "para": "ciudadano@gmail.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000777",
+    "cuerpoTexto": "ESTIMADO(A) ROSA VILLACORTA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000777\n- Procedimiento: Certificado de Estudios\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 10:30:00 a. m.\n- Folios Totales Foliados: 2\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd-iestp-suiza.onrender.com/consulta/EXP-2026-000777?documento=71234567\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-05T18:47:18.923Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796476537751",
+    "para": "ciudadano@gmail.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000777",
+    "cuerpoTexto": "ESTIMADO(A) ROSA VILLACORTA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000777\n- Procedimiento: Certificado de Estudios\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 10:30:00 a. m.\n- Folios Totales Foliados: 2\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd-iestp-suiza.onrender.com/consulta/EXP-2026-000777?documento=71234567\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-05T13:15:37.751Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796314171708",
+    "para": "demo.e2e@sigd-lab.local",
+    "asunto": "[SIGD IESTP SUIZA] Certificado Oficial Emitido y Firmado Digitalmente - CUT EXP-2026-000034",
+    "cuerpoTexto": "ESTIMADO(A) CIUDADANO PRUEBA LAB:\n\nNos complace informarle que su trámite correspondiente al expediente CUT EXP-2026-000034 (Certificado de Inglés) ha sido RESUELTO, FIRMADO DIGITALMENTE con DNIe por la Dirección General y NOTIFICADO formalmente por el IESTP \"Suiza\" de Pucallpa.\n\nSe adjunta a este correo su CERTIFICADO OFICIAL DEL IESTP \"SUIZA\" DE PUCALLPA en formato PDF con firma digital, código QR y Código de Verificación Digital (CVD).\n\nDETALLES DEL DOCUMENTO EMITIDO:\n- Trámite / Certificación: Certificado de Inglés\n- Código Único de Trámite: EXP-2026-000034\n- Código de Verificación Digital (CVD): CVD-2026-5633871A00794BEB\n- Estado del Expediente: ATENDIDO Y NOTIFICADO CON FIRMA DIGITAL\n\nDESCARGA OFICIAL DIRECTA (CERTIFICADO + RESOLUCIÓN DIRECTORAL):\nhttp://192.168.18.25:5174/consulta/EXP-2026-000034\n\nCONSULTA PÚBLICA DE AUTENTICIDAD:\nhttp://192.168.18.25:5174/consulta/EXP-2026-000034\n\nAtentamente,\nDirección General y Mesa de Partes · IESTP \"Suiza\" de Pucallpa\nAv. Túpac Amaru Km. 4.200, Callería, Pucallpa - Ucayali",
+    "fecha": "2026-12-03T16:09:31.709Z",
+    "entregadoSmtp": false
+  },
+  {
+    "id": "EMAIL-1796302799598",
+    "para": "ciudadano@gmail.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000777",
+    "cuerpoTexto": "ESTIMADO(A) ROSA VILLACORTA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000777\n- Procedimiento: Certificado de Estudios\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 10:30:00 a. m.\n- Folios Totales Foliados: 2\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd-iestp-suiza.onrender.com/consulta/EXP-2026-000777?documento=71234567\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-03T12:59:59.598Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796271567102",
+    "para": "ciudadano@gmail.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000777",
+    "cuerpoTexto": "ESTIMADO(A) ROSA VILLACORTA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000777\n- Procedimiento: Certificado de Estudios\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 10:30:00 a. m.\n- Folios Totales Foliados: 2\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd-iestp-suiza.onrender.com/consulta/EXP-2026-000777?documento=71234567\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-03T04:19:27.102Z",
+    "entregadoSmtp": true
+  },
+  {
+    "id": "EMAIL-1796270996630",
+    "para": "ciudadano@gmail.com",
+    "asunto": "[SIGD IESTP SUIZA] Confirmación de Trámite: CUT EXP-2026-000777",
+    "cuerpoTexto": "ESTIMADO(A) ROSA VILLACORTA:\n\nSu trámite documentario ha sido radicado con éxito a través de la Mesa de Partes Digital del IESTP \"Suiza\" de Pucallpa.\n\nDETALLES DE SU EXPEDIENTE:\n- Código Único de Trámite (CUT): EXP-2026-000777\n- Procedimiento: Certificado de Estudios\n- Fecha y Hora Oficial: martes, 1 de diciembre de 2026, 10:30:00 a. m.\n- Folios Totales Foliados: 2\n\n\nCONSULTA EN VIVO / SEGUIMIENTO:\nPuede consultar el avance de su expediente en cualquier momento en el siguiente enlace:\nhttps://sigd-iestp-suiza.onrender.com/consulta/EXP-2026-000777?documento=71234567\n\nSiguiente Paso: Su expediente ha sido ingresado al flujo oficial y derivado al área correspondiente. Cualquier observación o emisión de documento será notificada a este correo.\n\nAtentamente,\nMesa de Partes Digital · IESTP \"Suiza\"\nAv. Túpac Amaru s/n, Pucallpa - Ucayali",
+    "fecha": "2026-12-03T04:09:56.630Z",
+    "entregadoSmtp": true
+  }
+]

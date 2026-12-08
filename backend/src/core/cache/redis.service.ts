@@ -11,9 +11,10 @@ export function getRedisClient(): Redis | null {
   try {
     redisClient = new Redis(url, {
       maxRetriesPerRequest: 1,
-      connectTimeout: 2000,
+      connectTimeout: 5000,
       enableOfflineQueue: false,
       lazyConnect: false,
+      ...(url.startsWith('rediss://') ? { tls: { rejectUnauthorized: false } } : {}),
       retryStrategy(times) {
         if (process.env.NODE_ENV === 'test') return null;
         return Math.min(times * 100, 3000);
@@ -111,5 +112,25 @@ export async function rateLimitDistributed(
   } catch (err) {
     console.warn(`[RedisRateLimit] Error ejecutando Lua script para ${key}:`, err);
     return null;
+  }
+}
+
+/**
+ * Cierra de forma segura e idempotente el cliente Redis singleton del caché / rate limiter.
+ */
+export async function cerrarRedisClient(): Promise<void> {
+  const client = redisClient;
+  redisClient = null;
+  isRedisConnected = false;
+  if (!client) return;
+
+  try {
+    await client.quit();
+  } catch {
+    try {
+      client.disconnect();
+    } catch {
+      // Ya desconectado
+    }
   }
 }

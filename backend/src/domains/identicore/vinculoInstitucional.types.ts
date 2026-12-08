@@ -35,6 +35,9 @@ export interface VinculoInstitucional {
   nombreTipo: string;
   categoriaActor: CategoriaActor;
   estado: EstadoVinculo;
+  verificado: boolean;
+  verificadoEn: string | null;
+  fuenteVerificacion: string | null;
   vigenteDesde: string;
   vigenteHasta: string | null;
   motivoFinalizacion: string | null;
@@ -43,6 +46,31 @@ export interface VinculoInstitucional {
   anuladoPor: string | null;
   creadoEn: string;
   actualizadoEn: string;
+}
+
+export interface ResumenAutocompletadoVinculos {
+  cuentaCreada: boolean;
+  tieneVinculoVigente: boolean;
+  tieneVinculoVerificado: boolean;
+  esEstudianteActivo: boolean;
+  esEgresado: boolean;
+  esTitulado: boolean;
+  condicionAcademica:
+    | 'ESTUDIANTE_ACTIVO'
+    | 'EGRESADO'
+    | 'TITULADO'
+    | 'SIN_VINCULO_ACADEMICO';
+  estadoVinculacion:
+    | 'VINCULO_VERIFICADO'
+    | 'VINCULO_POR_VERIFICAR'
+    | 'SOLO_CUENTA_CIUDADANA';
+  autocompletadoAcademicoAutorizado: boolean;
+  datosAutorizados: {
+    tipoVinculo: string | null;
+    nombreVinculo: string | null;
+    fuenteVerificacion: string | null;
+    verificadoEn: string | null;
+  } | null;
 }
 
 export interface CrearVinculoInput {

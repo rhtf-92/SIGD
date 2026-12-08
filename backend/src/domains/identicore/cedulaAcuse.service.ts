@@ -4,6 +4,8 @@ import { S3Client, PutObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s
 import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
 import { generarUrlPresigned } from '../../core/storage/s3-storage.service.js';
 import { NotFoundError } from '../../shared/domain/errors/index.js';
+
+export const CLAUSULA_EXCLUIR_NOTIFICACIONES_INTERNAS_CASILLA = `COALESCE(tipo_acto, '') NOT IN ('OBSERVACION_INTERNA_EXPEDIENTE', 'DEVOLUCION_INTERNA_EXPEDIENTE', 'RESPUESTA_OBSERVACION_INTERNA', 'VERIFICACION_OBSERVACION_INTERNA') AND COALESCE(tipo_acto, '') NOT LIKE 'REQUERIMIENTO_INTERNO%'`;
 import {
   A4InstitutionalDocBuilder,
   INSTITUCION_SISTEMA,
@@ -334,6 +336,7 @@ export async function asegurarCedulaAcusePersistida(
             acuse_sellado_tiempo, documento_url, cuerpo
        FROM sigd_auth.notificacion_casilla
       WHERE id = $1::uuid
+        AND ${CLAUSULA_EXCLUIR_NOTIFICACIONES_INTERNAS_CASILLA}
         AND (usuario_id = $2::uuid OR persona_id IN (SELECT id_persona FROM sigd_auth.cuenta_usuario WHERE id_usuario = $2::uuid))`,
     [notificacionId, usuarioId],
   );

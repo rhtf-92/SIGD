@@ -69,6 +69,8 @@ interface VentanillaPresencialResultado {
   anioFiscal: number;
   fechaRadicacion: string;
   registroVersionId?: string | null;
+  modalidadEntrega?: 'CASILLA_CUENTA' | 'DIGITAL_EMAIL' | 'RECOJO_PRESENCIAL';
+  correoVerificado?: boolean;
   ordenPago?: {
     ordenPagoId: string;
     codigoPago: string;
@@ -528,6 +530,7 @@ export default function VentanillaPresencialPage() {
           direccion: direccion.trim() || undefined,
           asunto: asuntoFinal.trim(),
           foliosTotales: Math.max(1, Number(cantidadFolios)),
+          modalidadEntrega: 'RECOJO_PRESENCIAL',
           ...(procedimientoSeleccionado
             ? { registroVersionId: procedimientoSeleccionado.registroVersionId }
             : {}),
@@ -921,17 +924,19 @@ export default function VentanillaPresencialPage() {
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="correo-input" className="block text-xs font-semibold text-slate-700 mb-1">
-                Correo Electrónico de Contacto *
+                Correo Electrónico de Contacto (opcional · entrega presencial con ticket)
               </label>
               <input
                 id="correo-input"
                 type="email"
-                required
                 value={correo}
                 onChange={(e) => setCorreo(e.target.value)}
-                placeholder="ejemplo@correo.com"
+                placeholder="opcional@correo.com (si el administrado dispone de correo)"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:border-blue-600 focus:outline-none"
               />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Modalidad predeterminada: Recojo presencial mediante ticket. Si no proporciona correo, el trámite procede normalmente sin crear cuenta.
+              </p>
             </div>
 
             <div>
@@ -1569,6 +1574,48 @@ export default function VentanillaPresencialPage() {
           isOpen={modalAbierto}
           onClose={() => setModalAbierto(false)}
           cargo={cargoGenerado}
+          onDescargarFut={async () => {
+            const { generarFutDigitalPdf } = await import("../../utils/generarFutDigital");
+            const { base64Content, nombreArchivo } = await generarFutDigitalPdf({
+              modoCanal: "PRESENCIAL",
+              tipoPersona: cargoGenerado.solicitante.tipoPersona,
+              tipoDocumento: cargoGenerado.solicitante.tipoDocumento,
+              numeroDocumento: cargoGenerado.solicitante.numeroDocumento,
+              nombreCompleto: cargoGenerado.solicitante.nombreOrazonSocial,
+              correo: cargoGenerado.solicitante.correoElectronico || "No registrado",
+              celular: cargoGenerado.solicitante.telefono || "No registrado",
+              direccion: direccion.trim() || "",
+              procedimientoDenominacion: procedimientoSeleccionado?.denominacion || cargoGenerado.asunto,
+              codigoProcedimiento: procedimientoSeleccionado?.fuente?.referenciaFila,
+              asunto: cargoGenerado.asunto,
+              cantidadAnexosDocumentales: documentosConFolios.length || (archivoPresentado ? 1 : 0),
+              anexos:
+                documentosConFolios.length > 0
+                  ? documentosConFolios.map((d) => ({
+                      descripcion: d.nombreArchivo,
+                      folios: d.paginas,
+                      folioInicio: d.folioInicio,
+                      folioFin: d.folioFin,
+                    }))
+                  : archivoPresentado
+                    ? [{ descripcion: archivoPresentado.name }]
+                    : undefined,
+              cut: cargoGenerado.codigoExpediente,
+              unidadReceptora: "Mesa de Partes Presencial (Ventanilla 1) — IESTP Suiza",
+              modalidadEntrega: "Recojo presencial en ventanilla",
+              fechaRecepcionIso: cargoGenerado.fechaRecepcionIso,
+              autorizoNotificacionElectronica: Boolean(cargoGenerado.solicitante.correoElectronico),
+            });
+            const bin = atob(base64Content);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = `${cargoGenerado.codigoExpediente}_${nombreArchivo}`;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }}
         />
       )}
       <TupaDynamicFormModal key={definicionSeleccionada?.codigoRef} isOpen={modalDinamicoAbierto} codigoInicial={definicionSeleccionada?.codigoRef}

@@ -13,6 +13,7 @@ import {
   ChevronDown,
   Info,
   AlertCircle,
+  Download,
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import {
@@ -20,7 +21,14 @@ import {
   obtenerDefinicionTupa,
 } from '../../data/tupaFormulariosConfig';
 import type { CategoriaTupa } from '../../data/tupaSuiza2026CatalogoCompleto';
-import type { TupaFormDefinition } from '../../types/tupaFormulario.types';
+import type {
+  TupaFormDefinition,
+  ModalidadAtencionTupa,
+} from '../../types/tupaFormulario.types';
+import {
+  obtenerUrlDescargaAnexoTupa,
+  type DtoRequisitosProcedimiento,
+} from '../../services/procedimientosTupa.service';
 import TupaDynamicFormModal from '../../components/tramite/TupaDynamicFormModal';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
@@ -38,15 +46,26 @@ interface RawTupaItem {
   categoria?: string;
   clasificacion?: string;
   requisitos?: string[];
+  totalRequisitos?: number;
+  totalAnexosDigitales?: number;
+  totalAnexosDescargables?: number;
   monto?: number | string;
+  montoDefinido?: boolean;
+  notasTarifa?: string | null;
   costoSoles?: number;
-  plazoDiasHabiles?: number;
-  plazo_dias_habiles?: number;
+  plazo?: string;
+  plazoDiasHabiles?: number | null;
+  plazo_dias_habiles?: number | null;
   autoridadCompetente?: string;
   autoridad_competente?: string;
   admiteRadicacionSigd?: boolean;
   admite_radicacion_sigd?: boolean;
   generaExpediente?: boolean;
+  modalidadAtencion?: ModalidadAtencionTupa;
+  habilitadoDigital?: boolean;
+  permiteSolicitudSinCuenta?: boolean;
+  canalAtencion?: string;
+  motivoNoHabilitado?: string | null;
 }
 
 export default function CatalogoTupaPage() {
@@ -61,6 +80,8 @@ export default function CatalogoTupaPage() {
   const [modalAbierto, setModalAbierto] = useState(false);
   const [codigoModal, setCodigoModal] = useState<string>('p1-fila-05');
   const [requisitosExpandidos, setRequisitosExpandidos] = useState<Record<string, boolean>>({});
+  const [requisitosDetallados, setRequisitosDetallados] = useState<Record<string, DtoRequisitosProcedimiento>>({});
+  const [conteosReales, setConteosReales] = useState<Record<string, { total: number; anexos: number }>>({});
 
   // Datos vivos desde la API PostgreSQL
   const [procedimientosDb, setProcedimientosDb] = useState<TupaFormDefinition[] | null>(null);
@@ -74,6 +95,7 @@ export default function CatalogoTupaPage() {
   const [busqueda, setBusqueda] = useState(paramProcedimiento);
   const [busquedaDebounced, setBusquedaDebounced] = useState(paramProcedimiento);
   const [categoriaSeleccionada, setCategoriaSeleccionada] = useState<CategoriaTupa | 'TODAS'>('TODAS');
+  const [modalidadSeleccionada, setModalidadSeleccionada] = useState<ModalidadAtencionTupa | 'TODAS'>('TODAS');
   const [filtroRadicacion, setFiltroRadicacion] = useState<'TODOS' | 'SI' | 'NO'>('TODOS');
 
   // Sincronizar con cambios en la URL
@@ -113,22 +135,33 @@ export default function CatalogoTupaPage() {
 
           const rawList: RawTupaItem[] = Array.isArray(data) ? data : data.procedimientos || [];
           if (rawList.length > 0) {
+            const mapaConteos: Record<string, { total: number; anexos: number }> = {};
             const mapeados: TupaFormDefinition[] = rawList
               .filter((raw) => esInstitucional || raw.categoria !== 'ACTUACION_INTERNA')
               .map((raw) => {
                 const codRef = raw.codigoRef || raw.codigo || raw.id || '';
                 const defBase = obtenerDefinicionTupa(codRef);
 
-                const montoNum = Number(raw.costoSoles ?? (typeof raw.monto === 'number' ? raw.monto : 0));
+                const montoNum = Number(raw.costoSoles ?? (typeof raw.monto === 'number' ? raw.monto : defBase?.monto ?? 0));
                 const montoTexto =
                   typeof raw.monto === 'string' && raw.monto.length > 0
                     ? raw.monto
+                    : defBase?.montoTexto
+                    ? defBase.montoTexto
                     : montoNum > 0
                     ? `S/ ${montoNum.toFixed(2)}`
-                    : 'Gratuito';
+                    : 'Por determinar / Según tarifa vigente';
 
+                const cat = (raw.categoria || raw.clasificacion || defBase?.categoria || 'PROCEDIMIENTO_APROBADO') as CategoriaTupa;
                 const plazoNum = raw.plazoDiasHabiles ?? raw.plazo_dias_habiles;
-                const plazoTexto = plazoNum ? `${plazoNum} días hábiles` : defBase?.plazo || '30 días hábiles';
+                const plazoTexto =
+                  raw.plazo && raw.plazo.trim().length > 0
+                    ? raw.plazo
+                    : defBase?.plazo
+                    ? defBase.plazo
+                    : typeof plazoNum === 'number' && plazoNum > 0
+                    ? `Hasta ${plazoNum} días hábiles`
+                    : 'Según calendario / disponibilidad';
                 const reqs = Array.isArray(raw.requisitos) ? raw.requisitos : defBase?.requisitos || [];
                 const generaExp = Boolean(
                   raw.generaExpediente ??
@@ -142,7 +175,13 @@ export default function CatalogoTupaPage() {
                   raw.autoridad_competente ||
                   defBase?.unidadResponsable ||
                   'IESTP Suiza';
-                const cat = (raw.categoria || raw.clasificacion || defBase?.categoria || 'PROCEDIMIENTO_APROBADO') as CategoriaTupa;
+
+                if (typeof raw.totalRequisitos === 'number') {
+                  mapaConteos[codRef] = {
+                    total: raw.totalRequisitos,
+                    anexos: Number(raw.totalAnexosDigitales || 0),
+                  };
+                }
 
                 if (defBase) {
                   return {
@@ -152,11 +191,26 @@ export default function CatalogoTupaPage() {
                     requisitos: reqs,
                     monto: montoNum,
                     montoTexto,
+                    montoDefinido: raw.montoDefinido ?? defBase.montoDefinido,
+                    notasTarifa: raw.notasTarifa ?? defBase.notasTarifa,
                     plazo: plazoTexto,
                     unidadResponsable: unidad,
                     generaExpediente: generaExp,
+                    modalidadAtencion: raw.modalidadAtencion ?? defBase.modalidadAtencion,
+                    habilitadoDigital: raw.habilitadoDigital ?? defBase.habilitadoDigital,
+                    permiteSolicitudSinCuenta: raw.permiteSolicitudSinCuenta ?? defBase.permiteSolicitudSinCuenta,
+                    canalAtencion: raw.canalAtencion ?? defBase.canalAtencion,
+                    motivoNoHabilitado: raw.motivoNoHabilitado ?? defBase.motivoNoHabilitado,
                   };
                 }
+
+                const modalidadFallback: ModalidadAtencionTupa =
+                  generaExp ? 'TRAMITE_CUT'
+                    : cat === 'SERVICIO_ACADEMICO' ? 'SOLICITUD_ACADEMICA'
+                    : cat === 'SERVICIO_COMERCIAL' ? 'SOLICITUD_COMERCIAL'
+                    : cat === 'ACTUACION_INTERNA' ? 'USO_INTERNO'
+                    : cat === 'PROCEDIMIENTO_PENDIENTE' ? 'NO_HABILITADO'
+                    : 'PRESENCIAL_DIRECTO';
 
                 return {
                   codigoRef: codRef,
@@ -167,17 +221,25 @@ export default function CatalogoTupaPage() {
                   requisitos: reqs,
                   monto: montoNum,
                   montoTexto,
+                  montoDefinido: montoNum > 0,
+                  notasTarifa: null,
                   unidadCobro: 'Trámite',
                   generaExpediente: generaExp,
+                  habilitadoDigital: generaExp || cat === 'SERVICIO_ACADEMICO' || cat === 'SERVICIO_COMERCIAL',
+                  permiteSolicitudSinCuenta: generaExp || cat === 'SERVICIO_ACADEMICO' || cat === 'SERVICIO_COMERCIAL',
+                  modalidadAtencion: raw.modalidadAtencion ?? modalidadFallback,
+                  canalAtencion: raw.canalAtencion ?? 'Mesa de Partes / Unidad responsable',
+                  motivoNoHabilitado: raw.motivoNoHabilitado ?? null,
                   flujoDestino: '/mesa-partes',
                   plazo: plazoTexto,
                   unidadResponsable: unidad,
                   baseLegal: '',
-                  bloqueadoParaCiudadano: false,
+                  bloqueadoParaCiudadano: cat === 'ACTUACION_INTERNA',
                   observacion: '',
                 };
               });
 
+            setConteosReales(mapaConteos);
             setProcedimientosDb(mapeados);
             setOrigenDatos('BASE_DE_DATOS');
             if (data.version) {
@@ -269,13 +331,18 @@ export default function CatalogoTupaPage() {
         return false;
       }
 
-      // 3. Filtro por radicación SIGD
+      // 3. Filtro por modalidad de sección
+      if (modalidadSeleccionada !== 'TODAS' && item.modalidadAtencion !== modalidadSeleccionada) {
+        return false;
+      }
+
+      // 4. Filtro por radicación SIGD
       if (filtroRadicacion === 'SI' && !item.generaExpediente) return false;
       if (filtroRadicacion === 'NO' && item.generaExpediente) return false;
 
       return true;
     });
-  }, [catalogoBase, busquedaDebounced, categoriaSeleccionada, filtroRadicacion]);
+  }, [catalogoBase, busquedaDebounced, categoriaSeleccionada, modalidadSeleccionada, filtroRadicacion]);
 
   const handleAbrirFormulario = (codigoRef: string) => {
     setCodigoModal(codigoRef);
@@ -283,10 +350,21 @@ export default function CatalogoTupaPage() {
   };
 
   const toggleRequisitos = (codigoRef: string) => {
+    const nuevoEstado = !requisitosExpandidos[codigoRef];
     setRequisitosExpandidos((prev) => ({
       ...prev,
-      [codigoRef]: !prev[codigoRef],
+      [codigoRef]: nuevoEstado,
     }));
+    if (nuevoEstado && !requisitosDetallados[codigoRef]) {
+      fetch(`/api/v1/tramites/tupa/procedimientos/${encodeURIComponent(codigoRef)}/requisitos`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: DtoRequisitosProcedimiento | null) => {
+          if (data && Array.isArray(data.requisitos)) {
+            setRequisitosDetallados((prev) => ({ ...prev, [codigoRef]: data }));
+          }
+        })
+        .catch(() => {});
+    }
   };
 
   const getCategoriaBadge = (cat: CategoriaTupa) => {
@@ -342,10 +420,10 @@ export default function CatalogoTupaPage() {
                 )}
               </div>
               <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                Catálogo de Procedimientos y Servicios {versionActiva ? versionActiva.codigo : 'TUPA 2026'} — IESTP &quot;Suiza&quot;
+                Trámites y servicios — Catálogo oficial {versionActiva ? versionActiva.codigo : 'TUPA 2026'} del IESTP &quot;Suiza&quot;
               </h1>
               <p className="text-xs sm:text-sm text-slate-600 max-w-3xl mt-1 leading-relaxed">
-                Consulte requisitos, costos oficiales, plazos de atención y radicación documentaria para todos los procedimientos del instituto.
+                Consulte requisitos, anexos, costos oficiales, modalidad de atención y canal disponible para los trámites documentarios con CUT, servicios académicos y alquileres del instituto.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 shrink-0 w-full sm:w-auto">
@@ -439,10 +517,69 @@ export default function CatalogoTupaPage() {
                   Con expediente digital / CUT ({catalogoBase.filter((item) => item.generaExpediente).length})
                 </option>
                 <option value="NO">
-                  Atención directa o presencial ({catalogoBase.filter((item) => !item.generaExpediente).length})
+                  Servicios, atención directa y otros ({catalogoBase.filter((item) => !item.generaExpediente).length})
                 </option>
               </select>
             </div>
+          </div>
+
+          {/* Secciones rápidas por modalidad */}
+          <div className="flex flex-wrap gap-2 pt-3 border-t border-slate-100" role="tablist" aria-label="Secciones de trámites y servicios">
+            {[
+              { id: 'TODAS' as const, label: 'Todos', count: catalogoBase.length },
+              {
+                id: 'TRAMITE_CUT' as const,
+                label: 'Trámites en línea (CUT)',
+                count: catalogoBase.filter((i) => i.modalidadAtencion === 'TRAMITE_CUT').length,
+              },
+              {
+                id: 'SOLICITUD_ACADEMICA' as const,
+                label: 'Servicios académicos',
+                count: catalogoBase.filter((i) => i.modalidadAtencion === 'SOLICITUD_ACADEMICA').length,
+              },
+              {
+                id: 'SOLICITUD_COMERCIAL' as const,
+                label: 'Servicios y alquileres',
+                count: catalogoBase.filter((i) => i.modalidadAtencion === 'SOLICITUD_COMERCIAL').length,
+              },
+              {
+                id: 'PRESENCIAL_DIRECTO' as const,
+                label: 'Atención presencial',
+                count: catalogoBase.filter((i) => i.modalidadAtencion === 'PRESENCIAL_DIRECTO').length,
+              },
+              {
+                id: 'NO_HABILITADO' as const,
+                label: 'No habilitados',
+                count: catalogoBase.filter((i) => i.modalidadAtencion === 'NO_HABILITADO').length,
+              },
+              ...(esInstitucional
+                ? [
+                    {
+                      id: 'USO_INTERNO' as const,
+                      label: 'Uso interno',
+                      count: catalogoBase.filter((i) => i.modalidadAtencion === 'USO_INTERNO').length,
+                    },
+                  ]
+                : []),
+            ].map((sec) => {
+              const activoSec = modalidadSeleccionada === sec.id;
+              return (
+                <button
+                  key={sec.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activoSec}
+                  onClick={() => setModalidadSeleccionada(sec.id)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-semibold border transition cursor-pointer ${
+                    activoSec
+                      ? 'bg-suiza-primary text-white border-suiza-primary shadow-2xs'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {sec.label} ({sec.count})
+                </button>
+              );
+            })}
           </div>
         </header>
 
@@ -466,6 +603,7 @@ export default function CatalogoTupaPage() {
                 onClick={() => {
                   setBusqueda('');
                   setCategoriaSeleccionada('TODAS');
+                  setModalidadSeleccionada('TODAS');
                   setFiltroRadicacion('TODOS');
                 }}
               >
@@ -477,6 +615,10 @@ export default function CatalogoTupaPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {tupaFiltrado.map((def) => {
               const expandido = Boolean(requisitosExpandidos[def.codigoRef]);
+              const detalleReq = requisitosDetallados[def.codigoRef];
+              const conteo = conteosReales[def.codigoRef];
+              const cantidadRequisitosVisible =
+                detalleReq?.requisitos.length ?? conteo?.total ?? def.requisitos.length;
 
               return (
                 <div
@@ -487,17 +629,25 @@ export default function CatalogoTupaPage() {
                     {/* Encabezado de la tarjeta: Badges */}
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
                       {getCategoriaBadge(def.categoria)}
-                      {def.generaExpediente ? (
+                      {def.modalidadAtencion === 'TRAMITE_CUT' ? (
                         <span className="inline-flex items-center rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold">
-                          Genera CUT
+                          Trámite con CUT
                         </span>
-                      ) : def.categoria === 'PROCEDIMIENTO_PENDIENTE' ? (
-                        <span className="inline-flex items-center rounded-md bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 text-[10px] font-bold">
-                          Pendiente
+                      ) : def.modalidadAtencion === 'SOLICITUD_ACADEMICA' || def.modalidadAtencion === 'SOLICITUD_COMERCIAL' ? (
+                        <span className="inline-flex items-center rounded-md bg-sky-50 text-sky-800 border border-sky-200 px-2 py-0.5 text-[10px] font-bold">
+                          Solicitud en línea (SOL)
+                        </span>
+                      ) : def.modalidadAtencion === 'PRESENCIAL_DIRECTO' ? (
+                        <span className="inline-flex items-center rounded-md bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 text-[10px] font-semibold">
+                          Atención presencial
+                        </span>
+                      ) : def.modalidadAtencion === 'USO_INTERNO' ? (
+                        <span className="inline-flex items-center rounded-md bg-rose-50 text-rose-800 border border-rose-200 px-2 py-0.5 text-[10px] font-bold">
+                          Uso interno
                         </span>
                       ) : (
-                        <span className="inline-flex items-center rounded-md bg-slate-100 text-slate-600 border border-slate-200 px-2 py-0.5 text-[10px] font-medium">
-                          Ficha Informativa
+                        <span className="inline-flex items-center rounded-md bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 text-[10px] font-bold">
+                          No habilitado
                         </span>
                       )}
                     </div>
@@ -509,35 +659,35 @@ export default function CatalogoTupaPage() {
                       </h3>
                     </div>
 
-                    {/* Ficha Resumen de Parámetros: Costo, Plazo, Área */}
+                    {/* Ficha Resumen de Parámetros: Costo, Plazo/Modalidad, Área */}
                     <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-xs">
-                      <div className="flex items-center gap-1.5 text-slate-700">
-                        <Coins className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                      <div className="flex items-start gap-1.5 text-slate-700">
+                        <Coins className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" />
                         <div>
                           <p className="text-[10px] uppercase font-bold text-slate-400">Costo</p>
                           <p className="font-bold text-slate-900">{def.montoTexto}</p>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 text-slate-700">
-                        <Clock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                      <div className="flex items-start gap-1.5 text-slate-700">
+                        <Clock className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" />
                         <div>
-                          <p className="text-[10px] uppercase font-bold text-slate-400">Plazo</p>
+                          <p className="text-[10px] uppercase font-bold text-slate-400">Plazo / Atención</p>
                           <p className="font-semibold text-slate-800">{def.plazo}</p>
                         </div>
                       </div>
 
-                      <div className="col-span-2 flex items-center gap-1.5 text-slate-700 pt-1">
-                        <Building className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                      <div className="col-span-2 flex items-start gap-1.5 text-slate-700 pt-1">
+                        <Building className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" />
                         <div className="min-w-0">
                           <p className="text-[10px] uppercase font-bold text-slate-400">Área Responsable</p>
-                          <p className="font-medium text-slate-800 truncate">{def.unidadResponsable}</p>
+                          <p className="font-medium text-slate-800 break-words">{def.unidadResponsable}</p>
                         </div>
                       </div>
                     </div>
 
-                    {/* Requisitos / Desplegable Ciudadano */}
-                    {def.requisitos.length > 0 ? (
+                    {/* Requisitos y Anexos */}
+                    {cantidadRequisitosVisible > 0 ? (
                       <div className="pt-2 border-t border-slate-100">
                         <button
                           type="button"
@@ -546,7 +696,9 @@ export default function CatalogoTupaPage() {
                         >
                           <span className="flex items-center gap-1">
                             <FileText className="h-3.5 w-3.5" />
-                            {expandido ? 'Ocultar requisitos' : `Ver requisitos (${def.requisitos.length})`}
+                            {expandido
+                              ? 'Ocultar requisitos'
+                              : `Consultar requisitos (${cantidadRequisitosVisible}${conteo && conteo.anexos > 0 ? ` · ${conteo.anexos} anexo(s)` : ''})`}
                           </span>
                           <ChevronDown
                             className={`h-3.5 w-3.5 transition-transform duration-150 ${expandido ? 'rotate-180' : ''}`}
@@ -554,11 +706,42 @@ export default function CatalogoTupaPage() {
                         </button>
 
                         {expandido && (
-                          <ul className="mt-2 text-xs text-slate-600 space-y-1 list-disc pl-4 bg-slate-50 p-2.5 rounded-lg border border-slate-200/80 animate-in fade-in duration-100">
-                            {def.requisitos.map((req, rIdx) => (
-                              <li key={rIdx} className="leading-snug">{req}</li>
-                            ))}
-                          </ul>
+                          <div className="mt-2 text-xs text-slate-600 space-y-1.5 bg-slate-50 p-2.5 rounded-lg border border-slate-200/80">
+                            {detalleReq && detalleReq.requisitos.length > 0 ? (
+                              <ul className="space-y-1.5">
+                                {detalleReq.requisitos.map((req) => (
+                                  <li key={req.idRequisito} className="leading-snug flex flex-col gap-0.5">
+                                    <span>
+                                      • {req.nombre}{' '}
+                                      <span className="text-[10px] font-semibold text-slate-500">
+                                        ({req.obligatorio ? 'Obligatorio' : 'Opcional'})
+                                      </span>
+                                    </span>
+                                    {req.anexo?.activo && req.anexo.esDescargable ? (
+                                      <a
+                                        href={obtenerUrlDescargaAnexoTupa(req.anexo.codigo)}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 hover:underline pl-2"
+                                      >
+                                        <Download className="h-3 w-3" /> Descargar anexo
+                                      </a>
+                                    ) : req.esAnexoDigital ? (
+                                      <span className="text-[10px] text-slate-500 pl-2">
+                                        Anexo digital en PDF (sin plantilla oficial publicada)
+                                      </span>
+                                    ) : null}
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <ul className="space-y-1 list-disc pl-4">
+                                {def.requisitos.map((req, rIdx) => (
+                                  <li key={rIdx} className="leading-snug">{req}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
                         )}
                       </div>
                     ) : (
@@ -579,9 +762,9 @@ export default function CatalogoTupaPage() {
                     )}
                   </div>
 
-                  {/* Acciones de la Tarjeta */}
-                  <div className="mt-5 pt-3 border-t border-slate-100">
-                    {def.categoria === 'ACTUACION_INTERNA' ? (
+                  {/* Acciones reales de la Tarjeta */}
+                  <div className="mt-5 pt-3 border-t border-slate-100 space-y-2">
+                    {def.modalidadAtencion === 'USO_INTERNO' ? (
                       <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 text-center">
                         <p className="text-xs font-semibold text-slate-700 flex items-center justify-center gap-1.5">
                           <Lock className="h-3.5 w-3.5 text-slate-500" />
@@ -591,25 +774,35 @@ export default function CatalogoTupaPage() {
                           Actuación administrativa interna del personal del IESTP Suiza. No sujeta a trámite externo.
                         </p>
                       </div>
-                    ) : def.categoria === 'PROCEDIMIENTO_PENDIENTE' ? (
+                    ) : def.modalidadAtencion === 'NO_HABILITADO' ? (
                       <div className="rounded-lg bg-amber-50 border border-amber-200/80 p-2.5 text-center">
                         <p className="text-xs font-semibold text-amber-800 flex items-center justify-center gap-1.5">
                           <AlertCircle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                          Radicación Digital No Habilitada
+                          No habilitado para solicitud en línea
                         </p>
                         <p className="text-[11px] text-amber-700 mt-0.5 leading-snug">
-                          Procedimiento en proceso de homologación técnica reglamentaria para radicación en SIGD.
+                          {def.motivoNoHabilitado || 'Procedimiento en proceso de formalización reglamentaria en SIGD.'}
                         </p>
                       </div>
-                    ) : def.generaExpediente ? (
+                    ) : def.modalidadAtencion === 'TRAMITE_CUT' || def.generaExpediente ? (
                       <Link
                         to={`/mesa-partes?procedimiento=${encodeURIComponent(def.codigoRef)}`}
                         className="w-full block"
                       >
                         <Button variant="primary" size="md" className="w-full">
-                          Iniciar Trámite con CUT <ArrowRight className="h-4 w-4 ml-1" />
+                          Iniciar trámite <ArrowRight className="h-4 w-4 ml-1" />
                         </Button>
                       </Link>
+                    ) : def.modalidadAtencion === 'SOLICITUD_ACADEMICA' || def.modalidadAtencion === 'SOLICITUD_COMERCIAL' ? (
+                      <Button
+                        variant={esInstitucional ? 'secondary' : 'primary'}
+                        size="md"
+                        onClick={() => handleAbrirFormulario(def.codigoRef)}
+                        className="w-full"
+                      >
+                        {esInstitucional ? 'Registrar en Ventanilla' : 'Solicitar servicio'}
+                        <ArrowRight className="h-4 w-4 ml-1" />
+                      </Button>
                     ) : esInstitucional ? (
                       <Button
                         variant="secondary"
@@ -620,19 +813,19 @@ export default function CatalogoTupaPage() {
                         Registrar en Ventanilla <ArrowRight className="h-4 w-4 ml-1" />
                       </Button>
                     ) : (
-                      <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-2.5 space-y-1">
+                      <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-2.5 space-y-1.5">
                         <div className="flex items-center gap-1.5 text-slate-700">
                           <Info className="h-3.5 w-3.5 text-suiza-primary shrink-0" />
                           <span className="text-xs font-semibold text-slate-800">
-                            Ficha Informativa de Atención
+                            Atención Presencial / Directa
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-600 leading-snug">
-                          Área responsable: <span className="font-medium text-slate-800">{def.unidadResponsable}</span>.
+                          <strong>Canal:</strong> {def.canalAtencion}.
                         </p>
-                        {def.plazo && (
+                        {def.motivoNoHabilitado && (
                           <p className="text-[11px] text-slate-500 leading-snug">
-                            Modalidad / Plazo: {def.plazo}.
+                            {def.motivoNoHabilitado}
                           </p>
                         )}
                       </div>

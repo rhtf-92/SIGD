@@ -1,5 +1,10 @@
 import { apiClient } from '../api/client';
-import { adaptarProcedimientoTupa, esUuidCanonico, type ProcedimientoTupa } from '../types/procedimientoTupa';
+import {
+  adaptarProcedimientoTupa,
+  esUuidCanonico,
+  type ProcedimientoTupa,
+  type ProgramaEstudioOficialItem,
+} from '../types/procedimientoTupa';
 
 export const PROCEDIMIENTOS_TUPA_ENDPOINT = '/api/v1/tramites/tupa?aprobados=true';
 
@@ -75,15 +80,50 @@ export async function obtenerCatalogoTupaCompleto(signal?: AbortSignal): Promise
  */
 export async function obtenerCatalogoProcedimientosTupa(
   signal?: AbortSignal,
+  opciones?: { completo72?: boolean },
 ): Promise<ProcedimientoTupa[]> {
-  const respuesta = await apiClient.get<unknown>(PROCEDIMIENTOS_TUPA_ENDPOINT, { signal });
+  const completo72 = Boolean(opciones?.completo72);
+  const endpoint = completo72
+    ? '/api/v1/tramites/tupa?publico=true&incluirInternos=true'
+    : PROCEDIMIENTOS_TUPA_ENDPOINT;
+  const respuesta = await apiClient.get<unknown>(endpoint, { signal });
   if (!Array.isArray(respuesta.data)) {
     throw new Error('El catálogo TUPA no cumple el contrato de respuesta esperado.');
   }
 
   return respuesta.data
-    .map(adaptarProcedimientoTupa)
+    .map((item) => adaptarProcedimientoTupa(item, { permitirCatalogoCompleto: completo72 }))
     .filter((procedimiento): procedimiento is ProcedimientoTupa => procedimiento !== null);
+}
+
+/**
+ * Obtiene el catálogo oficial vigente de los 11 Programas de Estudio del IESTP Suiza.
+ * Retorna lista vacía si el endpoint aún no está disponible (el caller conserva respaldo tipado).
+ */
+export async function obtenerCatalogoProgramasEstudio(
+  signal?: AbortSignal,
+): Promise<ProgramaEstudioOficialItem[]> {
+  try {
+    const respuesta = await apiClient.get<{ programas?: Array<{ codigo?: string; nombreOficial?: string }> }>(
+      '/api/v1/tramites/programas-estudio',
+      { signal },
+    );
+    const lista = respuesta.data?.programas;
+    if (!Array.isArray(lista)) return [];
+    return lista
+      .filter((item): item is { codigo: string; nombreOficial: string } =>
+        typeof item?.codigo === 'string'
+        && item.codigo.trim().length > 0
+        && typeof item?.nombreOficial === 'string'
+        && item.nombreOficial.trim().length > 0,
+      )
+      .map((item) => ({
+        codigo: item.codigo.trim(),
+        nombreOficial: item.nombreOficial.trim(),
+      }));
+  } catch {
+    return [];
+  }
 }
 
 export interface ProcedimientoTupaBusqueda {
@@ -182,12 +222,12 @@ export async function obtenerCatalogoVigenteAsistente(
     if (Array.isArray(resGeneral.data) && resGeneral.data.length > 0) {
       const mapeados = (resGeneral.data as Array<Record<string, unknown>>).map((p) => {
         const cat = String(p.categoria || 'PROCEDIMIENTO_APROBADO');
-        const montoVal = p.monto !== undefined && p.monto !== null ? String(p.monto) : 'Gratuito';
+        const montoVal = p.monto !== undefined && p.monto !== null ? String(p.monto) : 'Por determinar';
         const plazoVal = p.plazo
           ? String(p.plazo)
-          : p.plazo_dias
-            ? `${p.plazo_dias} días hábiles`
-            : 'Según trámite';
+          : typeof p.plazo_dias === 'number' && p.plazo_dias > 0
+            ? `Hasta ${p.plazo_dias} días hábiles`
+            : 'Según modalidad / cronograma vigente';
         return {
           registroVersionId: String(p.registroVersionId || p.id_procedimiento || p.id || ''),
           codigoRef: String(p.codigoRef || p.codigo_ref || p.codigo || ''),
@@ -195,7 +235,9 @@ export async function obtenerCatalogoVigenteAsistente(
           denominacion: String(p.denominacion || ''),
           categoria: cat,
           tipoLegible: mapearCategoriaTupaHumana(cat),
-          monto: montoVal.startsWith('S/') ? montoVal : (Number(montoVal) > 0 ? `S/ ${Number(montoVal).toFixed(2)}` : 'Gratuito'),
+          monto: montoVal.startsWith('S/') || montoVal.startsWith('Desde') || montoVal.startsWith('Por determinar') || montoVal.startsWith('Gratuito')
+            ? montoVal
+            : (Number(montoVal) > 0 ? `S/ ${Number(montoVal).toFixed(2)}` : 'Por determinar'),
           plazo: plazoVal,
           requisitos: Array.isArray(p.requisitos) ? p.requisitos.filter((r): r is string => typeof r === 'string') : [],
         };
@@ -241,7 +283,15 @@ function normalizarTextoParaBusqueda(txt: string): string {
     .trim();
 }
 
-export type TipoRequisitoTupa = 'DOCUMENTAL' | 'FINANCIERO' | 'DECLARATIVO' | 'INTERNO' | 'AMBIGUO';
+export type TipoRequisitoTupa =
+  | 'DOCUMENTAL'
+  | 'DECLARATIVO'
+  | 'FINANCIERO'
+  | 'DATO_INTERNO'
+  | 'GENERADO_INSTITUCION'
+  | 'CONDICIONAL'
+  | 'INTERNO'
+  | 'AMBIGUO';
 
 export interface DtoAnexoTupa {
   idAnexo: string;
@@ -254,6 +304,25 @@ export interface DtoAnexoTupa {
   tamanoBytes?: number;
   esDescargable?: boolean;
   activo?: boolean;
+}
+
+export type EstadoHomologacionRequisito =
+  | 'PENDIENTE_HOMOLOGACION'
+  | 'HOMOLOGADO'
+  | 'HISTORICO'
+  | 'ANULADO';
+
+export type EstadoHomologacionCatalogoTupa =
+  | 'HOMOLOGADO_CON_ADJUNTOS'
+  | 'HOMOLOGADO_SIN_ADJUNTOS'
+  | 'PARCIALMENTE_HOMOLOGADO'
+  | 'PENDIENTE_HOMOLOGACION'
+  | 'SIN_REQUISITOS_REGISTRADOS';
+
+export interface ReglaCondicionalRequisito {
+  campo: string;
+  operador: 'EQ' | 'NEQ' | 'IN' | 'EXISTS' | 'BOOLEAN';
+  valor: unknown;
 }
 
 export interface DtoRequisitoTupa {
@@ -269,6 +338,9 @@ export interface DtoRequisitoTupa {
   formatosPermitidos: string;
   activo: boolean;
   fuenteOriginal: string;
+  proveniencia?: string;
+  estadoHomologacion?: EstadoHomologacionRequisito;
+  reglaCondicional?: ReglaCondicionalRequisito | null;
   idAnexo?: string | null;
   anexo?: DtoAnexoTupa | null;
 }
@@ -281,6 +353,11 @@ export interface DtoRequisitosProcedimiento {
   totalRequisitos: number;
   totalAnexosDigitales: number;
   totalAnexosObligatorios: number;
+  requiereAdjuntosObligatorios?: boolean;
+  tienePendientesHomologacion?: boolean;
+  confirmadoSinAdjuntosObligatorios?: boolean;
+  estadoHomologacionCatalogo?: EstadoHomologacionCatalogoTupa;
+  formularioCubreSolicitudPrincipal?: boolean;
   requisitos: DtoRequisitoTupa[];
   anexosDigitales: DtoRequisitoTupa[];
 }
@@ -292,6 +369,98 @@ export async function obtenerRequisitosProcedimiento(
   const respuesta = await apiClient.get<DtoRequisitosProcedimiento>(
     `/api/v1/tramites/tupa/procedimientos/${encodeURIComponent(identificador)}/requisitos`,
     { signal },
+  );
+  return respuesta.data;
+}
+
+export function obtenerUrlDescargaAnexoTupa(codigoAnexo: string): string {
+  return `/api/v1/tramites/tupa/anexos/${encodeURIComponent(codigoAnexo)}/descargar`;
+}
+
+export interface SolicitudDinamicaCiudadanoDto {
+  idSolicitud: string;
+  codigoSolicitud: string;
+  tipoFormulario: string;
+  codigoTupa: string;
+  denominacion: string;
+  nombreSolicitante: string;
+  correo: string;
+  telefono: string | null;
+  montoTotal: number;
+  datosFormulario: Record<string, unknown>;
+  estado: 'SOLICITADO' | 'EN_REVISION' | 'APROBADO' | 'RECHAZADO' | 'PAGADO' | 'ATENDIDO' | 'CANCELADO';
+  observacion: string | null;
+  fechaSolicitud: string;
+  fechaActualizacion: string;
+}
+
+export async function listarMisSolicitudesDinamicas(
+  signal?: AbortSignal,
+): Promise<SolicitudDinamicaCiudadanoDto[]> {
+  const respuesta = await apiClient.get<SolicitudDinamicaCiudadanoDto[]>(
+    '/api/v1/tramites/solicitudes-dinamicas/mis-solicitudes',
+    { signal },
+  );
+  return Array.isArray(respuesta.data) ? respuesta.data : [];
+}
+
+export async function crearRequisitoTupaAdmin(
+  idVersion: string,
+  idProcedimiento: string,
+  payload: {
+    codigo?: string | null;
+    nombre: string;
+    descripcion?: string | null;
+    tipoRequisito: string;
+    esAnexoDigital: boolean;
+    obligatorio: boolean;
+    orden: number;
+    estadoHomologacion?: string;
+  },
+): Promise<DtoRequisitoTupa> {
+  const respuesta = await apiClient.post<DtoRequisitoTupa>(
+    `/api/v1/admin/tupa/versiones/${encodeURIComponent(idVersion)}/procedimientos/${encodeURIComponent(idProcedimiento)}/requisitos`,
+    payload,
+  );
+  return respuesta.data;
+}
+
+export async function actualizarRequisitoTupaAdmin(
+  idVersion: string,
+  idRequisito: string,
+  payload: Partial<{
+    nombre: string;
+    descripcion: string | null;
+    tipoRequisito: string;
+    esAnexoDigital: boolean;
+    obligatorio: boolean;
+    orden: number;
+    estadoHomologacion: string;
+    activo: boolean;
+  }>,
+): Promise<DtoRequisitoTupa> {
+  const respuesta = await apiClient.patch<DtoRequisitoTupa>(
+    `/api/v1/admin/tupa/versiones/${encodeURIComponent(idVersion)}/requisitos/${encodeURIComponent(idRequisito)}`,
+    payload,
+  );
+  return respuesta.data;
+}
+
+export async function subirAnexoOficialRequisitoAdmin(
+  idVersion: string,
+  idRequisito: string,
+  payload: {
+    codigoAnexo: string;
+    nombre: string;
+    descripcion?: string | null;
+    versionEtiqueta?: string;
+    nombreArchivo: string;
+    contenidoBase64: string;
+  },
+): Promise<DtoAnexoTupa> {
+  const respuesta = await apiClient.post<DtoAnexoTupa>(
+    `/api/v1/admin/tupa/versiones/${encodeURIComponent(idVersion)}/requisitos/${encodeURIComponent(idRequisito)}/anexo`,
+    payload,
   );
   return respuesta.data;
 }

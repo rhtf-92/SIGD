@@ -118,6 +118,7 @@ export interface ClienteRedisMinimo {
   exists(clave: string): Promise<number>;
   del(...claves: string[]): Promise<number>;
   quit(): Promise<unknown>;
+  disconnect?(): void;
   ping(): Promise<string>;
 }
 
@@ -147,9 +148,10 @@ export class RedisFirmaSessionStore implements FirmaSessionStore {
     }
     const opciones: RedisOptions = {
       maxRetriesPerRequest: 1,
-      connectTimeout: 3000,
+      connectTimeout: 5000,
       enableReadyCheck: true,
       lazyConnect: false,
+      ...(url.startsWith('rediss://') ? { tls: { rejectUnauthorized: false } } : {}),
     };
     const cliente = new Redis(url, opciones);
     cliente.on("error", () => {
@@ -205,7 +207,11 @@ export class RedisFirmaSessionStore implements FirmaSessionStore {
   }
 
   async cerrar(): Promise<void> {
-    await this.redis.quit();
+    try {
+      await this.redis.quit();
+    } catch {
+      this.redis.disconnect?.();
+    }
   }
 }
 

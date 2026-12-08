@@ -9,8 +9,17 @@ export function obtenerAdaptadorDnie(): DniHardwareAdapter {
     return adaptadorActivo;
   }
 
-  const esProd = typeof window !== 'undefined' && (import.meta as any).env?.PROD;
-  if (esProd) {
+  const envVite = typeof window !== 'undefined' ? (import.meta as any).env : undefined;
+  const bridgeUrl = (
+    envVite?.VITE_DNIE_BRIDGE_URL ??
+    (typeof process !== 'undefined' ? process.env.VITE_DNIE_BRIDGE_URL : '') ??
+    ''
+  ).trim();
+  const esTest =
+    envVite?.MODE === 'test' ||
+    (typeof window !== 'undefined' && Boolean((window as any).__VITEST__));
+
+  if (!esTest && (Boolean(bridgeUrl) || envVite?.PROD)) {
     adaptadorActivo = new LocalBridgeDniProvider();
   } else {
     adaptadorActivo = new MockDniProvider();

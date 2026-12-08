@@ -32,7 +32,14 @@ describe("DerivacionModal", () => {
     expect(screen.getByText("El proveído motivado es obligatorio.")).toBeInTheDocument();
     await user.type(screen.getByRole("textbox"), "  Revisar   solicitud.\n\nAdjuntar informe.  ");
     await user.click(screen.getByRole("button", { name: "Confirmar derivación" }));
-    expect(ejecutar).toHaveBeenCalledWith({ expediente, unidadDestinoId: "destino-prueba", proveido: "Revisar solicitud.\n\nAdjuntar informe." });
+    expect(ejecutar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expediente,
+        unidadDestinoId: "destino-prueba",
+        proveido: "Revisar solicitud.\n\nAdjuntar informe.",
+        clave_idempotencia: expect.stringMatching(/^deriv-/),
+      }),
+    );
     expect(cerrar).toHaveBeenCalledOnce();
   });
 

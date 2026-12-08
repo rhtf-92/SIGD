@@ -59,15 +59,18 @@ describe('endpoints de lectura RutaDoc', () => {
   });
 
   it.each([
-    [`/api/v1/expedientes/${expedienteId}/derivar`, { destinos: [{ area_destino_id: 'a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1' }], proveido: 'Derivar' }],
-    [`/api/v1/expedientes/${expedienteId}/atender`, { resultado_resumen: 'Atendido' }],
-    [`/api/v1/expedientes/${expedienteId}/archivar`, { estante: 'A', balda: '1', caja: '1' }],
-  ])('registra la operación RutaDoc de main y exige identidad verificada: %s', async (path, body) => {
+    [`/api/v1/expedientes/${expedienteId}/derivar`, { destinos: [{ area_destino_id: 'a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1' }], proveido: 'Derivar' }, 403],
+    [`/api/v1/expedientes/${expedienteId}/atender`, { resultado_resumen: 'Atendido' }, 404],
+    [`/api/v1/expedientes/${expedienteId}/archivar`, { estante: 'A', balda: '1', caja: '1' }, 404],
+  ])('registra la operación RutaDoc de main y exige identidad verificada: %s', async (path, body, statusEsperadoConSuperAdmin) => {
     const sinActor = await request(app(null)).post(path).set('x-usuario-id', 'no-verificado').send(body);
     expect(sinActor.status).toBe(401);
 
     const conActor = await request(app({ id: '7', roles: ['SUPER_ADMIN'] })).post(path).send(body);
-    // La ruta autenticó al actor y consultó el expediente; la base de prueba indica que no existe.
-    expect(conActor.status).toBe(404);
+    // /derivar aplica segregación PODER_TECNICO_SIN_AUTORIDAD_NEGOCIO (403); /atender y /archivar consultan contexto y devuelven 404 si no existe.
+    expect(conActor.status).toBe(statusEsperadoConSuperAdmin);
+    if (statusEsperadoConSuperAdmin === 403) {
+      expect(conActor.body.code).toBe('PODER_TECNICO_SIN_AUTORIDAD_NEGOCIO');
+    }
   });
 });

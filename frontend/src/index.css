@@ -22,6 +22,90 @@
   --font-sans: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
 }
 
+/* Estilos limpios para el Editor Documental Enriquecido (TipTap) */
+.sigd-tiptap-editor .ProseMirror {
+  outline: none;
+  min-height: 280px;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: #1e293b;
+}
+
+.sigd-tiptap-editor .ProseMirror p {
+  margin-bottom: 0.65rem;
+}
+
+.sigd-tiptap-editor .ProseMirror p:last-child {
+  margin-bottom: 0;
+}
+
+.sigd-tiptap-editor .ProseMirror h2 {
+  font-size: 1rem;
+  font-weight: 700;
+  color: #0f172a;
+  margin-top: 0.85rem;
+  margin-bottom: 0.4rem;
+}
+
+.sigd-tiptap-editor .ProseMirror h3 {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #1e3a8a;
+  margin-top: 0.7rem;
+  margin-bottom: 0.35rem;
+}
+
+.sigd-tiptap-editor .ProseMirror ul {
+  list-style-type: disc;
+  padding-left: 1.4rem;
+  margin-bottom: 0.65rem;
+}
+
+.sigd-tiptap-editor .ProseMirror ol {
+  list-style-type: decimal;
+  padding-left: 1.4rem;
+  margin-bottom: 0.65rem;
+}
+
+.sigd-tiptap-editor .ProseMirror li p {
+  margin-bottom: 0.2rem;
+}
+
+.sigd-tiptap-editor .ProseMirror table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.75rem 0;
+  table-layout: fixed;
+}
+
+.sigd-tiptap-editor .ProseMirror th,
+.sigd-tiptap-editor .ProseMirror td {
+  border: 1px solid #cbd5e1;
+  padding: 0.4rem 0.55rem;
+  vertical-align: top;
+  font-size: 0.8rem;
+  min-width: 60px;
+  word-break: break-word;
+}
+
+.sigd-tiptap-editor .ProseMirror th {
+  background-color: #f1f5f9;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.sigd-tiptap-editor .ProseMirror .selectedCell {
+  background-color: #e0f2fe;
+}
+
+.sigd-tiptap-editor .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: #94a3b8;
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+
 @theme {
   --color-suiza-primary: #006EC7;
   --color-suiza-secondary: #E6007E;
@@ -40,4 +124,88 @@
   --color-danger: #D62828;
 
   --font-sans: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+}
+
+/* Estilos limpios para el Editor Documental Enriquecido (TipTap) */
+.sigd-tiptap-editor .ProseMirror {
+  outline: none;
+  min-height: 280px;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: #1e293b;
+}
+
+.sigd-tiptap-editor .ProseMirror p {
+  margin-bottom: 0.65rem;
+}
+
+.sigd-tiptap-editor .ProseMirror p:last-child {
+  margin-bottom: 0;
+}
+
+.sigd-tiptap-editor .ProseMirror h2 {
+  font-size: 1rem;
+  font-weight: 700;
+  color: #0f172a;
+  margin-top: 0.85rem;
+  margin-bottom: 0.4rem;
+}
+
+.sigd-tiptap-editor .ProseMirror h3 {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #1e3a8a;
+  margin-top: 0.7rem;
+  margin-bottom: 0.35rem;
+}
+
+.sigd-tiptap-editor .ProseMirror ul {
+  list-style-type: disc;
+  padding-left: 1.4rem;
+  margin-bottom: 0.65rem;
+}
+
+.sigd-tiptap-editor .ProseMirror ol {
+  list-style-type: decimal;
+  padding-left: 1.4rem;
+  margin-bottom: 0.65rem;
+}
+
+.sigd-tiptap-editor .ProseMirror li p {
+  margin-bottom: 0.2rem;
+}
+
+.sigd-tiptap-editor .ProseMirror table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.75rem 0;
+  table-layout: fixed;
+}
+
+.sigd-tiptap-editor .ProseMirror th,
+.sigd-tiptap-editor .ProseMirror td {
+  border: 1px solid #cbd5e1;
+  padding: 0.4rem 0.55rem;
+  vertical-align: top;
+  font-size: 0.8rem;
+  min-width: 60px;
+  word-break: break-word;
+}
+
+.sigd-tiptap-editor .ProseMirror th {
+  background-color: #f1f5f9;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.sigd-tiptap-editor .ProseMirror .selectedCell {
+  background-color: #e0f2fe;
+}
+
+.sigd-tiptap-editor .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: #94a3b8;
+  float: left;
+  height: 0;
+  pointer-events: none;
 }

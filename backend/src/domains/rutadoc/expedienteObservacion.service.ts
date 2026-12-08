@@ -1,6 +1,15 @@
 import type { PoolClient, Pool } from 'pg';
 import { NotFoundError, ValidationError } from '../../shared/domain/errors/index.js';
 
+export interface DocumentoSubsanacionRef {
+  documentoAdjuntoId: string;
+  idRequisito?: string | null;
+  nombreArchivo: string;
+  sha256: string;
+  tamanoBytes: number;
+  folios?: number;
+}
+
 export interface DtoExpedienteObservacion {
   idObservacion: string;
   expedienteId: string;
@@ -11,6 +20,8 @@ export interface DtoExpedienteObservacion {
   observadoPorPersonaId: string;
   observadoPorUsuarioId: string;
   areaObservacionId: string;
+  areaObservacionNombre?: string | null;
+  areaObservacionCodigo?: string | null;
   idMovimientoObservacion?: string | null;
   requisitosAfectados: string[];
   subsanadoEn?: string | null;
@@ -18,6 +29,10 @@ export interface DtoExpedienteObservacion {
   subsanadoPorUsuarioId?: string | null;
   motivoSubsanacion?: string | null;
   idMovimientoSubsanacion?: string | null;
+  numeroConstancia?: string | null;
+  canalSubsanacion?: string | null;
+  documentosSubsanacion?: DocumentoSubsanacionRef[];
+  fechaLimiteSubsanacion?: string | null;
   creadoEn: string;
 }
 
@@ -30,14 +45,18 @@ export interface RegistrarObservacionInput {
   areaId: string;
   estadoAnterior: string;
   idMovimientoObservacion?: string;
+  fechaLimiteSubsanacion?: Date | string | null;
 }
 
 export interface SubsanarObservacionInput {
   expedienteId: string;
   motivo: string;
-  usuarioId: string;
+  usuarioId?: string | null;
   personaId: string;
   idMovimientoSubsanacion?: string;
+  numeroConstancia?: string | null;
+  canalSubsanacion?: string | null;
+  documentosSubsanacion?: DocumentoSubsanacionRef[];
 }
 
 export class ExpedienteObservacionService {
@@ -69,16 +88,17 @@ export class ExpedienteObservacionService {
       area_observacion_id: string;
       id_movimiento_observacion: string | null;
       requisitos_afectados: any;
+      fecha_limite_subsanacion?: Date | null;
       creado_en: Date;
     }>(
       `INSERT INTO sigd_rut.expediente_observacion (
         expediente_id, numero_observacion, estado_observacion, estado_anterior_expediente,
         motivo, observado_por_persona_id, observado_por_usuario_id, area_observacion_id,
-        id_movimiento_observacion, requisitos_afectados
-      ) VALUES ($1::uuid, $2, 'OBSERVADO', $3, $4, $5::uuid, $6::uuid, $7::uuid, $8::uuid, $9::jsonb)
+        id_movimiento_observacion, requisitos_afectados, fecha_limite_subsanacion
+      ) VALUES ($1::uuid, $2, 'OBSERVADO', $3, $4, $5::uuid, $6::uuid, $7::uuid, $8::uuid, $9::jsonb, $10::timestamptz)
       RETURNING id_observacion, expediente_id, numero_observacion, estado_observacion,
                 estado_anterior_expediente, motivo, observado_por_persona_id, observado_por_usuario_id,
-                area_observacion_id, id_movimiento_observacion, requisitos_afectados, creado_en`,
+                area_observacion_id, id_movimiento_observacion, requisitos_afectados, fecha_limite_subsanacion, creado_en`,
       [
         input.expedienteId,
         numeroObservacion,
@@ -89,6 +109,7 @@ export class ExpedienteObservacionService {
         input.areaId,
         input.idMovimientoObservacion ?? null,
         JSON.stringify(input.requisitosAfectados ?? []),
+        input.fechaLimiteSubsanacion ? new Date(input.fechaLimiteSubsanacion) : null,
       ],
     );
 
@@ -122,6 +143,10 @@ export class ExpedienteObservacionService {
       subsanadoPorUsuarioId: null,
       motivoSubsanacion: null,
       idMovimientoSubsanacion: null,
+      numeroConstancia: null,
+      canalSubsanacion: null,
+      documentosSubsanacion: [],
+      fechaLimiteSubsanacion: r.fecha_limite_subsanacion ? new Date(r.fecha_limite_subsanacion).toISOString() : null,
       creadoEn: r.creado_en.toISOString(),
     };
   }
@@ -164,10 +189,14 @@ export class ExpedienteObservacionService {
       id_movimiento_observacion: string | null;
       requisitos_afectados: any;
       subsanado_en: Date;
-      subsanado_por_persona_id: string;
-      subsanado_por_usuario_id: string;
-      motivo_subsanacion: string;
+      subsanado_por_persona_id: string | null;
+      subsanado_por_usuario_id: string | null;
+      motivo_subsanacion: string | null;
       id_movimiento_subsanacion: string | null;
+      numero_constancia?: string | null;
+      canal_subsanacion?: string | null;
+      documentos_subsanacion?: DocumentoSubsanacionRef[];
+      fecha_limite_subsanacion?: Date | null;
       creado_en: Date;
     }>(
       `UPDATE sigd_rut.expediente_observacion
@@ -176,15 +205,21 @@ export class ExpedienteObservacionService {
               subsanado_por_persona_id = $2::uuid,
               subsanado_por_usuario_id = $3::uuid,
               motivo_subsanacion = $4,
-              id_movimiento_subsanacion = $5::uuid
+              id_movimiento_subsanacion = $5::uuid,
+              numero_constancia = COALESCE($6, numero_constancia),
+              canal_subsanacion = COALESCE($7, canal_subsanacion),
+              documentos_subsanacion = COALESCE($8::jsonb, documentos_subsanacion)
         WHERE id_observacion = $1::uuid
         RETURNING *`,
       [
         idObservacion,
         input.personaId,
-        input.usuarioId,
+        input.usuarioId ?? null,
         input.motivo,
         input.idMovimientoSubsanacion ?? null,
+        input.numeroConstancia ?? null,
+        input.canalSubsanacion ?? null,
+        input.documentosSubsanacion ? JSON.stringify(input.documentosSubsanacion) : null,
       ],
     );
 
@@ -206,8 +241,26 @@ export class ExpedienteObservacionService {
       subsanadoPorUsuarioId: r.subsanado_por_usuario_id,
       motivoSubsanacion: r.motivo_subsanacion,
       idMovimientoSubsanacion: r.id_movimiento_subsanacion,
+      numeroConstancia: r.numero_constancia ?? null,
+      canalSubsanacion: r.canal_subsanacion ?? null,
+      documentosSubsanacion: Array.isArray(r.documentos_subsanacion) ? r.documentos_subsanacion : [],
+      fechaLimiteSubsanacion: r.fecha_limite_subsanacion ? new Date(r.fecha_limite_subsanacion).toISOString() : null,
       creadoEn: r.creado_en.toISOString(),
     };
+  }
+
+  async marcarEnRevisionPorExpediente(
+    expedienteId: string,
+    clienteParam?: PoolClient | Pool,
+  ): Promise<void> {
+    const db = clienteParam ?? this.pool;
+    await db.query(
+      `UPDATE sigd_rut.expediente_observacion
+          SET estado_observacion = 'REVISADO'
+        WHERE expediente_id = $1::uuid
+          AND estado_observacion = 'SUBSANADO'`,
+      [expedienteId],
+    );
   }
 
   async listarObservacionesPorExpediente(
@@ -225,6 +278,8 @@ export class ExpedienteObservacionService {
       observado_por_persona_id: string;
       observado_por_usuario_id: string;
       area_observacion_id: string;
+      area_observacion_nombre?: string | null;
+      area_observacion_codigo?: string | null;
       id_movimiento_observacion: string | null;
       requisitos_afectados: any;
       subsanado_en: Date | null;
@@ -232,12 +287,19 @@ export class ExpedienteObservacionService {
       subsanado_por_usuario_id: string | null;
       motivo_subsanacion: string | null;
       id_movimiento_subsanacion: string | null;
+      numero_constancia?: string | null;
+      canal_subsanacion?: string | null;
+      documentos_subsanacion?: DocumentoSubsanacionRef[];
+      fecha_limite_subsanacion?: Date | null;
       creado_en: Date;
     }>(
-      `SELECT *
-         FROM sigd_rut.expediente_observacion
-        WHERE expediente_id = $1::uuid
-        ORDER BY numero_observacion ASC`,
+      `SELECT eo.*,
+              a.nombre AS area_observacion_nombre,
+              a.codigo AS area_observacion_codigo
+         FROM sigd_rut.expediente_observacion eo
+    LEFT JOIN sigd_org.area a ON a.area_id = eo.area_observacion_id
+        WHERE eo.expediente_id = $1::uuid
+        ORDER BY eo.numero_observacion ASC`,
       [expedienteId],
     );
 
@@ -251,6 +313,8 @@ export class ExpedienteObservacionService {
       observadoPorPersonaId: r.observado_por_persona_id,
       observadoPorUsuarioId: r.observado_por_usuario_id,
       areaObservacionId: r.area_observacion_id,
+      areaObservacionNombre: r.area_observacion_nombre ?? null,
+      areaObservacionCodigo: r.area_observacion_codigo ?? null,
       idMovimientoObservacion: r.id_movimiento_observacion,
       requisitosAfectados: r.requisitos_afectados ?? [],
       subsanadoEn: r.subsanado_en ? r.subsanado_en.toISOString() : null,
@@ -258,6 +322,10 @@ export class ExpedienteObservacionService {
       subsanadoPorUsuarioId: r.subsanado_por_usuario_id,
       motivoSubsanacion: r.motivo_subsanacion,
       idMovimientoSubsanacion: r.id_movimiento_subsanacion,
+      numeroConstancia: r.numero_constancia ?? null,
+      canalSubsanacion: r.canal_subsanacion ?? null,
+      documentosSubsanacion: Array.isArray(r.documentos_subsanacion) ? r.documentos_subsanacion : [],
+      fechaLimiteSubsanacion: r.fecha_limite_subsanacion ? new Date(r.fecha_limite_subsanacion).toISOString() : null,
       creadoEn: r.creado_en.toISOString(),
     }));
   }

@@ -2,6 +2,11 @@ import 'dotenv/config';
 import { crearPool } from '../database.js';
 import { ejecutarMigraciones, listarMigracionesAplicadas } from './migrate.js';
 
+const argProfile = process.argv.find((arg) => arg.startsWith('--profile='));
+if (argProfile) {
+  process.env.SIGD_MIGRATION_PROFILE = argProfile.slice('--profile='.length).trim();
+}
+
 const databaseUrl =
   process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/sigd_prueba';
 

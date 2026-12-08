@@ -1,20 +1,29 @@
 import { useId, useState, type FormEvent } from "react";
 import type { ModalAccionProps, ResultadoEnviarAFirma, SolicitudEnviarAFirma } from "../../types/expedienteActions";
+import type { DocumentoExpedienteResumenDto, ReglaActuacionRutaDocDto } from "../../services/motorDocumental.service";
 import { useFormularioExpediente } from "../../hooks/useFormularioExpediente";
 import AccionModal from "./AccionModal";
 
-export type EnviarAFirmaModalProps = ModalAccionProps<SolicitudEnviarAFirma, ResultadoEnviarAFirma>;
+export interface EnviarAFirmaModalProps extends ModalAccionProps<SolicitudEnviarAFirma, ResultadoEnviarAFirma> {
+  documentosSustento?: readonly DocumentoExpedienteResumenDto[];
+  reglasSustento?: readonly ReglaActuacionRutaDocDto[];
+}
 
 export default function EnviarAFirmaModal(props: EnviarAFirmaModalProps) {
   return props.open ? <FormularioEnviarAFirma key={props.expediente.id} {...props} /> : null;
 }
 
-function FormularioEnviarAFirma({ expediente, accion, onClose }: EnviarAFirmaModalProps) {
+function FormularioEnviarAFirma({ expediente, accion, onClose, documentosSustento = [], reglasSustento = [] }: EnviarAFirmaModalProps) {
   const id = useId();
   const [motivo, setMotivo] = useState(
     "Expediente evaluado conforme. Se eleva a Despacho de Dirección para suscripción y firma digital del acto resolutivo."
   );
+  const [documentoSustentoId, setDocumentoSustentoId] = useState("");
+  const [errorDocSustento, setErrorDocSustento] = useState("");
   const formulario = useFormularioExpediente(accion);
+  const docsConsolidados = documentosSustento.filter((d) => d.estado === "EMITIDO" || d.estado === "FIRMADO");
+  const docsPendientes = documentosSustento.filter((d) => d.estado === "BORRADOR" || d.estado === "PENDIENTE_FIRMA");
+  const exigeObligatorio = reglasSustento.some((r) => r.modo_sustento === "OBLIGATORIO");
 
   function cerrar() {
     if (!formulario.pending) {
@@ -27,13 +36,21 @@ function FormularioEnviarAFirma({ expediente, accion, onClose }: EnviarAFirmaMod
     event.preventDefault();
     if (formulario.pending) return;
 
+    if (exigeObligatorio && !documentoSustentoId.trim()) {
+      setErrorDocSustento("La política documental vigente exige seleccionar un documento consolidado o emitido para enviar a firma.");
+      return;
+    }
+    setErrorDocSustento("");
+
     const payload: SolicitudEnviarAFirma = {
       expediente,
       motivo: motivo.trim() || undefined,
+      documento_interno_id: documentoSustentoId || undefined,
     };
 
     void formulario.enviar(payload, () => {
       setMotivo("");
+      setDocumentoSustentoId("");
       onClose();
     });
   }
@@ -64,6 +81,52 @@ function FormularioEnviarAFirma({ expediente, accion, onClose }: EnviarAFirmaMod
             value={motivo}
             onChange={(e) => setMotivo(e.target.value)}
           />
+        </div>
+
+        <div>
+          <label htmlFor={`${id}-doc-sustento`} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+            Documento de sustento ({exigeObligatorio ? "obligatorio" : "opcional"})
+          </label>
+          <p className="text-[11px] text-slate-600 mb-1.5">
+            {exigeObligatorio
+              ? "Se requiere adjuntar un documento consolidado/emitido para elevar el expediente."
+              : "Política documental OPCIONAL: puede adjuntar un informe o proveído consolidado, o elevar directamente."}
+          </p>
+          {docsConsolidados.length > 0 ? (
+            <select
+              id={`${id}-doc-sustento`}
+              className="w-full rounded-lg border border-slate-300 p-2 text-xs text-slate-900"
+              value={documentoSustentoId}
+              onChange={(e) => {
+                setDocumentoSustentoId(e.target.value);
+                if (errorDocSustento) setErrorDocSustento("");
+              }}
+              required={exigeObligatorio}
+            >
+              <option value="">
+                {exigeObligatorio ? "-- Seleccione documento consolidado/emitido --" : "Sin documento institucional adjunto (elevación directa)"}
+              </option>
+              {docsConsolidados.map((doc) => (
+                <option key={doc.documento_interno_id} value={doc.documento_interno_id}>
+                  [{doc.tipo_documental_codigo}] {doc.numero_documento || "Sin numeración"} — {doc.asunto}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <p className="text-[11px] text-slate-500 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+              No hay documentos consolidados o emitidos vinculados aún a este expediente.
+            </p>
+          )}
+          {docsPendientes.length > 0 && (
+            <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5 mt-1.5">
+              Hay {docsPendientes.length} documento(s) aún en {Array.from(new Set(docsPendientes.map((d) => d.estado))).join("/")} pendientes de consolidación/emisión.
+            </p>
+          )}
+          {errorDocSustento && (
+            <p role="alert" className="text-xs text-rose-700 font-medium mt-1">
+              {errorDocSustento}
+            </p>
+          )}
         </div>
 
         {!accion.disponible && (

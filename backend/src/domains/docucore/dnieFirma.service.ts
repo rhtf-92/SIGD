@@ -8,6 +8,7 @@ import {
   TTL_PREPARACION_DNIE_SEGUNDOS,
 } from './dniePreparation.store.js';
 import { generarActoResolutivoInstitucional } from './resoluciones.service.js';
+import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
 
 export interface SolicitudPrepararFirmaDnie {
   expedienteId: string;
@@ -117,28 +118,43 @@ export class CertificateIdentityExtractor {
     let nombreCompleto = '';
     let campoUtilizado = '';
 
-    // Extraer CN
-    const matchCn = subject.match(/(?:^|\n|\/)CN=([^/\n,]+)/i);
+    // Extraer CN y componentes X.500 alternativos (SN/S/SURNAME y G/GN/GIVENNAME)
+    const matchCn = subject.match(/(?:^|\n|\/|,)\s*CN=([^/\n,]+)/i);
     if (matchCn) {
-      nombreCompleto = matchCn[1].trim();
+      nombreCompleto = matchCn[1].replace(/^"|"$/g, '').trim();
+    }
+    if (!nombreCompleto) {
+      const matchSn = subject.match(/(?:^|\n|\/|,)\s*(?:SN|SURNAME|OID\.2\.5\.4\.4|2\.5\.4\.4)=([^/\n,]+)/i);
+      const matchGn = subject.match(/(?:^|\n|\/|,)\s*(?:G|GN|GIVENNAME|OID\.2\.5\.4\.42|2\.5\.4\.42)=([^/\n,]+)/i);
+      const combinado = `${matchSn?.[1] ?? ''} ${matchGn?.[1] ?? ''}`.replace(/"/g, '').replace(/\s+/g, ' ').trim();
+      if (combinado) {
+        nombreCompleto = combinado;
+      }
     }
 
-    // Extraer serialNumber (OID 2.5.4.5)
-    const matchSerial = subject.match(/(?:^|\n|\/)(?:serialNumber|OID\.2\.5\.4\.5)=([^/\n,]+)/i);
+    // Extraer serialNumber (OID 2.5.4.5, soporta formatos DNI:, PNOPE-, IDCPE- y numérico directo de RENIEC)
+    const matchSerial = subject.match(/(?:^|\n|\/|,)\s*(?:serialNumber|OID\.2\.5\.4\.5|2\.5\.4\.5)=([^/\n,]+)/i);
     if (matchSerial) {
-      const clean = matchSerial[1].replace(/^DNI:?/i, '').trim();
+      const clean = matchSerial[1].replace(/^"|"$/g, '').replace(/^(?:DNI|PNOPE|IDCPE)[:\-\s]*/i, '').trim();
       if (/^\d{8}$/.test(clean)) {
         dni = clean;
         campoUtilizado = 'serialNumber (OID 2.5.4.5)';
       }
     }
 
-    // Búsqueda auxiliar en CN
+    // Búsqueda auxiliar en CN o todo el Subject si serialNumber vino con otro formato
     if (!dni && nombreCompleto) {
       const matchDniInCn = nombreCompleto.match(/\b(\d{8})\b/);
       if (matchDniInCn) {
         dni = matchDniInCn[1];
         campoUtilizado = 'CN (Common Name regex)';
+      }
+    }
+    if (!dni) {
+      const matchDniGlobal = subject.match(/\b(\d{8})\b/);
+      if (matchDniGlobal) {
+        dni = matchDniGlobal[1];
+        campoUtilizado = 'Subject (8-digit fallback)';
       }
     }
 
@@ -150,14 +166,29 @@ export class CertificateIdentityExtractor {
       });
     }
 
+    const esEmisorReniec = /RENIEC|ECEP/i.test(cert.issuer);
     return {
       numeroDocumento: dni,
       nombreCompleto,
-      fuente: 'TEST_FIXTURE_PROFILE',
+      fuente: esEmisorReniec ? 'RENIEC_DNIE_PROFILE' : 'TEST_FIXTURE_PROFILE',
       campoUtilizado,
-      nivelConfianza: 'TEST_ONLY',
+      nivelConfianza: esEmisorReniec && process.env.DNIE_ROOT_CA_PEM ? 'CERTIFICADO_OFICIAL_RENIEC' : 'TEST_ONLY',
     };
   }
+}
+
+/**
+ * Política explícita solo para laboratorio local (bloqueada en producción):
+ * permite que cualquier DNIe físico conectado firme en la sesión actual
+ * dejando trazabilidad exacta del DNI del certificado en PDF, evidencia y bitácora.
+ */
+export function esModoLabCualquierDniHabilitado(entorno = process.env.NODE_ENV): boolean {
+  return (
+    process.env.SIGD_LAB_MODE === 'true' &&
+    process.env.LAB_ALLOW_ANY_DNIE === 'true' &&
+    entorno !== 'production' &&
+    process.env.APP_ENV !== 'production'
+  );
 }
 
 /**
@@ -192,14 +223,29 @@ WyKZ
 
 export class DnieTrustStore {
   private static roots: crypto.X509Certificate[] = [];
+  private static hardwareThumbprintsLocales = new Set<string>();
 
   static registrarRootCA(caPem: string): void {
     try {
-      const ca = new crypto.X509Certificate(caPem);
-      this.roots.push(ca);
+      const bloques = caPem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? [caPem];
+      for (const bloque of bloques) {
+        const ca = new crypto.X509Certificate(bloque);
+        this.roots.push(ca);
+      }
     } catch (err: any) {
       throw new Error(`Error al registrar Root CA en Trust Store: ${err.message}`);
     }
+  }
+
+  static registrarThumbprintHardwareVerificado(thumbprint: string): void {
+    const norm = thumbprint.replace(/:/g, '').trim().toLowerCase();
+    if (/^[0-9a-f]{40,64}$/.test(norm)) {
+      this.hardwareThumbprintsLocales.add(norm);
+    }
+  }
+
+  static limpiarThumbprintsHardware(): void {
+    this.hardwareThumbprintsLocales.clear();
   }
 
   static limpiarRoots(): void {
@@ -215,7 +261,20 @@ export class DnieTrustStore {
       };
     }
 
-    // 2. Si no hay CAs de confianza registradas (por ejemplo desarrollo/test o fallback de entorno)
+    // 2. En laboratorio Windows local: permitir únicamente el thumbprint atestado en vivo desde Microsoft Smart Card KSP
+    const esLabLocal =
+      process.env.SIGD_LAB_MODE === 'true' &&
+      entorno !== 'production' &&
+      process.env.APP_ENV !== 'production';
+    if (esLabLocal && this.hardwareThumbprintsLocales.size > 0) {
+      const fp1 = cert.fingerprint.replace(/:/g, '').toLowerCase();
+      const fp256 = cert.fingerprint256.replace(/:/g, '').toLowerCase();
+      if (this.hardwareThumbprintsLocales.has(fp1) || this.hardwareThumbprintsLocales.has(fp256)) {
+        return { esConfiable: true };
+      }
+    }
+
+    // 3. Si no hay CAs de confianza registradas (por ejemplo desarrollo/test o fallback de entorno)
     if (this.roots.length === 0) {
       if (process.env.DNIE_ROOT_CA_PEM) {
         this.registrarRootCA(process.env.DNIE_ROOT_CA_PEM);
@@ -593,6 +652,15 @@ export async function verificarYRegistrarFirmaDnie(
   store: DniePreparationStore = obtenerDniePreparationStore(),
   clienteParam?: PoolClient,
 ): Promise<RespuestaRegistrarFirmaDnie> {
+  // 0. Validar contexto institucional estricto
+  if (contextoActor !== 'INSTITUCIONAL') {
+    throw new AppError({
+      status: 403,
+      code: 'CONTEXTO_NO_INSTITUCIONAL',
+      message: 'El registro de firma digital requiere operar bajo contexto INSTITUCIONAL.',
+    });
+  }
+
   // 1. Prohibición estricta del proveedor MOCK en entorno de producción (PM-5I-16)
   const esProduccion = process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production';
   if (solicitud.proveedor === 'MOCK_TEST' && esProduccion) {
@@ -610,6 +678,15 @@ export async function verificarYRegistrarFirmaDnie(
       status: 422,
       code: 'CONTEXTO_PREPARACION_EXPIRADO',
       message: 'El contexto de preparación de firma ha expirado o no existe. Vuelva a preparar la firma.',
+    });
+  }
+
+  // 2.1 Evitar uso de contexto de preparación emitido para otro usuario
+  if (prep.usuarioId !== usuarioId) {
+    throw new AppError({
+      status: 403,
+      code: 'PREPARACION_OTRO_USUARIO',
+      message: 'La sesión de preparación de firma pertenece a un funcionario distinto.',
     });
   }
 
@@ -640,7 +717,8 @@ export async function verificarYRegistrarFirmaDnie(
   }
 
   // 6. Validar coincidencia de identidad: DNI en certificado == DNI de la persona en sesión (PM-5I-06)
-  if (datosCert.dni !== prep.personaNumeroDocumento) {
+  //    En laboratorio local con LAB_ALLOW_ANY_DNIE=true se permite probar con cualquier DNIe físico conectado.
+  if (!esModoLabCualquierDniHabilitado() && datosCert.dni !== prep.personaNumeroDocumento) {
     throw new AppError({
       status: 403,
       code: 'IDENTIDAD_NO_COINCIDE',
@@ -797,7 +875,7 @@ export async function verificarYRegistrarFirmaDnie(
           $3,
           $4,
           now(),
-          'sigd-expedientes',
+          $17,
           'firmados/' || $1 || '.pdf',
           'FIRMADO_DIGITALMENTE',
           $5,
@@ -830,6 +908,7 @@ export async function verificarYRegistrarFirmaDnie(
         solicitud.firmaB64,
         solicitud.certificadoPem,
         prep.documentVersion,
+        obtenerConfiguracionS3().bucket,
       ],
     );
 

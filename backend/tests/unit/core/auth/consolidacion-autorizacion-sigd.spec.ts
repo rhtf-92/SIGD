@@ -74,8 +74,12 @@ describe('CONSOLIDACIÓN 100% AUTORIZACIÓN FUNCIONAL SIGD — PRUEBAS NEGATIVAS
         return { rows: [], rowCount: 0 };
       }
 
-      // Resolución de cuenta o persona
-      if (sqlStr.includes('sigd_auth.cuenta_usuario') && sqlStr.includes('SELECT')) {
+      // Resolución directa de cuenta o persona (sin interceptar joins de expediente_asignacion)
+      if (
+        sqlStr.includes('sigd_auth.cuenta_usuario') &&
+        sqlStr.includes('SELECT') &&
+        !sqlStr.includes('sigd_rut.expediente_asignacion')
+      ) {
         return { rows: [{ id_persona: 'pers-default-uuid', activo: true, id_usuario: params?.[0] || 'usr-default' }], rowCount: 1 };
       }
 

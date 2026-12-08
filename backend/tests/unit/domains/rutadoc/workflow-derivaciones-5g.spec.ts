@@ -11,6 +11,7 @@ import {
   subsanarExpediente,
   enviarAFirmaExpediente,
   resolverExpedienteConFirma,
+  resolverOperadorBigInt,
 } from '../../../../src/domains/rutadoc/derivaciones.service.js';
 import { crearRouterDerivaciones } from '../../../../src/domains/rutadoc/derivaciones.controller.js';
 import { ExpedienteAsignacionService } from '../../../../src/domains/rutadoc/expedienteAsignacion.service.js';
@@ -520,30 +521,44 @@ describe('SIGD — FASE 5G: Core Operativo, Workflow, Custodia, Asignación y Ob
   // ===========================================================================
   it('PM-5G-14: Idempotency-Key idéntica es idempotente; con payload diferente arroja ConflictError (409)', async () => {
     // Caso A: Misma clave y mismo payload -> Retorno sin mutar
-    mockQuery.mockResolvedValueOnce({
-      rowCount: 1,
-      rows: [{
-        id_movimiento: 'mov-previo',
-        datos: { areaId: ID_AREA_B, proveido: 'Derivación idéntica' },
-      }],
-    });
+    mockQuery
+      .mockResolvedValueOnce({
+        rowCount: 1,
+        rows: [{
+          id_movimiento: 'mov-previo',
+          expediente_id: ID_EXPEDIENTE,
+          evento: 'DERIVACION',
+          usuario_operador_id: resolverOperadorBigInt(ID_USUARIO_ACTOR),
+          datos: { areaId: ID_AREA_B, proveido: 'Derivación idéntica' },
+        }],
+      })
+      .mockResolvedValueOnce({ rowCount: 0, rows: [] }) // verificación read-only en outbox
+      .mockResolvedValueOnce({ rows: [{ existe: false }], rowCount: 1 }); // check copias idempotentes
 
-    await derivarExpediente(mockClient, ID_EXPEDIENTE, {
+    const resIdem = await derivarExpediente(mockClient, ID_EXPEDIENTE, {
       destinos: [{ area_destino_id: ID_AREA_B, es_copia: false }],
       proveido: 'Derivación idéntica',
       clave_idempotencia: 'idem-key-1',
     });
-    // Solo consultó la clave y retornó
-    expect(mockQuery).toHaveBeenCalledTimes(1);
+    expect(resIdem.idempotente).toBe(true);
+    // Solo consultó en modo lectura (clave + outbox + check copias) y retornó sin mutar
+    expect(mockQuery).toHaveBeenCalledTimes(3);
+    expect(mockQuery.mock.calls.every((c) => !/\b(INSERT|UPDATE|DELETE)\b/i.test(String(c[0])))).toBe(true);
 
     // Caso B: Misma clave con payload diferente -> ConflictError
-    mockQuery.mockResolvedValueOnce({
-      rowCount: 1,
-      rows: [{
-        id_movimiento: 'mov-previo',
-        datos: { areaId: ID_AREA_B, proveido: 'Payload original' },
-      }],
-    });
+    mockQuery
+      .mockResolvedValueOnce({
+        rowCount: 1,
+        rows: [{
+          id_movimiento: 'mov-previo',
+          expediente_id: ID_EXPEDIENTE,
+          evento: 'DERIVACION',
+          usuario_operador_id: resolverOperadorBigInt(ID_USUARIO_ACTOR),
+          datos: { areaId: ID_AREA_B, proveido: 'Payload original' },
+        }],
+      })
+      .mockResolvedValueOnce({ rowCount: 0, rows: [] })
+      .mockResolvedValueOnce({ rows: [{ existe: false }], rowCount: 1 });
 
     await expect(
       derivarExpediente(mockClient, ID_EXPEDIENTE, {
@@ -903,6 +918,38 @@ describe('SIGD — FASE 5G: Core Operativo, Workflow, Custodia, Asignación y Ob
         rowCount: 0,
         rows: [],
       })
+      // resolverSnapshotSeguro -> resolverIdentidadInstitucionalActor
+      .mockResolvedValueOnce({
+        rowCount: 1,
+        rows: [{
+          usuario: 'secretario.area.a',
+          nombre_completo: 'Secretario Area A',
+          rol_codigo: 'SECRETARIO',
+          rol_nombre: 'Secretario',
+          cargo_codigo: 'SEC',
+          cargo_nombre: 'Secretario Académico',
+          area_id: ID_AREA_A,
+          area_codigo: 'AREA_A',
+          area_nombre: 'Área A',
+          sigla_documental: 'AA',
+        }],
+      })
+      // resolverDestinatarioArea -> área destino B
+      .mockResolvedValueOnce({
+        rowCount: 1,
+        rows: [{
+          area_id: ID_AREA_B,
+          area_codigo: 'AREA_B',
+          area_nombre: 'Área Destino B',
+          destinatario_nombre: null,
+          destinatario_cargo: null,
+        }],
+      })
+      // 5.1 validarSustentoDocumentalParaActuacion -> verificarTablasM61 (sin documento_interno_id)
+      .mockResolvedValueOnce({
+        rowCount: 1,
+        rows: [{ cfg: null, pol: null, reg: null, vinc: null }],
+      })
       // 6. derivarExpediente -> SELECT estado_actual_id
       .mockResolvedValueOnce({
         rowCount: 1,
@@ -1045,6 +1092,38 @@ describe('SIGD — FASE 5G: Core Operativo, Workflow, Custodia, Asignación y Ob
       .mockResolvedValueOnce({
         rowCount: 0,
         rows: [],
+      })
+      // resolverSnapshotSeguro -> resolverIdentidadInstitucionalActor
+      .mockResolvedValueOnce({
+        rowCount: 1,
+        rows: [{
+          usuario: 'secretario.area.a',
+          nombre_completo: 'Secretario Area A',
+          rol_codigo: 'SECRETARIO',
+          rol_nombre: 'Secretario',
+          cargo_codigo: 'SEC',
+          cargo_nombre: 'Secretario Académico',
+          area_id: ID_AREA_A,
+          area_codigo: 'AREA_A',
+          area_nombre: 'Área A',
+          sigla_documental: 'AA',
+        }],
+      })
+      // resolverDestinatarioArea -> área destino B
+      .mockResolvedValueOnce({
+        rowCount: 1,
+        rows: [{
+          area_id: ID_AREA_B,
+          area_codigo: 'AREA_B',
+          area_nombre: 'Área Destino B',
+          destinatario_nombre: null,
+          destinatario_cargo: null,
+        }],
+      })
+      // validarSustentoDocumentalParaActuacion -> verificarTablasM61 (sin documento_interno_id)
+      .mockResolvedValueOnce({
+        rowCount: 1,
+        rows: [{ cfg: null, pol: null, reg: null, vinc: null }],
       })
       .mockResolvedValueOnce({
         rowCount: 1,
@@ -1239,6 +1318,26 @@ describe('SIGD — FASE 5G: Core Operativo, Workflow, Custodia, Asignación y Ob
     mockQuery
       .mockResolvedValueOnce({ rowCount: 1 }) // BEGIN
       .mockResolvedValueOnce({ rowCount: 1 }) // pg_advisory_xact_lock
+      // consultarContextoExpediente (para validarSustentoDocumentalParaActuacion)
+      .mockResolvedValueOnce({
+        rowCount: 1,
+        rows: [{
+          expediente_id: ID_EXPEDIENTE,
+          solicitante_id: 'sol-1',
+          estado_actual_id: 'EN_REVISION',
+          area_contexto_id: ID_AREA_A,
+        }],
+      })
+      // validarSustentoDocumentalParaActuacion -> verificarTablasM61
+      .mockResolvedValueOnce({
+        rowCount: 1,
+        rows: [{ cfg: null, pol: null, reg: null, vinc: null }],
+      })
+      // verificarObservacionesInternasPendientes
+      .mockResolvedValueOnce({
+        rowCount: 1,
+        rows: [{ pendientes: '0' }],
+      })
       // SELECT estado_actual_id
       .mockResolvedValueOnce({
         rowCount: 1,

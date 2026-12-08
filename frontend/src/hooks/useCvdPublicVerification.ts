@@ -123,8 +123,10 @@ async function consultarApi(codigoCvd: string): Promise<ValidacionCVDResult> {
   const { data } = await apiClient.get<{
     esValido?: boolean;
     valido?: boolean;
+    tipoValidacion?: string;
     cvd?: string;
     documento?: ValidacionCVDResult['documento'];
+    recibo?: ValidacionCVDResult['recibo'];
     selloTiempoTsa?: string | null;
     fecha_sello_tsa?: string | null;
     sha256_firmado?: string;
@@ -145,8 +147,10 @@ async function consultarApi(codigoCvd: string): Promise<ValidacionCVDResult> {
 
   return {
     esValido,
+    tipoValidacion: data.tipoValidacion,
     cvd: data.cvd ?? normalizado,
     documento: data.documento ?? null,
+    recibo: data.recibo ?? null,
     selloTiempoTsa,
     evidencia: data.sha256_firmado
       ? {
@@ -168,7 +172,17 @@ async function consultarApi(codigoCvd: string): Promise<ValidacionCVDResult> {
   };
 }
 
+const RECIBO_PATTERN = /^(R-IESTP|REC|PAG)-[A-Z0-9-]{4,36}$/;
+
 async function consultarCvd(codigoCvd: string): Promise<ValidacionCVDResult> {
+  const crudo = normalizarCvd(codigoCvd);
+  if (RECIBO_PATTERN.test(crudo)) {
+    try {
+      return await consultarApi(crudo);
+    } catch (origen) {
+      throw convertirError(origen);
+    }
+  }
   // T-FE-DOC-05: rechazo temprano en cliente de códigos con formato apócrifo,
   // sin siquiera disparar la petición HTTP.
   const chequeo = validarCvd(codigoCvd);

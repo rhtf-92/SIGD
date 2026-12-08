@@ -11,11 +11,22 @@ export type TipoFormularioDinamico =
 
 export type EstadoSolicitudDinamica =
   | 'SOLICITADO'
+  | 'SOLICITADA'
   | 'EN_REVISION'
   | 'APROBADO'
   | 'RECHAZADO'
   | 'ATENDIDO'
-  | 'CANCELADO';
+  | 'CANCELADO'
+  | 'DISPONIBILIDAD_CONFIRMADA'
+  | 'SIN_STOCK'
+  | 'PENDIENTE_CONFIRMACION_CIUDADANO'
+  | 'PENDIENTE_PAGO'
+  | 'PAGADA'
+  | 'PENDIENTE_AUTORIZACION_SALIDA'
+  | 'LISTA_PARA_ENTREGA'
+  | 'ENTREGADA'
+  | 'CERRADA'
+  | 'CANCELADA';
 
 export interface SolicitudDinamicaRegistro {
   idSolicitud: string;
@@ -33,6 +44,20 @@ export interface SolicitudDinamicaRegistro {
   observacion: string | null;
   fechaSolicitud: string;
   fechaActualizacion: string;
+  areaAsignadaId?: string | null;
+  configComercialId?: string | null;
+  varianteCodigo?: string | null;
+  precioUnitarioAplicado?: number | null;
+  cantidadSolicitada?: number | null;
+  cantidadDisponible?: number | null;
+  cantidadOfrecida?: number | null;
+  cantidadAceptada?: number | null;
+  cantidadEntregada?: number | null;
+  versionConcurrencia?: number;
+  autorizacionSalidaEstado?: string | null;
+  autorizacionSalidaRef?: string | null;
+  observacionOperativa?: string | null;
+  fechaEntrega?: string | null;
 }
 
 interface FilaSolicitudDinamicaDb {
@@ -51,6 +76,26 @@ interface FilaSolicitudDinamicaDb {
   observacion: string | null;
   fecha_solicitud: Date;
   fecha_actualizacion: Date;
+  area_asignada_id?: string | null;
+  config_comercial_id?: string | null;
+  variante_codigo?: string | null;
+  precio_unitario_aplicado?: string | number | null;
+  cantidad_solicitada?: string | number | null;
+  cantidad_disponible?: string | number | null;
+  cantidad_ofrecida?: string | number | null;
+  cantidad_aceptada?: string | number | null;
+  cantidad_entregada?: string | number | null;
+  version_concurrencia?: number | null;
+  autorizacion_salida_estado?: string | null;
+  autorizacion_salida_ref?: string | null;
+  observacion_operativa?: string | null;
+  fecha_entrega?: Date | null;
+}
+
+function toNumOrNull(val: string | number | null | undefined): number | null {
+  if (val === null || val === undefined) return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
 }
 
 function mapearFila(f: FilaSolicitudDinamicaDb): SolicitudDinamicaRegistro {
@@ -70,6 +115,20 @@ function mapearFila(f: FilaSolicitudDinamicaDb): SolicitudDinamicaRegistro {
     observacion: f.observacion,
     fechaSolicitud: f.fecha_solicitud.toISOString(),
     fechaActualizacion: f.fecha_actualizacion.toISOString(),
+    ...(f.area_asignada_id !== undefined ? { areaAsignadaId: f.area_asignada_id } : {}),
+    ...(f.config_comercial_id !== undefined ? { configComercialId: f.config_comercial_id } : {}),
+    ...(f.variante_codigo !== undefined ? { varianteCodigo: f.variante_codigo } : {}),
+    ...(f.precio_unitario_aplicado !== undefined ? { precioUnitarioAplicado: toNumOrNull(f.precio_unitario_aplicado) } : {}),
+    ...(f.cantidad_solicitada !== undefined ? { cantidadSolicitada: toNumOrNull(f.cantidad_solicitada) } : {}),
+    ...(f.cantidad_disponible !== undefined ? { cantidadDisponible: toNumOrNull(f.cantidad_disponible) } : {}),
+    ...(f.cantidad_ofrecida !== undefined ? { cantidadOfrecida: toNumOrNull(f.cantidad_ofrecida) } : {}),
+    ...(f.cantidad_aceptada !== undefined ? { cantidadAceptada: toNumOrNull(f.cantidad_aceptada) } : {}),
+    ...(f.cantidad_entregada !== undefined ? { cantidadEntregada: toNumOrNull(f.cantidad_entregada) } : {}),
+    ...(f.version_concurrencia !== undefined && f.version_concurrencia !== null ? { versionConcurrencia: f.version_concurrencia } : {}),
+    ...(f.autorizacion_salida_estado !== undefined ? { autorizacionSalidaEstado: f.autorizacion_salida_estado } : {}),
+    ...(f.autorizacion_salida_ref !== undefined ? { autorizacionSalidaRef: f.autorizacion_salida_ref } : {}),
+    ...(f.observacion_operativa !== undefined ? { observacionOperativa: f.observacion_operativa } : {}),
+    ...(f.fecha_entrega !== undefined ? { fechaEntrega: f.fecha_entrega ? f.fecha_entrega.toISOString() : null } : {}),
   };
 }
 

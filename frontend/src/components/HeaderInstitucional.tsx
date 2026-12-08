@@ -15,6 +15,7 @@ import { useAuthStore, type ContextoOperativo } from "../stores/authStore";
 import { obtenerInfoArea } from "../utils/areaPresentacion";
 import logoSuiza from "../assets/sigd/logo-suiza.webp";
 import {
+  DESTINO_POR_ROL,
   NAV_ITEMS_PUBLICOS,
   NAV_ITEMS_POR_ROL,
   canAccessRoute,
@@ -46,6 +47,7 @@ export default function HeaderInstitucional() {
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [switchingContext, setSwitchingContext] = useState(false);
+  const [errorContexto, setErrorContexto] = useState<string | null>(null);
   const moreDropdownRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
@@ -70,6 +72,14 @@ export default function HeaderInstitucional() {
       const baseItems = [...(NAV_ITEMS_POR_ROL[usuario.rol as RolCanonica] || [])];
       if (usuario.perfiles?.includes("GESTOR_TESORERIA") && !baseItems.some((i) => i.ruta === "/tesoreria")) {
         baseItems.push({ etiqueta: "Módulo Tesorería", ruta: "/tesoreria" });
+      }
+      if (
+        (usuario.perfiles?.includes("COORDINADOR_UNIDAD") ||
+          usuario.areaId === "a0000000-0000-0000-0000-00000000002b" ||
+          usuario.areaId === "a0000000-0000-0000-0000-000000000029") &&
+        !baseItems.some((i) => i.ruta === "/bandeja-comercial")
+      ) {
+        baseItems.splice(1, 0, { etiqueta: "Bandeja Comercial", ruta: "/bandeja-comercial" });
       }
       navItems = baseItems.filter((item) =>
         canAccessRoute(usuario.rol as RolCanonica, item.ruta, {
@@ -125,17 +135,21 @@ export default function HeaderInstitucional() {
 
   const handleSwitchContext = async (nuevo: ContextoOperativo) => {
     if (nuevo === contextoActivo || switchingContext) return;
+    setErrorContexto(null);
     try {
       setSwitchingContext(true);
       await cambiarContexto(nuevo);
       setIsUserMenuOpen(false);
       setIsMobileMenuOpen(false);
       if (nuevo === "INSTITUCIONAL") {
-        navigate("/expedientes");
+        const rolActualizado = useAuthStore.getState().usuario?.rol as RolCanonica | undefined;
+        navigate(rolActualizado ? (DESTINO_POR_ROL[rolActualizado] ?? "/expedientes") : "/expedientes");
       } else {
-        navigate("/mesa-partes");
+        navigate("/mis-expedientes");
       }
     } catch (err) {
+      const msg = err instanceof Error ? err.message : "No se pudo cambiar de espacio en este momento.";
+      setErrorContexto(msg);
       console.error("Error al cambiar contexto operativo:", err);
     } finally {
       setSwitchingContext(false);
@@ -185,7 +199,7 @@ export default function HeaderInstitucional() {
         </div>
       </div>
 
-      <div className="mx-auto flex max-w-[1640px] items-center justify-between px-3 sm:px-6 lg:px-8 py-1.5 sm:py-2">
+      <div className="mx-auto flex w-full max-w-[1640px] items-center justify-between gap-2 px-3 sm:px-5 xl:px-7 py-1.5 sm:py-2">
         {/* 1. Identidad Institucional Oficial (Logo + IESTP SUIZA -> SIGD) */}
         <Link
           to="/"
@@ -200,20 +214,20 @@ export default function HeaderInstitucional() {
             loading="eager"
             decoding="async"
             fetchPriority="high"
-            className="h-11 w-auto sm:h-12 lg:h-[50px] shrink-0 object-contain aspect-[256/261]"
+            className="h-9 w-auto sm:h-12 lg:h-[50px] shrink-0 object-contain aspect-[256/261]"
           />
-          <div className="flex items-center gap-2 sm:gap-3 lg:gap-3.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 lg:gap-3.5 shrink-0">
             <div className="shrink-0">
-              <span className="text-sm sm:text-base lg:text-[18px] font-black tracking-tight text-[#062348] block leading-none uppercase whitespace-nowrap">
+              <span className="text-xs sm:text-base lg:text-[18px] font-black tracking-tight text-[#062348] block leading-none uppercase whitespace-nowrap">
                 IESTP SUIZA
               </span>
-              <div className="mt-1 leading-[1.22] text-[10.5px] sm:text-[11px] lg:text-[11.5px] text-[#1c3d69] font-semibold whitespace-nowrap">
+              <div className="mt-0.5 sm:mt-1 leading-[1.2] text-[9.5px] sm:text-[11px] lg:text-[11.5px] text-[#1c3d69] font-semibold whitespace-nowrap">
                 <span className="block whitespace-nowrap">Instituto de Educación Superior</span>
                 <span className="block whitespace-nowrap">Tecnológico Público</span>
               </div>
             </div>
-            <div className="hidden min-[1380px]:block h-9 w-[1.5px] bg-[#0c66be] shrink-0 self-center mx-1.5 lg:mx-2.5" aria-hidden="true" />
-            <div className="hidden min-[1380px]:block w-[145px] lg:w-[152px] leading-[1.2] shrink-0">
+            <div className="hidden 2xl:block h-9 w-[1.5px] bg-[#0c66be] shrink-0 self-center mx-1.5 lg:mx-2.5" aria-hidden="true" />
+            <div className="hidden 2xl:block w-[145px] lg:w-[152px] leading-[1.2] shrink-0">
               <span className="text-[12.5px] lg:text-[13px] font-extrabold text-[#062348] block tracking-tight">
                 Sistema Integral de Gestión Documentaria
               </span>
@@ -224,12 +238,17 @@ export default function HeaderInstitucional() {
         {/* 2. Navegación Desktop */}
         <nav
           aria-label="Navegación principal"
-          className="hidden min-[700px]:flex items-center gap-1 min-[960px]:gap-1.5 lg:gap-2 text-[12.5px] min-[960px]:text-[13px] lg:text-[13.5px]"
+          className="hidden min-[1024px]:flex items-center gap-1 xl:gap-1.5 text-[12px] xl:text-[13px] shrink-0"
         >
           {navItems.map((item, index) => {
             const isActive = location.pathname === item.ruta;
             const esSecundario = tieneSecundarios && index >= 3;
-            const responsiveClass = esSecundario ? "hidden min-[1280px]:inline-flex" : "inline-flex";
+            const mostrarTodosEnXl = navItems.length <= 6;
+            const responsiveClass = esSecundario
+              ? mostrarTodosEnXl
+                ? "hidden min-[1440px]:inline-flex"
+                : "hidden"
+              : "inline-flex";
 
             if (item.etiqueta === "Ingresar") {
               return (
@@ -252,7 +271,7 @@ export default function HeaderInstitucional() {
                   key={item.ruta}
                   type="button"
                   onClick={() => handleNavigate(item.ruta)}
-                  className={`group rounded-xl px-2.5 min-[960px]:px-3.5 lg:px-4 py-1.5 min-[960px]:py-2 text-[12.5px] min-[960px]:text-[13px] lg:text-[13.5px] transition-all duration-150 whitespace-nowrap cursor-pointer items-center gap-1 min-[960px]:gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${responsiveClass} ${
+                  className={`group rounded-xl px-2 xl:px-3 py-1.5 text-[12px] xl:text-[13px] transition-all duration-150 whitespace-nowrap cursor-pointer items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${responsiveClass} ${
                     isActive
                       ? "bg-[#e0f2fe] text-[#025cae] font-bold border border-sky-200/80 shadow-2xs"
                       : "text-[#082752] font-semibold hover:bg-[#e0f2fe] hover:text-[#025cae] hover:font-bold border border-transparent"
@@ -270,7 +289,7 @@ export default function HeaderInstitucional() {
                 key={item.ruta}
                 type="button"
                 onClick={() => handleNavigate(item.ruta)}
-                className={`rounded-xl px-2.5 min-[960px]:px-3.5 lg:px-4 py-1.5 min-[960px]:py-2 text-[12.5px] min-[960px]:text-[13px] lg:text-[13.5px] transition-all duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${responsiveClass} ${
+                className={`rounded-xl px-2 xl:px-3 py-1.5 text-[12px] xl:text-[13px] transition-all duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${responsiveClass} ${
                   isActive
                     ? "bg-[#e0f2fe] text-[#025cae] font-bold border border-sky-200/80 shadow-2xs"
                     : "text-[#082752] font-semibold hover:bg-[#e0f2fe] hover:text-[#025cae] hover:font-bold border border-transparent"
@@ -281,9 +300,12 @@ export default function HeaderInstitucional() {
             );
           })}
 
-          {/* Menú Desplegable "Más trámites" para Pantallas Intermedias (700px a 1279px) */}
+          {/* Menú Desplegable "Más trámites" para pantallas intermedias o listas extensas */}
           {tieneSecundarios && (
-            <div className="relative inline-flex min-[1280px]:hidden" ref={moreDropdownRef}>
+            <div
+              className={`relative inline-flex ${navItems.length <= 6 ? "min-[1440px]:hidden" : ""}`}
+              ref={moreDropdownRef}
+            >
               <button
                 type="button"
                 onClick={() => setIsMoreOpen((prev) => !prev)}
@@ -342,7 +364,7 @@ export default function HeaderInstitucional() {
 
           {/* Bloque de Usuario Autenticado / Menú "Mi cuenta" */}
           {isAuthenticated && usuario && (
-            <div ref={userMenuRef} className="relative ml-2 flex items-center gap-2.5 border-l border-slate-200 pl-3">
+            <div ref={userMenuRef} className="relative ml-1.5 xl:ml-2 flex items-center gap-2 border-l border-slate-200 pl-2 xl:pl-3 shrink-0">
               {!tieneMultiplesContextos && usuario.rol === "CIUDADANO" ? (
                 /* Un solo contexto y CIUDADANO: link directo oficial a Mi cuenta */
                 <div className="flex items-center gap-2">
@@ -368,24 +390,27 @@ export default function HeaderInstitucional() {
                   >
                     {getIniciales(usuario.nombreCompleto)}
                   </div>
-                  <div className="text-right">
-                    <p className="text-xs font-bold text-slate-900 leading-tight max-w-[140px] lg:max-w-none truncate">
+                  <div className="text-right min-w-0">
+                    <p className="text-xs font-bold text-slate-900 leading-tight max-w-[125px] xl:max-w-[165px] truncate">
                       {usuario.nombreCompleto}
                     </p>
-                    <p className="text-[11px] text-slate-500 font-medium leading-tight">
+                    <p className="text-[11px] text-slate-500 font-medium leading-tight max-w-[145px] xl:max-w-[195px] truncate">
                       <span className="font-semibold text-slate-700">{usuario.rol}</span>
                       {infoArea?.nombre && <> · {infoArea.nombre}</>}
                     </p>
                   </div>
                 </div>
               ) : (
-                /* Varios contextos autorizados: trigger accesible para desplegar "Mi cuenta" / Modo de operación */
+                /* Varios contextos autorizados: trigger accesible para desplegar "Mi cuenta" / Mi espacio */
                 <button
                   type="button"
-                  onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
+                  onClick={() => {
+                    setErrorContexto(null);
+                    setIsUserMenuOpen(!isUserMenuOpen);
+                  }}
                   aria-haspopup="true"
                   aria-expanded={isUserMenuOpen}
-                  aria-label="Menú de cuenta y modo de operación"
+                  aria-label="Menú de cuenta y mi espacio"
                   className="flex items-center gap-2 rounded-lg p-1 -m-1 hover:bg-slate-50 transition cursor-pointer group text-left"
                 >
                   <div
@@ -394,21 +419,21 @@ export default function HeaderInstitucional() {
                   >
                     {getIniciales(usuario.nombreCompleto)}
                   </div>
-                  <div className="text-right">
+                  <div className="text-right min-w-0">
                     <div className="flex items-center gap-1 justify-end">
-                      <span className="text-xs font-bold text-slate-900 leading-tight max-w-[140px] lg:max-w-none truncate group-hover:text-blue-700">
+                      <span className="text-xs font-bold text-slate-900 leading-tight max-w-[125px] xl:max-w-[165px] truncate group-hover:text-blue-700">
                         {usuario.nombreCompleto || "Mi cuenta"}
                       </span>
-                      <ChevronDown className={`h-3 w-3 text-slate-400 group-hover:text-slate-600 transition-transform ${isUserMenuOpen ? "rotate-180" : ""}`} />
+                      <ChevronDown className={`h-3 w-3 shrink-0 text-slate-400 group-hover:text-slate-600 transition-transform ${isUserMenuOpen ? "rotate-180" : ""}`} />
                     </div>
-                    <p className="text-[10px] text-slate-500 font-medium leading-tight">
+                    <p className="text-[10px] text-slate-500 font-medium leading-tight max-w-[145px] xl:max-w-[195px] truncate">
                       {contextoActivo === "INSTITUCIONAL" ? (
                         <>
                           <span className="font-semibold text-slate-700">{usuario.rol}</span>
                           {infoArea?.nombre && <> · {infoArea.nombre}</>}
                         </>
                       ) : (
-                        <span className="font-semibold text-slate-600">Mis trámites personales</span>
+                        <span className="font-semibold text-slate-600">Trámites personales</span>
                       )}
                     </p>
                   </div>
@@ -418,48 +443,54 @@ export default function HeaderInstitucional() {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 px-2.5 py-1 text-xs font-semibold transition cursor-pointer shadow-2xs"
+                className="shrink-0 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 px-2.5 py-1 text-xs font-semibold transition cursor-pointer shadow-2xs whitespace-nowrap"
               >
                 Salir
               </button>
 
-              {/* Menú Flotante "Mi cuenta" y Modo de Operación (Solo cuando tiene múltiples contextos) */}
+              {/* Menú Flotante "Mi cuenta" y Selector "Mi espacio" (Solo cuando tiene múltiples contextos) */}
               {isUserMenuOpen && tieneMultiplesContextos && (
                 <div
                   role="menu"
                   aria-orientation="vertical"
-                  className="absolute right-0 top-full mt-2 w-64 rounded-xl border border-slate-200 bg-white py-2 shadow-lg z-50 animate-in fade-in duration-100 divide-y divide-slate-100"
+                  className="absolute right-0 top-full mt-2 w-72 rounded-xl border border-slate-200 bg-white py-2 shadow-lg z-50 animate-in fade-in duration-100 divide-y divide-slate-100"
                 >
                   <div className="px-3 py-2">
                     <p className="text-xs font-bold text-slate-900 truncate">{usuario.nombreCompleto}</p>
                     <p className="text-[11px] text-slate-500 truncate">{usuario.correo ?? "Usuario SIGD"}</p>
-                    <div className="mt-1 flex items-center justify-between">
+                    <div className="mt-1 flex items-center justify-between gap-2">
                       <span className="text-[10px] font-semibold text-slate-600">
-                        Rol: <span className="font-bold text-slate-900">{usuario.rol}</span>
+                        Rol activo: <span className="font-bold text-slate-900">{usuario.rol}</span>
                       </span>
-                      <Link
-                        to="/mi-perfil"
-                        onClick={() => setIsUserMenuOpen(false)}
-                        className="text-[11px] font-bold text-blue-700 hover:underline"
-                        role="menuitem"
-                      >
-                        Ver perfil
-                      </Link>
+                      {contextoActivo === "PERSONAL" ? (
+                        <Link
+                          to="/mi-perfil"
+                          onClick={() => setIsUserMenuOpen(false)}
+                          className="text-[11px] font-bold text-blue-700 hover:underline"
+                          role="menuitem"
+                        >
+                          Ver perfil
+                        </Link>
+                      ) : (
+                        <span className="text-[10px] font-medium text-slate-400">
+                          Gestión institucional
+                        </span>
+                      )}
                     </div>
                   </div>
 
-                  {/* Sección Modo de Operación */}
+                  {/* Sección Mi espacio */}
                   <div className="px-2 py-1.5">
                     <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      Modo de operación
+                      Mi espacio
                     </div>
                     <div className="space-y-1">
                       {contextosDisponibles.map((ctx) => {
                         const esActivo = ctx.tipo === contextoActivo;
-                        const etiqueta = ctx.tipo === "INSTITUCIONAL" ? "Funciones de mi cargo" : "Mis trámites personales";
+                        const etiqueta = ctx.tipo === "INSTITUCIONAL" ? "Gestión institucional" : "Trámites personales";
                         const subtexto = ctx.tipo === "INSTITUCIONAL"
                           ? (ctx.rol ? `${ctx.rol}${infoArea?.nombre ? ` · ${infoArea.nombre}` : ''}` : ctx.descripcion)
-                          : "Gestión de mis solicitudes y casilla electrónica";
+                          : "Mis expedientes, perfil ciudadano y casilla electrónica";
                         return (
                           <button
                             key={`dropdown-ctx-${ctx.tipo}`}
@@ -469,7 +500,7 @@ export default function HeaderInstitucional() {
                             onClick={() => handleSwitchContext(ctx.tipo)}
                             className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between transition cursor-pointer ${
                               esActivo
-                                ? "bg-blue-50 text-blue-700 border border-blue-200/80 font-bold"
+                                ? "bg-blue-50 text-blue-800 border border-blue-200/90 font-bold"
                                 : "text-slate-700 hover:bg-slate-100 hover:text-slate-900"
                             }`}
                           >
@@ -477,7 +508,7 @@ export default function HeaderInstitucional() {
                               <div className="flex items-center gap-1.5">
                                 <span>{etiqueta}</span>
                                 {esActivo && (
-                                  <span className="rounded bg-blue-200/70 text-blue-800 text-[9px] px-1.5 py-0.2 font-bold uppercase">
+                                  <span className="rounded bg-blue-200/80 text-blue-900 text-[9px] px-1.5 py-0.2 font-bold uppercase">
                                     Activo
                                   </span>
                                 )}
@@ -491,6 +522,11 @@ export default function HeaderInstitucional() {
                         );
                       })}
                     </div>
+                    {errorContexto && (
+                      <p role="alert" className="mt-1.5 rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 border border-rose-200">
+                        {errorContexto}
+                      </p>
+                    )}
                   </div>
 
                   <div className="px-2 pt-1.5 pb-0.5">
@@ -510,11 +546,11 @@ export default function HeaderInstitucional() {
           )}
         </nav>
 
-        {/* 4. Acciones Mobile (< 700px, Touch target >= 44x44px) */}
-        <div className="flex min-[700px]:hidden items-center gap-2">
+        {/* 4. Acciones Mobile y Tablet (< 1024px, Touch target >= 44x44px) */}
+        <div className="flex min-[1024px]:hidden items-center gap-1.5 sm:gap-2 shrink-0">
           {isAuthenticated && usuario && (
             <div
-              className="flex items-center gap-1.5 rounded-lg bg-slate-100 border border-slate-200 px-2 py-1 text-slate-800 text-xs"
+              className="flex items-center gap-1.5 rounded-lg bg-slate-100 border border-slate-200 px-1.5 sm:px-2 py-1 text-slate-800 text-xs"
               title={`Sesión: ${usuario.rol}`}
             >
               <div
@@ -524,11 +560,11 @@ export default function HeaderInstitucional() {
                 {getIniciales(usuario.nombreCompleto)}
               </div>
               {!tieneMultiplesContextos && usuario.rol === "CIUDADANO" ? (
-                <Link to="/mi-perfil" className="font-bold text-[11px] text-slate-900 hover:underline">
+                <Link to="/mi-perfil" className="hidden min-[380px]:inline font-bold text-[11px] text-slate-900 hover:underline">
                   Mi cuenta
                 </Link>
               ) : (
-                <span className="font-semibold text-[11px] truncate max-w-[90px]">
+                <span className="hidden min-[380px]:inline font-semibold text-[11px] truncate max-w-[90px]">
                   {usuario.nombreCompleto?.split(" ")[0] || "Mi cuenta"}
                 </span>
               )}
@@ -546,9 +582,9 @@ export default function HeaderInstitucional() {
         </div>
       </div>
 
-      {/* 5. Menú Desplegable Mobile (< 700px) */}
+      {/* 5. Menú Desplegable Mobile y Tablet (< 1024px) */}
       {isMobileMenuOpen && (
-        <div className="min-[700px]:hidden border-t border-slate-200 bg-white px-4 py-3 space-y-3 shadow-inner animate-in fade-in duration-150">
+        <div className="min-[1024px]:hidden border-t border-slate-200 bg-white px-4 py-3 space-y-3 shadow-inner animate-in fade-in duration-150">
           {isAuthenticated && usuario && (
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
               <div className="flex items-center justify-between">
@@ -571,23 +607,23 @@ export default function HeaderInstitucional() {
                   )}
                   {contextoActivo === "PERSONAL" && (
                     <span className="text-[10px] text-slate-500 block font-medium">
-                      Mis trámites personales
+                      Trámites personales
                     </span>
                   )}
                 </div>
               </div>
 
-              {/* Modo de operación Móvil (solo si tiene múltiples contextos) */}
+              {/* Selector Mi espacio Móvil (solo si tiene múltiples contextos) */}
               {tieneMultiplesContextos && (
                 <div className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-1.5">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5">
-                    Modo de operación
+                    Mi espacio
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     {contextosDisponibles.map((ctx) => {
                       const esActivo = ctx.tipo === contextoActivo;
-                      const etiqueta = ctx.tipo === "INSTITUCIONAL" ? "Funciones de mi cargo" : "Mis trámites personales";
-                      const subtexto = ctx.tipo === "INSTITUCIONAL" ? (ctx.rol ?? "Gestión") : "Personal";
+                      const etiqueta = ctx.tipo === "INSTITUCIONAL" ? "Gestión institucional" : "Trámites personales";
+                      const subtexto = ctx.tipo === "INSTITUCIONAL" ? (ctx.rol ?? "Cargo") : "Ciudadano";
                       return (
                         <button
                           key={`mobile-ctx-${ctx.tipo}`}
@@ -608,6 +644,11 @@ export default function HeaderInstitucional() {
                       );
                     })}
                   </div>
+                  {errorContexto && (
+                    <p role="alert" className="rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 border border-rose-200">
+                      {errorContexto}
+                    </p>
+                  )}
                 </div>
               )}
 

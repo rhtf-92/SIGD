@@ -33,6 +33,15 @@ function sla(id: string) {
 function recurso(id: string, sufijo: string) {
   if (sufijo === "/resumen") throw new ApiHttpError({ type: "about:blank", title: "Not Found", status: 404, detail: "Not found", instance: sufijo, code: "NOT_FOUND", category: "Business", correlationId: C, retryable: false });
   if (sufijo === "/tupa") return { tupa: null };
+  if (sufijo === "/contexto-documental") {
+    return {
+      expediente: { id, cut: id === A ? "CUT-A" : "CUT-B", asunto: id === A ? "Asunto A" : "Asunto B", estado: "REGISTRADO", vinculado_tupa: false },
+      diagnostico_actor: { custodia_activa: true, encargatura_activa: false, motivos_bloqueo_actuacion: [] },
+      tipos_permitidos_area: [],
+      reglas_actuacion: {},
+      documentos_vinculados: [],
+    };
+  }
   if (sufijo === "") return detalle(id);
   if (sufijo === "/sla-status") return sla(id);
   if (sufijo === "/foliacion") return [{
@@ -126,8 +135,8 @@ describe("G6-04 frontend contra respuestas de contrato (sin API integrada)", () 
     expect(get).toHaveBeenCalledTimes(llamadas);
     fireEvent.click(screen.getByRole("button", { name: "Aplicar filtros" }));
     await waitFor(() => expect(parametrosUltimaLlamada(get).terminoBusqueda).toBe("Petición"));
-    fireEvent.click(await screen.findByRole("tab", { name: "En trámite (6)" }));
-    const nueva = await screen.findByRole("tab", { name: "En trámite (6)" });
+    fireEvent.click(await screen.findByRole("tab", { name: "En atención / Observados (6)" }));
+    const nueva = await screen.findByRole("tab", { name: "En atención / Observados (6)" });
     expect(nueva).toHaveAttribute("aria-selected", "true");
     expect(nueva).toHaveClass("bg-blue-800");
     expect(activa).toHaveAttribute("aria-selected", "false");
@@ -141,26 +150,21 @@ describe("G6-04 frontend contra respuestas de contrato (sin API integrada)", () 
     expect(vista.container.querySelectorAll("time")).toHaveLength(2);
   });
 
-  it("presenta radicación es-PE e identificador secundario completo accesible sin alterar rutas", async () => {
+  it("presenta radicación es-PE sin exponer UUIDs técnicos en la vista de detalle", async () => {
     const get = instalar(async url => {
       const { id, sufijo } = endpoint(url);
-      return respuesta(sufijo === "" ? { ...detalle(id), areaActualId: C, solicitanteId: B } : recurso(id, sufijo));
+      return respuesta(sufijo === "" ? { ...detalle(id), areaActualId: C, areaActualNombre: "Área de Pruebas", areaActualCodigo: "AP", solicitanteId: B } : recurso(id, sufijo));
     });
     montar();
     const area = (await screen.findByText("Área actual")).nextElementSibling!;
-    const desplegable = within(area as HTMLElement).getByText(/ver identificador completo/).closest("summary")!;
-    const contenedor = desplegable.closest("details")!;
-    expect(contenedor).not.toHaveAttribute("open");
-    desplegable.focus();
-    expect(desplegable).toHaveFocus();
-    fireEvent.click(desplegable);
-    await waitFor(() => expect(contenedor).toHaveAttribute("open"));
-    expect(within(area as HTMLElement).getByText(C)).toBeVisible();
+    expect(area).toHaveTextContent("Área de Pruebas (AP)");
+    expect(area).not.toHaveTextContent(C);
+    expect(screen.queryByText(B)).not.toBeInTheDocument();
     expect(screen.getByText("Radicación").nextElementSibling?.querySelector("time"))
       .toHaveAttribute("datetime", fecha);
     expect(screen.getByText("Radicación").nextElementSibling).toHaveTextContent(/01\/10\/2026.*05:00/);
     expect(get.mock.calls.every(([url]) => {
-      const ruta = new URL(url).pathname;
+      const ruta = new URL(url, "http://localhost").pathname;
       return ruta.startsWith(`/api/v1/expedientes/${A}`) || ruta === `/api/v1/tramites/expedientes/${A}/tupa`;
     })).toBe(true);
   });
@@ -207,9 +211,10 @@ describe("G6-04 frontend contra respuestas de contrato (sin API integrada)", () 
     expect(await screen.findByText(id === A ? "Movimiento A" : "Movimiento B")).toBeInTheDocument();
     expect(await screen.findByText(id === A ? "F. 0001 a F. 0003 · 3 folios" : "F. 0001 a F. 0007 · 7 folios")).toBeInTheDocument();
     expect(await within(screen.getByRole("region", { name: "SLA" })).findByText(id === A ? "VERDE" : "ROJO")).toBeInTheDocument();
-    expect(get.mock.calls.map(([url]) => new URL(url, "http://localhost").pathname).filter((ruta) => ruta !== "/api/v1/organigrama/areas-activas" && !ruta.endsWith("/resumen")).sort()).toEqual([
+    expect(get.mock.calls.map(([url]) => new URL(url, "http://localhost").pathname).filter((ruta) => ruta !== "/api/v1/organigrama/areas-activas" && !ruta.endsWith("/resumen") && !ruta.endsWith("/derivacion-inteligente/contexto")).sort()).toEqual([
       `/api/v1/expedientes/${id}`, `/api/v1/expedientes/${id}/trazabilidad`,
       `/api/v1/expedientes/${id}/foliacion`, `/api/v1/expedientes/${id}/sla-status`,
+      `/api/v1/expedientes/${id}/contexto-documental`,
       `/api/v1/tramites/expedientes/${id}/tupa`,
     ].sort());
     escrituras.forEach(escritura => expect(escritura).not.toHaveBeenCalled());
@@ -268,7 +273,10 @@ describe("G6-04 frontend contra respuestas de contrato (sin API integrada)", () 
     );
     expect(await screen.findByRole("status")).toHaveTextContent("La subsanación fue registrada correctamente.");
     for (const key of [["rutadoc", A, "detalle"], ["rutadoc", A, "trazabilidad"], ["rutadoc", A, "sla"], ["rutadoc", "bandeja"]]) {
-      expect(invalidar).toHaveBeenCalledWith({ queryKey: key, exact: true }, { throwOnError: true });
+      expect(invalidar).toHaveBeenCalledWith(
+        { queryKey: key, exact: key[1] !== "bandeja" },
+        { throwOnError: true },
+      );
     }
   });
 
@@ -376,10 +384,13 @@ describe("G6-04 frontend contra respuestas de contrato (sin API integrada)", () 
     expect(postSpy).toHaveBeenCalledTimes(1);
     expect(postSpy).toHaveBeenCalledWith(
       expect.stringContaining(`/api/v1/expedientes/${A}/movimientos/derivar`),
-      {
+      expect.objectContaining({
         destinos: [{ area_destino_id: "a0000000-0000-0000-0000-000000000001", es_copia: false }],
         proveido: "Derivación formal para evaluación técnica",
-      }
+      }),
+      expect.objectContaining({
+        headers: expect.objectContaining({ "Idempotency-Key": expect.any(String) }),
+      }),
     );
 
     const toast = await screen.findByRole("status");
@@ -421,12 +432,12 @@ describe("G6-04 frontend contra respuestas de contrato (sin API integrada)", () 
     montar();
     const aviso = await screen.findByRole("note");
     expect(aviso).toBeVisible();
-    expect(aviso).toHaveTextContent("el calendario institucional definitivo está pendiente de aprobación");
-    expect(aviso).toHaveTextContent("Los valores mostrados proceden del backend");
+    expect(aviso).toHaveTextContent("el calendario institucional completo está pendiente de aprobación");
+    expect(screen.getByRole("region", { name: "SLA" })).toBeInTheDocument();
     const panel = within(screen.getByRole("region", { name: "SLA" }));
     const valores = {
-      "Estado SLA": recibido.estado, "Inicio": "01/10/2026",
-      "Calculado": "16/10/2026", "Fecha límite": "29/11/2026",
+      "Estado SLA": recibido.estado, "Inicio legal": "01/10/2026",
+      "Calculado": "16/10/2026", "Fecha límite referencial": "29/11/2026",
       "Plazo hábil": String(recibido.diasHabilesLimite),
       "Días transcurridos": String(recibido.diasHabilesTranscurridos),
       "Días restantes": String(recibido.diasHabilesRestantes),
@@ -436,8 +447,8 @@ describe("G6-04 frontend contra respuestas de contrato (sin API integrada)", () 
       expect(panel.getByText(etiqueta).nextElementSibling).toHaveTextContent(valor);
     }
     expect(JSON.stringify(recibido)).toBe(original);
-    for (const etiqueta of ["Inicio", "Calculado", "Fecha límite"]) {
-      const clave = { Inicio: "fechaInicio", Calculado: "fechaCalculo", "Fecha límite": "fechaLimite" } as const;
+    for (const etiqueta of ["Inicio legal", "Calculado", "Fecha límite referencial"]) {
+      const clave = { "Inicio legal": "fechaInicio", Calculado: "fechaCalculo", "Fecha límite referencial": "fechaLimite" } as const;
       expect(panel.getByText(etiqueta).nextElementSibling?.querySelector("time"))
         .toHaveAttribute("datetime", recibido[clave[etiqueta as keyof typeof clave]]);
     }
@@ -466,7 +477,7 @@ describe("G6-04 frontend contra respuestas de contrato (sin API integrada)", () 
       terminoBusqueda: "Solicitud", areaId: B, fechaDesde: "2026-10-01", fechaHasta: "2026-10-16", limite: 1,
     }));
     expect(parametrosUltimaLlamada(get).cursor).toBeUndefined();
-    fireEvent.click(await screen.findByRole("tab", { name: "En trámite (6)" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "En atención / Observados (6)" }));
     await waitFor(() => expect(parametrosUltimaLlamada(get).pestana).toBe("EN_TRAMITE"));
     expect(parametrosUltimaLlamada(get).cursor).toBeUndefined();
   });
@@ -479,13 +490,13 @@ describe("G6-04 frontend contra respuestas de contrato (sin API integrada)", () 
     expect(await screen.findByText("F. 0001 a F. 0003 · 3 folios")).toBeInTheDocument();
     const panel = screen.getByRole("region", { name: "SLA" });
     await waitFor(() => expect(within(panel).getByText("VERDE")).toBeInTheDocument());
-    for (const valor of ["47", "9", "38", "19.15%", "29/11/2026"]) {
+    for (const valor of [/47 días hábiles/, /^9$/, /^38$/, /19\.15%/, "29/11/2026"]) {
       expect(within(panel).getByText(valor)).toBeInTheDocument();
     }
     expect(screen.queryByText("Secuencia: 9007199254740993")).not.toBeInTheDocument();
     expect(screen.queryByText("9223372036854775807")).not.toBeInTheDocument();
     expect(get.mock.calls.every(([url]) => {
-      const ruta = new URL(url).pathname;
+      const ruta = new URL(url, "http://localhost").pathname;
       return ruta.startsWith(`/api/v1/expedientes/${A}`) || ruta === `/api/v1/tramites/expedientes/${A}/tupa`;
     })).toBe(true);
     fireEvent.click(screen.getByRole("link", { name: "Abrir B" }));
@@ -503,7 +514,7 @@ describe("G6-04 frontend contra respuestas de contrato (sin API integrada)", () 
     const signals: AbortSignal[] = [];
     instalar((url, config) => {
       const { id, sufijo } = endpoint(url);
-      if (id === A && sufijo !== "/resumen") {
+      if (id === A && sufijo !== "/resumen" && sufijo !== "/derivacion-inteligente/contexto") {
         if (config?.signal) signals.push(config.signal as AbortSignal);
         // Ignora deliberadamente AbortSignal: prueba también aislamiento por clave.
         return new Promise(resolve => pendientes.push(() => resolve(respuesta(recurso(A, sufijo)))));
@@ -655,7 +666,7 @@ describe("G6-04 frontend contra respuestas de contrato (sin API integrada)", () 
     expect(within(seccion).getByText("Solicitud")).toBeInTheDocument();
     expect(within(seccion).getByText("Comprobante de pago")).toBeInTheDocument();
     expect(within(seccion).getByText("TUPA-SUIZA-2026")).toBeInTheDocument();
-    expect(within(seccion).getByText("APROBADO")).toBeInTheDocument();
+    expect(within(seccion).getByText(/^Aprobado$/i)).toBeInTheDocument();
     expect(within(seccion).getByText("V1")).toBeInTheDocument();
     expect(within(seccion).getByText("12")).toBeInTheDocument();
     expect(within(seccion).getByText("3")).toBeInTheDocument();

@@ -1,6 +1,93 @@
 import { apiClient } from "../../../api/client";
 import { adaptarTrazabilidad, RespuestaRutaDocInvalida, validarRespuesta } from "./rutadoc.adapters";
 import { bandejaSchema, detalleSchema, foliacionSchema, slaSchema, uuid, type Filtros, type DocumentoAdjuntoDto, type SolicitanteResumenDto } from "./rutadoc.dto";
+import type { ObservacionExpedienteDto } from "../../../services/subsanacionCiudadana.service";
+
+export type EstadoCondicionArchivo =
+  | "CUMPLIDA"
+  | "PENDIENTE"
+  | "NO_VERIFICABLE"
+  | "NO_APLICABLE";
+
+export interface CondicionPrevalidacionArchivoDto {
+  codigo: string;
+  nombre: string;
+  estado: EstadoCondicionArchivo;
+  obligatoria: boolean;
+  codigoBloqueo: string | null;
+  motivoBloqueo: string | null;
+  evidencia: string | null;
+  accionPendiente: string | null;
+}
+
+export interface PrevalidacionArchivoDto {
+  expedienteId: string;
+  cut: string | null;
+  estadoExpediente: string | null;
+  elegible: boolean;
+  codigoBloqueoPrincipal: string | null;
+  motivoBloqueoPrincipal: string | null;
+  fuenteVerificacion: "CIRCUITO_HEREDADO" | "DOCUCORE" | "MIXTO" | "INDETERMINADO";
+  condiciones: CondicionPrevalidacionArchivoDto[];
+}
+
+export interface CapacidadAccionDto {
+  visible: boolean;
+  habilitado: boolean;
+  codigo?: string;
+  motivo?: string;
+  prevalidacion?: PrevalidacionArchivoDto;
+}
+
+export type ModoRecorridoInstitucional =
+  | "WORKFLOW_INSTANCIA_ACTIVA"
+  | "RUTA_PREVISTA_SIN_INICIO"
+  | "HISTORIAL_MOVIMIENTOS_RUTADOC"
+  | "ESTADO_INICIAL_SIN_MOVIMIENTOS";
+
+export type EstadoEtapaRecorrido =
+  | "COMPLETADO"
+  | "ACTUAL"
+  | "OBSERVADO"
+  | "DESFAVORABLE"
+  | "PENDIENTE"
+  | "PREVISTA";
+
+export interface EtapaRecorridoDto {
+  orden: number;
+  clave: string;
+  titulo: string;
+  descripcion: string;
+  unidadResponsableNombre: string | null;
+  unidadResponsableCodigo: string | null;
+  responsableAsignadoNombre: string | null;
+  estadoVisual: EstadoEtapaRecorrido;
+  evidenciaPersistida: boolean;
+  fechaEvidencia: string | null;
+  eventoRelacionado: string | null;
+  esPasoResolutivo: boolean;
+  esPasoFinal: boolean;
+}
+
+export interface RecorridoInstitucionalDto {
+  modo: ModoRecorridoInstitucional;
+  fuenteDefinicion: string | null;
+  procedimientoNombre: string | null;
+  estadoActualExpediente: string;
+  resultadoDesfavorable: boolean;
+  motivoResultadoDesfavorable: string | null;
+  pasoActual: number;
+  totalPasosDefinidos: number;
+  totalEtapasCompletadas: number;
+  rutaPrevistaDistintaDeHistorial: boolean;
+  etapas: EtapaRecorridoDto[];
+  historialEjecutadoResumen: Array<{
+    fechaHora: string;
+    evento: string;
+    estadoNuevo: string;
+    areaNombre: string | null;
+  }>;
+}
 
 function url(ruta: string) {
   // Evita duplicar /api al usar baseURL=/api.
@@ -28,11 +115,30 @@ export const rutaDoc = {
     return data as {
       expediente: ReturnType<typeof detalleSchema.parse>;
       estado: string;
+      incidenciaPlazo?:
+        | "OBSERVADO"
+        | "SUBSANACION_PENDIENTE"
+        | "PLAZO_ATENCION_VENCIDO"
+        | "INASISTENCIA_REGISTRADA"
+        | "RESUELTO"
+        | "ARCHIVADO"
+        | "EN_PLAZO";
+      estadoEntrega?: "ENTREGADO" | "NOTIFICADO" | "DISPONIBLE_PARA_ENTREGA" | "PENDIENTE_ENTREGA" | "NO_APLICA" | null;
+      estadoEntregaDetalle?: string | null;
+      observacionActual?: ObservacionExpedienteDto | null;
+      historialObservaciones?: ObservacionExpedienteDto[];
       slaResumen: {
         estado: "VERDE" | "AMARILLO" | "ROJO";
         diasHabilesRestantes: number;
+        diasHabilesLimite?: number;
+        diasHabilesTranscurridos?: number;
         porcentaje: number;
         fechaLimite: string;
+        diasHabilesSuspendidos?: number;
+        suspendidoActualmente?: boolean;
+        estadoCalendario?: "OFICIAL_INSTITUCIONAL" | "PROVISIONAL_BASE_LEGAL_PERU";
+        notaCalendario?: string | null;
+        feriadosExcluidos?: string[];
       } | null;
       foliacionResumen: { cantidadDocumentos: number; totalFolios: number; cantidadFoliados?: number };
       tupaResumen: {
@@ -44,6 +150,11 @@ export const rutaDoc = {
         costo: number;
         unidadResponsableId?: string | null;
         unidadResponsableNombre?: string | null;
+        unidadResponsableCodigo?: string | null;
+        versionCodigo?: string | null;
+        versionDenominacion?: string | null;
+        versionAnio?: number | null;
+        versionRevision?: number | null;
       } | null;
       documentos?: DocumentoAdjuntoDto[];
       solicitanteResumen?: SolicitanteResumenDto | null;
@@ -65,18 +176,21 @@ export const rutaDoc = {
         areaResponsableId: string | null;
         areaResolutivaId: string | null;
       } | null;
+      recorridoInstitucional?: RecorridoInstitucionalDto | null;
       accionesPermitidas?: {
-        derivar: { visible: boolean; habilitado: boolean; codigo?: string; motivo?: string };
-        recepcionar: { visible: boolean; habilitado: boolean; codigo?: string; motivo?: string };
-        observar: { visible: boolean; habilitado: boolean; codigo?: string; motivo?: string };
-        subsanar: { visible: boolean; habilitado: boolean; codigo?: string; motivo?: string };
-        iniciarRevision: { visible: boolean; habilitado: boolean; codigo?: string; motivo?: string };
-        asignar: { visible: boolean; habilitado: boolean; codigo?: string; motivo?: string };
-        atender: { visible: boolean; habilitado: boolean; codigo?: string; motivo?: string };
-        enviarAFirma: { visible: boolean; habilitado: boolean; codigo?: string; motivo?: string };
-        resolver: { visible: boolean; habilitado: boolean; codigo?: string; motivo?: string };
-        archivar: { visible: boolean; habilitado: boolean; codigo?: string; motivo?: string };
-        acumular: { visible: boolean; habilitado: boolean; codigo?: string; motivo?: string };
+        derivar: CapacidadAccionDto;
+        recepcionar: CapacidadAccionDto;
+        observar: CapacidadAccionDto;
+        observarInterna?: CapacidadAccionDto;
+        devolver?: CapacidadAccionDto;
+        subsanar: CapacidadAccionDto;
+        iniciarRevision: CapacidadAccionDto;
+        asignar: CapacidadAccionDto;
+        atender: CapacidadAccionDto;
+        enviarAFirma: CapacidadAccionDto;
+        resolver: CapacidadAccionDto;
+        archivar: CapacidadAccionDto;
+        acumular: CapacidadAccionDto;
       } | null;
     };
   },

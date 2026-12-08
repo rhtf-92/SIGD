@@ -1,6 +1,7 @@
 import React from "react";
 import logoSuiza from "../../assets/sigd/logo-suiza.png";
 import type { DtoOrdenPago } from "../../services/tesoreria.service";
+import { montoEnLetras } from "../../utils/monedaUtils";
 
 interface ReciboPagoPrintableProps {
   orden: DtoOrdenPago;
@@ -186,13 +187,18 @@ export const ReciboPagoPrintable: React.FC<ReciboPagoPrintableProps> = ({
         </div>
       </div>
 
-      <div className="flex justify-between items-center bg-slate-50 p-3 rounded-xl border border-slate-200">
-        <span className="font-bold text-slate-900 text-sm">
-          {esConfirmado ? "TOTAL PAGADO:" : esPendiente ? "IMPORTE POR PAGAR:" : "IMPORTE DE LA ORDEN:"}
-        </span>
-        <span className="font-mono text-lg font-extrabold text-blue-900">
-          {monedaSimbolo} {Number(orden.monto).toFixed(2)} ({orden.moneda || "PEN"})
-        </span>
+      <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-1">
+        <div className="flex justify-between items-center">
+          <span className="font-bold text-slate-900 text-sm">
+            {esConfirmado ? "TOTAL PAGADO:" : esPendiente ? "IMPORTE POR PAGAR:" : "IMPORTE DE LA ORDEN:"}
+          </span>
+          <span className="font-mono text-lg font-extrabold text-blue-900">
+            {monedaSimbolo} {Number(orden.monto).toFixed(2)} ({orden.moneda || "PEN"})
+          </span>
+        </div>
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-600 text-right">
+          SON: {montoEnLetras(orden.monto, orden.moneda || "PEN")}
+        </p>
       </div>
 
       <div

@@ -20,6 +20,14 @@ export interface CampoEspecialConfig {
   ayuda?: string;
 }
 
+export type ModalidadAtencionTupa =
+  | 'TRAMITE_CUT'
+  | 'SOLICITUD_ACADEMICA'
+  | 'SOLICITUD_COMERCIAL'
+  | 'PRESENCIAL_DIRECTO'
+  | 'NO_HABILITADO'
+  | 'USO_INTERNO';
+
 export interface TupaFormDefinition {
   codigoRef: string;
   denominacion: string;
@@ -29,8 +37,15 @@ export interface TupaFormDefinition {
   requisitos: readonly string[];
   monto: number;
   montoTexto: string;
+  montoDefinido: boolean;
+  notasTarifa: string | null;
   unidadCobro: string;
   generaExpediente: boolean;
+  habilitadoDigital: boolean;
+  permiteSolicitudSinCuenta: boolean;
+  modalidadAtencion: ModalidadAtencionTupa;
+  canalAtencion: string;
+  motivoNoHabilitado: string | null;
   flujoDestino: string;
   plazo: string;
   unidadResponsable: string;
@@ -51,6 +66,13 @@ export interface SolicitudAccesoTupa {
   observacionResolucion?: string | null;
 }
 
+export interface AnexoAdjuntoSolicitudPayload {
+  idRequisito?: string;
+  nombreArchivo: string;
+  contenidoBase64: string;
+  sha256?: string;
+}
+
 export interface SolicitudDinamicaPayload {
   codigoSolicitud?: string;
   tipoFormulario: TipoFormularioTupa;
@@ -60,4 +82,11 @@ export interface SolicitudDinamicaPayload {
   datosFormulario: Record<string, unknown>;
   telefono?: string;
   observacion?: string;
+  solicitante?: {
+    tipoPersona: 'NATURAL' | 'JURIDICA';
+    numeroDocumento: string;
+    correo: string;
+    nombreCompleto?: string;
+  };
+  anexosAdjuntos?: AnexoAdjuntoSolicitudPayload[];
 }

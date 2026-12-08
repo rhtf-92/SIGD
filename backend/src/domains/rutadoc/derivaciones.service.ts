@@ -3,6 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { getRequestContext } from '../../shared/request-context/request-context.js';
 import { insertarEvento } from '../../audit/evento-outbox.repository.js';
 import { UnauthorizedError, NotFoundError, DomainError, ForbiddenError, ConflictError } from '../../shared/domain/errors/index.js';
+import { AppError } from '../../shared/domain/errors/app-error.js';
+
+function esEntornoLaboratorioActivo(): boolean {
+  const fuentes = `${process.env.DATABASE_URL ?? ''} ${process.env.PGDATABASE ?? ''} ${process.env.LAB_DATABASE ?? ''}`;
+  return /\bsigd_lab\b/i.test(fuentes);
+}
 import type { DerivarExpedienteDTO } from './dto/derivarExpediente.dto.js';
 import type { ArchivarExpedienteDTO } from './dto/archivarExpediente.dto.js';
 import type { AtenderExpedienteDTO } from './dto/atenderExpediente.dto.js';
@@ -12,6 +18,30 @@ import { ExpedienteAsignacionService } from './expedienteAsignacion.service.js';
 import { ExpedienteObservacionService } from './expedienteObservacion.service.js';
 import { verificarFacultadFirma } from '../../core/auth/auth.guard.js';
 import type { ActorRutaDoc } from './rutadoc.types.js';
+import {
+  prevalidacionArchivo,
+  type PrevalidacionArchivoDto,
+} from './prevalidacionArchivo.service.js';
+import {
+  generarCodigoAcuseInterno,
+  registrarAcuseRecepcionEnTransaccion,
+  type AcuseRecepcionDto,
+  type IdentidadInstitucionalSnapshot,
+} from './derivacionInteligente.service.js';
+
+export async function rollbackSavepointSeguro(cliente: PoolClient, savepoint: string): Promise<void> {
+  if (!/^[a-zA-Z0-9_]+$/.test(savepoint)) return;
+  try {
+    const resultado = cliente.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+    if (resultado && typeof (resultado as Promise<unknown>).then === 'function') {
+      await resultado;
+    }
+  } catch (errRb) {
+    if ((errRb as { code?: string } | null)?.code !== '3B001') {
+      throw errRb;
+    }
+  }
+}
 
 export function resolverOperadorBigInt(id: string | number | undefined | null): string {
   if (!id) return '1';
@@ -148,11 +178,302 @@ export async function consultarEstadoEtapaTecnicaTupa(
  * Adaptado al baseline canónico BASELINE_2026_V1 y FSM formal de RutaDoc.
  * Utiliza únicamente SELECT e INSERT sobre las particiones de movimiento (WORM).
  */
+export interface MovimientoDerivacionResultado {
+  movimientoId: string;
+  fechaHora: string;
+  areaDestinoId: string;
+}
+
+const UUID_RE_IDEM = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function consultarReintentoIdempotenteDerivacion(
+  cliente: PoolClient,
+  expedienteId: string,
+  usuarioActorId: string,
+  datos: {
+    clave_idempotencia?: string;
+    destinos: Array<{ area_destino_id: string; es_copia?: boolean }>;
+    proveido: string;
+    generar_proveido_automatico?: boolean;
+    documento_interno_id?: string | null;
+    version_documental_esperada?: number | null;
+    sha256_documento_esperado?: string | null;
+    es_correccion?: boolean;
+    motivo?: string;
+    justificacion_desviacion?: string | null;
+  },
+): Promise<{
+  id_movimiento: string;
+  area_origen_id: string | null;
+  area_destino_id: string | null;
+  estado_anterior: string | null;
+  datos: Record<string, unknown> | null;
+} | null> {
+  if (!datos.clave_idempotencia) return null;
+  const operadorId = resolverOperadorBigInt(usuarioActorId);
+  const resIdem = await cliente.query<{
+    id_movimiento: string;
+    expediente_id: string;
+    evento?: string;
+    estado_anterior?: string;
+    usuario_operador_id: string;
+    datos: any;
+  }>(
+    `SELECT id_movimiento::text, expediente_id::text, evento, estado_anterior, usuario_operador_id::text, datos
+       FROM sigd_rut.movimiento_tramite
+      WHERE clave_idempotencia = $1
+      LIMIT 1`,
+    [datos.clave_idempotencia],
+  );
+  if (!resIdem.rowCount || resIdem.rowCount === 0) return null;
+
+  const fila = resIdem.rows[0];
+  if (fila.evento && fila.evento !== 'DERIVACION') {
+    throw new ConflictError({
+      code: 'IDEMPOTENCY_CONFLICT',
+      message: 'Conflicto de idempotencia: la clave pertenece a otro tipo de actuación.',
+    });
+  }
+  if (fila.expediente_id !== expedienteId || fila.usuario_operador_id !== operadorId) {
+    throw new ConflictError({
+      code: 'IDEMPOTENCY_CONFLICT',
+      message: 'Conflicto de idempotencia: la clave pertenece a otro expediente o a un operador diferente.',
+    });
+  }
+
+  // Mitigar colisiones BigInt de 60 bits / fallback '1' verificando UUID exacto en outbox cuando exista evidencia
+  if (UUID_RE_IDEM.test(usuarioActorId)) {
+    let resOutbox: { rows?: Array<{ usuario_actor_id: string | null }> } | undefined;
+    try {
+      resOutbox = await cliente.query<{ usuario_actor_id: string | null }>(
+        `SELECT payload->'contexto'->>'usuario_actor_id' AS usuario_actor_id
+           FROM sigd_audit.evento_outbox
+          WHERE payload->'identidad'->>'movimiento_id' = $1
+            AND tipo_evento = 'ExpedienteDerivado'
+          LIMIT 1`,
+        [fila.id_movimiento],
+      );
+    } catch (err) {
+      if (err instanceof ConflictError || err instanceof AppError) throw err;
+      throw new AppError({
+        status: 503,
+        code: 'VERIFICACION_IDEMPOTENCIA_NO_DISPONIBLE',
+        message: 'No fue posible verificar la autoría previa de la clave de idempotencia.',
+        detail: 'Error de infraestructura al consultar la bitácora outbox para validar la idempotencia de derivación.',
+      });
+    }
+    if (!resOutbox || !Array.isArray(resOutbox.rows)) {
+      throw new AppError({
+        status: 503,
+        code: 'VERIFICACION_IDEMPOTENCIA_NO_DISPONIBLE',
+        message: 'No fue posible verificar la autoría previa de la clave de idempotencia.',
+        detail: 'La consulta de verificación de outbox devolvió una respuesta inválida.',
+      });
+    }
+    const actorUuidPrevio = resOutbox.rows[0]?.usuario_actor_id;
+    if (actorUuidPrevio && actorUuidPrevio !== usuarioActorId) {
+      throw new ConflictError({
+        code: 'IDEMPOTENCY_CONFLICT',
+        message: 'Conflicto de idempotencia: la clave pertenece a un operador diferente.',
+      });
+    }
+  }
+
+  const datosExistentes = fila.datos;
+  const primerDestino = datos.destinos[0]?.area_destino_id;
+  const esCopiaSolicitada0 = Boolean(datos.destinos[0]?.es_copia);
+  const esCopiaExistente0 = typeof datosExistentes?.es_copia === 'boolean' ? datosExistentes.es_copia : false;
+
+  const docExistenteId =
+    typeof datosExistentes?.documento_interno_id === 'string'
+      ? datosExistentes.documento_interno_id
+      : null;
+  const docSolicitadoId = datos.documento_interno_id ?? null;
+  const esReintentoAutoProveido = Boolean(
+    datos.generar_proveido_automatico === true &&
+      !docSolicitadoId &&
+      datosExistentes?.generado_proveido_automatico === true &&
+      docExistenteId,
+  );
+  const mismoDocSustento = esReintentoAutoProveido || docExistenteId === docSolicitadoId;
+  const verExistente =
+    typeof datosExistentes?.version_documental_sustento === 'number'
+      ? datosExistentes.version_documental_sustento
+      : null;
+  const verSolicitada = datos.version_documental_esperada ?? null;
+  const mismaVersion =
+    verSolicitada === null || (verExistente !== null && verExistente === verSolicitada);
+
+  const shaExistente =
+    typeof datosExistentes?.sha256_documento_sustento === 'string'
+      ? datosExistentes.sha256_documento_sustento.trim().toLowerCase()
+      : null;
+  const shaSolicitado =
+    typeof datos.sha256_documento_esperado === 'string' && datos.sha256_documento_esperado.trim()
+      ? datos.sha256_documento_esperado.trim().toLowerCase()
+      : null;
+  const mismoSha =
+    shaSolicitado === null || (shaExistente !== null && shaExistente === shaSolicitado);
+
+  const esCorreccionExistente = Boolean(datosExistentes?.es_correccion);
+  const esCorreccionSolicitada = Boolean(
+    datos.es_correccion || datos.motivo === 'CORRECCION_DERIVACION',
+  );
+  const justExistente =
+    typeof datosExistentes?.justificacion_desviacion === 'string' &&
+    datosExistentes.justificacion_desviacion.trim()
+      ? datosExistentes.justificacion_desviacion.trim()
+      : null;
+  const justSolicitada =
+    typeof datos.justificacion_desviacion === 'string' && datos.justificacion_desviacion.trim()
+      ? datos.justificacion_desviacion.trim()
+      : null;
+
+  let mismosDestinosCopia = true;
+  if (datos.destinos.length > 1 || (await existeDerivacionConCopias(cliente, expedienteId, datos.clave_idempotencia))) {
+    let resCopias: { rowCount?: number | null; rows?: Array<{ clave_idempotencia: string; datos: any }> } | undefined;
+    try {
+      resCopias = await cliente.query<{ clave_idempotencia: string; datos: any }>(
+        `SELECT clave_idempotencia, datos
+           FROM sigd_rut.movimiento_tramite
+          WHERE expediente_id = $1::uuid
+            AND clave_idempotencia LIKE $2
+          ORDER BY clave_idempotencia ASC`,
+        [expedienteId, `${datos.clave_idempotencia}:copia:%`],
+      );
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      throw new AppError({
+        status: 503,
+        code: 'VERIFICACION_IDEMPOTENCIA_NO_DISPONIBLE',
+        message: 'No fue posible verificar las copias asociadas a la derivación idempotente.',
+        detail: 'Error de infraestructura al consultar los destinos en copia de la derivación previa.',
+      });
+    }
+    if (!resCopias || !Array.isArray(resCopias.rows)) {
+      throw new AppError({
+        status: 503,
+        code: 'VERIFICACION_IDEMPOTENCIA_NO_DISPONIBLE',
+        message: 'No fue posible verificar las copias asociadas a la derivación idempotente.',
+        detail: 'La consulta de destinos en copia devolvió una respuesta inválida.',
+      });
+    }
+    const copias = resCopias.rows;
+    if (copias.length !== datos.destinos.length - 1) {
+      mismosDestinosCopia = false;
+    } else {
+      for (let idx = 1; idx < datos.destinos.length; idx++) {
+        const expectedKey = `${datos.clave_idempotencia}:copia:${idx}`;
+        const rowCopia = copias.find((c) => c.clave_idempotencia === expectedKey);
+        if (
+          !rowCopia ||
+          rowCopia.datos?.areaId !== datos.destinos[idx].area_destino_id ||
+          Boolean(rowCopia.datos?.es_copia) !== Boolean(datos.destinos[idx].es_copia)
+        ) {
+          mismosDestinosCopia = false;
+          break;
+        }
+      }
+    }
+  }
+
+  if (
+    datosExistentes?.areaId === primerDestino &&
+    esCopiaExistente0 === esCopiaSolicitada0 &&
+    mismosDestinosCopia &&
+    datosExistentes?.proveido === datos.proveido &&
+    mismoDocSustento &&
+    mismaVersion &&
+    mismoSha &&
+    esCorreccionExistente === esCorreccionSolicitada &&
+    justExistente === justSolicitada
+  ) {
+    return {
+      id_movimiento: fila.id_movimiento,
+      area_origen_id: typeof datosExistentes?.areaOrigenId === 'string' ? datosExistentes.areaOrigenId : null,
+      area_destino_id: typeof datosExistentes?.areaId === 'string' ? datosExistentes.areaId : null,
+      estado_anterior: typeof fila.estado_anterior === 'string' ? fila.estado_anterior : null,
+      datos: datosExistentes && typeof datosExistentes === 'object' ? datosExistentes : null,
+    };
+  }
+
+  throw new ConflictError({
+    code: 'IDEMPOTENCY_CONFLICT',
+    message: 'Conflicto de idempotencia: La clave ya fue utilizada con una carga de datos o documento diferente.',
+  });
+}
+
+async function existeDerivacionConCopias(
+  cliente: PoolClient,
+  expedienteId: string,
+  claveBase: string,
+): Promise<boolean> {
+  let res: { rows?: Array<{ existe?: boolean }> } | undefined;
+  try {
+    res = await cliente.query<{ existe: boolean }>(
+      `SELECT EXISTS(
+         SELECT 1
+           FROM sigd_rut.movimiento_tramite
+          WHERE expediente_id = $1::uuid
+            AND clave_idempotencia LIKE $2
+       ) AS existe`,
+      [expedienteId, `${claveBase}:copia:%`],
+    );
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    throw new AppError({
+      status: 503,
+      code: 'VERIFICACION_IDEMPOTENCIA_NO_DISPONIBLE',
+      message: 'No fue posible comprobar si la derivación original registró copias.',
+      detail: 'Error de infraestructura al consultar copias vinculadas a la clave de idempotencia.',
+    });
+  }
+  if (!res || !Array.isArray(res.rows)) {
+    throw new AppError({
+      status: 503,
+      code: 'VERIFICACION_IDEMPOTENCIA_NO_DISPONIBLE',
+      message: 'No fue posible comprobar si la derivación original registró copias.',
+      detail: 'La verificación de copias vinculadas devolvió una respuesta inválida.',
+    });
+  }
+  return Boolean(res.rows[0]?.existe);
+}
+
 export async function derivarExpediente(
   cliente: PoolClient,
   expedienteId: string,
-  datos: DerivarExpedienteDTO
-): Promise<void> {
+  datos: DerivarExpedienteDTO & {
+    documento_sustento_meta?: {
+      documento_interno_id: string;
+      tipo_documental_codigo: string;
+      numero_documento: string | null;
+      sha256_documento: string | null;
+      version_documental?: number;
+    } | null;
+    remitente_snapshot?: IdentidadInstitucionalSnapshot | null;
+    area_origen_meta?: {
+      id: string | null;
+      codigo: string | null;
+      nombre: string | null;
+    } | null;
+    area_destino_meta?: {
+      id: string;
+      codigo: string | null;
+      nombre: string | null;
+      destinatarioNombre?: string | null;
+      destinatarioCargo?: string | null;
+    } | null;
+    proveido_meta?: {
+      codigo_verificacion?: string | null;
+      asunto?: string | null;
+      entrega_id?: string | null;
+      fecha_emision?: string | null;
+      correlativo?: number | null;
+      anio_fiscal?: number | null;
+      sigla_emisor?: string | null;
+    } | null;
+  },
+): Promise<{ movimientos: MovimientoDerivacionResultado[]; idempotente?: boolean; movimientoIdExistente?: string }> {
   // 1. Validación de contexto y tenencia de usuario
   const contexto = getRequestContext();
   const usuarioActorId = contexto?.usuario_id;
@@ -161,26 +482,27 @@ export async function derivarExpediente(
     throw new UnauthorizedError({ detail: 'No se encontró usuario en el contexto para registrar el movimiento.' });
   }
 
-  // 1.1 Idempotencia: Verificar si la clave ya fue registrada
-  if (datos.clave_idempotencia) {
-    const resIdem = await cliente.query<{ id_movimiento: string; datos: any }>(
-      `SELECT id_movimiento, datos FROM sigd_rut.movimiento_tramite WHERE clave_idempotencia = $1 LIMIT 1`,
-      [datos.clave_idempotencia],
-    );
-    if (resIdem.rowCount && resIdem.rowCount > 0) {
-      const datosExistentes = resIdem.rows[0].datos;
-      const primerDestino = datos.destinos[0]?.area_destino_id;
-      if (
-        datosExistentes?.areaId === primerDestino &&
-        datosExistentes?.proveido === datos.proveido
-      ) {
-        return; // Idempotente: misma clave y mismo payload
-      }
-      throw new ConflictError({
-        code: 'IDEMPOTENCY_CONFLICT',
-        message: 'Conflicto de idempotencia: La clave ya fue utilizada con una carga de datos diferente.',
-      });
-    }
+  // 1.1 Idempotencia: Verificar si la clave ya fue registrada (incluyendo documento de sustento, versión, SHA y destinos)
+  const reintento = await consultarReintentoIdempotenteDerivacion(cliente, expedienteId, usuarioActorId, {
+    clave_idempotencia: datos.clave_idempotencia,
+    destinos: datos.destinos,
+    proveido: datos.proveido,
+    generar_proveido_automatico: datos.generar_proveido_automatico,
+    documento_interno_id: datos.documento_sustento_meta?.documento_interno_id ?? datos.documento_interno_id ?? null,
+    version_documental_esperada:
+      datos.version_documental_esperada ?? datos.documento_sustento_meta?.version_documental ?? null,
+    sha256_documento_esperado:
+      datos.sha256_documento_esperado ?? datos.documento_sustento_meta?.sha256_documento ?? null,
+    es_correccion: datos.es_correccion,
+    motivo: datos.motivo,
+    justificacion_desviacion: datos.justificacion_desviacion ?? null,
+  });
+  if (reintento) {
+    return {
+      movimientos: [],
+      idempotente: true,
+      movimientoIdExistente: reintento.id_movimiento,
+    };
   }
 
   // 2. Obtener estado y área actual del expediente desde la proyección de baseline
@@ -258,12 +580,18 @@ export async function derivarExpediente(
   }
 
   // 4. Procesar cada destino e insertar movimiento append-only
-  for (const destino of datos.destinos) {
+  const movimientos: MovimientoDerivacionResultado[] = [];
+  for (let idx = 0; idx < datos.destinos.length; idx++) {
+    const destino = datos.destinos[idx];
     const esCorreccion = Boolean(datos.es_correccion || datos.motivo === 'CORRECCION_DERIVACION');
     // La FK sigd_rut.fk_movimiento_transicion exige el evento canónico 'DERIVACION';
     // el carácter correctivo queda auditado en datos.es_correccion, workflow y outbox.
     const eventoMov = 'DERIVACION';
-    const claveMov = datos.clave_idempotencia || randomUUID();
+    const claveMov = datos.clave_idempotencia
+      ? idx === 0
+        ? datos.clave_idempotencia
+        : `${datos.clave_idempotencia}:copia:${idx}`
+      : randomUUID();
 
     const datosMovimiento = {
       areaId: destino.area_destino_id,
@@ -273,9 +601,56 @@ export async function derivarExpediente(
       es_copia: destino.es_copia,
       es_correccion: esCorreccion,
       justificacion_desviacion: datos.justificacion_desviacion ?? null,
+      ...(datos.generar_proveido_automatico ? { generado_proveido_automatico: true } : {}),
+      ...(datos.remitente_snapshot
+        ? {
+            remitente_usuario_id: datos.remitente_snapshot.usuarioId,
+            remitente_nombre: datos.remitente_snapshot.nombreCompleto,
+            remitente_rol: datos.remitente_snapshot.rolNombre,
+            remitente_cargo: datos.remitente_snapshot.cargoNombre,
+            usuarioNombre: datos.remitente_snapshot.nombreCompleto,
+            remitente: `${datos.remitente_snapshot.nombreCompleto} (${datos.remitente_snapshot.cargoNombre})`,
+          }
+        : {}),
+      ...(datos.area_origen_meta?.codigo || datos.area_origen_meta?.nombre
+        ? {
+            area_origen_codigo: datos.area_origen_meta.codigo ?? null,
+            area_origen_nombre: datos.area_origen_meta.nombre ?? null,
+          }
+        : {}),
+      ...(idx === 0 && datos.area_destino_meta
+        ? {
+            area_destino_codigo: datos.area_destino_meta.codigo ?? null,
+            area_destino_nombre: datos.area_destino_meta.nombre ?? null,
+            destinatario:
+              datos.area_destino_meta.destinatarioNombre ??
+              datos.area_destino_meta.nombre ??
+              null,
+          }
+        : {}),
+      ...(datos.proveido_meta
+        ? {
+            codigo_verificacion_proveido: datos.proveido_meta.codigo_verificacion ?? null,
+            asunto_proveido: datos.proveido_meta.asunto ?? null,
+            entrega_documento_id: datos.proveido_meta.entrega_id ?? null,
+            fecha_emision_proveido: datos.proveido_meta.fecha_emision ?? null,
+            correlativo_proveido: datos.proveido_meta.correlativo ?? null,
+            anio_fiscal_proveido: datos.proveido_meta.anio_fiscal ?? null,
+            sigla_emisor_proveido: datos.proveido_meta.sigla_emisor ?? null,
+          }
+        : {}),
+      ...(datos.documento_sustento_meta
+        ? {
+            documento_interno_id: datos.documento_sustento_meta.documento_interno_id,
+            tipo_documental_codigo: datos.documento_sustento_meta.tipo_documental_codigo,
+            numero_documento_sustento: datos.documento_sustento_meta.numero_documento,
+            version_documental_sustento: datos.documento_sustento_meta.version_documental ?? 1,
+            sha256_documento_sustento: datos.documento_sustento_meta.sha256_documento ?? null,
+          }
+        : {}),
     };
 
-    const resMovimiento = await cliente.query<{ movimiento_id: string }>(`
+    const resMovimiento = await cliente.query<{ movimiento_id: string; fecha_hora: string }>(`
       INSERT INTO sigd_rut.movimiento_tramite (
         expediente_id,
         estado_anterior,
@@ -292,7 +667,7 @@ export async function derivarExpediente(
         $4::bigint,
         $5,
         $6::jsonb
-      ) RETURNING id_movimiento AS movimiento_id
+      ) RETURNING id_movimiento AS movimiento_id, fecha_hora::text AS fecha_hora
     `, [
       expedienteId,
       estadoPrevioDerivacion,
@@ -303,6 +678,12 @@ export async function derivarExpediente(
     ]);
 
     const movimientoId = resMovimiento.rows[0].movimiento_id;
+    const fechaHora = resMovimiento.rows[0].fecha_hora;
+    movimientos.push({
+      movimientoId,
+      fechaHora,
+      areaDestinoId: destino.area_destino_id,
+    });
 
     // 5. GENERAR EVENTO OUTBOX EN LA MISMA TRANSACCIÓN
     await insertarEvento(cliente, {
@@ -321,20 +702,42 @@ export async function derivarExpediente(
         datos_especificos: {
           motivo: datos.proveido,
           es_copia: destino.es_copia,
+          ...(datos.documento_sustento_meta
+            ? { documento_interno_id: datos.documento_sustento_meta.documento_interno_id }
+            : {}),
         }
       }
     });
   }
+  return { movimientos };
+}
+
+export interface OpcionesRecepcionExpediente {
+  receptorSnapshot?: IdentidadInstitucionalSnapshot | null;
+  observacionRecepcion?: string | null;
+  claveIdempotencia?: string | null;
+  correlationId?: string;
+  registrarAcuse?: boolean;
+}
+
+export interface ResultadoRecepcionExpediente {
+  idempotente: boolean;
+  movimientoId: string | null;
+  fechaHora: string | null;
+  estadoAnterior: string;
+  estadoNuevo: string;
+  acuseRecepcion: AcuseRecepcionDto | null;
 }
 
 /**
  * Servicio de Recepción Formal en Área de Destino (RutaDoc FSM y LPAG).
- * Mapea la acción desde 'DERIVADO' hacia 'EN_REVISION'.
+ * Mapea la acción desde 'DERIVADO' hacia 'EN_REVISION' y genera acuse interno trazable.
  */
 export async function recepcionarExpediente(
   cliente: PoolClient,
   expedienteId: string,
-): Promise<void> {
+  opciones?: OpcionesRecepcionExpediente,
+): Promise<ResultadoRecepcionExpediente> {
   const contexto = getRequestContext();
   const usuarioActorId = contexto?.usuario_id;
 
@@ -342,10 +745,17 @@ export async function recepcionarExpediente(
     throw new UnauthorizedError({ detail: 'No se encontró usuario en el contexto para registrar la recepción.' });
   }
 
-  const resEstadoActual = await cliente.query<{ estado_actual_id: string; area_contexto_id: string }>(
+  const enriquecerAcuse = Boolean(opciones?.registrarAcuse || opciones?.receptorSnapshot);
+
+  const resEstadoActual = await cliente.query<{
+    estado_actual_id: string;
+    area_contexto_id: string;
+    codigo_expediente?: string | null;
+  }>(
     `SELECT
       COALESCE(u.estado_nuevo, e.estado, 'REGISTRADO') AS estado_actual_id,
-      COALESCE(u.area_actual_id, e.area_destino_id::text, '') AS area_contexto_id
+      COALESCE(u.area_actual_id, e.area_destino_id::text, '') AS area_contexto_id,
+      e.codigo_expediente
     FROM sigd_tra.expediente e
     LEFT JOIN sigd_rut.estado_actual_expediente u ON u.expediente_id = e.expediente_id
     WHERE e.expediente_id = $1::uuid`,
@@ -358,9 +768,95 @@ export async function recepcionarExpediente(
 
   const estadoActual = resEstadoActual.rows[0].estado_actual_id;
   const areaActualId = resEstadoActual.rows[0].area_contexto_id;
+  const codigoExpediente = resEstadoActual.rows[0].codigo_expediente ?? '';
 
   if (estadoActual === 'EN_REVISION') {
-    return; // Idempotente
+    if (!enriquecerAcuse) {
+      return {
+        idempotente: true,
+        movimientoId: null,
+        fechaHora: null,
+        estadoAnterior: 'DERIVADO',
+        estadoNuevo: 'EN_REVISION',
+        acuseRecepcion: null,
+      };
+    }
+
+    const resPrev = await cliente.query<{
+      id_movimiento: string;
+      fecha_hora: Date | string;
+      datos: Record<string, unknown> | null;
+    }>(
+      `SELECT id_movimiento::text, fecha_hora, datos
+         FROM sigd_rut.movimiento_tramite
+        WHERE expediente_id = $1::uuid
+          AND evento = 'RECEPCION'
+          AND estado_nuevo = 'EN_REVISION'
+        ORDER BY secuencia DESC, fecha_hora DESC
+        LIMIT 1`,
+      [expedienteId],
+    );
+    const prev = resPrev.rows[0];
+    const prevFecha = prev
+      ? prev.fecha_hora instanceof Date
+        ? prev.fecha_hora.toISOString()
+        : String(prev.fecha_hora)
+      : null;
+    const pd = prev?.datos ?? {};
+    const acusePrevio: AcuseRecepcionDto | null =
+      prev && typeof pd.acuse_recepcion === 'object' && pd.acuse_recepcion !== null
+        ? (pd.acuse_recepcion as AcuseRecepcionDto)
+        : prev
+          ? {
+              codigo_acuse:
+                (typeof pd.acuse_codigo === 'string' && pd.acuse_codigo) ||
+                generarCodigoAcuseInterno(new Date(prevFecha!).getUTCFullYear() || 2026, prev.id_movimiento),
+              expediente_id: expedienteId,
+              expediente_cut: codigoExpediente,
+              movimiento_recepcion_id: prev.id_movimiento,
+              movimiento_derivacion_id:
+                typeof pd.movimiento_derivacion_id === 'string' ? pd.movimiento_derivacion_id : null,
+              fecha_hora_recepcion: prevFecha!,
+              estado_anterior: 'DERIVADO',
+              estado_nuevo: 'EN_REVISION',
+              area_origen_id: typeof pd.area_origen_id === 'string' ? pd.area_origen_id : null,
+              area_origen_codigo: typeof pd.area_origen_codigo === 'string' ? pd.area_origen_codigo : null,
+              area_origen_nombre: typeof pd.area_origen_nombre === 'string' ? pd.area_origen_nombre : null,
+              remitente_nombre: typeof pd.remitente_nombre === 'string' ? pd.remitente_nombre : null,
+              remitente_rol: typeof pd.remitente_rol === 'string' ? pd.remitente_rol : null,
+              remitente_cargo: typeof pd.remitente_cargo === 'string' ? pd.remitente_cargo : null,
+              fecha_hora_derivacion: typeof pd.fecha_hora_derivacion === 'string' ? pd.fecha_hora_derivacion : null,
+              area_receptora_id:
+                (typeof pd.area_recepcion_id === 'string' && pd.area_recepcion_id) || areaActualId || '',
+              area_receptora_codigo:
+                (typeof pd.area_recepcion_codigo === 'string' && pd.area_recepcion_codigo) || '',
+              area_receptora_nombre:
+                (typeof pd.area_recepcion_nombre === 'string' && pd.area_recepcion_nombre) || '',
+              receptor_usuario_id: typeof pd.receptor_usuario_id === 'string' ? pd.receptor_usuario_id : usuarioActorId,
+              receptor_nombre:
+                (typeof pd.receptor_nombre === 'string' && pd.receptor_nombre) ||
+                (typeof pd.usuarioNombre === 'string' && pd.usuarioNombre) ||
+                usuarioActorId,
+              receptor_rol: typeof pd.receptor_rol === 'string' ? pd.receptor_rol : 'PERSONAL',
+              receptor_cargo: typeof pd.receptor_cargo === 'string' ? pd.receptor_cargo : 'Personal de recepción',
+              proveido_documento_id:
+                typeof pd.proveido_documento_id === 'string' ? pd.proveido_documento_id : null,
+              proveido_numero: typeof pd.proveido_numero === 'string' ? pd.proveido_numero : null,
+              proveido_asunto: typeof pd.proveido_asunto === 'string' ? pd.proveido_asunto : null,
+              proveido_sha256: typeof pd.proveido_sha256 === 'string' ? pd.proveido_sha256 : null,
+              observacion_recepcion:
+                typeof pd.observacion_recepcion === 'string' ? pd.observacion_recepcion : null,
+            }
+          : null;
+
+    return {
+      idempotente: true,
+      movimientoId: prev?.id_movimiento ?? null,
+      fechaHora: prevFecha,
+      estadoAnterior: 'DERIVADO',
+      estadoNuevo: 'EN_REVISION',
+      acuseRecepcion: acusePrevio,
+    };
   }
 
   if (estadoActual !== 'DERIVADO') {
@@ -371,39 +867,219 @@ export async function recepcionarExpediente(
   }
 
   const operadorId = resolverOperadorBigInt(usuarioActorId);
+  const correlationId = opciones?.correlationId ?? contexto?.correlation_id ?? randomUUID();
 
-  const datosMovimiento = {
-    areaId: areaActualId || null,
-    detalle: 'Recepción formal en área de destino',
+  let derivacionOrigen: {
+    movimientoId: string | null;
+    fechaHoraIso: string | null;
+    areaOrigenId: string | null;
+    areaOrigenCodigo: string | null;
+    areaOrigenNombre: string | null;
+    remitenteNombre: string | null;
+    remitenteRol: string | null;
+    remitenteCargo: string | null;
+    proveidoDocumentoId: string | null;
+    proveidoNumero: string | null;
+    proveidoAsunto: string | null;
+    proveidoSha256: string | null;
+    areaReceptoraCodigo: string;
+    areaReceptoraNombre: string;
+  } = {
+    movimientoId: null,
+    fechaHoraIso: null,
+    areaOrigenId: null,
+    areaOrigenCodigo: null,
+    areaOrigenNombre: null,
+    remitenteNombre: null,
+    remitenteRol: null,
+    remitenteCargo: null,
+    proveidoDocumentoId: null,
+    proveidoNumero: null,
+    proveidoAsunto: null,
+    proveidoSha256: null,
+    areaReceptoraCodigo: opciones?.receptorSnapshot?.areaCodigo ?? '',
+    areaReceptoraNombre: opciones?.receptorSnapshot?.areaNombre ?? '',
   };
 
-  const resMovimiento = await cliente.query<{ movimiento_id: string }>(
-    `INSERT INTO sigd_rut.movimiento_tramite (
-      expediente_id,
-      estado_anterior,
-      evento,
-      estado_nuevo,
-      usuario_operador_id,
-      clave_idempotencia,
-      datos
-    ) VALUES (
-      $1::uuid,
-      'DERIVADO',
-      'RECEPCION',
-      'EN_REVISION',
-      $2::bigint,
-      $3,
-      $4::jsonb
-    ) RETURNING id_movimiento AS movimiento_id`,
-    [
-      expedienteId,
-      operadorId,
-      randomUUID(),
-      JSON.stringify(datosMovimiento),
-    ]
-  );
+  if (enriquecerAcuse) {
+    await cliente.query('SAVEPOINT sp_meta_recepcion');
+    try {
+      const resMeta = await cliente.query<{
+        deriv_id: string | null;
+        deriv_fecha: Date | string | null;
+        deriv_datos: Record<string, unknown> | null;
+        ao_id: string | null;
+        ao_codigo: string | null;
+        ao_nombre: string | null;
+        ad_codigo: string | null;
+        ad_nombre: string | null;
+        doc_id: string | null;
+        doc_num: string | null;
+        doc_asunto: string | null;
+        doc_sha256: string | null;
+      }>(
+        `SELECT mt.id_movimiento::text AS deriv_id,
+                mt.fecha_hora AS deriv_fecha,
+                mt.datos AS deriv_datos,
+                ao.area_id::text AS ao_id,
+                ao.codigo AS ao_codigo,
+                ao.nombre AS ao_nombre,
+                ad.codigo AS ad_codigo,
+                ad.nombre AS ad_nombre,
+                di.documento_interno_id::text AS doc_id,
+                di.numero_documento AS doc_num,
+                di.asunto AS doc_asunto,
+                di.sha256_preliminar AS doc_sha256
+           FROM sigd_org.area ad
+      LEFT JOIN LATERAL (
+        SELECT m.*
+          FROM sigd_rut.movimiento_tramite m
+         WHERE m.expediente_id = $1::uuid
+           AND m.evento = 'DERIVACION'
+         ORDER BY m.secuencia DESC, m.fecha_hora DESC
+         LIMIT 1
+      ) mt ON TRUE
+      LEFT JOIN sigd_org.area ao ON ao.area_id::text = COALESCE(mt.datos->>'areaOrigenId', mt.datos->>'area_origen_id')
+      LEFT JOIN sigd_doc.documento_interno di
+             ON di.documento_interno_id::text = COALESCE(mt.datos->>'documento_interno_id', '')
+          WHERE ad.area_id = $2::uuid
+          LIMIT 1`,
+        [expedienteId, areaActualId],
+      );
+      const rm = resMeta.rows[0];
+      if (rm) {
+        const dd = rm.deriv_datos ?? {};
+        derivacionOrigen = {
+          movimientoId: rm.deriv_id,
+          fechaHoraIso: rm.deriv_fecha
+            ? rm.deriv_fecha instanceof Date
+              ? rm.deriv_fecha.toISOString()
+              : String(rm.deriv_fecha)
+            : null,
+          areaOrigenId: (typeof dd.areaOrigenId === 'string' && dd.areaOrigenId) || rm.ao_id,
+          areaOrigenCodigo: (typeof dd.area_origen_codigo === 'string' && dd.area_origen_codigo) || rm.ao_codigo,
+          areaOrigenNombre: (typeof dd.area_origen_nombre === 'string' && dd.area_origen_nombre) || rm.ao_nombre,
+          remitenteNombre: typeof dd.remitente_nombre === 'string' ? dd.remitente_nombre : null,
+          remitenteRol: typeof dd.remitente_rol === 'string' ? dd.remitente_rol : null,
+          remitenteCargo: typeof dd.remitente_cargo === 'string' ? dd.remitente_cargo : null,
+          proveidoDocumentoId: rm.doc_id,
+          proveidoNumero: rm.doc_num,
+          proveidoAsunto: rm.doc_asunto,
+          proveidoSha256: rm.doc_sha256,
+          areaReceptoraCodigo: rm.ad_codigo ?? derivacionOrigen.areaReceptoraCodigo,
+          areaReceptoraNombre: rm.ad_nombre ?? derivacionOrigen.areaReceptoraNombre,
+        };
+      }
+      await cliente.query('RELEASE SAVEPOINT sp_meta_recepcion');
+    } catch {
+      await rollbackSavepointSeguro(cliente, 'sp_meta_recepcion');
+    }
+  }
+
+  const fechaServidorIso = new Date().toISOString();
+  const movimientoRecepcionIdPre = enriquecerAcuse ? randomUUID() : null;
+  const anioAcuse = new Date(fechaServidorIso).getUTCFullYear() || 2026;
+  const codigoAcuse = movimientoRecepcionIdPre
+    ? generarCodigoAcuseInterno(anioAcuse, movimientoRecepcionIdPre)
+    : null;
+
+  const datosMovimiento: Record<string, unknown> = {
+    areaId: areaActualId || null,
+    detalle: 'Recepción formal en área de destino',
+    ...(enriquecerAcuse && opciones?.receptorSnapshot
+      ? {
+          expediente_cut: codigoExpediente,
+          area_recepcion_id: areaActualId || null,
+          area_recepcion_codigo: derivacionOrigen.areaReceptoraCodigo || opciones.receptorSnapshot.areaCodigo || null,
+          area_recepcion_nombre: derivacionOrigen.areaReceptoraNombre || opciones.receptorSnapshot.areaNombre || null,
+          receptor_usuario_id: opciones.receptorSnapshot.usuarioId,
+          receptor_nombre: opciones.receptorSnapshot.nombreCompleto,
+          receptor_rol: opciones.receptorSnapshot.rolNombre,
+          receptor_cargo: opciones.receptorSnapshot.cargoNombre,
+          usuarioNombre: opciones.receptorSnapshot.nombreCompleto,
+          movimiento_derivacion_id: derivacionOrigen.movimientoId,
+          fecha_hora_derivacion: derivacionOrigen.fechaHoraIso,
+          area_origen_id: derivacionOrigen.areaOrigenId,
+          area_origen_codigo: derivacionOrigen.areaOrigenCodigo,
+          area_origen_nombre: derivacionOrigen.areaOrigenNombre,
+          remitente_nombre: derivacionOrigen.remitenteNombre,
+          remitente_rol: derivacionOrigen.remitenteRol,
+          remitente_cargo: derivacionOrigen.remitenteCargo,
+          proveido_documento_id: derivacionOrigen.proveidoDocumentoId,
+          proveido_numero: derivacionOrigen.proveidoNumero,
+          proveido_asunto: derivacionOrigen.proveidoAsunto,
+          proveido_sha256: derivacionOrigen.proveidoSha256,
+          acuse_codigo: codigoAcuse,
+          fecha_hora_recepcion: fechaServidorIso,
+          observacion_recepcion: opciones.observacionRecepcion?.trim() || null,
+          estado_anterior: 'DERIVADO',
+          estado_nuevo: 'EN_REVISION',
+        }
+      : {}),
+  };
+
+  const resMovimiento = movimientoRecepcionIdPre
+    ? await cliente.query<{ movimiento_id: string; fecha_hora?: Date | string }>(
+        `INSERT INTO sigd_rut.movimiento_tramite (
+          id_movimiento,
+          expediente_id,
+          estado_anterior,
+          evento,
+          estado_nuevo,
+          usuario_operador_id,
+          clave_idempotencia,
+          datos
+        ) VALUES (
+          $1::uuid,
+          $2::uuid,
+          'DERIVADO',
+          'RECEPCION',
+          'EN_REVISION',
+          $3::bigint,
+          $4,
+          $5::jsonb
+        ) RETURNING id_movimiento AS movimiento_id, fecha_hora`,
+        [
+          movimientoRecepcionIdPre,
+          expedienteId,
+          operadorId,
+          opciones?.claveIdempotencia?.trim() || randomUUID(),
+          JSON.stringify(datosMovimiento),
+        ],
+      )
+    : await cliente.query<{ movimiento_id: string; fecha_hora?: Date | string }>(
+        `INSERT INTO sigd_rut.movimiento_tramite (
+          expediente_id,
+          estado_anterior,
+          evento,
+          estado_nuevo,
+          usuario_operador_id,
+          clave_idempotencia,
+          datos
+        ) VALUES (
+          $1::uuid,
+          'DERIVADO',
+          'RECEPCION',
+          'EN_REVISION',
+          $2::bigint,
+          $3,
+          $4::jsonb
+        ) RETURNING id_movimiento AS movimiento_id`,
+        [
+          expedienteId,
+          operadorId,
+          randomUUID(),
+          JSON.stringify(datosMovimiento),
+        ],
+      );
 
   const movimientoId = resMovimiento.rows[0].movimiento_id;
+  const fechaMovRaw = resMovimiento.rows[0].fecha_hora;
+  const fechaMovIso = fechaMovRaw
+    ? fechaMovRaw instanceof Date
+      ? fechaMovRaw.toISOString()
+      : String(fechaMovRaw)
+    : fechaServidorIso;
 
   const updateRes = await cliente.query(
     `UPDATE sigd_tra.expediente
@@ -420,15 +1096,63 @@ export async function recepcionarExpediente(
     });
   }
 
+  let acuseRecepcion: AcuseRecepcionDto | null = null;
+  if (enriquecerAcuse && opciones?.receptorSnapshot) {
+    acuseRecepcion = await registrarAcuseRecepcionEnTransaccion(cliente, {
+      expedienteId,
+      expedienteCut: codigoExpediente,
+      movimientoRecepcionId: movimientoId,
+      fechaHoraRecepcionIso: fechaMovIso,
+      receptor: opciones.receptorSnapshot,
+      areaReceptoraId: areaActualId || opciones.receptorSnapshot.areaId || '',
+      areaReceptoraCodigo:
+        derivacionOrigen.areaReceptoraCodigo || opciones.receptorSnapshot.areaCodigo || 'DESTINO',
+      areaReceptoraNombre:
+        derivacionOrigen.areaReceptoraNombre || opciones.receptorSnapshot.areaNombre || 'Área de Destino',
+      estadoAnterior: 'DERIVADO',
+      estadoNuevo: 'EN_REVISION',
+      movimientoDerivacionId: derivacionOrigen.movimientoId,
+      fechaHoraDerivacionIso: derivacionOrigen.fechaHoraIso,
+      areaOrigenId: derivacionOrigen.areaOrigenId,
+      areaOrigenCodigo: derivacionOrigen.areaOrigenCodigo,
+      areaOrigenNombre: derivacionOrigen.areaOrigenNombre,
+      remitenteNombre: derivacionOrigen.remitenteNombre,
+      remitenteRol: derivacionOrigen.remitenteRol,
+      remitenteCargo: derivacionOrigen.remitenteCargo,
+      proveidoDocumentoId: derivacionOrigen.proveidoDocumentoId,
+      proveidoNumero: derivacionOrigen.proveidoNumero,
+      proveidoAsunto: derivacionOrigen.proveidoAsunto,
+      proveidoSha256: derivacionOrigen.proveidoSha256,
+      observacionRecepcion: opciones.observacionRecepcion?.trim() || null,
+      correlationId,
+    });
+  }
+
   await insertarEvento(cliente, {
     agregado: 'Expediente',
     tipo_evento: 'ExpedienteRecepcionado',
     payload: {
-      identidad: { expediente_id: expedienteId, movimiento_id: movimientoId },
+      identidad: {
+        expediente_id: expedienteId,
+        movimiento_id: movimientoId,
+        ...(acuseRecepcion ? { codigo_acuse: acuseRecepcion.codigo_acuse } : {}),
+      },
       contexto: { usuario_actor_id: usuarioActorId, area_contexto_id: areaActualId },
-      datos_especificos: { detalle: 'Expediente recepcionado en área de destino' },
+      datos_especificos: {
+        detalle: 'Expediente recepcionado en área de destino',
+        ...(acuseRecepcion ? { acuse_recepcion: acuseRecepcion } : {}),
+      },
     },
   });
+
+  return {
+    idempotente: false,
+    movimientoId,
+    fechaHora: fechaMovIso,
+    estadoAnterior: 'DERIVADO',
+    estadoNuevo: 'EN_REVISION',
+    acuseRecepcion,
+  };
 }
 
 /**
@@ -450,8 +1174,14 @@ export async function enviarAFirmaExpediente(
     exigir_custodia?: boolean;
     actor_id?: string | null;
     actor_id_persona?: string | null;
+    documento_sustento_meta?: {
+      documento_interno_id: string;
+      tipo_documental_codigo: string;
+      numero_documento: string | null;
+      sha256_documento: string | null;
+    } | null;
   },
-): Promise<{ movimiento_id: string; estado: 'EN_FIRMA' }> {
+): Promise<{ movimiento_id: string; fecha_hora: string; estado: 'EN_FIRMA' }> {
   const contexto = getRequestContext();
   const usuarioActorId = contexto?.usuario_id;
 
@@ -574,13 +1304,13 @@ export async function enviarAFirmaExpediente(
       throw new DomainError({
         code: 'ATENCION_TECNICA_REQUERIDA',
         message: !evidencia.tieneAsignacion
-          ? 'ATENCION_TECNICA_REQUERIDA: El expediente requiere asignación formal a especialista y dictamen técnico válido en la unidad responsable (SDA) antes de ser elevado a firma.'
-          : 'ATENCION_TECNICA_REQUERIDA: El expediente requiere dictamen y evaluación técnica completada en la unidad responsable (SDA) antes de ser enviado a firma de Dirección.',
+          ? 'ATENCION_TECNICA_REQUERIDA: El expediente requiere asignación formal y dictamen técnico válido en la unidad responsable TUPA antes de ser elevado a firma.'
+          : 'ATENCION_TECNICA_REQUERIDA: El expediente requiere dictamen y evaluación técnica completada en la unidad responsable TUPA antes de ser enviado a firma resolutiva.',
       });
     }
   }
 
-  const resMov = await cliente.query<{ movimiento_id: string }>(
+  const resMov = await cliente.query<{ movimiento_id: string; fecha_hora: string }>(
     `INSERT INTO sigd_rut.movimiento_tramite (
       expediente_id,
       estado_anterior,
@@ -597,7 +1327,7 @@ export async function enviarAFirmaExpediente(
       $2::bigint,
       $3,
       $4::jsonb
-    ) RETURNING id_movimiento AS movimiento_id`,
+    ) RETURNING id_movimiento AS movimiento_id, fecha_hora::text AS fecha_hora`,
     [
       expedienteId,
       operadorId,
@@ -608,11 +1338,19 @@ export async function enviarAFirmaExpediente(
         observacion_interna: datos.observacion_interna || null,
         areaId: areaResolutiva,
         areaOrigenId: areaActual,
+        ...(datos.documento_sustento_meta
+          ? {
+              documento_interno_id: datos.documento_sustento_meta.documento_interno_id,
+              tipo_documental_codigo: datos.documento_sustento_meta.tipo_documental_codigo,
+              numero_documento_sustento: datos.documento_sustento_meta.numero_documento,
+            }
+          : {}),
       }),
     ],
   );
 
   const movimientoId = resMov.rows[0]?.movimiento_id || randomUUID();
+  const fechaHora = resMov.rows[0]?.fecha_hora || new Date().toISOString();
 
   const updateRes = await cliente.query(
     `UPDATE sigd_tra.expediente
@@ -630,6 +1368,16 @@ export async function enviarAFirmaExpediente(
     });
   }
 
+  if (areaResolutiva && areaActual && areaResolutiva !== areaActual) {
+    await cliente.query(
+      `UPDATE sigd_rut.estado_actual_expediente
+          SET persona_asignada_id = NULL,
+              usuario_asignado_id = NULL
+        WHERE expediente_id = $1::uuid`,
+      [expedienteId],
+    );
+  }
+
   await insertarEvento(cliente, {
     agregado: 'Expediente',
     tipo_evento: 'ExpedienteEnviadoAFirma',
@@ -643,7 +1391,7 @@ export async function enviarAFirmaExpediente(
     },
   });
 
-  return { movimiento_id: movimientoId, estado: 'EN_FIRMA' };
+  return { movimiento_id: movimientoId, fecha_hora: fechaHora, estado: 'EN_FIRMA' };
 }
 
 // =============================================================================
@@ -913,7 +1661,10 @@ export async function resolverExpedienteConFirma(
 export async function atenderExpediente(
   cliente: PoolClient,
   expedienteId: string,
-  datos: AtenderExpedienteDTO,
+  datos: AtenderExpedienteDTO & {
+    actor_roles?: readonly string[] | string[];
+    actor_id_persona?: string | null;
+  },
 ): Promise<void> {
   const contexto = getRequestContext();
   const usuarioActorId = contexto?.usuario_id;
@@ -967,13 +1718,31 @@ export async function atenderExpediente(
 
   const areaResolutiva = areaResolutivaRaw || 'a0000000-0000-0000-0000-000000000002';
   const esIntermediaTecnica = Boolean(areaResponsable && areaResolutiva && areaResponsable !== areaResolutiva);
+  const areasEquivalentesSdaCi = new Set([
+    'a0000000-0000-0000-0000-000000000001',
+    'a0000000-0000-0000-0000-000000000013',
+    'a0000000-0000-0000-0000-000000000003',
+  ]);
 
-  if (estadoActual === 'EN_REVISION' && esIntermediaTecnica) {
-    if (areaActual !== areaResponsable) {
-      throw new DomainError({
-        code: 'AREA_TECNICA_REQUERIDA',
-        message: 'El dictamen técnico de este procedimiento debe registrarse en la unidad responsable asignada (SDA), no en Dirección General.',
-      });
+  if (datos.es_inasistencia_nsp === true && estadoActual !== 'EN_REVISION') {
+    throw new DomainError({
+      code: 'ESTADO_INVALIDO',
+      message: `No se puede registrar cierre por inasistencia (NSP) cuando el expediente se encuentra en estado ${estadoActual}. Se requiere estado EN_REVISION.`,
+    });
+  }
+
+  if (estadoActual === 'EN_REVISION' && (esIntermediaTecnica || datos.es_inasistencia_nsp === true)) {
+    if (esIntermediaTecnica && areaResponsable) {
+      const sonAreasCompatibles =
+        areaActual === areaResponsable ||
+        (areasEquivalentesSdaCi.has(areaActual) && areasEquivalentesSdaCi.has(areaResponsable));
+
+      if (!sonAreasCompatibles) {
+        throw new DomainError({
+          code: 'AREA_TECNICA_REQUERIDA',
+          message: 'El dictamen técnico de este procedimiento debe registrarse en la unidad responsable asignada según TUPA, no en la unidad resolutiva.',
+        });
+      }
     }
 
     const resAsignacion = await cliente.query<{ id_usuario: string }>(
@@ -985,13 +1754,39 @@ export async function atenderExpediente(
       [expedienteId],
     );
     const asignacionActiva = resAsignacion.rows[0];
+    const rolesActor = datos.actor_roles ?? [];
+    const puedeAutoAtenderUnidadResponsable =
+      rolesActor.includes('SECRETARIO') || rolesActor.includes('TESORERIA');
+
     if (!asignacionActiva) {
-      throw new ForbiddenError({
-        code: 'EXPEDIENTE_NO_ASIGNADO_AL_ESPECIALISTA',
-        message: 'El expediente no cuenta con asignación formal vigente para registrar dictamen técnico.',
-      });
-    }
-    if (asignacionActiva.id_usuario !== usuarioActorId) {
+      if (!puedeAutoAtenderUnidadResponsable) {
+        throw new ForbiddenError({
+          code: 'EXPEDIENTE_NO_ASIGNADO_AL_ESPECIALISTA',
+          message: 'El expediente no cuenta con asignación formal vigente para registrar dictamen técnico.',
+        });
+      }
+      // Registro trazable de autoasignación operativa para jefe/secretario/responsable directo de unidad TUPA
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      let idPersonaAsig =
+        datos.actor_id_persona && uuidRe.test(datos.actor_id_persona)
+          ? datos.actor_id_persona
+          : null;
+      if (!idPersonaAsig && uuidRe.test(usuarioActorId)) {
+        const resPer = await cliente.query<{ id_persona: string | null }>(
+          'SELECT id_persona::text AS id_persona FROM sigd_auth.cuenta_usuario WHERE id_usuario = $1::uuid',
+          [usuarioActorId],
+        );
+        idPersonaAsig = resPer.rows[0]?.id_persona ?? null;
+      }
+      if (idPersonaAsig && areaResponsable && uuidRe.test(usuarioActorId)) {
+        await cliente.query(
+          `INSERT INTO sigd_rut.expediente_asignacion (
+             expediente_id, id_usuario, id_persona, id_area, asignado_por, motivo, activo
+           ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $2::uuid, 'Atención directa de unidad responsable TUPA', true)`,
+          [expedienteId, usuarioActorId, idPersonaAsig, areaResponsable],
+        );
+      }
+    } else if (asignacionActiva.id_usuario !== usuarioActorId) {
       throw new ForbiddenError({
         code: 'EXPEDIENTE_NO_ASIGNADO_AL_ESPECIALISTA',
         message: 'Solo el especialista formalmente asignado al expediente puede emitir el dictamen técnico.',
@@ -1097,16 +1892,57 @@ export async function atenderExpediente(
       }
     }
 
+    // 2.2 En caso de inasistencia (NSP) explícita y estructurada, el trámite se cierra formalmente como RESUELTO (INASISTENCIA_NSP)
+    const esInasistencia = datos.es_inasistencia_nsp === true;
+    if (esInasistencia) {
+      await cliente.query(
+        `UPDATE sigd_rut.estado_actual_expediente
+            SET estado_nuevo = 'RESUELTO',
+                evento = 'INASISTENCIA_NSP',
+                fecha_hora = now()
+          WHERE expediente_id = $1::uuid`,
+        [expedienteId],
+      );
+      await cliente.query(
+        `UPDATE sigd_tra.expediente
+            SET estado = 'RESUELTO'
+          WHERE expediente_id = $1::uuid`,
+        [expedienteId],
+      );
+      try {
+        await cliente.query('SAVEPOINT sp_flujo_nsp');
+        await cliente.query(
+          `UPDATE sigd_rut.expediente_flujo_certificado
+              SET estado_flujo = 'IMPROCEDENTE',
+                  asistencia_evaluacion = 'NO_SE_PRESENTO',
+                  resultado_evaluacion = 'NSP',
+                  tipo_informe = 'INASISTENCIA_NSP',
+                  documento_valido = false,
+                  descarga_habilitada = false,
+                  motivo_cierre = $2,
+                  notificado_en = now(),
+                  finalizado_en = now(),
+                  actualizado_en = now()
+            WHERE expediente_id = $1::uuid`,
+          [expedienteId, datos.resultado_resumen],
+        );
+        await cliente.query('RELEASE SAVEPOINT sp_flujo_nsp');
+      } catch {
+        await rollbackSavepointSeguro(cliente, 'sp_flujo_nsp');
+      }
+    }
+
     // 3. Emitir evento outbox
     await insertarEvento(cliente, {
       agregado: 'Expediente',
-      tipo_evento: 'ExpedienteAtendidoTecnicamente',
+      tipo_evento: esInasistencia ? 'ExpedienteCerradoInasistenciaNsp' : 'ExpedienteAtendidoTecnicamente',
       payload: {
         identidad: { expediente_id: expedienteId },
         contexto: { usuario_actor_id: usuarioActorId, area_contexto_id: areaActual },
         datos_especificos: {
           resultado_resumen: datos.resultado_resumen,
           observacion_interna: datos.observacion_interna,
+          es_inasistencia_nsp: esInasistencia,
         },
       },
     });
@@ -1132,8 +1968,18 @@ export async function atenderExpediente(
 export async function archivarExpediente(
   cliente: PoolClient,
   expedienteId: string,
-  datos: ArchivarExpedienteDTO,
-): Promise<void> {
+  datos: ArchivarExpedienteDTO & {
+    documento_sustento_meta?: {
+      documento_interno_id: string;
+      tipo_documental_codigo: string;
+      numero_documento: string | null;
+      estado: string;
+      sha256_documento: string | null;
+      version_documental?: number;
+      estado_revision?: string | null;
+    } | null;
+  },
+): Promise<{ movimiento_id: string; fecha_hora: Date | string }> {
   const contexto = getRequestContext();
   const usuarioActorId = contexto?.usuario_id;
 
@@ -1173,6 +2019,7 @@ export async function archivarExpediente(
   }
 
   const operadorId = resolverOperadorBigInt(usuarioActorId);
+  const sustentoMeta = datos.documento_sustento_meta ?? null;
 
   const datosMovimiento = {
     areaId: areaActualExpediente || null,
@@ -1181,9 +2028,20 @@ export async function archivarExpediente(
     caja: datos.caja,
     observaciones: datos.observaciones || null,
     detalle: `Archivado físico formal en Estante: ${datos.estante}, Balda: ${datos.balda}, Caja: ${datos.caja}`,
+    ...(sustentoMeta
+      ? {
+          documento_interno_id: sustentoMeta.documento_interno_id,
+          tipo_documental_codigo: sustentoMeta.tipo_documental_codigo,
+          numero_documento_sustento: sustentoMeta.numero_documento,
+          estado_documento_sustento: sustentoMeta.estado,
+          estado_revision_sustento: sustentoMeta.estado_revision ?? null,
+          version_documental_sustento: sustentoMeta.version_documental ?? 1,
+          sha256_documento_sustento: sustentoMeta.sha256_documento ?? null,
+        }
+      : {}),
   };
 
-  const resMovimiento = await cliente.query<{ movimiento_id: string }>(
+  const resMovimiento = await cliente.query<{ movimiento_id: string; fecha_hora?: Date | string }>(
     `INSERT INTO sigd_rut.movimiento_tramite (
       expediente_id,
       estado_anterior,
@@ -1200,7 +2058,7 @@ export async function archivarExpediente(
       $2::bigint,
       $3,
       $4::jsonb
-    ) RETURNING id_movimiento AS movimiento_id`,
+    ) RETURNING id_movimiento AS movimiento_id, fecha_hora`,
     [
       expedienteId,
       operadorId,
@@ -1210,6 +2068,7 @@ export async function archivarExpediente(
   );
 
   const movimientoId = resMovimiento.rows[0].movimiento_id;
+  const fechaHora = resMovimiento.rows[0].fecha_hora ?? new Date();
 
   const updateRes = await cliente.query(
     `UPDATE sigd_tra.expediente
@@ -1230,16 +2089,33 @@ export async function archivarExpediente(
     agregado: 'Expediente',
     tipo_evento: 'ExpedienteArchivado',
     payload: {
-      identidad: { expediente_id: expedienteId, movimiento_id: movimientoId },
+      identidad: {
+        expediente_id: expedienteId,
+        movimiento_id: movimientoId,
+        ...(sustentoMeta ? { documento_interno_id: sustentoMeta.documento_interno_id } : {}),
+      },
       contexto: { usuario_actor_id: usuarioActorId, area_contexto_id: areaActualExpediente },
       datos_especificos: {
         estante: datos.estante,
         balda: datos.balda,
         caja: datos.caja,
         observaciones: datos.observaciones,
+        ...(sustentoMeta
+          ? {
+              documento_interno_id: sustentoMeta.documento_interno_id,
+              tipo_documental_codigo: sustentoMeta.tipo_documental_codigo,
+              numero_documento: sustentoMeta.numero_documento,
+              version_documental: sustentoMeta.version_documental ?? 1,
+            }
+          : {}),
       },
     },
   });
+
+  return {
+    movimiento_id: movimientoId,
+    fecha_hora: fechaHora,
+  };
 }
 
 /**
@@ -1398,6 +2274,7 @@ export async function observarExpediente(
         areaIdValida = areaRes.rows[0]?.area_id || 'a0000000-0000-0000-0000-000000000002';
       }
 
+      const fechaLimite = calcularFechaLimiteHabiles(new Date(), 2);
       await obsSvc.registrarObservacion(
         {
           expedienteId,
@@ -1408,6 +2285,7 @@ export async function observarExpediente(
           areaId: areaIdValida,
           estadoAnterior: estadoActual,
           idMovimientoObservacion: movimientoId,
+          fechaLimiteSubsanacion: fechaLimite,
         },
         cliente,
       );
@@ -1427,6 +2305,7 @@ export async function observarExpediente(
       asunto: `Observación de Trámite: ${codigoExpediente}`,
       tipo_acto: 'NOTIFICACION_OBSERVACION',
       motivo,
+      area_observacion_id: areaOrigenId || opciones?.areaId || null,
       requisitos_afectados: opciones?.requisitosAfectados ?? [],
       identidad: {
         expediente_id: expedienteId,
@@ -1448,9 +2327,23 @@ export async function observarExpediente(
   });
 }
 
+function calcularFechaLimiteHabiles(fechaBase: Date, diasHabiles: number): Date {
+  const cursor = new Date(fechaBase.getTime());
+  let restantes = Math.max(1, diasHabiles);
+  while (restantes > 0) {
+    cursor.setDate(cursor.getDate() + 1);
+    const dia = cursor.getDay();
+    if (dia !== 0 && dia !== 6) {
+      restantes -= 1;
+    }
+  }
+  cursor.setHours(23, 59, 59, 999);
+  return cursor;
+}
+
 /**
  * Servicio de Subsanación Formal (RutaDoc FSM y LPAG).
- * Mapea la acción desde 'OBSERVADO' hacia 'SUBSANADO' y luego 'EN_REVISION'.
+ * Mapea la acción desde 'OBSERVADO' hacia 'SUBSANADO' preservando el área de custodia.
  */
 export async function subsanarExpediente(
   cliente: PoolClient,
@@ -1458,13 +2351,27 @@ export async function subsanarExpediente(
   motivo: string,
   opciones?: {
     personaId?: string;
+    usuarioActorId?: string | null;
+    numeroConstancia?: string | null;
+    canalSubsanacion?: string | null;
+    documentosSubsanacion?: Array<{
+      documentoAdjuntoId: string;
+      idRequisito?: string | null;
+      nombreArchivo: string;
+      sha256: string;
+      tamanoBytes: number;
+      folios?: number;
+    }>;
   }
-): Promise<void> {
+): Promise<{ movimientoId: string; areaCustodiaId: string | null; cut: string; numeroConstancia: string }> {
   const contexto = getRequestContext();
-  const usuarioActorId = contexto?.usuario_id;
+  const usuarioActorId = opciones?.usuarioActorId !== undefined
+    ? (opciones.usuarioActorId || null)
+    : (contexto?.usuario_id ?? null);
+  const actorOperadorSeed = usuarioActorId ?? opciones?.personaId ?? null;
 
-  if (!usuarioActorId) {
-    throw new UnauthorizedError({ detail: 'No se encontró usuario en el contexto para registrar la subsanación.' });
+  if (!actorOperadorSeed) {
+    throw new UnauthorizedError({ detail: 'No se encontró identidad autorizada en el contexto para registrar la subsanación.' });
   }
 
   const resEstadoActual = await cliente.query<{
@@ -1494,6 +2401,13 @@ export async function subsanarExpediente(
     solicitante_id: solicitanteId,
   } = resEstadoActual.rows[0];
 
+  if (estadoActual === 'SUBSANADO') {
+    throw new ConflictError({
+      code: 'SUBSANACION_DUPLICADA',
+      message: `El expediente ${codigoExpediente} ya fue subsanado y se encuentra pendiente de revisión institucional.`,
+    });
+  }
+
   if (estadoActual !== 'OBSERVADO') {
     throw new DomainError({
       code: 'ESTADO_INVALIDO',
@@ -1501,9 +2415,14 @@ export async function subsanarExpediente(
     });
   }
 
-  const operadorId = resolverOperadorBigInt(usuarioActorId);
+  const operadorId = resolverOperadorBigInt(actorOperadorSeed);
+  const numeroConstancia =
+    opciones?.numeroConstancia?.trim() ||
+    `SUB-${codigoExpediente}-${Date.now().toString().slice(-6)}`;
+  const canalSubsanacion = opciones?.canalSubsanacion ?? (usuarioActorId ? 'CUENTA_AUTENTICADA' : 'CONSULTA_VERIFICADA_OTP');
+  const documentosSubsanacion = opciones?.documentosSubsanacion ?? [];
 
-  // FSM formal: OBSERVADO -> CORRECCION -> SUBSANADO
+  // FSM formal: OBSERVADO -> CORRECCION -> SUBSANADO (preservando custodia en areaOrigenId)
   const resMov = await cliente.query<{ movimiento_id: string }>(`
     INSERT INTO sigd_rut.movimiento_tramite (
       expediente_id,
@@ -1526,7 +2445,15 @@ export async function subsanarExpediente(
     expedienteId,
     operadorId,
     randomUUID(),
-    JSON.stringify({ motivo, detalle: motivo, areaId: areaOrigenId || null }),
+    JSON.stringify({
+      motivo,
+      detalle: motivo,
+      areaId: areaOrigenId || null,
+      numeroConstancia,
+      canalSubsanacion,
+      cantidadAdjuntos: documentosSubsanacion.length,
+      documentosSubsanacion,
+    }),
   ]);
 
   const movimientoId = resMov.rows[0].movimiento_id;
@@ -1546,21 +2473,26 @@ export async function subsanarExpediente(
   }
 
   // Actualizar observación en sigd_rut.expediente_observacion
+  let areaObservacionId: string | null = areaOrigenId || null;
   if (opciones && opciones.personaId) {
     try {
       const obsSvc = new ExpedienteObservacionService(cliente as any);
-      await obsSvc.subsanarObservacion(
+      const obsAct = await obsSvc.subsanarObservacion(
         {
           expedienteId,
           motivo,
           usuarioId: usuarioActorId,
           personaId: opciones.personaId,
           idMovimientoSubsanacion: movimientoId,
+          numeroConstancia,
+          canalSubsanacion,
+          documentosSubsanacion,
         },
         cliente,
       );
+      areaObservacionId = obsAct.areaObservacionId || areaObservacionId;
     } catch {
-      // Si no había observación estructurada, no falla
+      // Si no había observación estructurada en mocks, no falla la transición FSM
     }
   }
 
@@ -1568,11 +2500,40 @@ export async function subsanarExpediente(
     agregado: 'Expediente',
     tipo_evento: 'ExpedienteSubsanado',
     payload: {
-      identidad: { expediente_id: expedienteId, movimiento_id: movimientoId },
-      contexto: { usuario_actor_id: usuarioActorId, area_contexto_id: areaOrigenId },
-      datos_especificos: { motivo },
+      cut: codigoExpediente,
+      expediente_id: expedienteId,
+      movimiento_id: movimientoId,
+      persona_id: solicitanteId,
+      area_contexto_id: areaObservacionId || areaOrigenId || null,
+      area_observacion_id: areaObservacionId || areaOrigenId || null,
+      numero_constancia: numeroConstancia,
+      canal_subsanacion: canalSubsanacion,
+      cantidad_adjuntos: documentosSubsanacion.length,
+      asunto: `Constancia de Subsanación: ${codigoExpediente}`,
+      tipo_acto: 'CONSTANCIA',
+      motivo,
+      identidad: { expediente_id: expedienteId, movimiento_id: movimientoId, codigo_expediente: codigoExpediente, persona_id: solicitanteId },
+      contexto: { usuario_actor_id: usuarioActorId, persona_actor_id: opciones?.personaId ?? solicitanteId, area_contexto_id: areaObservacionId || areaOrigenId || null },
+      datos_especificos: {
+        motivo,
+        ...(opciones?.numeroConstancia
+          ? {
+              numeroConstancia,
+              canalSubsanacion,
+              cantidadAdjuntos: documentosSubsanacion.length,
+              documentosSubsanacion,
+            }
+          : {}),
+      },
     },
   });
+
+  return {
+    movimientoId,
+    areaCustodiaId: areaObservacionId || areaOrigenId || null,
+    cut: codigoExpediente,
+    numeroConstancia,
+  };
 }
 
 /**
@@ -1844,17 +2805,84 @@ export async function evaluarElegibilidadDerivacion(
   };
 }
 
+export async function verificarObservacionesInternasPendientes(
+  db: Pool | PoolClient,
+  expedienteId: string,
+  opciones?: { exigirM75?: boolean },
+): Promise<{ pendientes: number }> {
+  try {
+    const res = await db.query<{ pendientes: string }>(
+      `SELECT count(*)::text AS pendientes
+         FROM sigd_rut.observacion_interna_expediente
+        WHERE expediente_id = $1::uuid
+          AND estado <> 'VERIFICADA_CONFORME'`,
+      [expedienteId],
+    );
+    if (!res || !Array.isArray(res.rows)) {
+      throw new AppError({
+        status: 503,
+        code: 'VERIFICACION_OBSERVACIONES_INTERNAS_NO_DISPONIBLE',
+        message: 'No fue posible verificar las observaciones internas pendientes del expediente.',
+        detail: 'La consulta de observaciones internas devolvió un resultado inválido.',
+      });
+    }
+    return { pendientes: Number(res.rows[0]?.pendientes ?? 0) };
+  } catch (err: any) {
+    if (err instanceof AppError) {
+      throw err;
+    }
+    if (err?.code === '42P01') {
+      const exigeM75Env = opciones?.exigirM75 === true || esEntornoLaboratorioActivo();
+      if (!exigeM75Env) {
+        try {
+          const metaRes = await db.query<{ db?: string | null; tiene_m75?: boolean }>(
+            `SELECT current_database()::text AS db,
+                    CASE
+                      WHEN to_regclass('public.sigd_migraciones') IS NULL THEN false
+                      ELSE EXISTS (
+                        SELECT 1
+                          FROM public.sigd_migraciones
+                         WHERE nombre_script LIKE '75_%observaciones_devoluciones_internas%'
+                      )
+                    END AS tiene_m75`,
+          );
+          if (metaRes && Array.isArray(metaRes.rows)) {
+            const metaRow = metaRes.rows[0];
+            if (!metaRow || (metaRow.tiene_m75 !== true && metaRow.db !== 'sigd_lab')) {
+              return { pendientes: 0 };
+            }
+          }
+        } catch {
+          // Si falla verificar metadatos (p. ej. transacción abortada o caída BD), fallar cerrado abajo.
+        }
+      }
+    }
+    throw new AppError({
+      status: 503,
+      code: 'VERIFICACION_OBSERVACIONES_INTERNAS_NO_DISPONIBLE',
+      message: 'No fue posible verificar si existen observaciones internas pendientes.',
+      detail:
+        err instanceof Error && err.message
+          ? `Error de infraestructura al consultar observaciones internas: ${err.message}`
+          : 'Error de infraestructura al consultar observaciones internas.',
+    });
+  }
+}
+
 export interface CapacidadAccionDto {
   visible: boolean;
   habilitado: boolean;
   codigo?: string;
   motivo?: string;
+  prevalidacion?: PrevalidacionArchivoDto;
 }
 
 export interface CapacidadesExpedienteDto {
   derivar: CapacidadAccionDto;
   recepcionar: CapacidadAccionDto;
   observar: CapacidadAccionDto;
+  observarInterna?: CapacidadAccionDto;
+  devolver?: CapacidadAccionDto;
   subsanar: CapacidadAccionDto;
   iniciarRevision: CapacidadAccionDto;
   asignar: CapacidadAccionDto;
@@ -1867,6 +2895,117 @@ export interface CapacidadesExpedienteDto {
 
 const AREA_DIR_CANONICA = 'a0000000-0000-0000-0000-000000000002';
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function verificarEncargaturaDespacho(
+  poolOrClient: Pool | PoolClient,
+  idUsuario: string,
+  areaId: string,
+  idPersona?: string | null,
+  propagarErrores = false,
+): Promise<boolean> {
+  if (!areaId || !UUID_REGEX.test(areaId) || !UUID_REGEX.test(idUsuario)) {
+    return false;
+  }
+  try {
+    const res = await poolOrClient.query(
+      `SELECT 1
+         FROM sigd_org.responsabilidad_temporal rt
+        WHERE (rt.id_usuario = $1::uuid OR ($3::uuid IS NOT NULL AND rt.id_persona = $3::uuid))
+          AND rt.area_id = $2::uuid
+          AND rt.estado = 'ACTIVO'
+          AND rt.tipo_responsabilidad IN ('ENCARGATURA', 'DELEGACION', 'SUPLENCIA', 'DESIGNACION_ESPECIFICA')
+          AND rt.vigente_desde <= now()
+          AND (rt.vigente_hasta IS NULL OR rt.vigente_hasta > now())
+        LIMIT 1`,
+      [idUsuario, areaId, idPersona && UUID_REGEX.test(idPersona) ? idPersona : null],
+    );
+    return (res.rowCount ?? 0) > 0;
+  } catch (err) {
+    if (propagarErrores) throw err;
+    return false;
+  }
+}
+
+export async function tieneAsignacionActivaExpediente(
+  poolOrClient: Pool | PoolClient,
+  expedienteId: string,
+  actorId: string,
+  idPersonaActor?: string | null,
+): Promise<boolean> {
+  if (!UUID_REGEX.test(expedienteId) || !UUID_REGEX.test(actorId)) {
+    return false;
+  }
+  const personaParam = idPersonaActor && UUID_REGEX.test(idPersonaActor) ? idPersonaActor : null;
+  try {
+    const res = await poolOrClient.query(
+      `SELECT 1
+         FROM sigd_rut.expediente_asignacion
+        WHERE expediente_id = $1::uuid
+          AND activo = true
+          AND (
+            id_usuario = $2::uuid
+            OR ($3::uuid IS NOT NULL AND id_persona = $3::uuid)
+          )
+        LIMIT 1`,
+      [expedienteId, actorId, personaParam],
+    );
+    return (res.rowCount ?? 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
+export async function tieneCustodiaEfectiva(
+  poolOrClient: Pool | PoolClient,
+  actor: ActorRutaDoc,
+  areaActualId: string | null | undefined,
+  opcionesCustodia?: {
+    permitirMesaEnAreaInicial?: boolean;
+    idPersonaActor?: string | null;
+    propagarErrores?: boolean;
+    expedienteId?: string;
+    permitirAsignadoIndividual?: boolean;
+  },
+): Promise<boolean> {
+  if (actor.unidadOrganicaId && areaActualId && actor.unidadOrganicaId === areaActualId) {
+    return true;
+  }
+  if (
+    opcionesCustodia?.permitirMesaEnAreaInicial &&
+    actor.roles.includes('MESA_PARTES') &&
+    (!areaActualId ||
+      areaActualId === AREA_DIR_CANONICA ||
+      areaActualId === 'DIR' ||
+      areaActualId === 'Mesa de Partes')
+  ) {
+    return true;
+  }
+  if (areaActualId) {
+    const tieneEncargatura = await verificarEncargaturaDespacho(
+      poolOrClient,
+      actor.id,
+      areaActualId,
+      opcionesCustodia?.idPersonaActor,
+      Boolean(opcionesCustodia?.propagarErrores),
+    );
+    if (tieneEncargatura) {
+      return true;
+    }
+  }
+  if (
+    opcionesCustodia?.permitirAsignadoIndividual &&
+    opcionesCustodia.expedienteId &&
+    actor.roles.some((r) => ['ESPECIALISTA', 'SECRETARIO'].includes(r))
+  ) {
+    return tieneAsignacionActivaExpediente(
+      poolOrClient,
+      opcionesCustodia.expedienteId,
+      actor.id,
+      opcionesCustodia.idPersonaActor,
+    );
+  }
+  return false;
+}
 
 /**
  * Verifica si el actor posee facultad explícita de derivación para el área dada.
@@ -2092,18 +3231,42 @@ export async function evaluarCapacidadesExpediente(
     return { codigo: 'SIN_FACULTAD', motivo: permisoFallback };
   };
 
-  const puedeBaseInstitucional = !esContextoPersonal && !esTitular && !esSoloAdminTecnico && !esSoloTesoreria;
-  const tieneRolOperativo = roles.some((r) => rolesNegocio.includes(r));
+  const esTesoreriaResponsableTupa = Boolean(
+    esSoloTesoreria &&
+      actor.unidadOrganicaId &&
+      areaActualId &&
+      actor.unidadOrganicaId === areaActualId &&
+      etapa?.areaResponsableId &&
+      etapa.areaResponsableId === areaActualId,
+  );
+  const puedeBaseInstitucional =
+    !esContextoPersonal &&
+    !esTitular &&
+    !esSoloAdminTecnico &&
+    (!esSoloTesoreria || esTesoreriaResponsableTupa);
+  const tieneRolOperativo = roles.some((r) => rolesNegocio.includes(r)) || esTesoreriaResponsableTupa;
+  const esEstadoConcluido = estadoActual === 'RESUELTO' || estadoActual === 'ARCHIVADO';
 
-  // 1. DERIVAR
+  // 1. DERIVAR (oculta en estados concluidos RESUELTO / ARCHIVADO)
   const facultadDerivar = puedeBaseInstitucional && tieneRolOperativo;
   const tieneFacultadDerivacion =
     facultadDerivar &&
-    (await verificarFacultadDerivacion(db, actor, areaActualId, idPersonaActor));
+    (esTesoreriaResponsableTupa ||
+      (await verificarFacultadDerivacion(db, actor, areaActualId, idPersonaActor)));
   const custodiaDerivar =
     tieneCustodiaArea || (estadoActual === 'REGISTRADO' && tieneCustodiaMesaIntake);
   const estadoDerivarOk = ['REGISTRADO', 'RECEPCIONADO', 'EN_CALIFICACION', 'DERIVADO', 'EN_REVISION'].includes(estadoActual);
-  const derivar: CapacidadAccionDto = !facultadDerivar
+  const derivar: CapacidadAccionDto = esEstadoConcluido
+    ? {
+        visible: false,
+        habilitado: false,
+        codigo: 'ESTADO_CONCLUIDO',
+        motivo:
+          estadoActual === 'ARCHIVADO'
+            ? 'El expediente se encuentra archivado y no admite derivaciones.'
+            : 'El expediente ya fue resuelto y no admite derivaciones ordinarias.',
+      }
+    : !facultadDerivar
     ? { visible: esContextoPersonal || esTitular, habilitado: false, ...motivoNoOperativo('No cuenta con permisos para derivar este expediente.') }
     : !tieneFacultadDerivacion
       ? {
@@ -2130,8 +3293,10 @@ export async function evaluarCapacidadesExpediente(
             ? { visible: true, habilitado: false, codigo: 'PAGO_PENDIENTE', motivo: 'El expediente requiere pago confirmado en Tesorería antes de continuar.' }
             : { visible: true, habilitado: true, motivo: 'Derivar el expediente hacia otra unidad orgánica para su atención.' };
 
-  // 2. RECEPCIONAR
-  const recepcionar: CapacidadAccionDto = !facultadDerivar
+  // 2. RECEPCIONAR (solo aplica en DERIVADO, nunca en RESUELTO / ARCHIVADO)
+  const recepcionar: CapacidadAccionDto = esEstadoConcluido
+    ? { visible: false, habilitado: false, codigo: 'ESTADO_CONCLUIDO', motivo: 'El expediente ya se encuentra concluido.' }
+    : !facultadDerivar
     ? { visible: false, habilitado: false, ...motivoNoOperativo('No cuenta con permisos para recepcionar este expediente.') }
     : !tieneCustodiaArea
       ? { visible: true, habilitado: false, codigo: 'BOLA_VIOLATION_CUSTODIA_AJENA', motivo: 'Solo personal del área de custodia puede recepcionar el expediente.' }
@@ -2139,9 +3304,11 @@ export async function evaluarCapacidadesExpediente(
         ? { visible: true, habilitado: false, codigo: 'ESTADO_INVALIDO', motivo: 'Solo se pueden recepcionar expedientes en estado DERIVADO.' }
         : { visible: true, habilitado: true, motivo: 'Confirmar recepción formal en el área.' };
 
-  // 3. OBSERVAR
+  // 3. OBSERVAR (oculta en RESUELTO / ARCHIVADO)
   const custodiaObservar = tieneCustodiaArea || (estadoActual === 'EN_CALIFICACION' && tieneCustodiaMesaIntake);
-  const observar: CapacidadAccionDto = !facultadDerivar
+  const observar: CapacidadAccionDto = esEstadoConcluido
+    ? { visible: false, habilitado: false, codigo: 'ESTADO_CONCLUIDO', motivo: 'El expediente concluido no admite observaciones.' }
+    : !facultadDerivar
     ? { visible: esContextoPersonal || esTitular, habilitado: false, ...motivoNoOperativo('No cuenta con permisos para observar este expediente.') }
     : !custodiaObservar
       ? { visible: true, habilitado: false, codigo: 'BOLA_VIOLATION_CUSTODIA_AJENA', motivo: 'No tiene custodia activa en el área para registrar observaciones.' }
@@ -2149,30 +3316,36 @@ export async function evaluarCapacidadesExpediente(
         ? { visible: true, habilitado: false, codigo: 'ESTADO_INVALIDO', motivo: 'Solo se pueden observar expedientes en estado EN_CALIFICACION o EN_REVISION.' }
         : { visible: true, habilitado: true, motivo: 'Registrar pliego de observaciones formales para el administrado.' };
 
-  // 4. SUBSANAR
+  // 4. SUBSANAR (oculta en RESUELTO / ARCHIVADO)
   const facultadSubsanar =
     esTitular || (!esContextoPersonal && roles.includes('MESA_PARTES') && tieneCustodiaMesaIntake);
-  const subsanar: CapacidadAccionDto = !facultadSubsanar
+  const subsanar: CapacidadAccionDto = esEstadoConcluido
+    ? { visible: false, habilitado: false, codigo: 'ESTADO_CONCLUIDO', motivo: 'El expediente ya concluyó.' }
+    : !facultadSubsanar
     ? { visible: false, habilitado: false, codigo: 'SIN_FACULTAD_SUBSANACION', motivo: 'Solo el titular administrado o personal de Mesa de Partes puede subsanar el expediente.' }
     : estadoActual !== 'OBSERVADO'
-      ? { visible: true, habilitado: false, codigo: 'ESTADO_INVALIDO', motivo: 'Solo se pueden subsanar expedientes en estado OBSERVADO.' }
+      ? { visible: estadoActual === 'OBSERVADO', habilitado: false, codigo: 'ESTADO_INVALIDO', motivo: 'Solo se pueden subsanar expedientes en estado OBSERVADO.' }
       : { visible: true, habilitado: true, motivo: 'Registrar la corrección y subsanación de las observaciones.' };
 
-  // 5. INICIAR REVISIÓN
+  // 5. INICIAR REVISIÓN (oculta salvo estado SUBSANADO)
   const custodiaIniciarRev = tieneCustodiaArea || tieneCustodiaMesaIntake;
-  const iniciarRevision: CapacidadAccionDto = !facultadDerivar
+  const iniciarRevision: CapacidadAccionDto = esEstadoConcluido
+    ? { visible: false, habilitado: false, codigo: 'ESTADO_CONCLUIDO', motivo: 'El expediente ya concluyó.' }
+    : !facultadDerivar
     ? { visible: false, habilitado: false, ...motivoNoOperativo('No cuenta con permisos para iniciar revisión.') }
     : !custodiaIniciarRev
-      ? { visible: true, habilitado: false, codigo: 'BOLA_VIOLATION_CUSTODIA_AJENA', motivo: 'No cuenta con custodia en el área para iniciar revisión.' }
+      ? { visible: estadoActual === 'SUBSANADO', habilitado: false, codigo: 'BOLA_VIOLATION_CUSTODIA_AJENA', motivo: 'No cuenta con custodia en el área para iniciar revisión.' }
       : estadoActual !== 'SUBSANADO'
-        ? { visible: true, habilitado: false, codigo: 'ESTADO_INVALIDO', motivo: 'Solo se puede iniciar revisión cuando el expediente está SUBSANADO.' }
+        ? { visible: false, habilitado: false, codigo: 'ESTADO_INVALIDO', motivo: 'Solo se puede iniciar revisión cuando el expediente está SUBSANADO.' }
         : { visible: true, habilitado: true, motivo: 'Iniciar revisión formal tras subsanación.' };
 
-  // 6. ASIGNAR
+  // 6. ASIGNAR (oculta en RESUELTO / ARCHIVADO)
   const facultadAsignarRol =
     roles.includes('SECRETARIO') || (roles.includes('DIRECTOR') && tieneEncargaturaArea);
   const puedeAsignarBase = puedeBaseInstitucional && facultadAsignarRol;
-  const asignar: CapacidadAccionDto = !facultadAsignarRol
+  const asignar: CapacidadAccionDto = esEstadoConcluido
+    ? { visible: false, habilitado: false, codigo: 'ESTADO_CONCLUIDO', motivo: 'Un expediente concluido no admite nuevas asignaciones.' }
+    : !facultadAsignarRol
     ? { visible: false, habilitado: false, codigo: 'SIN_FACULTAD_ASIGNACION', motivo: 'Solo el Secretario del área con custodia o funcionario con encargatura vigente posee facultades para asignar especialistas.' }
     : !puedeAsignarBase
       ? { visible: false, habilitado: false, ...motivoNoOperativo('No cuenta con permisos para asignar especialistas.') }
@@ -2184,29 +3357,49 @@ export async function evaluarCapacidadesExpediente(
             ? { visible: true, habilitado: false, codigo: 'AREA_TECNICA_REQUERIDA', motivo: 'La asignación corresponde al área responsable una vez derivado el expediente.' }
             : { visible: true, habilitado: true, motivo: 'Asignar expediente a un especialista o responsable técnico del área.' };
 
-  // 7. ATENDER (Dictamen técnico en etapa intermedia)
-  const rolAtencionTecnica = requiereEvaluacionTecnica && roles.includes('ESPECIALISTA');
+  // 7. ATENDER (Dictamen técnico; oculta en RESUELTO / ARCHIVADO)
+  const rolAtencionSecretarioUnitario = Boolean(
+    requiereEvaluacionTecnica &&
+      roles.includes('SECRETARIO') &&
+      !roles.includes('ESPECIALISTA') &&
+      estaEnAreaTecnica &&
+      (!asignacionActiva || esUsuarioAsignado),
+  );
+  const rolAtencionTecnica = Boolean(
+    requiereEvaluacionTecnica &&
+      (roles.includes('ESPECIALISTA') || esTesoreriaResponsableTupa || rolAtencionSecretarioUnitario),
+  );
   const puedeAtenderBase = puedeBaseInstitucional && rolAtencionTecnica;
-  const atender: CapacidadAccionDto = !rolAtencionTecnica
+  const exigeAsignacionIndividual =
+    roles.includes('ESPECIALISTA') &&
+    !roles.includes('SECRETARIO') &&
+    !esTesoreriaResponsableTupa;
+  const tieneCustodiaAtencion = Boolean(
+    tieneCustodiaArea ||
+      (esUsuarioAsignado && (roles.includes('ESPECIALISTA') || roles.includes('SECRETARIO'))),
+  );
+  const atender: CapacidadAccionDto = esEstadoConcluido
+    ? { visible: false, habilitado: false, codigo: 'ESTADO_CONCLUIDO', motivo: 'El expediente ya se encuentra concluido.' }
+    : !rolAtencionTecnica
     ? {
         visible: false,
         habilitado: false,
         codigo: roles.includes('DIRECTOR') ? 'DIRECTOR_SIN_FACULTAD_DICTAMEN' : 'ROL_SIN_FACULTAD_ATENCION',
         motivo: !requiereEvaluacionTecnica
           ? 'Este procedimiento no requiere dictamen técnico intermedio; eleve directamente a Dirección con Enviar a Firma.'
-          : 'El dictamen técnico corresponde al especialista asignado del área técnica.',
+          : 'El dictamen técnico corresponde al especialista o responsable de la unidad técnica TUPA.',
       }
     : !puedeAtenderBase
       ? { visible: false, habilitado: false, ...motivoNoOperativo('No cuenta con permisos para atender este expediente.') }
-      : !tieneCustodiaArea
-        ? { visible: true, habilitado: false, codigo: 'BOLA_VIOLATION_CUSTODIA_AJENA', motivo: 'No cuenta con custodia en el área actual para atender el expediente.' }
+      : !tieneCustodiaAtencion
+        ? { visible: true, habilitado: false, codigo: 'BOLA_VIOLATION_CUSTODIA_AJENA', motivo: 'No cuenta con custodia ni asignación vigente para atender el expediente.' }
         : estadoActual !== 'EN_REVISION'
           ? { visible: true, habilitado: false, codigo: 'ESTADO_INVALIDO', motivo: 'Solo se puede registrar dictamen técnico cuando el expediente se encuentra EN_REVISION.' }
           : !estaEnAreaTecnica
             ? { visible: true, habilitado: false, codigo: 'AREA_TECNICA_REQUERIDA', motivo: 'El dictamen técnico debe registrarse en la unidad técnica responsable.' }
             : atencionTecnicaYaCompletada
               ? { visible: true, habilitado: false, codigo: 'ETAPA_COMPLETADA', motivo: 'El dictamen de atención técnica ya fue registrado; proceda con Enviar a Firma.' }
-              : !esUsuarioAsignado
+              : exigeAsignacionIndividual && !esUsuarioAsignado
                 ? {
                     visible: true,
                     habilitado: false,
@@ -2215,12 +3408,72 @@ export async function evaluarCapacidadesExpediente(
                       ? 'El expediente se encuentra asignado a otro especialista.'
                       : 'El expediente aún no ha sido asignado formalmente para su atención técnica.',
                   }
-                : { visible: true, habilitado: true, motivo: 'Registrar dictamen e informe de atención técnica del expediente.' };
+                : asignacionActiva && !esUsuarioAsignado
+                  ? {
+                      visible: true,
+                      habilitado: false,
+                      codigo: 'EXPEDIENTE_NO_ASIGNADO_AL_ESPECIALISTA',
+                      motivo: 'El expediente se encuentra asignado a otro responsable.',
+                    }
+                  : { visible: true, habilitado: true, motivo: 'Registrar dictamen e informe de atención técnica del expediente.' };
 
-  // 8. ENVIAR A FIRMA
-  const facultadDespachoRol = roles.some((r) => ['SECRETARIO', 'DIRECTOR'].includes(r));
+  // 8. ENVIAR A FIRMA (oculta en RESUELTO / ARCHIVADO)
+  let obsInternasPendientes = 0;
+  let verificacionObsInternasError = false;
+  try {
+    ({ pendientes: obsInternasPendientes } = await verificarObservacionesInternasPendientes(db, expedienteId));
+  } catch {
+    verificacionObsInternasError = true;
+  }
+  const resIngresoPrevio =
+    areaActualId && UUID_REGEX.test(areaActualId)
+      ? await db
+          .query<{ tiene_remitente: boolean }>(
+            `SELECT EXISTS (
+               SELECT 1
+                 FROM sigd_rut.movimiento_tramite mt
+                WHERE mt.expediente_id = $1::uuid
+                  AND mt.evento = 'DERIVACION'
+                  AND mt.datos->>'areaId' = $2
+                  AND NULLIF(mt.datos->>'areaOrigenId', '') IS NOT NULL
+                  AND mt.datos->>'areaOrigenId' <> $2
+             ) AS tiene_remitente`,
+            [expedienteId, areaActualId],
+          )
+          .catch(() => ({ rows: [{ tiene_remitente: false }] }))
+      : { rows: [{ tiene_remitente: false }] };
+  const tieneRemitenteParaDevolucion = Boolean(resIngresoPrevio?.rows?.[0]?.tiene_remitente);
+
+  const observarInterna: CapacidadAccionDto = esEstadoConcluido
+    ? { visible: false, habilitado: false, codigo: 'ESTADO_CONCLUIDO', motivo: 'El expediente concluido no admite observaciones internas.' }
+    : !facultadDerivar
+    ? { visible: false, habilitado: false, ...motivoNoOperativo('No cuenta con rol operativo para registrar observaciones internas.') }
+    : !custodiaObservar
+      ? { visible: true, habilitado: false, codigo: 'BOLA_VIOLATION_CUSTODIA_AJENA', motivo: 'No cuenta con custodia vigente para registrar observaciones internas.' }
+      : !['EN_CALIFICACION', 'EN_REVISION'].includes(estadoActual)
+        ? { visible: true, habilitado: false, codigo: 'ESTADO_INVALIDO', motivo: 'Solo se permiten observaciones internas cuando el expediente está EN_CALIFICACION o EN_REVISION.' }
+        : { visible: true, habilitado: true, motivo: 'Registrar observación interna dirigida a otra unidad participante del expediente.' };
+
+  const devolver: CapacidadAccionDto = esEstadoConcluido
+    ? { visible: false, habilitado: false, codigo: 'ESTADO_CONCLUIDO', motivo: 'El expediente concluido no admite devoluciones internas.' }
+    : !facultadDerivar
+    ? { visible: false, habilitado: false, ...motivoNoOperativo('No cuenta con permisos operativos para devolver expedientes.') }
+    : !tieneFacultadDerivacion
+      ? { visible: true, habilitado: false, codigo: 'SIN_FACULTAD_DERIVACION', motivo: 'No posee facultad explícita ni delegación vigente para devolver este expediente.' }
+      : !tieneCustodiaArea
+        ? { visible: true, habilitado: false, codigo: 'BOLA_VIOLATION_CUSTODIA_AJENA', motivo: 'Solo personal del área en custodia vigente puede devolver el expediente.' }
+        : !['EN_CALIFICACION', 'EN_REVISION'].includes(estadoActual)
+          ? { visible: true, habilitado: false, codigo: 'ESTADO_INVALIDO', motivo: 'El expediente debe estar recepcionado EN_REVISION o EN_CALIFICACION para devolverse internamente.' }
+          : !tieneRemitenteParaDevolucion
+            ? { visible: true, habilitado: false, codigo: 'DEVOLUCION_SIN_ORIGEN_PREVIO', motivo: 'No existe unidad remitente previa en la ruta actual para ejecutar devolución.' }
+            : { visible: true, habilitado: true, motivo: 'Ejecutar devolución formal controlada hacia la unidad remitente inmediata.' };
+
+  const facultadDespachoRol =
+    roles.some((r) => ['SECRETARIO', 'DIRECTOR'].includes(r)) || esTesoreriaResponsableTupa;
   const puedeDespachoBase = puedeBaseInstitucional && facultadDespachoRol;
-  const enviarAFirma: CapacidadAccionDto = !facultadDespachoRol
+  const enviarAFirma: CapacidadAccionDto = esEstadoConcluido
+    ? { visible: false, habilitado: false, codigo: 'ESTADO_CONCLUIDO', motivo: 'El expediente ya se encuentra resuelto o archivado.' }
+    : !facultadDespachoRol
     ? {
         visible: false,
         habilitado: false,
@@ -2233,53 +3486,100 @@ export async function evaluarCapacidadesExpediente(
         ? { visible: true, habilitado: false, codigo: 'BOLA_VIOLATION_CUSTODIA_AJENA', motivo: 'No pertenece al área de custodia para elevar este expediente a firma.' }
         : estadoActual !== 'EN_REVISION'
           ? { visible: true, habilitado: false, codigo: 'ESTADO_INVALIDO', motivo: 'Solo se puede enviar a firma cuando el expediente se encuentra EN_REVISION.' }
-          : requiereEvaluacionTecnica && !atencionTecnicaYaCompletada
-            ? { visible: true, habilitado: false, codigo: 'ATENCION_TECNICA_REQUERIDA', motivo: 'Requiere asignación formal y dictamen técnico previo antes de elevar a Dirección.' }
-            : { visible: true, habilitado: true, motivo: 'Elevar expediente evaluado a Despacho de Dirección para suscripción formal.' };
+          : verificacionObsInternasError
+            ? { visible: true, habilitado: false, codigo: 'VERIFICACION_OBSERVACIONES_INTERNAS_NO_DISPONIBLE', motivo: 'No fue posible verificar las observaciones internas pendientes del expediente.' }
+            : obsInternasPendientes > 0
+            ? { visible: true, habilitado: false, codigo: 'OBSERVACION_INTERNA_PENDIENTE', motivo: `Existen ${obsInternasPendientes} observación(es) interna(s) pendiente(s) de verificación conforme antes de elevar a firma.` }
+            : requiereEvaluacionTecnica && !atencionTecnicaYaCompletada
+              ? { visible: true, habilitado: false, codigo: 'ATENCION_TECNICA_REQUERIDA', motivo: 'Requiere asignación formal y dictamen técnico previo antes de elevar a Dirección.' }
+              : { visible: true, habilitado: true, motivo: 'Elevar expediente evaluado a Despacho de Dirección para suscripción formal.' };
 
-  // 9. RESOLVER CON FIRMA
+  // 9. RESOLVER CON FIRMA (oculta en RESUELTO / ARCHIVADO)
   const facultadResolverRol = facultadFirma.puedeFirmar;
   const puedeResolverBase = puedeBaseInstitucional && facultadResolverRol;
-  const resolver: CapacidadAccionDto = !facultadResolverRol
+  const resolver: CapacidadAccionDto = esEstadoConcluido
+    ? { visible: false, habilitado: false, codigo: 'ESTADO_CONCLUIDO', motivo: 'El expediente ya cuenta con decisión final.' }
+    : !facultadResolverRol
     ? { visible: false, habilitado: false, codigo: 'SIN_FACULTAD_RESOLUTIVA', motivo: 'Acceso reservado a autoridad directiva con facultad de firma.' }
     : !puedeResolverBase
       ? { visible: false, habilitado: false, ...motivoNoOperativo('No cuenta con facultades resolutivas institucionales.') }
       : !tieneCustodiaArea
         ? { visible: true, habilitado: false, codigo: 'BOLA_VIOLATION_CUSTODIA_AJENA', motivo: 'La resolución requiere custodia activa del área resolutiva.' }
-        : requiereEvaluacionTecnica && !atencionTecnicaYaCompletada
-          ? { visible: true, habilitado: false, codigo: 'ATENCION_TECNICA_REQUERIDA', motivo: 'Falta asignación formal y dictamen técnico de la unidad responsable antes de resolver.' }
+        : verificacionObsInternasError
+          ? { visible: true, habilitado: false, codigo: 'VERIFICACION_OBSERVACIONES_INTERNAS_NO_DISPONIBLE', motivo: 'No fue posible verificar las observaciones internas pendientes del expediente.' }
+          : obsInternasPendientes > 0
+          ? { visible: true, habilitado: false, codigo: 'OBSERVACION_INTERNA_PENDIENTE', motivo: `Existen ${obsInternasPendientes} observación(es) interna(s) pendiente(s) de verificación conforme.` }
+          : requiereEvaluacionTecnica && !atencionTecnicaYaCompletada
+            ? { visible: true, habilitado: false, codigo: 'ATENCION_TECNICA_REQUERIDA', motivo: 'Falta asignación formal y dictamen técnico de la unidad responsable antes de resolver.' }
           : estadoActual !== 'EN_FIRMA'
             ? { visible: true, habilitado: false, codigo: 'ESTADO_INVALIDO', motivo: 'Solo se pueden resolver expedientes en estado EN_FIRMA.' }
             : { visible: true, habilitado: true, motivo: 'Emitir acto resolutivo formal suscrito y notificar a Casilla Electrónica.' };
 
-  // 10. ARCHIVAR
+  // 10. ARCHIVAR (visible únicamente en RESUELTO si hay facultad; oculta en ARCHIVADO; prevalidación fail-closed)
   const facultadArchivarRol = roles.some((r) => ['DIRECTOR', 'SECRETARIO', 'MESA_PARTES'].includes(r));
   const puedeArchivarBase = puedeBaseInstitucional && facultadArchivarRol;
   const custodiaArchivar = tieneCustodiaArea || tieneCustodiaMesaIntake;
-  const archivar: CapacidadAccionDto = !facultadArchivarRol
-    ? { visible: false, habilitado: false, codigo: 'SIN_FACULTAD_ARCHIVO', motivo: 'El rol activo no posee facultades para el archivado formal.' }
-    : !puedeArchivarBase
-      ? { visible: false, habilitado: false, ...motivoNoOperativo('No cuenta con facultades para archivar el expediente.') }
-      : !custodiaArchivar
-        ? { visible: true, habilitado: false, codigo: 'BOLA_VIOLATION_CUSTODIA_AJENA', motivo: 'No tiene custodia sobre el área actual del expediente para archivarlo.' }
-        : estadoActual !== 'RESUELTO'
-          ? { visible: true, habilitado: false, codigo: 'ESTADO_INVALIDO', motivo: 'Solo se pueden archivar expedientes en estado RESUELTO.' }
-          : { visible: true, habilitado: true, motivo: 'Registrar ubicación de inventario físico y archivar expediente.' };
+  let archivar: CapacidadAccionDto;
+  if (estadoActual === 'ARCHIVADO') {
+    archivar = { visible: false, habilitado: false, codigo: 'ESTADO_CONCLUIDO', motivo: 'El expediente ya se encuentra archivado en historial inmutable.' };
+  } else if (!facultadArchivarRol) {
+    archivar = { visible: false, habilitado: false, codigo: 'SIN_FACULTAD_ARCHIVO', motivo: 'El rol activo no posee facultades para el archivado formal.' };
+  } else if (!puedeArchivarBase) {
+    archivar = { visible: false, habilitado: false, ...motivoNoOperativo('No cuenta con facultades para archivar el expediente.') };
+  } else if (!custodiaArchivar) {
+    archivar = { visible: estadoActual === 'RESUELTO', habilitado: false, codigo: 'BOLA_VIOLATION_CUSTODIA_AJENA', motivo: 'No tiene custodia sobre el área actual del expediente para archivarlo.' };
+  } else if (estadoActual !== 'RESUELTO') {
+    archivar = { visible: false, habilitado: false, codigo: 'ESTADO_INVALIDO', motivo: 'Solo se pueden archivar expedientes en estado RESUELTO.' };
+  } else {
+    try {
+      const prevArchivo = await prevalidacionArchivo(db, {
+        expedienteId,
+        actor,
+        contextoOperacion,
+        idPersonaActor,
+      });
+      archivar = prevArchivo.elegible
+        ? {
+            visible: true,
+            habilitado: true,
+            motivo: 'Prevalidación completada: expediente apto para inventario físico y archivo.',
+            prevalidacion: prevArchivo,
+          }
+        : {
+            visible: true,
+            habilitado: false,
+            codigo: prevArchivo.codigoBloqueoPrincipal ?? 'PREVALIDACION_ARCHIVO_BLOQUEADA',
+            motivo:
+              prevArchivo.motivoBloqueoPrincipal ??
+              'El expediente presenta condiciones pendientes o no verificables para ser archivado.',
+            prevalidacion: prevArchivo,
+          };
+    } catch {
+      archivar = {
+        visible: true,
+        habilitado: false,
+        codigo: 'PREVALIDACION_ARCHIVO_NO_DISPONIBLE',
+        motivo: 'No fue posible ejecutar la prevalidación segura de archivamiento.',
+      };
+    }
+  }
 
-  // 11. ACUMULAR
+  // 11. ACUMULAR (oculta en RESUELTO / ARCHIVADO)
   const custodiaAcumular = tieneCustodiaArea || tieneCustodiaMesaIntake;
-  const acumular: CapacidadAccionDto = !facultadDerivar
+  const acumular: CapacidadAccionDto = esEstadoConcluido
+    ? { visible: false, habilitado: false, codigo: 'ESTADO_CONCLUIDO', motivo: 'Los expedientes resueltos o archivados no admiten acumulación.' }
+    : !facultadDerivar
     ? { visible: esContextoPersonal || esTitular, habilitado: false, ...motivoNoOperativo('No cuenta con permisos para acumular este expediente.') }
     : !custodiaAcumular
       ? { visible: true, habilitado: false, codigo: 'BOLA_VIOLATION_CUSTODIA_AJENA', motivo: 'No pertenece al área de custodia para acumular este expediente.' }
-      : estadoActual === 'ARCHIVADO'
-        ? { visible: true, habilitado: false, codigo: 'ESTADO_INVALIDO', motivo: 'No se pueden acumular expedientes en estado ARCHIVADO.' }
-        : { visible: true, habilitado: true, motivo: 'Acumular expedientes conexos bajo este expediente principal (Art. 160 LPAG).' };
+      : { visible: true, habilitado: true, motivo: 'Acumular expedientes conexos bajo este expediente principal (Art. 160 LPAG).' };
 
   return {
     derivar,
     recepcionar,
     observar,
+    observarInterna,
+    devolver,
     subsanar,
     iniciarRevision,
     asignar,

@@ -56,21 +56,37 @@ export function crearServicioExpedienteActions(contratos: ContratosExpedienteAct
   const { derivacion, recepcion, atencion, enviarAFirma, resolver, archivado, observacion, subsanacion, acumulacion } = contratos;
   if (derivacion) servicio.derivar = async (entrada: SolicitudDerivacion): Promise<ResultadoDerivacion> => {
     const { apiClient } = await import("./client");
-    const { data } = await apiClient.post<unknown>(
-      urlMovimiento(entrada.expediente.id, "derivar", apiClient.defaults.baseURL),
-      derivacion.construirPayload(entrada)
-    );
+    const url = urlMovimiento(entrada.expediente.id, "derivar", apiClient.defaults.baseURL);
+    const payload = derivacion.construirPayload(entrada);
+    const { data } = await (entrada.clave_idempotencia
+      ? apiClient.post<unknown>(url, payload, { headers: { "Idempotency-Key": entrada.clave_idempotencia } })
+      : apiClient.post<unknown>(url, payload));
     if (!esObjeto(data) || typeof data.derivacionId !== "string" || !data.derivacionId.trim() || typeof data.nuevoEstado !== "string" || !data.nuevoEstado.trim()) respuestaNoConfirmada();
-    return { derivacionId: data.derivacionId, nuevoEstado: data.nuevoEstado };
+    return {
+      derivacionId: data.derivacionId,
+      nuevoEstado: data.nuevoEstado,
+      ...(esObjeto(data.proveido_emitido)
+        ? { proveido_emitido: data.proveido_emitido as unknown as ResultadoDerivacion["proveido_emitido"] }
+        : {}),
+    };
   };
   if (recepcion) servicio.recepcionar = async (entrada: SolicitudRecepcion): Promise<ResultadoRecepcion> => {
     const { apiClient } = await import("./client");
-    const { data } = await apiClient.post<unknown>(
-      urlMovimiento(entrada.expediente.id, "recepcionar", apiClient.defaults.baseURL),
-      recepcion.construirPayload(entrada)
-    );
+    const url = urlMovimiento(entrada.expediente.id, "recepcionar", apiClient.defaults.baseURL);
+    const payload = recepcion.construirPayload(entrada);
+    const { data } = await (entrada.clave_idempotencia
+      ? apiClient.post<unknown>(url, payload, { headers: { "Idempotency-Key": entrada.clave_idempotencia } })
+      : apiClient.post<unknown>(url, payload));
     if (!esObjeto(data) || data.ok !== true) respuestaNoConfirmada();
-    return { ok: true, expedienteId: entrada.expediente.id, nuevoEstado: (data.nuevoEstado as string) || "EN_REVISION" };
+    return {
+      ok: true,
+      expedienteId: entrada.expediente.id,
+      nuevoEstado: (data.nuevoEstado as string) || "EN_REVISION",
+      ...(typeof data.movimientoId === "string" ? { movimientoId: data.movimientoId } : {}),
+      ...(esObjeto(data.acuse_recepcion)
+        ? { acuse_recepcion: data.acuse_recepcion as unknown as ResultadoRecepcion["acuse_recepcion"] }
+        : {}),
+    };
   };
   if (atencion) servicio.atender = async (entrada: SolicitudAtencion): Promise<ResultadoAtencion> => {
     const { apiClient } = await import("./client");
@@ -150,15 +166,35 @@ export const contratosRealesExpedienteActions: ContratosExpedienteActions = {
         },
       ],
       proveido: entrada.proveido,
+      ...(entrada.justificacion_desviacion ? { justificacion_desviacion: entrada.justificacion_desviacion } : {}),
+      ...(typeof entrada.generar_proveido_automatico === "boolean"
+        ? { generar_proveido_automatico: entrada.generar_proveido_automatico }
+        : {}),
+      ...(entrada.asunto_proveido ? { asunto_proveido: entrada.asunto_proveido } : {}),
+      ...(entrada.destinatario_nombre !== undefined ? { destinatario_nombre: entrada.destinatario_nombre } : {}),
+      ...(entrada.destinatario_cargo !== undefined ? { destinatario_cargo: entrada.destinatario_cargo } : {}),
+      ...(entrada.documento_interno_id ? { documento_interno_id: entrada.documento_interno_id } : {}),
+      ...(typeof entrada.version_documental_esperada === "number"
+        ? { version_documental_esperada: entrada.version_documental_esperada }
+        : {}),
+      ...(entrada.sha256_documento_esperado
+        ? { sha256_documento_esperado: entrada.sha256_documento_esperado }
+        : {}),
+      ...(entrada.clave_idempotencia ? { clave_idempotencia: entrada.clave_idempotencia } : {}),
     }),
   },
   recepcion: {
-    construirPayload: () => ({}),
+    construirPayload: (entrada: SolicitudRecepcion) => ({
+      ...(entrada.observacion_recepcion ? { observacion_recepcion: entrada.observacion_recepcion } : {}),
+      ...(entrada.clave_idempotencia ? { clave_idempotencia: entrada.clave_idempotencia } : {}),
+    }),
   },
   atencion: {
     construirPayload: (entrada: SolicitudAtencion) => ({
       resultado_resumen: entrada.resultado_resumen,
       observacion_interna: entrada.observacion_interna || undefined,
+      es_inasistencia_nsp: typeof entrada.es_inasistencia_nsp === "boolean" ? entrada.es_inasistencia_nsp : undefined,
+      ...(entrada.documento_interno_id ? { documento_interno_id: entrada.documento_interno_id } : {}),
       documento_respuesta_id: entrada.documento_respuesta_id || undefined,
       nombre_archivo: entrada.nombre_archivo || undefined,
       mime_type: entrada.mime_type || undefined,
@@ -167,6 +203,7 @@ export const contratosRealesExpedienteActions: ContratosExpedienteActions = {
   enviarAFirma: {
     construirPayload: (entrada: SolicitudEnviarAFirma) => ({
       motivo: entrada.motivo || undefined,
+      ...(entrada.documento_interno_id ? { documento_interno_id: entrada.documento_interno_id } : {}),
     }),
   },
   resolver: {
@@ -182,6 +219,11 @@ export const contratosRealesExpedienteActions: ContratosExpedienteActions = {
       balda: entrada.balda,
       caja: entrada.caja,
       observaciones: entrada.observaciones || undefined,
+      ...(entrada.documento_interno_id ? { documento_interno_id: entrada.documento_interno_id } : {}),
+      ...(typeof entrada.version_documental_esperada === "number"
+        ? { version_documental_esperada: entrada.version_documental_esperada }
+        : {}),
+      ...(entrada.sha256_documento_esperado ? { sha256_documento_esperado: entrada.sha256_documento_esperado } : {}),
     }),
   },
   observacion: {

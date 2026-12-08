@@ -28,7 +28,8 @@ export type MetodoDevolucion = 'EFECTIVO' | 'TRANSFERENCIA' | 'YAPE' | 'CHEQUE';
 export interface FilaOrdenPago {
   orden_pago_id: string;
   codigo_pago: string;
-  expediente_id: string;
+  expediente_id: string | null;
+  solicitud_dinamica_id?: string | null;
   registro_version_id: string | null;
   solicitante_id: string;
   concepto: string;
@@ -60,8 +61,10 @@ export interface FilaOrdenPago {
   provider_reference?: string | null;
   created_at: Date;
   updated_at: Date;
+  id_usuario_creador?: string | null;
   // Campos de JOIN opcionales
   codigo_expediente?: string;
+  codigo_solicitud?: string | null;
   dni_solicitante?: string | null;
   nombre_solicitante?: string | null;
   tipo_documento_solicitante?: string | null;
@@ -72,8 +75,10 @@ export interface FilaOrdenPago {
 export interface DtoOrdenPago {
   ordenPagoId: string;
   codigoPago: string;
-  expedienteId: string;
+  expedienteId: string | null;
+  solicitudDinamicaId?: string | null;
   codigoExpediente: string;
+  codigoSolicitud?: string | null;
   solicitanteId: string;
   solicitanteNombre: string;
   documentoEnmascarado: string;
@@ -133,6 +138,7 @@ export interface FilaSolicitudDevolucion {
   observacion_resolucion: string | null;
   created_at: Date;
   updated_at: Date;
+  id_usuario_creador?: string | null;
   // Campos de JOIN opcionales
   codigo_expediente?: string;
   codigo_pago?: string;

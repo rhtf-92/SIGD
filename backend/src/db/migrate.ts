@@ -4,6 +4,10 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import type { Pool, PoolClient } from 'pg';
 import { esperarConJitter, retardoReintento } from '../utils/backoff.util.js';
+import {
+  ejecutarBootstrapProduccion,
+  PERFIL_PRODUCCION,
+} from './production-bootstrap.js';
 
 export interface RegistroMigracion {
   id: number;
@@ -29,6 +33,15 @@ export interface RegistroMigracion {
  * el despliegue con el valor institucional sin editar código.
  */
 export const SIGD_MIGRATION_ADVISORY_LOCK_ID = 987654321;
+
+/**
+ * Determina si el proceso HTTP debe ejecutar migraciones DDL automáticamente al arrancar.
+ * Por seguridad operativa, permanece DESHABILITADO por defecto y requiere
+ * habilitación explícita `MIGRATE_ON_BOOT=true`.
+ */
+export function debeEjecutarMigracionesEnArranque(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.MIGRATE_ON_BOOT ?? '').trim().toLowerCase() === 'true';
+}
 
 const PERFIL_BASELINE = 'BASELINE_2026_V1';
 export const MANIFIESTO_BASELINE = [
@@ -77,6 +90,16 @@ export const MANIFIESTO_BASELINE = [
   '49_sigd_tupa_homologacion_tecnica_72.sql',
   '50_sigd_workflow_tupa_circuitos.sql',
   '51_sigd_limpieza_textos_tupa_requisitos.sql',
+  '52_sigd_entrega_smtp_presencial.sql',
+  '53_sigd_ticket_reemision_y_habilitacion_privilegios.sql',
+  '54_sigd_normalizacion_controlada_areas.sql',
+  '55_sigd_catalogo_programas_estudio.sql',
+  '56_sigd_enrutamiento_institucional_tupa.sql',
+  '57_sigd_vinculacion_programa_expediente.sql',
+  '58_sigd_documentos_internos_y_correlativos.sql',
+  '59_sigd_firma_documento_interno.sql',
+  '60_sigd_entrega_documento_interno.sql',
+  '61_sigd_motor_documental_y_rutadoc.sql',
 ] as const;
 
 interface ScriptMigracion { nombre: string; contenido: string; checksum: string }
@@ -99,7 +122,11 @@ function cargarManifiesto(directorio: string): ScriptMigracion[] {
   });
 }
 
-async function validarContratosFisicosPorHito(cliente: PoolClient, cantidadRegistros: number): Promise<void> {
+async function validarContratosFisicosPorHito(
+  cliente: PoolClient,
+  cantidadRegistros: number,
+  nombresAplicados: ReadonlySet<string>,
+): Promise<void> {
   // Hito 1 (después de 01_sigd_audit.sql)
   if (cantidadRegistros >= 1) {
     const res = await cliente.query<{ valido: boolean }>(`
@@ -309,6 +336,272 @@ async function validarContratosFisicosPorHito(cliente: PoolClient, cantidadRegis
       throw new Error('Contrato físico inválido en Hito 13 (14 Registro): catálogo Ucayali incompleto.');
     }
   }
+
+  // Hito 54 (después de 54_sigd_normalizacion_controlada_areas.sql; índice 54 considerando salto histórico 06/07->BASELINE)
+  if (nombresAplicados.has('54_sigd_normalizacion_controlada_areas.sql') || cantidadRegistros >= 54) {
+    const res = await cliente.query<{ valido: boolean }>(`
+      SELECT (SELECT count(*) = 17 FROM sigd_org.area WHERE vigente = true AND path IS NOT NULL)
+         AND to_regprocedure('sigd_org.fn_area_set_path()') IS NOT NULL
+         AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'tr_area_set_path' AND tgenabled = 'O')
+         AS valido;
+    `);
+    if (!res.rows[0]?.valido) {
+      throw new Error('Contrato físico inválido en Hito 54: normalización institucional de áreas incompleta.');
+    }
+  }
+
+  // Hito 55 (después de 55_sigd_catalogo_programas_estudio.sql)
+  if (nombresAplicados.has('55_sigd_catalogo_programas_estudio.sql') || cantidadRegistros >= 55) {
+    const res = await cliente.query<{ valido: boolean }>(`
+      SELECT to_regclass('sigd_org.programa_estudio') IS NOT NULL
+         AND (SELECT count(*) = 11 FROM sigd_org.programa_estudio)
+         AND EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pk_org_programa_estudio')
+         AND EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'uq_org_programa_codigo')
+         AS valido;
+    `);
+    if (!res.rows[0]?.valido) {
+      throw new Error('Contrato físico inválido en Hito 55: catálogo oficial de programas de estudio incompleto.');
+    }
+  }
+
+  // Hito 56 (después de 56_sigd_enrutamiento_institucional_tupa.sql)
+  if (nombresAplicados.has('56_sigd_enrutamiento_institucional_tupa.sql') || cantidadRegistros >= 56) {
+    const res = await cliente.query<{ valido: boolean }>(`
+      SELECT (SELECT count(*) = 72 FROM sigd_doc.tupa_procedimiento)
+         AND EXISTS (
+           SELECT 1 FROM information_schema.columns 
+           WHERE table_schema = 'sigd_doc' AND table_name = 'tupa_procedimiento' AND column_name = 'unidad_responsable_id'
+         )
+         AND EXISTS (
+           SELECT 1 FROM pg_constraint WHERE conname = 'fk_tupa_proc_unidad_responsable'
+         )
+         AS valido;
+    `);
+    if (!res.rows[0]?.valido) {
+      throw new Error('Contrato físico inválido en Hito 56: enrutamiento institucional de 72 procedimientos TUPA incompleto.');
+    }
+  }
+
+  // Hito 57 (después de 57_sigd_vinculacion_programa_expediente.sql)
+  if (nombresAplicados.has('57_sigd_vinculacion_programa_expediente.sql') || cantidadRegistros >= 57) {
+    const res = await cliente.query<{ valido: boolean }>(`
+      SELECT EXISTS (
+           SELECT 1 FROM information_schema.columns 
+           WHERE table_schema = 'sigd_tra' AND table_name = 'expediente' AND column_name = 'programa_estudios_id'
+         )
+         AND EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'expediente_programa_estudios_id_fkey')
+         AS valido;
+    `);
+    if (!res.rows[0]?.valido) {
+      throw new Error('Contrato físico inválido en Hito 57: vinculación de programa a expediente incompleta.');
+    }
+  }
+
+  // Hito 58 (después de 58_sigd_documentos_internos_y_correlativos.sql — registro #57 en historia SIGD)
+  if (nombresAplicados.has('58_sigd_documentos_internos_y_correlativos.sql') || cantidadRegistros >= 58) {
+    const res = await cliente.query<{ valido: boolean }>(`
+      SELECT to_regclass('sigd_doc.documento_interno') IS NOT NULL
+         AND to_regclass('sigd_doc.secuencia_documental_unidad') IS NOT NULL
+         AND to_regprocedure('sigd_doc.fn_asignar_siguiente_correlativo_documental(uuid, smallint, uuid)') IS NOT NULL
+         AND EXISTS (
+           SELECT 1 FROM pg_proc 
+           WHERE proname = 'fn_asignar_siguiente_correlativo_documental' 
+             AND proconfig @> ARRAY['search_path=pg_catalog, sigd_doc, pg_temp']
+         )
+         AS valido;
+    `);
+    if (!res.rows[0]?.valido) {
+      throw new Error('Contrato físico inválido en Hito 58: estructuras de emisión documental o función de correlativos incompleta.');
+    }
+  }
+
+  // Hito 59 (después de 59_sigd_firma_documento_interno.sql — registro #58 tras salto histórico)
+  if (nombresAplicados.has('59_sigd_firma_documento_interno.sql')) {
+    const res = await cliente.query<{ valido: boolean }>(`
+      SELECT to_regclass('sigd_doc.firma_documento_interno') IS NOT NULL
+         AND (
+           SELECT count(*) = 3 FROM pg_catalog.pg_constraint c
+           WHERE c.conrelid = to_regclass('sigd_doc.firma_documento_interno')
+             AND c.contype = 'f'
+             AND c.conname IN (
+               'fk_firma_doc_interno_doc',
+               'fk_firma_doc_interno_persona',
+               'fk_firma_doc_interno_usuario'
+             )
+         )
+         AND EXISTS (
+           SELECT 1 FROM pg_catalog.pg_constraint
+           WHERE conrelid = to_regclass('sigd_doc.firma_documento_interno')
+             AND conname = 'uq_firma_doc_interno_documento' AND contype = 'u'
+         )
+         AND EXISTS (
+           SELECT 1 FROM pg_catalog.pg_constraint
+           WHERE conrelid = to_regclass('sigd_doc.firma_documento_interno')
+             AND conname = 'uq_firma_doc_interno_cvd' AND contype = 'u'
+         )
+         AND to_regclass('sigd_doc.idx_firma_doc_interno_persona') IS NOT NULL
+         AND to_regclass('sigd_doc.idx_firma_doc_interno_usuario') IS NOT NULL
+         AND to_regclass('sigd_doc.idx_firma_doc_interno_idempotencia') IS NOT NULL
+         AND to_regprocedure('sigd_doc.fn_proteger_firma_documento_interno_worm()') IS NOT NULL
+         AND EXISTS (
+           SELECT 1 FROM pg_catalog.pg_trigger
+           WHERE tgrelid = to_regclass('sigd_doc.firma_documento_interno')
+             AND tgname = 'tr_proteger_firma_documento_interno_worm'
+             AND NOT tgisinternal
+             AND tgenabled IN ('O', 'A')
+         )
+         AND (
+           NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sigd_app')
+           OR (
+             has_table_privilege('sigd_app', 'sigd_doc.firma_documento_interno', 'SELECT')
+             AND has_table_privilege('sigd_app', 'sigd_doc.firma_documento_interno', 'INSERT')
+             AND NOT has_table_privilege('sigd_app', 'sigd_doc.firma_documento_interno', 'UPDATE')
+             AND NOT has_table_privilege('sigd_app', 'sigd_doc.firma_documento_interno', 'DELETE')
+           )
+         )
+         AS valido;
+    `);
+    if (!res.rows[0]?.valido) {
+      throw new Error('Contrato físico inválido en Hito 59: tabla WORM firma_documento_interno, FKs, índices, trigger o privilegios incompletos.');
+    }
+  }
+
+  // Hito 60 (después de 60_sigd_entrega_documento_interno.sql — entrega y trazabilidad institucional)
+  if (nombresAplicados.has('60_sigd_entrega_documento_interno.sql')) {
+    const res = await cliente.query<{ valido: boolean }>(`
+      SELECT to_regclass('sigd_doc.entrega_documento_interno') IS NOT NULL
+         AND to_regclass('sigd_doc.entrega_documento_interno_evento') IS NOT NULL
+         AND (
+           SELECT count(*) = 6 FROM pg_catalog.pg_constraint c
+           WHERE c.conrelid = to_regclass('sigd_doc.entrega_documento_interno')
+             AND c.contype = 'f'
+             AND c.conname IN (
+               'fk_entrega_doc_interno_doc',
+               'fk_entrega_doc_interno_emisora',
+               'fk_entrega_doc_interno_destinataria',
+               'fk_entrega_doc_interno_enviado_por',
+               'fk_entrega_doc_interno_recibido_por',
+               'fk_entrega_doc_interno_acuse_por'
+             )
+         )
+         AND (
+           SELECT count(*) = 4 FROM pg_catalog.pg_constraint c
+           WHERE c.conrelid = to_regclass('sigd_doc.entrega_documento_interno_evento')
+             AND c.contype = 'f'
+             AND c.conname IN (
+               'fk_entrega_evento_entrega',
+               'fk_entrega_evento_doc',
+               'fk_entrega_evento_actor',
+               'fk_entrega_evento_area'
+             )
+         )
+         AND EXISTS (
+           SELECT 1 FROM pg_catalog.pg_constraint
+           WHERE conrelid = to_regclass('sigd_doc.entrega_documento_interno')
+             AND conname = 'uq_entrega_doc_interno_documento' AND contype = 'u'
+         )
+         AND to_regclass('sigd_doc.idx_entrega_doc_interno_bandeja_recibidos') IS NOT NULL
+         AND to_regclass('sigd_doc.idx_entrega_doc_interno_idempotencia') IS NOT NULL
+         AND to_regclass('sigd_doc.idx_entrega_evento_doc') IS NOT NULL
+         AND to_regprocedure('sigd_doc.fn_proteger_entrega_doc_interno_evento_worm()') IS NOT NULL
+         AND EXISTS (
+           SELECT 1 FROM pg_catalog.pg_trigger
+           WHERE tgrelid = to_regclass('sigd_doc.entrega_documento_interno_evento')
+             AND tgname = 'tr_proteger_entrega_doc_interno_evento_worm'
+             AND NOT tgisinternal
+             AND tgenabled IN ('O', 'A')
+         )
+         AND (
+           NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sigd_app')
+           OR (
+             has_table_privilege('sigd_app', 'sigd_doc.entrega_documento_interno', 'SELECT')
+             AND has_table_privilege('sigd_app', 'sigd_doc.entrega_documento_interno', 'INSERT')
+             AND has_table_privilege('sigd_app', 'sigd_doc.entrega_documento_interno', 'UPDATE')
+             AND NOT has_table_privilege('sigd_app', 'sigd_doc.entrega_documento_interno', 'DELETE')
+             AND has_table_privilege('sigd_app', 'sigd_doc.entrega_documento_interno_evento', 'SELECT')
+             AND has_table_privilege('sigd_app', 'sigd_doc.entrega_documento_interno_evento', 'INSERT')
+             AND NOT has_table_privilege('sigd_app', 'sigd_doc.entrega_documento_interno_evento', 'UPDATE')
+             AND NOT has_table_privilege('sigd_app', 'sigd_doc.entrega_documento_interno_evento', 'DELETE')
+           )
+         )
+         AS valido;
+    `);
+    if (!res.rows[0]?.valido) {
+      throw new Error('Contrato físico inválido en Hito 60: entrega_documento_interno, bitácora WORM, índices o privilegios incompletos.');
+    }
+  }
+
+  // Hito 61 (después de 61_sigd_motor_documental_y_rutadoc.sql — motor documental general e integración RutaDoc)
+  if (nombresAplicados.has('61_sigd_motor_documental_y_rutadoc.sql')) {
+    const res = await cliente.query<{ valido: boolean }>(`
+      SELECT to_regclass('sigd_doc.configuracion_tipo_documento') IS NOT NULL
+         AND to_regclass('sigd_doc.plantilla_documental') IS NOT NULL
+         AND to_regclass('sigd_doc.politica_documental_unidad') IS NOT NULL
+         AND to_regclass('sigd_doc.regla_actuacion_documental_rutadoc') IS NOT NULL
+         AND to_regclass('sigd_doc.documento_interno_actuacion_vinculo') IS NOT NULL
+         AND (
+           SELECT count(*) = 3 FROM sigd_doc.configuracion_tipo_documento
+           WHERE codigo IN ('MEM', 'INF', 'PROV')
+             AND es_operativo = true
+             AND estado_implementacion = 'OPERATIVO'
+             AND aprobado_oficial = false
+         )
+         AND (
+           SELECT count(*) = 7 FROM sigd_doc.configuracion_tipo_documento
+           WHERE codigo IN ('MEM_MULT', 'INF_TEC', 'OFI', 'CART', 'RES', 'ACTA', 'CONST')
+             AND es_operativo = false
+             AND estado_implementacion = 'EN_DISENO'
+         )
+         AND (
+           SELECT count(*) = 4 FROM pg_catalog.pg_constraint c
+           WHERE c.conrelid = to_regclass('sigd_doc.documento_interno_actuacion_vinculo')
+             AND c.contype = 'f'
+             AND c.conname IN (
+               'fk_vinculo_act_doc',
+               'fk_vinculo_act_exp',
+               'fk_vinculo_act_usuario',
+               'fk_vinculo_act_movimiento'
+             )
+         )
+         AND to_regclass('sigd_doc.idx_politica_doc_area') IS NOT NULL
+         AND to_regclass('sigd_doc.idx_regla_rutadoc_tipo') IS NOT NULL
+         AND to_regclass('sigd_doc.uq_vinculo_act_mov_unico') IS NOT NULL
+         AND to_regprocedure('sigd_doc.fn_proteger_vinculo_actuacion_worm()') IS NOT NULL
+         AND EXISTS (
+           SELECT 1 FROM pg_catalog.pg_trigger
+           WHERE tgrelid = to_regclass('sigd_doc.documento_interno_actuacion_vinculo')
+             AND tgname = 'tr_proteger_vinculo_actuacion_worm'
+             AND NOT tgisinternal
+             AND tgenabled IN ('O', 'A')
+         )
+         AND to_regprocedure('sigd_doc.fn_validar_regla_numeracion_documento_interno()') IS NOT NULL
+         AND EXISTS (
+           SELECT 1 FROM pg_catalog.pg_trigger
+           WHERE tgrelid = to_regclass('sigd_doc.documento_interno')
+             AND tgname = 'tr_validar_regla_numeracion_doc_interno'
+             AND NOT tgisinternal
+             AND tgenabled IN ('O', 'A')
+         )
+         AND (
+           NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sigd_app')
+           OR (
+             has_table_privilege('sigd_app', 'sigd_doc.configuracion_tipo_documento', 'SELECT')
+             AND NOT has_table_privilege('sigd_app', 'sigd_doc.configuracion_tipo_documento', 'INSERT')
+             AND has_table_privilege('sigd_app', 'sigd_doc.plantilla_documental', 'SELECT')
+             AND has_table_privilege('sigd_app', 'sigd_doc.politica_documental_unidad', 'SELECT')
+             AND has_table_privilege('sigd_app', 'sigd_doc.regla_actuacion_documental_rutadoc', 'SELECT')
+             AND has_table_privilege('sigd_app', 'sigd_doc.documento_interno_actuacion_vinculo', 'SELECT')
+             AND has_table_privilege('sigd_app', 'sigd_doc.documento_interno_actuacion_vinculo', 'INSERT')
+             AND has_table_privilege('sigd_app', 'sigd_doc.documento_interno_actuacion_vinculo', 'UPDATE')
+             AND NOT has_table_privilege('sigd_app', 'sigd_doc.documento_interno_actuacion_vinculo', 'DELETE')
+           )
+         )
+         AS valido;
+    `);
+    if (!res.rows[0]?.valido) {
+      throw new Error('Contrato físico inválido en Hito 61: tablas del motor documental, políticas, vínculos RutaDoc, triggers o privilegios incompletos.');
+    }
+  }
 }
 
 /** Se ejecuta bajo el mismo advisory lock y antes de crear el ledger. */
@@ -372,7 +665,11 @@ async function clasificarDestino(cliente: PoolClient, manifiesto: ScriptMigracio
     }
   }
 
-  await validarContratosFisicosPorHito(cliente, registros.length);
+  await validarContratosFisicosPorHito(
+    cliente,
+    registros.length,
+    new Set(registros.map((r) => r.nombre_script)),
+  );
 
   if (registros.length < manifiesto.length) {
     return 'PENDING_INCREMENTAL';
@@ -429,8 +726,79 @@ async function esperarCandado(cliente: PoolClient, lockId: number, timeoutMs: nu
   }
 }
 
+async function detectarDriftEspecifico(cliente: PoolClient, archivo: string): Promise<boolean> {
+  if (archivo.startsWith('54_')) {
+    const res = await cliente.query<{ existe: boolean }>(`
+      SELECT EXISTS (SELECT 1 FROM sigd_org.area WHERE codigo = 'MP') AS existe;
+    `);
+    return Boolean(res.rows[0]?.existe);
+  }
+  if (archivo.startsWith('55_')) {
+    const res = await cliente.query<{ existe: boolean }>(`
+      SELECT to_regclass('sigd_org.programa_estudio') IS NOT NULL AS existe;
+    `);
+    return Boolean(res.rows[0]?.existe);
+  }
+  if (archivo.startsWith('56_')) {
+    const res = await cliente.query<{ existe: boolean }>(`
+      SELECT EXISTS (
+        SELECT 1 FROM sigd_doc.tupa_procedimiento p
+        JOIN sigd_org.area a ON a.area_id = p.unidad_responsable_id
+        WHERE a.codigo = 'CI'
+      ) AS existe;
+    `);
+    return Boolean(res.rows[0]?.existe);
+  }
+  if (archivo.startsWith('57_')) {
+    const res = await cliente.query<{ existe: boolean }>(`
+      SELECT EXISTS (
+        SELECT 1 FROM information_schema.columns 
+        WHERE table_schema = 'sigd_tra' AND table_name = 'expediente' AND column_name = 'programa_estudios_id'
+      ) AS existe;
+    `);
+    return Boolean(res.rows[0]?.existe);
+  }
+  if (archivo.startsWith('58_')) {
+    const res = await cliente.query<{ existe: boolean }>(`
+      SELECT to_regclass('sigd_doc.documento_interno') IS NOT NULL AS existe;
+    `);
+    return Boolean(res.rows[0]?.existe);
+  }
+  if (archivo.startsWith('59_')) {
+    const res = await cliente.query<{ existe: boolean }>(`
+      SELECT to_regclass('sigd_doc.firma_documento_interno') IS NOT NULL AS existe;
+    `);
+    return Boolean(res.rows[0]?.existe);
+  }
+  if (archivo.startsWith('60_')) {
+    const res = await cliente.query<{ existe: boolean }>(`
+      SELECT to_regclass('sigd_doc.entrega_documento_interno') IS NOT NULL AS existe;
+    `);
+    return Boolean(res.rows[0]?.existe);
+  }
+  if (archivo.startsWith('61_')) {
+    const res = await cliente.query<{ existe: boolean }>(`
+      SELECT (
+        to_regclass('sigd_doc.configuracion_tipo_documento') IS NOT NULL
+        OR to_regclass('sigd_doc.documento_interno_actuacion_vinculo') IS NOT NULL
+      ) AS existe;
+    `);
+    return Boolean(res.rows[0]?.existe);
+  }
+  return false;
+}
+
 export async function ejecutarMigraciones(pool: Pool, opciones: { timeoutLockMs?: number } = {}): Promise<string[]> {
   const perfil = process.env.SIGD_MIGRATION_PROFILE ?? PERFIL_BASELINE;
+  if (perfil === PERFIL_PRODUCCION) {
+    return await ejecutarBootstrapProduccion(pool, {
+      manifiestoBaseline: MANIFIESTO_BASELINE,
+      directorioMigraciones: directorioMigraciones(),
+      lockId: resolverLockId(),
+      esperarCandado,
+      timeoutLockMs: opciones.timeoutLockMs,
+    });
+  }
   if (perfil !== undefined && perfil !== PERFIL_BASELINE) {
     throw new Error('SIGD_MIGRATION_PROFILE no reconocido.');
   }
@@ -475,7 +843,7 @@ export async function ejecutarMigraciones(pool: Pool, opciones: { timeoutLockMs?
 
     const archivos = manifiesto?.map((script) => script.nombre) ?? fs
       .readdirSync(directorio)
-      .filter((archivo) => archivo.endsWith('.sql'))
+      .filter((archivo) => archivo.endsWith('.sql') && !archivo.toLowerCase().includes('rollback'))
       .sort();
 
     for (const archivo of archivos) {
@@ -498,6 +866,26 @@ export async function ejecutarMigraciones(pool: Pool, opciones: { timeoutLockMs?
         continue;
       }
 
+      // GUARDA DEFENSIVA: Si es migración 54 a 61 y la estructura ya existe físicamente en la base,
+      // prohibir terminantemente la reejecución DDL y forzar el proceso de adopción auditado.
+      if (
+        archivo.startsWith('54_') ||
+        archivo.startsWith('55_') ||
+        archivo.startsWith('56_') ||
+        archivo.startsWith('57_') ||
+        archivo.startsWith('58_') ||
+        archivo.startsWith('59_') ||
+        archivo.startsWith('60_') ||
+        archivo.startsWith('61_')
+      ) {
+        const hayDrift = await detectarDriftEspecifico(cliente, archivo);
+        if (hayDrift) {
+          throw new Error(
+            `[MIGRATE RECHAZADO] Detección de drift en '${archivo}': la migración no está registrada en public.sigd_migraciones pero sus estructuras físicas ya existen en la base de datos. Está prohibido reejecutar el script DDL.`,
+          );
+        }
+      }
+
       console.log(`[MIGRATE] Aplicando migración: ${archivo}`);
       await cliente.query(contenido);
       await cliente.query('INSERT INTO public.sigd_migraciones (nombre_script, checksum_sha256) VALUES ($1, $2)', [
@@ -505,6 +893,17 @@ export async function ejecutarMigraciones(pool: Pool, opciones: { timeoutLockMs?
         checksum,
       ]);
       aplicadas.push(archivo);
+    }
+
+    if (aplicadas.length > 0) {
+      const ledgerActualizado = await cliente.query<Pick<RegistroMigracion, 'nombre_script'>>(
+        'SELECT nombre_script FROM public.sigd_migraciones ORDER BY id ASC',
+      );
+      await validarContratosFisicosPorHito(
+        cliente,
+        ledgerActualizado.rows.length,
+        new Set(ledgerActualizado.rows.map((r) => r.nombre_script)),
+      );
     }
 
     await cliente.query('COMMIT');

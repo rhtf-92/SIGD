@@ -90,8 +90,12 @@ export interface FilaTupaProcedimiento {
   calificacion_fuente: TipoOrigenCampo | null;
   canal_presentacion: string | null;
   unidad_receptora_id: string | null;
+  unidad_receptora_codigo?: string | null;
   unidad_responsable_id: string | null;
+  unidad_responsable_codigo?: string | null;
+  unidad_responsable_nombre?: string | null;
   unidad_resolutiva_id: string | null;
+  unidad_resolutiva_codigo?: string | null;
   unidad_financiera_id: string | null;
   intervencion_financiera: string | null;
   perfil_responsable_id?: number | null;
@@ -384,23 +388,28 @@ export class TupaVersionRepository {
     if (!vigente) return [];
 
     let query = `
-      SELECT id_procedimiento, id_version, codigo_ref, codigo_externo,
-             denominacion, categoria, tipo_formulario, monto, unidad_cobro,
-             plazo_dias, plazo_fuente, requisitos, genera_expediente, calificacion,
-             calificacion_fuente, canal_presentacion,
-             unidad_receptora_id, unidad_responsable_id, unidad_resolutiva_id,
-             unidad_financiera_id, intervencion_financiera,
-             registro_version_id, activo, orden, creado_en, actualizado_en
-        FROM sigd_doc.tupa_procedimiento
-       WHERE id_version = $1::uuid AND activo = true
+      SELECT p.id_procedimiento, p.id_version, p.codigo_ref, p.codigo_externo,
+             p.denominacion, p.categoria, p.tipo_formulario, p.monto, p.unidad_cobro,
+             p.plazo_dias, p.plazo_fuente, p.requisitos, p.genera_expediente, p.calificacion,
+             p.calificacion_fuente, p.canal_presentacion,
+             p.unidad_receptora_id, u_rec.codigo AS unidad_receptora_codigo,
+             p.unidad_responsable_id, u_resp.codigo AS unidad_responsable_codigo, u_resp.nombre AS unidad_responsable_nombre,
+             p.unidad_resolutiva_id, u_res.codigo AS unidad_resolutiva_codigo,
+             p.unidad_financiera_id, p.intervencion_financiera,
+             p.registro_version_id, p.activo, p.orden, p.creado_en, p.actualizado_en
+        FROM sigd_doc.tupa_procedimiento p
+        LEFT JOIN sigd_org.area u_rec ON u_rec.area_id = p.unidad_receptora_id
+        LEFT JOIN sigd_org.area u_resp ON u_resp.area_id = p.unidad_responsable_id
+        LEFT JOIN sigd_org.area u_res ON u_res.area_id = p.unidad_resolutiva_id
+       WHERE p.id_version = $1::uuid AND p.activo = true
     `;
     const params: unknown[] = [vigente.id_version];
 
     if (aprobadosSolo) {
-      query += ` AND genera_expediente = true`;
+      query += ` AND p.genera_expediente = true`;
     }
 
-    query += ` ORDER BY orden ASC, codigo_ref ASC`;
+    query += ` ORDER BY p.orden ASC, p.codigo_ref ASC`;
 
     const res = await this.pool.query<FilaTupaProcedimiento>(query, params);
     return res.rows;
@@ -1472,6 +1481,8 @@ export class TupaVersionRepository {
     activo: boolean;
     unidadReceptoraId?: string | null;
     categoria?: string | null;
+    tipoFormulario?: string | null;
+    unidadResponsableCodigo?: string | null;
   }> {
     const REGEX_UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
     if (!registroVersionId || !REGEX_UUID.test(registroVersionId)) {
@@ -1494,6 +1505,8 @@ export class TupaVersionRepository {
       activo: boolean | null;
       unidad_receptora_id: string | null;
       categoria: string | null;
+      tipo_formulario: string | null;
+      unidad_responsable_codigo: string | null;
     }>(
       `SELECT rv.registro_version_id,
               rv.estado_validacion,
@@ -1505,7 +1518,9 @@ export class TupaVersionRepository {
               p.genera_expediente,
               p.activo,
               p.unidad_receptora_id,
-              p.categoria
+              p.categoria,
+              p.tipo_formulario,
+              ur.codigo AS unidad_responsable_codigo
          FROM sigd_doc.tupa_registro_version rv
          LEFT JOIN LATERAL (
            SELECT procedimiento.*
@@ -1514,6 +1529,7 @@ export class TupaVersionRepository {
             ORDER BY procedimiento.activo DESC, procedimiento.orden, procedimiento.id_procedimiento
             LIMIT 1
          ) p ON TRUE
+         LEFT JOIN sigd_org.area ur ON ur.area_id = p.unidad_responsable_id
         WHERE rv.registro_version_id = $1::uuid`,
       [registroVersionId],
     );
@@ -1597,6 +1613,8 @@ export class TupaVersionRepository {
       activo: fila.activo ?? true,
       unidadReceptoraId: fila.unidad_receptora_id ?? null,
       categoria: fila.categoria ?? null,
+      tipoFormulario: fila.tipo_formulario ?? null,
+      unidadResponsableCodigo: fila.unidad_responsable_codigo ?? null,
     };
   }
 }

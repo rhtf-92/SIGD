@@ -1,0 +1,114 @@
+@startuml
+left to right direction
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam roundcorner 8
+skinparam packageStyle rectangle
+skinparam ArrowColor #0F294A
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam actor {
+  BackgroundColor #E2E8F0
+  BorderColor #0F294A
+  FontColor #0F294A
+  FontStyle bold
+}
+
+skinparam rectangle {
+  BackgroundColor #F8FAFC
+  BorderColor #94A3B8
+  FontColor #0F294A
+  FontStyle bold
+}
+
+skinparam usecase {
+  BackgroundColor #FFFFFF
+  BorderColor #1D4ED8
+  FontColor #0F172A
+}
+
+skinparam note {
+  BackgroundColor #EFF6FF
+  BorderColor #1D4ED8
+  FontColor #0F294A
+}
+
+title SIGD IESTP «SUIZA» — Diagrama 1B: Casos de Uso (Contexto Institucional, Operación y Gobierno RBAC)
+
+' Actores internos reales (cada uno requiere habilitacion_institucional ACTIVA y vigente; sin herencias falsas)
+actor "Mesa de Partes\n(Ej. Egresado\nHabilitado)" as MPV
+actor "Tesorero\n(TESORERIA)" as TES
+actor "Secretario SDA\n(SECRETARIO)" as SEC
+actor "Especialista\n(ESPECIALISTA)" as ESP
+actor "Director\n(DIRECTOR)" as DIR
+actor "Administrador\n(Ámbito Delegado)" as ADM
+actor "Superadministrador\n(Gobierno Global)" as SADM
+
+rectangle "SIGD — Operación Documental y Gobierno (Contexto INSTITUCIONAL)" as SistemaInst {
+  package "Ventanilla y Flujo RutaDoc (FSM)" as PkgOperacion {
+    usecase "UC-12\nRegistrar en Ventanilla\nPresencial y Foliar" as UC_VENT
+    usecase "UC-13\nRecepcionar, Calificar\ny Derivar Expediente" as UC_DERIV
+    usecase "UC-14\nAsignar Especialista\ny Observar Requisitos" as UC_ASIG
+    usecase "UC-15\nEmitir Dictamen Técnico\ny Atender Asignación" as UC_DICT
+    usecase "UC-16\nElevar a Firma\n(ENVIAR_A_FIRMA)" as UC_ELEVAR
+    usecase "UC-17\nProyectar Resolución,\nFirmar y Generar CVD" as UC_FIRMA
+    usecase "UC-18\nValidar Identidad y\nRegistrar Entrega Física\n(Bloqueo Duplicados)" as UC_ENT_PRES
+    usecase "UC-19\nReemitir o Anular Ticket\ncon Auditoría" as UC_REEMIT
+  }
+
+  package "Tesorería Institucional" as PkgTesoreria {
+    usecase "UC-20\nConfirmar Pago, Recibo\ny Conciliar Webhooks" as UC_TES_PAGO
+    usecase "UC-21\nGestionar Devoluciones\n(Segregación 3 Roles)" as UC_DEV
+  }
+
+  package "Administración y Gobierno RBAC" as PkgGobierno {
+    usecase "UC-22\nBuscar Persona y Crear\nCuenta con Habilitación\nOpcional" as UC_USR_ALTA
+    usecase "UC-23\nVerificar Vínculos\ny Otorgar/Revocar\nHabilitaciones (tv+1)" as UC_HAB_REV
+    usecase "UC-24\nSuspender / Reactivar\nCuenta Separada" as UC_SUSP_CTA
+    usecase "UC-25\nGestionar TUPA (3 Etapas)\ny Ámbito Delegado Admin" as UC_TUPA_GOB
+    usecase "UC-26\nConsultar Auditoría\nGlobal de Privilegios" as UC_AUD_GLOB
+  }
+}
+
+' Enlaces operativos por rol real
+MPV --> UC_VENT
+MPV --> UC_DERIV
+MPV --> UC_ENT_PRES
+MPV --> UC_REEMIT
+
+TES --> UC_TES_PAGO
+TES --> UC_DEV
+
+SEC --> UC_DERIV
+SEC --> UC_ASIG
+SEC --> UC_ELEVAR
+
+ESP --> UC_DICT
+
+DIR --> UC_FIRMA
+DIR --> UC_DEV
+DIR --> UC_TUPA_GOB
+
+ADM --> UC_USR_ALTA
+ADM --> UC_HAB_REV
+ADM --> UC_SUSP_CTA
+ADM --> UC_TUPA_GOB
+
+SADM --> UC_USR_ALTA
+SADM --> UC_HAB_REV
+SADM --> UC_SUSP_CTA
+SADM --> UC_TUPA_GOB
+SADM --> UC_AUD_GLOB
+
+note bottom of PkgGobierno
+  Restricciones reales y brechas de auditoría:
+  1. Revocar cargo incrementa token_version (tv+1) y preserva cuenta personal y vínculos.
+  2. ADMINISTRADOR opera solo dentro de su ambitoDelegado sin modificar a DIRECTOR/SUPERADMINISTRADOR
+     ni intervenir en derivaciones/FSM (pendiente desmontar router referencia y endurecer PUT /usuarios/:id).
+  3. Auditoría detectó rutas DocuCore/ReFirma y algunos routers aún pendientes de session-revocation guard.
+end note
+
+@enduml

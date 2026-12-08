@@ -11,12 +11,19 @@ import {
   actualizarUsuarioAdminSchema,
   usuarioIdParamSchema,
   nuevoUsuarioInstitucionalSchema,
+  buscarPersonaQuerySchema,
+  otorgarHabilitacionSchema,
+  cambiarEstadoHabilitacionSchema,
+  cambiarEstadoCuentaSchema,
+  verificarVinculoSchema,
+  uuidSchema,
 } from "./dto/usuarioAdmin.dto.js";
 
 import {
   crearUsuariosAdminService,
   type UsuariosAdminService,
 } from "./usuariosAdmin.service.js";
+import { HabilitacionPrivilegiosService } from "./habilitacionPrivilegios.service.js";
 
 // Re-exportar para compatibilidad con módulos consumidores
 export { nuevoUsuarioInstitucionalSchema };
@@ -126,11 +133,123 @@ export function crearUsuariosAdminController(
     }
   }
 
+  const habService = pool ? new HabilitacionPrivilegiosService(pool) : null;
+
+  async function buscarPersona(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!habService) throw new Error("Pool no inicializado");
+      const { documento } = buscarPersonaQuerySchema.parse(req.query);
+      const resultado = await habService.buscarPersonaPorDocumento(documento);
+      res.status(200).json(resultado);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async function obtenerPrivilegios(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!habService) throw new Error("Pool no inicializado");
+      const usuarioId = uuidSchema.parse(req.params.id);
+      const ficha = await habService.obtenerFichaPrivilegiosUsuario(usuarioId);
+      res.status(200).json(ficha);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async function otorgarHabilitacion(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!habService) throw new Error("Pool no inicializado");
+      const usuarioId = uuidSchema.parse(req.params.id);
+      const requester = (req as any).user as { sub?: string; roles?: string[] } | undefined;
+      const body = otorgarHabilitacionSchema.parse(req.body ?? {});
+      const ficha = await habService.otorgarHabilitacion({
+        usuarioId,
+        rolId: body.rolId,
+        areaId: body.areaId ?? null,
+        idVinculoOrigen: body.idVinculoOrigen ?? null,
+        facultades: body.facultades,
+        fechaInicio: body.fechaInicio,
+        fechaFin: body.fechaFin ?? null,
+        motivo: body.motivo,
+        ambitoDelegado: body.ambitoDelegado,
+        solicitante: requester,
+      });
+      res.status(201).json(ficha);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async function cambiarEstadoHabilitacion(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!habService) throw new Error("Pool no inicializado");
+      const usuarioId = uuidSchema.parse(req.params.id);
+      const habilitacionId = uuidSchema.parse(req.params.habilitacionId);
+      const requester = (req as any).user as { sub?: string; roles?: string[] } | undefined;
+      const body = cambiarEstadoHabilitacionSchema.parse(req.body ?? {});
+      const ficha = await habService.cambiarEstadoHabilitacion({
+        usuarioId,
+        habilitacionId,
+        estado: body.estado,
+        motivo: body.motivo,
+        solicitante: requester,
+      });
+      res.status(200).json(ficha);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async function cambiarEstadoCuenta(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!habService) throw new Error("Pool no inicializado");
+      const usuarioId = uuidSchema.parse(req.params.id);
+      const requester = (req as any).user as { sub?: string; roles?: string[] } | undefined;
+      const body = cambiarEstadoCuentaSchema.parse(req.body ?? {});
+      const ficha = await habService.cambiarEstadoCuentaSeparado({
+        usuarioId,
+        accion: body.accion,
+        motivo: body.motivo,
+        solicitante: requester,
+      });
+      res.status(200).json(ficha);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async function verificarVinculo(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!habService) throw new Error("Pool no inicializado");
+      const usuarioId = uuidSchema.parse(req.params.id);
+      const vinculoId = uuidSchema.parse(req.params.vinculoId);
+      const requester = (req as any).user as { sub?: string; roles?: string[] } | undefined;
+      const body = verificarVinculoSchema.parse(req.body ?? {});
+      const ficha = await habService.verificarVinculoPersona({
+        usuarioId,
+        vinculoId,
+        fuenteVerificacion: body.fuenteVerificacion,
+        motivo: body.motivo,
+        solicitante: requester,
+      });
+      res.status(200).json(ficha);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   return {
     listarUsuarios,
     crearUsuario,
     crearUsuarioInstitucional,
     actualizarUsuario,
+    buscarPersona,
+    obtenerPrivilegios,
+    otorgarHabilitacion,
+    cambiarEstadoHabilitacion,
+    cambiarEstadoCuenta,
+    verificarVinculo,
   };
 }
 

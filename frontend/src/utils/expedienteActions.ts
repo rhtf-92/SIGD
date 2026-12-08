@@ -87,7 +87,7 @@ export function adaptarErrorAccion(error: unknown): ErrorAccionExpediente {
     }
     if (code === "DERIVACION_PREMATURA_EVALUACION_PENDIENTE" || code === "ATENCION_TECNICA_REQUERIDA") {
       return new ErrorAccionExpediente(
-        String(problema.message || "El expediente requiere asignación formal y dictamen técnico válido en la unidad responsable (SDA) antes de continuar hacia Dirección."),
+        "El expediente requiere asignación formal y dictamen técnico válido en la unidad responsable (SDA) antes de continuar hacia Dirección.",
         "http",
         status || 422
       );
@@ -97,7 +97,7 @@ export function adaptarErrorAccion(error: unknown): ErrorAccionExpediente {
     }
     if (code === "AREA_TECNICA_REQUERIDA") {
       return new ErrorAccionExpediente(
-        String(problema.message || "El dictamen técnico debe registrarse en la unidad técnica responsable (SDA)."),
+        "El dictamen técnico debe registrarse en la unidad técnica responsable (SDA).",
         "http",
         status || 422
       );

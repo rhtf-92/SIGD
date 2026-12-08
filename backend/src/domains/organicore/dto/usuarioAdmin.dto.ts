@@ -103,9 +103,60 @@ export const nuevoUsuarioInstitucionalSchema = z.object({
   correo: z.string().email('Correo electrónico no válido'),
   usuario: z.string().min(3, 'El nombre de usuario debe tener al menos 3 caracteres'),
   password: z.string().min(8, 'La contraseña debe tener al menos 8 caracteres'),
-  rolId: z.string().min(1, 'El rol es obligatorio'),
+  rolId: z.string().optional().default(''),
   areaId: uuidSchema.optional().nullable(),
   activo: z.boolean().default(true),
+  condicionActor: z.enum(['EXTERNO', 'INTERNO']).optional(),
+  tipoVinculo: z.string().trim().max(40).optional(),
+  verificarVinculo: z.boolean().optional().default(true),
+  habilitarInstitucionalmente: z.boolean().optional().default(true),
+  facultades: z.array(z.string().trim().min(1)).optional().default([]),
+  fechaInicio: z.string().optional(),
+  fechaFin: z.string().nullable().optional(),
+  motivo: z.string().trim().max(400).optional(),
+  ambitoDelegado: z
+    .object({
+      rolesPermitidos: z.array(z.string().trim()).optional(),
+      areasPermitidas: z.array(z.string().uuid()).optional(),
+      alcanceGlobal: z.boolean().optional(),
+    })
+    .optional(),
+});
+
+export const buscarPersonaQuerySchema = z.object({
+  documento: z.string().trim().min(4, 'Ingrese al menos 4 caracteres del documento.').max(20),
+});
+
+export const otorgarHabilitacionSchema = z.object({
+  rolId: z.string().min(1, 'El rol institucional es obligatorio'),
+  areaId: uuidSchema.optional().nullable(),
+  idVinculoOrigen: uuidSchema.optional().nullable(),
+  facultades: z.array(z.string().trim().min(1)).optional().default([]),
+  fechaInicio: z.string().optional(),
+  fechaFin: z.string().nullable().optional(),
+  motivo: z.string().trim().min(6, 'Debe indicar el motivo de la habilitación (mínimo 6 caracteres).').max(400),
+  ambitoDelegado: z
+    .object({
+      rolesPermitidos: z.array(z.string().trim()).optional(),
+      areasPermitidas: z.array(z.string().uuid()).optional(),
+      alcanceGlobal: z.boolean().optional(),
+    })
+    .optional(),
+});
+
+export const cambiarEstadoHabilitacionSchema = z.object({
+  estado: z.enum(['ACTIVA', 'SUSPENDIDA', 'REVOCADA']),
+  motivo: z.string().trim().min(6, 'Debe registrar el motivo del cambio (mínimo 6 caracteres).').max(400),
+});
+
+export const cambiarEstadoCuentaSchema = z.object({
+  accion: z.enum(['SUSPENDER', 'REACTIVAR']),
+  motivo: z.string().trim().min(8, 'Debe indicar un motivo formal (mínimo 8 caracteres).').max(400),
+});
+
+export const verificarVinculoSchema = z.object({
+  fuenteVerificacion: z.string().trim().min(3).max(120).optional(),
+  motivo: z.string().trim().max(400).optional(),
 });
 
 /**

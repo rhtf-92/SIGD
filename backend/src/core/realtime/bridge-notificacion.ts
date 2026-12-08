@@ -1,6 +1,7 @@
 import { Client, type Notification } from 'pg';
 import type { BusSse } from '../../modules/corelink/sseStream.service.js';
 import { reintentar, esperarConJitter } from '../../utils/backoff.util.js';
+import { requiereSslPostgres } from '../../database.js';
 
 export const CANAL_NOTIFY = 'sigd_evento_dominio';
 
@@ -57,7 +58,10 @@ export class BridgeNotificacion {
 
     await reintentar(
       async () => {
-        const cliente = new Client({ connectionString: this.databaseUrl });
+        const cliente = new Client({
+          connectionString: this.databaseUrl,
+          ...(requiereSslPostgres(this.databaseUrl) ? { ssl: { rejectUnauthorized: false } } : {}),
+        });
         cliente.on('notification', (aviso: Notification) => this.recibir(aviso));
         cliente.on('error', (error: Error) => {
           this.conectado = false;

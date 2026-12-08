@@ -3,6 +3,7 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import TesoreriaPage from '../../../src/pages/tesoreria/TesoreriaPage';
 import { tesoreriaService } from '../../../src/services/tesoreria.service';
+import { useAuthStore } from '../../../src/stores/authStore';
 
 vi.mock('../../../src/services/tesoreria.service', () => ({
   tesoreriaService: {
@@ -79,6 +80,23 @@ describe('TesoreriaPage — Módulo Institucional de Tesorería', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    useAuthStore.setState({
+      accessToken: 'jwt-tesoreria-test',
+      isAuthenticated: true,
+      contextoActivo: 'INSTITUCIONAL',
+      contextosDisponibles: [
+        { tipo: 'INSTITUCIONAL', descripcion: 'Tesorería Institucional', rol: 'TESORERIA' },
+        { tipo: 'PERSONAL', descripcion: 'Trámites personales', rol: 'CIUDADANO' },
+      ],
+      usuario: {
+        id: 'tes-1',
+        nombreCompleto: 'Tesorero Institucional Demo',
+        correo: 'tesoreria@iestpsuiza.edu.pe',
+        rol: 'TESORERIA',
+        contexto: 'INSTITUCIONAL',
+        perfiles: [],
+      },
+    });
     vi.mocked(tesoreriaService.obtenerDashboard).mockResolvedValue(mockDashboard);
     vi.mocked(tesoreriaService.listarOrdenes).mockResolvedValue({
       items: mockOrdenes,
@@ -109,7 +127,7 @@ describe('TesoreriaPage — Módulo Institucional de Tesorería', () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText('Módulo de Tesorería — IESTP "Suiza"')).toBeInTheDocument();
+    expect(screen.getByText('Tesorería Institucional')).toBeInTheDocument();
 
     await waitFor(() => {
       expect(screen.getByText('3')).toBeInTheDocument(); // Pendientes
@@ -364,5 +382,53 @@ describe('TesoreriaPage — Módulo Institucional de Tesorería', () => {
     expect(screen.getByText(/QR Automático — Simulador \(sin dinero real\)/i)).toBeInTheDocument();
     expect(screen.getByText('Webhook del simulador')).toBeInTheDocument();
     expect(screen.queryByText(/TAYPI/i)).not.toBeInTheDocument();
+  });
+
+  it('oculta Bandeja de Expedientes y Tablero Directivo al rol puro TESORERIA, y los muestra solo con facultad real', async () => {
+    const { unmount } = render(<MemoryRouter><TesoreriaPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText('PAG-2026-000001')).toBeInTheDocument());
+
+    expect(screen.queryByRole('link', { name: /Bandeja de Expedientes/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Tablero Directivo/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ver Orden' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cobrar' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ver Recibo' })).toBeInTheDocument();
+
+    unmount();
+    useAuthStore.setState({
+      contextoActivo: 'INSTITUCIONAL',
+      usuario: {
+        id: 'adm-1',
+        nombreCompleto: 'Admin Gestor Tesorería',
+        correo: 'admin@iestpsuiza.edu.pe',
+        rol: 'ADMINISTRADOR',
+        contexto: 'INSTITUCIONAL',
+        perfiles: ['GESTOR_TESORERIA'],
+      },
+    });
+    render(<MemoryRouter><TesoreriaPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByRole('link', { name: /Bandeja de Expedientes/i })).toBeInTheDocument());
+    expect(screen.getByRole('link', { name: /Tablero Directivo/i })).toBeInTheDocument();
+  });
+
+  it('no habilita acciones financieras cuando la sesión carece de facultad de caja', async () => {
+    useAuthStore.setState({
+      contextoActivo: 'PERSONAL',
+      usuario: {
+        id: 'u-personal',
+        nombreCompleto: 'Usuario en Personal',
+        correo: 'user@iestpsuiza.edu.pe',
+        rol: 'CIUDADANO',
+        contexto: 'PERSONAL',
+        perfiles: [],
+      },
+    });
+
+    render(<MemoryRouter><TesoreriaPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText('PAG-2026-000001')).toBeInTheDocument());
+
+    expect(screen.getByRole('status')).toHaveTextContent(/no cuenta con facultades activas/i);
+    expect(screen.queryByRole('button', { name: 'Cobrar' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Rechazar' })).not.toBeInTheDocument();
   });
 });

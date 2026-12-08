@@ -11,8 +11,9 @@
 import { Router, type Request, type Response } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import { resolverIdentidad } from '../../core/auth/auth.guard.js';
-import { ForbiddenError, ValidationError } from '../../shared/domain/errors/index.js';
+import { extraerTokenBearer, verificarTokenAcceso } from '../../core/auth/jwt.service.js';
+import { validarEstadoSesionJwt } from '../../core/auth/session-revocation.guard.js';
+import { ForbiddenError, UnauthorizedError, ValidationError } from '../../shared/domain/errors/index.js';
 import { VinculoInstitucionalService } from './vinculoInstitucional.service.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -32,15 +33,23 @@ const anularVinculoSchema = z.object({
   motivoAnulacion: z.string().min(1, 'El motivo de anulación es obligatorio').max(255),
 });
 
-function exigirRolAdministrador(req: Request): string {
-  const identidad = resolverIdentidad(req);
-  if (!identidad.roles.includes('ADMINISTRADOR')) {
+async function exigirRolAdministrador(req: Request, pool: Pool): Promise<string> {
+  const token = extraerTokenBearer(req.get('authorization'));
+  if (!token) {
+    throw new UnauthorizedError({ detail: 'Debe autenticarse para gestionar vínculos institucionales.' });
+  }
+  const claims = verificarTokenAcceso(token);
+  if (claims.ctx === 'PERSONAL') {
+    throw new ForbiddenError({ detail: 'Se requiere contexto operativo institucional para gestionar vínculos.' });
+  }
+  if (!claims.roles.some((r) => ['ADMINISTRADOR', 'SUPERADMINISTRADOR'].includes(r.toUpperCase()))) {
     throw new ForbiddenError({
-      message: 'Acceso restringido: se requiere rol ADMINISTRADOR para gestionar vínculos institucionales.',
-      detail: 'Esta autorización es provisional sobre el RBAC existente y será refinada en Fase 5D.',
+      message: 'Acceso restringido: se requiere rol ADMINISTRADOR o SUPERADMINISTRADOR para gestionar vínculos institucionales.',
+      detail: 'Control de autoridad jerárquica sobre vínculos académicos y laborales.',
     });
   }
-  return identidad.idUsuario;
+  await validarEstadoSesionJwt(pool, claims, { exigirInstitucional: true });
+  return claims.sub;
 }
 
 export function crearRouterVinculosInstitucionales(pool: Pool): Router {
@@ -55,7 +64,13 @@ export function crearRouterVinculosInstitucionales(pool: Pool): Router {
 
   // 2. Consulta propia "MIS VÍNCULOS" (Autenticado, protección BOLA estricta)
   router.get('/identidad/mis-vinculos', async (req: Request, res: Response) => {
-    const identidad = resolverIdentidad(req);
+    const token = extraerTokenBearer(req.get('authorization'));
+    if (!token) {
+      throw new UnauthorizedError({ detail: 'Debe autenticarse para consultar sus vínculos.' });
+    }
+    const claims = verificarTokenAcceso(token);
+    await validarEstadoSesionJwt(pool, claims, { exigirInstitucional: false });
+
     const soloVigentes = req.query.solo_vigentes === 'true' || req.query.soloVigentes === 'true';
     const fechaCorte = typeof req.query.fecha_corte === 'string'
       ? req.query.fecha_corte
@@ -63,16 +78,22 @@ export function crearRouterVinculosInstitucionales(pool: Pool): Router {
         ? req.query.fechaCorte
         : undefined;
 
-    const vinculos = await service.listarMisVinculos(identidad.idUsuario, {
-      soloVigentes,
-      fechaCorte,
-    });
-    res.status(200).json({ vinculos });
+    const [vinculos, resumenAcademico] = await Promise.all([
+      service.listarMisVinculos(claims.sub, {
+        soloVigentes,
+        fechaCorte,
+      }),
+      service.obtenerContextoAutocompletadoPropio(
+        claims.sub,
+        fechaCorte ? new Date(fechaCorte) : new Date(),
+      ),
+    ]);
+    res.status(200).json({ vinculos, resumenAcademico });
   });
 
   // 3. Consulta de vínculos por persona (Exclusivo ADMINISTRADOR provisional)
   router.get('/identidad/personas/:personaId/vinculos', async (req: Request, res: Response) => {
-    exigirRolAdministrador(req);
+    await exigirRolAdministrador(req, pool);
     const personaId = String(req.params.personaId ?? '');
     if (!personaId || !UUID_REGEX.test(personaId)) {
       throw new ValidationError({
@@ -97,7 +118,7 @@ export function crearRouterVinculosInstitucionales(pool: Pool): Router {
 
   // 4. Creación administrativa de vínculo (Exclusivo ADMINISTRADOR provisional)
   router.post('/identidad/personas/:personaId/vinculos', async (req: Request, res: Response) => {
-    exigirRolAdministrador(req);
+    await exigirRolAdministrador(req, pool);
     const personaId = String(req.params.personaId ?? '');
     if (!personaId || !UUID_REGEX.test(personaId)) {
       throw new ValidationError({
@@ -118,7 +139,7 @@ export function crearRouterVinculosInstitucionales(pool: Pool): Router {
 
   // 5. Finalización de vínculo (Exclusivo ADMINISTRADOR provisional)
   router.patch('/identidad/vinculos/:vinculoId/finalizar', async (req: Request, res: Response) => {
-    exigirRolAdministrador(req);
+    await exigirRolAdministrador(req, pool);
     const vinculoId = String(req.params.vinculoId ?? '');
     const body = finalizarVinculoSchema.parse(req.body);
 
@@ -132,7 +153,7 @@ export function crearRouterVinculosInstitucionales(pool: Pool): Router {
 
   // 6. Anulación de vínculo (Exclusivo ADMINISTRADOR provisional)
   router.patch('/identidad/vinculos/:vinculoId/anular', async (req: Request, res: Response) => {
-    const usuarioId = exigirRolAdministrador(req);
+    const usuarioId = await exigirRolAdministrador(req, pool);
     const vinculoId = String(req.params.vinculoId ?? '');
     const body = anularVinculoSchema.parse(req.body);
 

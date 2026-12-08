@@ -1,11 +1,26 @@
-import { Router, type Request, type Response } from 'express';
+import crypto from 'node:crypto';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { Pool } from 'pg';
-import { resolverIdentidad } from '../../core/auth/auth.guard.js';
+import { setUsuarioId } from '../../shared/request-context/request-context.js';
+import { AppError, ValidationError } from '../../shared/domain/errors/index.js';
 import {
+  autenticarActorDocuCore,
+  validarCustodiaYEstadoExpediente,
+} from './docucore.auth.js';
+import {
+  DnieTrustStore,
+  esModoLabCualquierDniHabilitado,
   prepararFirmaDnie,
+  validarAlgoritmoYVerificarFirma,
   verificarYRegistrarFirmaDnie,
 } from './dnieFirma.service.js';
+import {
+  consultarEstadoLectorWindows,
+  firmarBytesConWindowsKsp,
+  leerTarjetaDnieWindows,
+} from './lectorWindowsPcSc.service.js';
+import type { DniePreparationStore } from './dniePreparation.store.js';
 
 const esquemaPreparar = z.object({
   expedienteId: z.string().uuid(),
@@ -24,24 +39,56 @@ const esquemaRegistrar = z.object({
   proveedor: z.string().optional(),
 });
 
-export function crearRouterDnieFirma(pool: Pool): Router {
+const esquemaPruebaCriptografica = z.object({
+  thumbprint: z
+    .string()
+    .trim()
+    .regex(/^[0-9a-fA-F]{40,64}$/, 'El thumbprint debe ser hexadecimal válido.')
+    .optional(),
+});
+
+const esquemaBridgeFirmar = z.object({
+  hashSha256: z.string().trim().regex(/^[0-9a-fA-F]{64}$/, 'Hash SHA-256 inválido.'),
+  certificadoId: z.string().trim().min(1).max(200).optional(),
+  thumbprint: z
+    .string()
+    .trim()
+    .regex(/^[0-9a-fA-F]{40,64}$/, 'Thumbprint inválido.')
+    .optional(),
+});
+
+function esLaboratorioHardwareLocal(): boolean {
+  return (
+    process.env.SIGD_LAB_MODE === 'true' &&
+    process.env.NODE_ENV !== 'production' &&
+    process.env.APP_ENV !== 'production'
+  );
+}
+
+export function crearRouterDnieFirma(pool: Pool, prepStore?: DniePreparationStore): Router {
   const router = Router();
 
   /**
    * POST /api/v1/firma/dnie/preparar
-   * Prepara el contexto y hash canónico del documento para firma con DNIe.
+   * Exige Bearer JWT vigente, contexto INSTITUCIONAL del token (sin cabeceras cliente),
+   * facultad de firma verificada en BD y custodia/estado EN_FIRMA sobre el expediente.
    */
   router.post('/preparar', async (req: Request, res: Response) => {
+    const actor = await autenticarActorDocuCore(pool, req, { requiereFacultadFirma: true });
+    setUsuarioId(actor.idUsuario);
+
     const datos = esquemaPreparar.parse(req.body);
-    const identidad = resolverIdentidad(req);
-    const contextoActor = (req.get('x-contexto-activo') ?? req.get('x-contexto') ?? 'INSTITUCIONAL').toUpperCase();
+    await validarCustodiaYEstadoExpediente(pool, actor, datos.expedienteId, {
+      exigirEstadoEnFirma: true,
+    });
 
     const resultado = await prepararFirmaDnie(
       pool,
       datos,
-      identidad.idUsuario,
-      contextoActor,
-      identidad.roles,
+      actor.idUsuario,
+      actor.contexto,
+      actor.roles,
+      prepStore,
     );
 
     res.status(200).json(resultado);
@@ -52,18 +99,330 @@ export function crearRouterDnieFirma(pool: Pool): Router {
    * Verifica criptográficamente la firma X.509 y registra la evidencia canónica.
    */
   router.post('/verificar-y-registrar', async (req: Request, res: Response) => {
+    const actor = await autenticarActorDocuCore(pool, req, { requiereFacultadFirma: true });
+    setUsuarioId(actor.idUsuario);
+
     const datos = esquemaRegistrar.parse(req.body);
-    const identidad = resolverIdentidad(req);
-    const contextoActor = (req.get('x-contexto-activo') ?? req.get('x-contexto') ?? 'INSTITUCIONAL').toUpperCase();
+    await validarCustodiaYEstadoExpediente(pool, actor, datos.expedienteId, {
+      exigirEstadoEnFirma: true,
+    });
 
     const resultado = await verificarYRegistrarFirmaDnie(
       pool,
       datos,
-      identidad.idUsuario,
-      contextoActor,
+      actor.idUsuario,
+      actor.contexto,
+      prepStore,
     );
 
     res.status(201).json(resultado);
+  });
+
+  /**
+   * GET /api/v1/firma/dnie/estado-lector
+   * Sondeo nativo de Windows PC/SC (winscard.dll) + almacén X.509 CurrentUser\My.
+   */
+  router.get('/estado-lector', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const actor = await autenticarActorDocuCore(pool, req, { soloLectura: true });
+      setUsuarioId(actor.idUsuario);
+      const estado = await consultarEstadoLectorWindows();
+      res.status(200).json(estado);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /**
+   * GET /api/v1/firma/dnie/leer-tarjeta
+   * Lee certificado público en chip PC/SC sin PIN y lo cruza con sigd_auth.persona si existe.
+   */
+  router.get('/leer-tarjeta', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const actor = await autenticarActorDocuCore(pool, req, { soloLectura: true });
+      setUsuarioId(actor.idUsuario);
+
+      const dniQuery = typeof req.query.dni === 'string' ? req.query.dni.trim() : '';
+      if (dniQuery && !/^\d{6,8}$/.test(dniQuery)) {
+        throw new ValidationError({
+          invalidParams: [
+            {
+              name: 'dni',
+              reason: 'El filtro opcional debe contener 6 dígitos (CAN) u 8 dígitos (DNI).',
+            },
+          ],
+        });
+      }
+
+      const lectura = await leerTarjetaDnieWindows(dniQuery || undefined);
+      if (lectura.titular?.dni) {
+        const resPadron = await pool.query<{
+          nombres: string | null;
+          apellidos: string | null;
+          fecha_nacimiento: string | null;
+          sexo: string | null;
+          correo: string | null;
+          telefono: string | null;
+          roles_institucionales: string | null;
+        }>(
+          `SELECT pn.nombres,
+                  pn.apellidos,
+                  pn.fecha_nacimiento::text AS fecha_nacimiento,
+                  pn.sexo,
+                  pn.correo,
+                  pn.telefono,
+                  (SELECT string_agg(DISTINCT rs.nombre, ', ' ORDER BY rs.nombre)
+                     FROM sigd_auth.cuenta_usuario cu
+                     JOIN sigd_org.usuario_rol ur ON ur.id_usuario = cu.id_usuario
+                     JOIN sigd_org.rol_sistema rs ON rs.rol_id = ur.rol_id
+                    WHERE cu.id_persona = p.id_persona
+                      AND ur.vigente_desde <= clock_timestamp()
+                      AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > clock_timestamp())
+                  ) AS roles_institucionales
+             FROM sigd_auth.persona p
+             LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = p.id_persona
+            WHERE p.tipo = 'NATURAL'
+              AND p.id_documento = $1
+            LIMIT 1`,
+          [lectura.titular.dni],
+        );
+
+        const row = resPadron.rows[0];
+        if (row) {
+          lectura.titular.encontradoEnPadron = true;
+          lectura.titular.rolInstitucional = row.roles_institucionales || 'Persona registrada en SIGD';
+          if (!lectura.titular.nombres && row.nombres) lectura.titular.nombres = row.nombres;
+          if (!lectura.titular.correo && row.correo) lectura.titular.correo = row.correo;
+          if (!lectura.titular.celular && row.telefono) lectura.titular.celular = row.telefono;
+          if (!lectura.titular.fechaNacimiento && row.fecha_nacimiento) {
+            lectura.titular.fechaNacimiento = row.fecha_nacimiento;
+          }
+          if (!lectura.titular.sexo && row.sexo) lectura.titular.sexo = row.sexo;
+        } else {
+          lectura.titular.encontradoEnPadron = false;
+        }
+      }
+
+      res.status(200).json(lectura);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /**
+   * POST /api/v1/firma/dnie/prueba-criptografica
+   * Firma un desafío efímero mediante Windows KSP (solicita PIN al usuario vía CredUI).
+   */
+  router.post('/prueba-criptografica', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const actor = await autenticarActorDocuCore(pool, req);
+      setUsuarioId(actor.idUsuario);
+
+      const parse = esquemaPruebaCriptografica.safeParse(req.body ?? {});
+      if (!parse.success) {
+        throw new ValidationError({
+          invalidParams: parse.error.issues.map((i) => ({
+            name: i.path.join('.') || 'body',
+            reason: i.message,
+          })),
+        });
+      }
+
+      const desafio = `SIGD-KSP-TEST|${actor.idUsuario}|${crypto.randomUUID()}|${new Date().toISOString()}`;
+      const firmado = await firmarBytesConWindowsKsp({
+        payloadBytes: Buffer.from(desafio, 'utf8'),
+        thumbprint: parse.data.thumbprint,
+      });
+
+      const certObj = new crypto.X509Certificate(firmado.certificadoPem);
+      const firmaOk = validarAlgoritmoYVerificarFirma(
+        firmado.hashSha256,
+        firmado.firmaB64,
+        certObj,
+        firmado.algoritmo,
+      );
+      if (!firmaOk) {
+        throw new AppError({
+          status: 422,
+          code: 'FIRMA_HARDWARE_NO_VERIFICABLE',
+          message: 'La firma devuelta por el chip no superó la verificación criptográfica RSA-SHA256.',
+        });
+      }
+
+      if (esLaboratorioHardwareLocal()) {
+        DnieTrustStore.registrarThumbprintHardwareVerificado(firmado.thumbprint);
+      }
+
+      res.status(200).json({
+        ok: true,
+        lectorNombre: firmado.lectorNombre,
+        instanciaUsbActiva: firmado.instanciaUsbActiva,
+        desafio,
+        hashSha256: firmado.hashSha256,
+        algoritmo: firmado.algoritmo,
+        autoridadCertificadora: firmado.issuer,
+        thumbprintCa: certObj.fingerprint256.replace(/:/g, '').toLowerCase(),
+        estadoVerificacion: 'VERIFICADA_RSA_SHA256_WINDOWS_KSP',
+        fechaPrueba: new Date().toISOString(),
+        firmaBase64Local: firmado.firmaB64,
+        firmante: {
+          dni: firmado.dni,
+          nombre: firmado.nombreCompleto,
+          certificadoThumbprint: firmado.thumbprint,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /**
+   * GET /api/v1/firma/dnie/bridge/estado
+   * Contrato compatible con LocalBridgeDniProvider del frontend.
+   */
+  router.get('/bridge/estado', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const actor = await autenticarActorDocuCore(pool, req, { soloLectura: true });
+      setUsuarioId(actor.idUsuario);
+
+      const estado = await consultarEstadoLectorWindows();
+      let estadoBridge:
+        | 'LECTOR_NO_PRESENTE'
+        | 'LECTOR_PRESENTE_SIN_TARJETA'
+        | 'TARJETA_PRESENTE'
+        | 'CERTIFICADO_VALIDO'
+        | 'BRIDGE_NO_DISPONIBLE' = 'LECTOR_NO_PRESENTE';
+
+      if (estado.estado === 'ENTORNO_SIN_PCSC_WINDOWS') {
+        estadoBridge = 'BRIDGE_NO_DISPONIBLE';
+      } else if (estado.estado === 'LECTOR_NO_PRESENTE') {
+        estadoBridge = 'LECTOR_NO_PRESENTE';
+      } else if (estado.estado === 'CERTIFICADO_VALIDO') {
+        estadoBridge = 'CERTIFICADO_VALIDO';
+      } else if (estado.estado === 'TARJETA_PRESENTE') {
+        estadoBridge = 'TARJETA_PRESENTE';
+      } else {
+        estadoBridge = 'LECTOR_PRESENTE_SIN_TARJETA';
+      }
+
+      res.status(200).json({
+        estado: estadoBridge,
+        mensaje: estado.mensaje,
+        lectorNombre: estado.lectorNombre ?? undefined,
+        tarjetaDetectada: estado.tarjetaDetectada,
+        certificados: estado.certificados.map((c) => ({
+          id: c.id,
+          subject: c.subject,
+          issuer: c.issuer,
+          serialNumber: c.serialNumber,
+          thumbprint: c.thumbprint,
+          validFrom: c.validFrom,
+          validTo: c.validTo,
+          dni: c.dni,
+          nombreCompleto: c.nombreCompleto,
+          algoritmo: c.algoritmo,
+          esVigente: c.esVigente,
+          pem: c.pem,
+        })),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /**
+   * POST /api/v1/firma/dnie/bridge/firmar
+   * Contrato compatible con LocalBridgeDniProvider.firmarHash(hashHex, certId).
+   * Firma los 32 bytes crudos del hashSha256 mediante Windows SmartCard KSP (CredUI PIN nativo).
+   */
+  router.post('/bridge/firmar', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const actor = await autenticarActorDocuCore(pool, req, { requiereFacultadFirma: true });
+      setUsuarioId(actor.idUsuario);
+
+      const parse = esquemaBridgeFirmar.safeParse(req.body);
+      if (!parse.success) {
+        throw new ValidationError({
+          invalidParams: parse.error.issues.map((i) => ({
+            name: i.path.join('.') || 'body',
+            reason: i.message,
+          })),
+        });
+      }
+
+      const thumbObjetivo =
+        parse.data.thumbprint?.toLowerCase() ??
+        (parse.data.certificadoId && /^[0-9a-f]{40,64}$/i.test(parse.data.certificadoId)
+          ? parse.data.certificadoId.toLowerCase()
+          : undefined);
+
+      // Validar titularidad DNI ANTES de disparar el diálogo de PIN de Windows (evita consumir intentos de PIN).
+      const estadoPre = await consultarEstadoLectorWindows();
+      if (!estadoPre.lectorConectado || !estadoPre.tarjetaDetectada || estadoPre.certificados.length === 0) {
+        throw new AppError({
+          status: 409,
+          code: estadoPre.lectorConectado ? 'TARJETA_DNIE_NO_INSERTADA' : 'LECTOR_NO_DETECTADO',
+          message: estadoPre.mensaje,
+        });
+      }
+
+      const certSeleccionado =
+        estadoPre.certificados.find((c) => thumbObjetivo && c.thumbprint.toLowerCase() === thumbObjetivo) ??
+        estadoPre.certificados.find((c) => c.esFirmaDnie) ??
+        estadoPre.certificados[0];
+
+      if (
+        !esModoLabCualquierDniHabilitado() &&
+        certSeleccionado?.dni &&
+        actor.numeroDocumento &&
+        certSeleccionado.dni !== actor.numeroDocumento.trim()
+      ) {
+        throw new AppError({
+          status: 422,
+          code: 'IDENTIDAD_NO_COINCIDE',
+          message: `El DNIe insertado (${certSeleccionado.dni}) no coincide con el documento del usuario autenticado (${actor.numeroDocumento}).`,
+        });
+      }
+
+      const payloadBytes = Buffer.from(parse.data.hashSha256, 'hex');
+      const firmado = await firmarBytesConWindowsKsp({
+        payloadBytes,
+        thumbprint: certSeleccionado?.thumbprint ?? thumbObjetivo,
+      });
+
+      const certObj = new crypto.X509Certificate(firmado.certificadoPem);
+      const firmaValida = validarAlgoritmoYVerificarFirma(
+        parse.data.hashSha256,
+        firmado.firmaB64,
+        certObj,
+        firmado.algoritmo,
+      );
+      if (!firmaValida) {
+        throw new AppError({
+          status: 422,
+          code: 'FIRMA_HARDWARE_NO_VERIFICABLE',
+          message: 'La firma generada por el lector no supera la verificación RSA-SHA256 local.',
+        });
+      }
+
+      if (esLaboratorioHardwareLocal()) {
+        DnieTrustStore.registrarThumbprintHardwareVerificado(firmado.thumbprint);
+      }
+
+      res.status(200).json({
+        hashSha256: parse.data.hashSha256.toLowerCase(),
+        firmaB64: firmado.firmaB64,
+        certificadoPem: firmado.certificadoPem,
+        algoritmo: firmado.algoritmo,
+        proveedor: 'WINDOWS_SMARTCARD_KSP',
+        thumbprint: firmado.thumbprint,
+        dniTitular: firmado.dni,
+        nombreTitular: firmado.nombreCompleto,
+        lectorNombre: firmado.lectorNombre,
+      });
+    } catch (error) {
+      next(error);
+    }
   });
 
   return router;

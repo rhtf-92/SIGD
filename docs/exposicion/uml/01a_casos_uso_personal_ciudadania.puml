@@ -1,0 +1,129 @@
+@startuml
+left to right direction
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam roundcorner 8
+skinparam packageStyle rectangle
+skinparam ArrowColor #1E3A8A
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam actor {
+  BackgroundColor #EFF6FF
+  BorderColor #0F294A
+  FontColor #0F294A
+  FontStyle bold
+}
+
+skinparam rectangle {
+  BackgroundColor #F8FAFC
+  BorderColor #CBD5E1
+  FontColor #0F294A
+  FontStyle bold
+}
+
+skinparam usecase {
+  BackgroundColor #FFFFFF
+  BorderColor #1D4ED8
+  FontColor #0F172A
+  ArrowColor #1D4ED8
+}
+
+skinparam note {
+  BackgroundColor #F1F5F9
+  BorderColor #64748B
+  FontColor #1E293B
+}
+
+title SIGD IESTP «SUIZA» — Diagrama 1A: Casos de Uso (Ciudadanía, Vínculos Académicos y Contexto Personal)
+
+' Actores sin herencias artificiales: todos operan sin privilegios internos salvo habilitación (ver 01B)
+actor "Ciudadano Externo\n(Sin Cuenta)" as Externo
+actor "Ciudadano Registrado" as Registrado
+actor "Postulante\n(Vínculo)" as Postulante
+actor "Estudiante Activo\n(Vínculo)" as Estudiante
+actor "Egresado\n(Vínculo)" as Egresado
+actor "Titulado\n(Vínculo)" as Titulado
+actor "Docente\n(Contexto Personal)" as DocentePers
+actor "Administrativo\n(Contexto Personal)" as AdminPers
+
+rectangle "SIGD — Portal Público y Contexto PERSONAL (Sin acceso a bandejas internas)" as SistemaPersonal {
+  usecase "UC-01\nRegistro de Cuenta\ny Verificación Persona" as UC_REG
+  usecase "UC-02\nIniciar Sesión\n(Argon2id + JWT ctx/tv)" as UC_LOGIN
+  usecase "UC-03\nRadicar en Mesa de\nPartes Digital (TUPA)" as UC_MPD
+  usecase "UC-03a\nVerificar Correo con\nCódigo OTP SMTP" as UC_OTP
+  usecase "UC-04\nPagar Orden TUPA\n(Pasarela / Recibo)" as UC_PAGO
+  usecase "UC-05\nConsultar Estado por\nCUT + DNI (Sin Cuenta)" as UC_CUT
+  usecase "UC-06\nDescargar Comprobante /\nTicket Recojo PDF" as UC_TICKET_PDF
+  usecase "UC-07\nEntrega Digital Segura\n(Enlace Temporal + DNI)" as UC_ENT_DIG
+  usecase "UC-08\nRecojo Presencial\n(DNI o Carta Poder)" as UC_RECOJO
+  usecase "UC-09\nGestionar Mis Trámites\nPersonales y Subsanación" as UC_MIS_TRAM
+  usecase "UC-10\nConsultar Casilla Electrónica\ny Confirmar Acuse" as UC_CASILLA
+  usecase "UC-11\nConmutar a Contexto\nINSTITUCIONAL\n(Solo si tiene Habilitación)" as UC_SWITCH
+}
+
+' Relaciones de Ciudadano Externo (Sin Cuenta)
+Externo --> UC_REG
+Externo --> UC_MPD
+Externo --> UC_PAGO
+Externo --> UC_CUT
+Externo --> UC_TICKET_PDF
+Externo --> UC_ENT_DIG
+Externo --> UC_RECOJO
+
+UC_MPD ..> UC_OTP : <<extend>>\nsi elige entrega digital
+
+' Relaciones de Cuentas Personales y Vínculos Académicos
+Registrado --> UC_LOGIN
+Registrado --> UC_MPD
+Registrado --> UC_PAGO
+Registrado --> UC_CUT
+Registrado --> UC_MIS_TRAM
+Registrado --> UC_CASILLA
+Registrado --> UC_RECOJO
+
+Postulante --> UC_LOGIN
+Postulante --> UC_MPD
+Postulante --> UC_MIS_TRAM
+Postulante --> UC_CASILLA
+
+Estudiante --> UC_LOGIN
+Estudiante --> UC_MPD
+Estudiante --> UC_MIS_TRAM
+Estudiante --> UC_CASILLA
+
+Egresado --> UC_LOGIN
+Egresado --> UC_MPD
+Egresado --> UC_MIS_TRAM
+Egresado --> UC_CASILLA
+Egresado --> UC_SWITCH
+
+Titulado --> UC_LOGIN
+Titulado --> UC_MPD
+Titulado --> UC_MIS_TRAM
+Titulado --> UC_CASILLA
+
+DocentePers --> UC_LOGIN
+DocentePers --> UC_MPD
+DocentePers --> UC_MIS_TRAM
+DocentePers --> UC_CASILLA
+DocentePers --> UC_SWITCH
+
+AdminPers --> UC_LOGIN
+AdminPers --> UC_MPD
+AdminPers --> UC_MIS_TRAM
+AdminPers --> UC_CASILLA
+AdminPers --> UC_SWITCH
+
+note right of Egresado
+  Regla implementada en IdentiCore/OrganiCore:
+  Los vínculos académicos (Postulante, Estudiante,
+  Egresado, Titulado) y laborales en CONTEXTO PERSONAL
+  NO otorgan acceso a bandejas institucionales.
+  Solo una habilitación laboral ACTIVA y vigente
+  desbloquea UC-11 (ver Diagrama 1B).
+end note
+
+@enduml

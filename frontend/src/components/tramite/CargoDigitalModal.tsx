@@ -11,12 +11,14 @@ export interface CargoDigitalModalProps {
   isOpen: boolean;
   onClose: () => void;
   cargo: CargoModalPayload;
+  onDescargarFut?: () => void;
 }
 
 export default function CargoDigitalModal({
   isOpen,
   onClose,
   cargo,
+  onDescargarFut,
 }: CargoDigitalModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const [copiado, setCopiado] = useState(false);
@@ -250,6 +252,15 @@ export default function CargoDigitalModal({
           >
             Descargar Cargo Digital (PDF)
           </button>
+          {onDescargarFut && (
+            <button
+              type="button"
+              onClick={onDescargarFut}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+            >
+              Descargar FUT (PDF)
+            </button>
+          )}
           <button
             type="button"
             onClick={handleAccederCasilla}

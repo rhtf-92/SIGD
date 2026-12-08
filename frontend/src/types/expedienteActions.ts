@@ -1,4 +1,5 @@
 import type { QueryKey } from "@tanstack/react-query";
+import type { AcuseRecepcionDto, ProveidoEmitidoResumenDto } from "../services/derivacionInteligente.service";
 
 /** Datos de interfaz, NO DTO de transporte: los DTO canónicos aún no existen. */
 export interface ExpedienteAccionReferencia {
@@ -20,16 +21,28 @@ export interface SolicitudDerivacion {
   readonly unidadDestinoId: string;
   readonly proveido: string;
   readonly justificacion_desviacion?: string;
+  readonly generar_proveido_automatico?: boolean;
+  readonly asunto_proveido?: string;
+  readonly destinatario_nombre?: string | null;
+  readonly destinatario_cargo?: string | null;
+  readonly documento_interno_id?: string;
+  readonly version_documental_esperada?: number;
+  readonly sha256_documento_esperado?: string;
+  readonly clave_idempotencia?: string;
 }
 
 export interface SolicitudRecepcion {
   readonly expediente: ExpedienteAccionReferencia;
+  readonly observacion_recepcion?: string;
+  readonly clave_idempotencia?: string;
 }
 
 export interface SolicitudAtencion {
   readonly expediente: ExpedienteAccionReferencia;
   readonly resultado_resumen: string;
   readonly observacion_interna?: string;
+  readonly es_inasistencia_nsp?: boolean;
+  readonly documento_interno_id?: string;
   readonly documento_respuesta_id?: string;
   readonly nombre_archivo?: string;
   readonly mime_type?: string;
@@ -38,6 +51,7 @@ export interface SolicitudAtencion {
 export interface SolicitudEnviarAFirma {
   readonly expediente: ExpedienteAccionReferencia;
   readonly motivo?: string;
+  readonly documento_interno_id?: string;
 }
 
 export interface SolicitudResolver {
@@ -53,6 +67,9 @@ export interface SolicitudArchivado {
   readonly balda: string;
   readonly caja: string;
   readonly observaciones?: string;
+  readonly documento_interno_id?: string;
+  readonly version_documental_esperada?: number;
+  readonly sha256_documento_esperado?: string;
 }
 
 export interface SolicitudObservacion {
@@ -71,8 +88,18 @@ export interface SolicitudAcumulacion {
   readonly motivo: string;
 }
 
-export interface ResultadoDerivacion { derivacionId: string; nuevoEstado: string }
-export interface ResultadoRecepcion { ok: boolean; expedienteId: string; nuevoEstado: string }
+export interface ResultadoDerivacion {
+  derivacionId: string;
+  nuevoEstado: string;
+  proveido_emitido?: ProveidoEmitidoResumenDto;
+}
+export interface ResultadoRecepcion {
+  ok: boolean;
+  expedienteId: string;
+  nuevoEstado: string;
+  movimientoId?: string | null;
+  acuse_recepcion?: AcuseRecepcionDto;
+}
 export interface ResultadoAtencion { ok: boolean; expedienteId: string; nuevoEstado: string }
 export interface ResultadoArchivado { ok: boolean; expedienteId: string; nuevoEstado: string }
 export interface ResultadoObservacion { estado: "OBSERVADO"; slaPaused: true }

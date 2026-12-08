@@ -8,6 +8,8 @@ import type { ServicioSlaRutaDoc } from './sla.service.js';
 import type { ServicioTrazabilidadRutaDoc } from './trazabilidad.service.js';
 import type { ActorRutaDoc } from './rutadoc.types.js';
 import { esIdExpediente } from './rutadoc.cursor.js';
+import type { Pool } from 'pg';
+import { registrarAuditoriaLecturaSiAuditor } from './derivacionInteligente.service.js';
 
 const ROLES_CCD = new Set(['ADMINISTRADOR', 'DIRECTOR', 'ESPECIALISTA', 'SECRETARIO', 'MESA_PARTES']);
 
@@ -15,6 +17,7 @@ export function crearControladorLecturasRutaDoc(
   actorProvider: ActorProviderRutaDoc,
   servicios: { trazabilidad: ServicioTrazabilidadRutaDoc; foliacion: ServicioFoliacionRutaDoc;
     sla: ServicioSlaRutaDoc; ccd: ServicioCcdRutaDoc },
+  opciones: { pool?: Pool } = {},
 ): { trazabilidad: RequestHandler; foliacion: RequestHandler; sla: RequestHandler; ccd: RequestHandler } {
   const actorAutenticado = async (req: Request): Promise<ActorRutaDoc> => {
     const actor = await actorProvider.obtenerActor(req);
@@ -40,7 +43,12 @@ export function crearControladorLecturasRutaDoc(
   return {
     trazabilidad: async (req, res) => {
       const actor = await actorAutenticado(req);
-      res.json(await servicios.trazabilidad.obtener(idDeRuta(req.params.id), actor));
+      const id = idDeRuta(req.params.id);
+      const resultado = await servicios.trazabilidad.obtener(id, actor);
+      if (opciones.pool) {
+        await registrarAuditoriaLecturaSiAuditor(opciones.pool, actor, id, 'trazabilidad_expediente');
+      }
+      res.json(resultado);
     },
     foliacion: async (req, res) => {
       const actor = await actorAutenticado(req);

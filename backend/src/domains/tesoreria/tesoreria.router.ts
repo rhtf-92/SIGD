@@ -5,6 +5,7 @@ import {
   verificarTokenAcceso,
   type ClaimsJwt,
 } from '../../core/auth/jwt.service.js';
+import { validarEstadoSesionJwt } from '../../core/auth/session-revocation.guard.js';
 import {
   ForbiddenError,
   UnauthorizedError,
@@ -29,29 +30,54 @@ export function crearRouterTesoreria(pool: Pool): Router {
   const router = Router();
   const service = new TesoreriaService(pool);
 
-  const autenticar = async (req: Request): Promise<{ claims: ClaimsJwt; idPersona?: string }> => {
+  const autenticar = async (
+    req: Request,
+    opciones: { exigirInstitucional?: boolean } = {},
+  ): Promise<{ claims: ClaimsJwt; idPersona?: string }> => {
     const token = extraerTokenBearer(req.get('authorization'));
     if (!token) {
       throw new UnauthorizedError({ detail: 'Token de autorización requerido.' });
     }
     const claims = verificarTokenAcceso(token);
 
-    // Resolver id_persona asociado a la cuenta de usuario para controles BOLA
-    const res = await pool.query<{ id_persona: string }>(
-      'SELECT id_persona::text FROM sigd_auth.cuenta_usuario WHERE id_usuario = $1::uuid LIMIT 1',
-      [claims.sub],
-    );
-    const idPersona = res.rows[0]?.id_persona;
+    if (opciones.exigirInstitucional && claims.ctx === 'PERSONAL') {
+      throw new ForbiddenError({
+        detail: 'La operación de tesorería requiere contexto operativo institucional.',
+      });
+    }
+
+    const estadoSesion = await validarEstadoSesionJwt(pool, claims, {
+      exigirInstitucional: opciones.exigirInstitucional,
+    });
+
+    let idPersona = estadoSesion?.idPersona ?? undefined;
+    if (!idPersona) {
+      const res = await pool.query<{ id_persona: string }>(
+        'SELECT id_persona::text FROM sigd_auth.cuenta_usuario WHERE id_usuario = $1::uuid LIMIT 1',
+        [claims.sub],
+      );
+      idPersona = res.rows[0]?.id_persona;
+    }
 
     return { claims, idPersona };
   };
 
-  const exigirRoles = (claims: ClaimsJwt, rolesPermitidos: readonly string[]): void => {
+  const exigirRoles = (
+    claims: ClaimsJwt,
+    rolesPermitidos: readonly string[],
+    opciones: { exigirInstitucional?: boolean } = {},
+  ): void => {
     const roles = claims.roles?.map((r) => r.toUpperCase()) ?? [];
     const tienePermiso = roles.some((r) => rolesPermitidos.includes(r));
     if (!tienePermiso) {
       throw new ForbiddenError({
         detail: `Acceso denegado. Se requiere uno de los siguientes roles: ${rolesPermitidos.join(', ')}.`,
+      });
+    }
+    const soloInstitucional = !rolesPermitidos.includes('CIUDADANO');
+    if ((soloInstitucional || opciones.exigirInstitucional) && claims.ctx === 'PERSONAL') {
+      throw new ForbiddenError({
+        detail: 'La operación de tesorería requiere contexto operativo institucional.',
       });
     }
   };
@@ -203,13 +229,13 @@ export function crearRouterTesoreria(pool: Pool): Router {
   // POST /api/v1/tesoreria/ordenes/:id/confirmar (Confirmación atómica de pago)
   router.post('/tesoreria/ordenes/:id/confirmar', async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const { claims } = await autenticar(req);
+      const { claims, idPersona } = await autenticar(req, { exigirInstitucional: true });
       exigirRoles(claims, ['TESORERIA']);
 
       const ordenPagoId = String(req.params.id);
       const datos = confirmarPagoSchema.parse(req.body);
 
-      const orden = await service.confirmarPago(ordenPagoId, datos, claims.sub);
+      const orden = await service.confirmarPago(ordenPagoId, datos, claims.sub, idPersona);
 
       res.status(200).json({
         ok: true,

@@ -367,25 +367,25 @@ describe('HeaderInstitucional — Segmentación Modular y Menús por Rol', () =>
       </MemoryRouter>
     );
 
-    const triggerMenu = screen.getByLabelText('Menú de cuenta y modo de operación');
+    const triggerMenu = screen.getByLabelText('Menú de cuenta y mi espacio');
     expect(triggerMenu).toBeInTheDocument();
     expect(triggerMenu).toHaveAttribute('aria-expanded', 'false');
 
     // Abre el menú de usuario
     await user.click(triggerMenu);
     expect(triggerMenu).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('Modo de operación')).toBeInTheDocument();
+    expect(screen.getByText('Mi espacio')).toBeInTheDocument();
 
     // Las opciones de contexto están disponibles dentro del menú
-    const botonPersonal = screen.getByRole('menuitem', { name: /Personal/i });
+    const botonPersonal = screen.getByRole('menuitem', { name: /Trámites personales/i });
     expect(botonPersonal).toBeInTheDocument();
 
-    // Al hacer clic en Personal, se invoca cambiarContexto('PERSONAL')
+    // Al hacer clic en Trámites personales, se invoca cambiarContexto('PERSONAL')
     await user.click(botonPersonal);
     expect(cambiarContextoMock).toHaveBeenCalledWith('PERSONAL');
   });
 
-  it('usuario en contexto PERSONAL con múltiples contextos: preserva nombre real, no muestra "Mi cuenta" en el botón principal y exhibe "Mis trámites personales"', async () => {
+  it('usuario en contexto PERSONAL con múltiples contextos: preserva nombre real, no muestra "Mi cuenta" en el botón principal y exhibe "Trámites personales"', async () => {
     const userEventModule = await import('@testing-library/user-event');
     const user = userEventModule.default.setup();
 
@@ -415,20 +415,21 @@ describe('HeaderInstitucional — Segmentación Modular y Menús por Rol', () =>
 
     // En el botón principal debe mostrar el nombre real del usuario, no "Mi cuenta"
     expect(screen.getByText('Dr. Roberto Director')).toBeInTheDocument();
-    // Subtexto debe ser exactamente "Mis trámites personales"
-    expect(screen.getByText('Mis trámites personales')).toBeInTheDocument();
+    // Subtexto debe ser exactamente "Trámites personales"
+    expect(screen.getByText('Trámites personales')).toBeInTheDocument();
     // No debe mostrar rol institucional ni área cuando el contexto es PERSONAL
     expect(screen.queryByText('DIRECTOR')).not.toBeInTheDocument();
 
-    // Al desplegar el menú, deben figurar las etiquetas exactas
-    const triggerMenu = screen.getByLabelText('Menú de cuenta y modo de operación');
+    // Al desplegar el menú, deben figurar las etiquetas claras de Mi espacio
+    const triggerMenu = screen.getByLabelText('Menú de cuenta y mi espacio');
     await user.click(triggerMenu);
 
-    expect(screen.getByText('Funciones de mi cargo')).toBeInTheDocument();
-    expect(screen.getAllByText('Mis trámites personales').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('Mi espacio')).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /Gestión institucional/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /Trámites personales/i })).toBeInTheDocument();
   });
 
-  it('usuario con un solo contexto: no muestra selector de modo de operación en ningún estado', () => {
+  it('usuario con un solo contexto: no muestra selector de Mi espacio en ningún estado', () => {
     useAuthStore.setState({
       accessToken: 'jwt-single-ctx',
       refreshToken: null,
@@ -451,7 +452,7 @@ describe('HeaderInstitucional — Segmentación Modular y Menús por Rol', () =>
       </MemoryRouter>
     );
 
-    expect(screen.queryByLabelText('Menú de cuenta y modo de operación')).not.toBeInTheDocument();
-    expect(screen.queryByText('Modo de operación')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Menú de cuenta y mi espacio')).not.toBeInTheDocument();
+    expect(screen.queryByText('Mi espacio')).not.toBeInTheDocument();
   });
 });

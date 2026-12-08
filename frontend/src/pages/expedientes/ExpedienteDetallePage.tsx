@@ -1,12 +1,14 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { useExpedienteTimeline } from "../../hooks/useExpedienteTimeline";
 import { useRutaDocDetalle } from "./rutadoc/useRutaDocDetalle";
 import { useContextoTupa } from "./rutadoc/useContextoTupa";
 import { rutaDoc } from "./rutadoc/rutadoc.service";
 import type { DocumentoAdjuntoDto, SolicitanteResumenDto } from "./rutadoc/rutadoc.dto";
-import RutaDocEstado, { FechaRutaDoc, IdentificadorRutaDoc } from "./rutadoc/RutaDocEstado";
+import RutaDocEstado, { FechaRutaDoc } from "./rutadoc/RutaDocEstado";
+import { AREAS_INSTITUCIONALES } from "../../utils/areaPresentacion";
+import { etiquetaExpediente, formatearFechaLima } from "../../utils/expedientePresentacion";
 import RutaDocTimeline from "./rutadoc/RutaDocTimeline";
 import RutaDocFoliacion from "./rutadoc/RutaDocFoliacion";
 import RutaDocSla from "./rutadoc/RutaDocSla";
@@ -20,7 +22,27 @@ import EnviarAFirmaModal from "../../components/expedientes/EnviarAFirmaModal";
 import ResolverModal from "../../components/expedientes/ResolverModal";
 import ArchivadoModal from "../../components/expedientes/ArchivadoModal";
 import AsignacionModal from "../../components/expedientes/AsignacionModal";
+import ObservacionDevolucionInternaPanel from "../../components/expedientes/ObservacionDevolucionInternaPanel";
 import ExpedienteActionToast from "../../components/expedientes/ExpedienteActionToast";
+import RecorridoTramiteStepper from "../../components/expedientes/RecorridoTramiteStepper";
+import PanelFlujoOperativoSuiza from "../../components/expedientes/PanelFlujoOperativoSuiza";
+import CentroIdiomasFlujoPanel from "../../components/expedientes/CentroIdiomasFlujoPanel";
+import { obtenerFichaNormativaProcedimiento } from "../../data/jerarquiaNormativaIes";
+import { ModalVistaPreviaPdf } from "../../components/documentos/ModalVistaPreviaPdf";
+import { CertificadoEstudiosPanel } from "../../components/documentos/CertificadoEstudiosPanel";
+import {
+  motorDocumentalKeys,
+  useContextoDocumentalExpediente,
+  useListarDocumentosInstitucionales,
+  useVincularExpedienteDocumento,
+  type DocumentoExpedienteResumenDto,
+} from "../../services/motorDocumental.service";
+import {
+  abrirBlobPdfEnNuevaPestana,
+  descargarAcuseRecepcionPdf,
+  descargarProveidoDerivacionPdf,
+  obtenerContextoDerivacionInteligente,
+} from "../../services/derivacionInteligente.service";
 import { ReciboPagoPrintable } from "../../components/tesoreria/ReciboPagoPrintable";
 import { useExpedienteActions } from "../../hooks/useExpedienteActions";
 import { servicioExpedienteActionsReal } from "../../api/expedienteActions";
@@ -110,34 +132,47 @@ function humanizarClasificacion(clasificacion?: string): string {
 function formatoNombre(nombre?: string | null): string {
   if (!nombre) return "Administrado";
   return nombre
-    .toLowerCase()
     .split(" ")
-    .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+    .map((p) => {
+      if (!p) return "";
+      if (p.startsWith("[") && p.endsWith("]")) return p.toUpperCase();
+      return p.charAt(0).toUpperCase() + p.slice(1).toLowerCase();
+    })
     .join(" ");
 }
 
-function formatearFechaLarga(fechaStr?: string): string {
-  if (!fechaStr) return "No disponible";
-  const f = new Date(fechaStr);
-  if (isNaN(f.getTime())) return fechaStr;
-  return f.toLocaleDateString("es-PE", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+function formatearFechaLarga(fechaStr?: string | null): string {
+  return formatearFechaLima(fechaStr, true);
 }
 
-function formatearFechaCorta(fechaStr?: string): string {
-  if (!fechaStr) return "No disponible";
-  const f = new Date(fechaStr);
-  if (isNaN(f.getTime())) return fechaStr;
-  return f.toLocaleDateString("es-PE", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
+function formatearFechaCorta(fechaStr?: string | null): string {
+  return formatearFechaLima(fechaStr, false);
+}
+
+const ETIQUETAS_BLOQUEO_DOCUCORE: Record<string, string> = {
+  SIN_INFORME_TECNICO_VINCULADO: "Sin informe técnico vinculado",
+  ACTUACION_ATENCION_RUTADOC_PENDIENTE: "Atención técnica pendiente en RutaDoc",
+};
+
+function humanizarPoliticaModo(modo: string): string {
+  if (modo === "OBLIGATORIO") return "Obligatorio";
+  if (modo === "OPCIONAL") return "Opcional";
+  if (modo === "NO_REQUIERE") return "No requiere";
+  return etiquetaExpediente(modo);
+}
+
+function humanizarClasificacionDocumentoAdjunto(doc: DocumentoAdjuntoDto): string {
+  if (doc.categoriaDocumental && doc.tipoDocumental) {
+    return doc.tipoDocumental;
+  }
+  const nombre = doc.nombreArchivo.toLowerCase();
+  if (nombre.startsWith("cargo_")) return "Cargo de Recepción";
+  if (nombre.startsWith("orden_pago") || nombre.startsWith("orden-pago")) return "Orden de Pago";
+  if (nombre.includes("comprobante") || nombre.includes("voucher") || nombre.includes("recibo")) return "Comprobante de Pago";
+  if (/^fut[\s._-]|^solicitud[\s._-]/.test(nombre)) return "FUT / Solicitud";
+  if (nombre.startsWith("respaldo") || nombre.startsWith("anexo")) return "Anexo / Documento Sustento";
+  if (doc.tipoDocumental && doc.tipoDocumental !== "Acta Institucional") return doc.tipoDocumental;
+  return "Documento del Expediente";
 }
 
 export default function ExpedienteDetallePage() {
@@ -315,8 +350,11 @@ export default function ExpedienteDetallePage() {
      usuario.perfiles?.includes("GESTOR_RECEPCION_DOCUMENTAL"))
   );
 
+  const navigate = useNavigate();
   const [modal, setModal] = useState<"derivacion" | "observacion" | "subsanacion" | "acumulacion" | "atender" | "enviar-a-firma" | "resolver" | "archivar" | "asignacion" | null>(null);
+  const [modoAtencionModal, setModoAtencionModal] = useState<"dictamen" | "nsp">("dictamen");
   const [verRequisitos, setVerRequisitos] = useState(false);
+  const [documentoPdfPreview, setDocumentoPdfPreview] = useState<DocumentoExpedienteResumenDto | null>(null);
 
   const requisitosQuery = useQuery({
     queryKey: ["tramites", id, "requisitos"],
@@ -375,6 +413,48 @@ export default function ExpedienteDetallePage() {
     staleTime: 60_000,
   });
 
+  const [verAsociarDocAutonomo, setVerAsociarDocAutonomo] = useState(false);
+
+  useEffect(() => {
+    setVerAsociarDocAutonomo(false);
+    setDocAutonomoSeleccionado("");
+    setAvisoVinculacionDoc(null);
+  }, [id]);
+
+  const esSoloAdminTechDetalle = Boolean(
+    usuario &&
+      (usuario.rol === "ADMINISTRADOR" || usuario.perfiles?.includes("ADMINISTRADOR_SIGD")) &&
+      !tieneRolOperativo &&
+      !usuario.perfiles?.includes("AUDITOR_INSTITUCIONAL"),
+  );
+  const contextoDocumentalQuery = useContextoDocumentalExpediente(
+    id,
+    Boolean(id && isSuccess && puedeOperar && !esTitular),
+  );
+  const derivacionInteligenteQuery = useQuery({
+    queryKey: ["rutadoc", id, "derivacion-inteligente"],
+    queryFn: ({ signal }) => obtenerContextoDerivacionInteligente(id!, signal),
+    enabled: Boolean(id && isSuccess && esContextoInstitucional && !esTitular && !esSoloAdminTechDetalle),
+    staleTime: 10_000,
+    retry: false,
+  });
+  const derivacionEntrante = derivacionInteligenteQuery.data?.derivacion_entrante ?? null;
+  const documentosAutonomosQuery = useListarDocumentosInstitucionales(
+    { alcance: "AUTONOMOS" },
+    Boolean(
+      id &&
+      isSuccess &&
+      detalleData &&
+      !["RESUELTO", "ARCHIVADO"].includes(detalleData.estadoActual) &&
+      puedeOperar &&
+      !esTitular &&
+      verAsociarDocAutonomo
+    ),
+  );
+  const vincularDocumentoMutation = useVincularExpedienteDocumento();
+  const [docAutonomoSeleccionado, setDocAutonomoSeleccionado] = useState("");
+  const [avisoVinculacionDoc, setAvisoVinculacionDoc] = useState<{ tipo: "ok" | "err"; texto: string } | null>(null);
+
   const asignacionQuery = useQuery({
     queryKey: ["rutadoc", id, "asignacion"],
     queryFn: async ({ signal }) => {
@@ -411,6 +491,8 @@ export default function ExpedienteDetallePage() {
         ["rutadoc", expId, "acumulaciones"],
         ["tramicore", expId, "tupa"],
         ["tramites", expId, "requisitos"],
+        motorDocumentalKeys.contextoExp(expId),
+        ["rutadoc", expId, "derivacion-inteligente"],
         ["rutadoc", "bandeja"],
       ]),
   });
@@ -809,18 +891,42 @@ export default function ExpedienteDetallePage() {
   // 1. Ubicación Actual y Nombres Institucionales (Sin UUIDs crudos)
   const resolverNombreArea = (areaId: string | null | undefined): string => {
     if (!areaId) return "Mesa de Partes";
-    if (areaId === "a0000000-0000-0000-0000-000000000001" || areaId === "SDA") {
-      return "Subdirección Académica";
-    }
-    if (areaId === "a0000000-0000-0000-0000-000000000002" || areaId === "DIR") {
-      return "Dirección General";
-    }
     if (detalleData?.areaActualId === areaId && detalleData?.areaActualNombre) {
       return detalleData.areaActualNombre;
     }
+    if (tupaResumen?.unidadResponsableId === areaId && tupaResumen?.unidadResponsableNombre) {
+      return tupaResumen.unidadResponsableNombre;
+    }
     const encontrada = unidadesQuery.data?.find((u) => u.id === areaId);
     if (encontrada) return encontrada.nombre;
-    return "Mesa de Partes";
+    const conocida = AREAS_INSTITUCIONALES.find((a) => a.id === areaId || a.codigo === areaId);
+    if (conocida) return conocida.nombre;
+    return "Unidad orgánica institucional";
+  };
+
+  const resolverCodigoArea = (areaId: string | null | undefined): string | null => {
+    if (!areaId) return "MP";
+    if (detalleData?.areaActualId === areaId && detalleData?.areaActualCodigo) {
+      return detalleData.areaActualCodigo;
+    }
+    if (tupaResumen?.unidadResponsableId === areaId && tupaResumen?.unidadResponsableCodigo) {
+      return tupaResumen.unidadResponsableCodigo;
+    }
+    const conocida = AREAS_INSTITUCIONALES.find((a) => a.id === areaId || a.codigo === areaId);
+    return conocida?.codigo ?? null;
+  };
+
+  const resolverEtiquetaArea = (
+    areaId: string | null | undefined,
+    nombreExplicito?: string | null,
+    codigoExplicito?: string | null,
+  ): string => {
+    const nombre = nombreExplicito || resolverNombreArea(areaId);
+    const codigo = codigoExplicito || resolverCodigoArea(areaId);
+    if (codigo && !nombre.includes(`(${codigo})`)) {
+      return `${nombre} (${codigo})`;
+    }
+    return nombre;
   };
 
   // Coherencia estricta con backend: custodia orgánica, asignación activa y estado FSM
@@ -918,6 +1024,22 @@ export default function ExpedienteDetallePage() {
   const puedeAsignar = capacidadesBackend?.asignar
     ? capacidadesBackend.asignar.habilitado
     : puedeAsignarFallback;
+
+  const fichaNormativaExpediente = useMemo(() => {
+    const cod = tupaResumen?.codigo || "";
+    const den = tupaResumen?.denominacion || detalleData?.asunto || "";
+    return obtenerFichaNormativaProcedimiento(cod, tupaResumen?.clasificacion, den);
+  }, [tupaResumen, detalleData?.asunto]);
+
+  const esTramiteIdiomas = useMemo(() => {
+    const cod = (tupaResumen?.codigo || "").toLowerCase().trim();
+    const den = (tupaResumen?.denominacion || detalleData?.asunto || "").toLowerCase().trim();
+    if (!cod && !den) return false;
+    return (
+      ["p1-fila-06", "p1-fila-07", "p1-fila-08", "p1-fila-09"].includes(cod) ||
+      /idioma|ingl[eé]s|portugu[eé]s/i.test(den)
+    );
+  }, [tupaResumen, detalleData?.asunto]);
 
   const flujoAtencion = resumen.data?.flujoAtencion ?? null;
   const requiereAtencionTecnica = Boolean(flujoAtencion?.requiereAtencionTecnica);
@@ -1045,13 +1167,15 @@ export default function ExpedienteDetallePage() {
     }
   };
 
+  const esEstadoConcluido =
+    detalleData?.estadoActual === "RESUELTO" || detalleData?.estadoActual === "ARCHIVADO";
   const accionesCandidatas = [
     {
       nombre: "Derivar",
       tipo: "derivacion" as const,
       visible: capacidadesBackend?.derivar
         ? capacidadesBackend.derivar.visible
-        : tieneFacultadDerivarFallback || !puedeOperar,
+        : !esEstadoConcluido && (tieneFacultadDerivarFallback || !puedeOperar),
       ayuda: capacidadesBackend?.derivar?.motivo
         ? capacidadesBackend.derivar.motivo
         : !puedeOperar
@@ -1075,7 +1199,7 @@ export default function ExpedienteDetallePage() {
     {
       nombre: "Observar",
       tipo: "observacion" as const,
-      visible: capacidadesBackend?.observar ? capacidadesBackend.observar.visible : true,
+      visible: capacidadesBackend?.observar ? capacidadesBackend.observar.visible : !esEstadoConcluido,
       ayuda: capacidadesBackend?.observar?.motivo
         ? capacidadesBackend.observar.motivo
         : !puedeOperar
@@ -1093,7 +1217,8 @@ export default function ExpedienteDetallePage() {
       tipo: "subsanacion" as const,
       visible: capacidadesBackend?.subsanar
         ? capacidadesBackend.subsanar.visible
-        : tienePermisoSubsanacion || debeUsarFallback,
+        : !esEstadoConcluido &&
+          (!resumen.data || (detalleData?.estadoActual === "OBSERVADO" && Boolean(tienePermisoSubsanacion || debeUsarFallback))),
       ayuda: capacidadesBackend?.subsanar?.motivo
         ? capacidadesBackend.subsanar.motivo
         : !tienePermisoSubsanacion
@@ -1109,7 +1234,7 @@ export default function ExpedienteDetallePage() {
       tipo: "asignacion" as const,
       visible: capacidadesBackend?.asignar
         ? capacidadesBackend.asignar.visible
-        : Boolean(puedeOperar && tieneFacultadAsignacion),
+        : !esEstadoConcluido && Boolean(puedeOperar && tieneFacultadAsignacion),
       ayuda: capacidadesBackend?.asignar?.motivo
         ? capacidadesBackend.asignar.motivo
         : !puedeOperar
@@ -1129,7 +1254,7 @@ export default function ExpedienteDetallePage() {
       tipo: "atender" as const,
       visible: capacidadesBackend?.atender
         ? capacidadesBackend.atender.visible
-        : Boolean(puedeOperar && tieneRolAtencion),
+        : !esEstadoConcluido && Boolean(puedeOperar && tieneRolAtencion),
       ayuda: capacidadesBackend?.atender?.motivo
         ? capacidadesBackend.atender.motivo
         : !puedeOperar
@@ -1157,7 +1282,7 @@ export default function ExpedienteDetallePage() {
       tipo: "enviar-a-firma" as const,
       visible: capacidadesBackend?.enviarAFirma
         ? capacidadesBackend.enviarAFirma.visible
-        : Boolean(puedeOperar && tieneFacultadDespacho && !esEspecialista),
+        : !esEstadoConcluido && Boolean(puedeOperar && tieneFacultadDespacho && !esEspecialista),
       ayuda: capacidadesBackend?.enviarAFirma?.motivo
         ? capacidadesBackend.enviarAFirma.motivo
         : !puedeOperar
@@ -1181,7 +1306,7 @@ export default function ExpedienteDetallePage() {
       tipo: "resolver" as const,
       visible: capacidadesBackend?.resolver
         ? capacidadesBackend.resolver.visible
-        : Boolean(puedeOperar && tieneFacultadFirmaResolucion),
+        : !esEstadoConcluido && Boolean(puedeOperar && tieneFacultadFirmaResolucion),
       ayuda: capacidadesBackend?.resolver?.motivo
         ? capacidadesBackend.resolver.motivo
         : !puedeResolver
@@ -1201,7 +1326,7 @@ export default function ExpedienteDetallePage() {
       tipo: "archivar" as const,
       visible: capacidadesBackend?.archivar
         ? capacidadesBackend.archivar.visible
-        : Boolean(puedeOperar && tieneRolArchivo),
+        : detalleData?.estadoActual === "RESUELTO" && Boolean(puedeOperar && tieneRolArchivo),
       ayuda: capacidadesBackend?.archivar?.motivo
         ? capacidadesBackend.archivar.motivo
         : !puedeOperar
@@ -1219,7 +1344,7 @@ export default function ExpedienteDetallePage() {
     {
       nombre: "Acumular",
       tipo: "acumulacion" as const,
-      visible: capacidadesBackend?.acumular ? capacidadesBackend.acumular.visible : true,
+      visible: capacidadesBackend?.acumular ? capacidadesBackend.acumular.visible : !esEstadoConcluido,
       ayuda: capacidadesBackend?.acumular?.motivo
         ? capacidadesBackend.acumular.motivo
         : !puedeOperar
@@ -1237,76 +1362,90 @@ export default function ExpedienteDetallePage() {
   const esAccionVisible = (tipo: (typeof accionesCandidatas)[number]["tipo"]) =>
     accionesCandidatas.some((accion) => accion.tipo === tipo && accion.visible);
 
-  const ubicacionActual = useMemo(() => {
-    if (detalleData?.estadoActual === "ARCHIVADO") {
-      return "Archivo Central (Custodia Física)";
-    }
-    if (detalleData?.estadoActual === "RESUELTO") {
-      return "Subdirección Académica / Casilla Ciudadana";
-    }
-    if (detalleData?.estadoActual === "EN_FIRMA") {
-      return "Dirección General (Despacho de Firma)";
-    }
-    if (detalleData?.estadoActual === "DERIVADO" || detalleData?.estadoActual === "EN_REVISION") {
-      return resolverNombreArea(detalleData.areaActualId);
-    }
-    // Si está en REGISTRADO o PAGO PENDIENTE: permanece en Mesa de Partes
-    return "Mesa de Partes";
+  const areaOrigenLabel = useMemo(() => {
+    const origenId = detalleData?.areaOrigenId ?? detalleData?.ultimoMovimiento?.areaOrigenId;
+    const origenNombre = detalleData?.areaOrigenNombre ?? detalleData?.ultimoMovimiento?.areaOrigenNombre;
+    if (origenNombre) return origenNombre;
+    return origenId ? resolverNombreArea(origenId) : null;
   }, [detalleData, unidadesQuery.data]);
 
-  const areaResponsable = useMemo(() => {
+  const ubicacionActual = useMemo(() => {
+    const areaActualLabel = resolverNombreArea(detalleData?.areaActualId);
     if (detalleData?.estadoActual === "ARCHIVADO") {
-      return "Archivo Central";
+      return "Archivo Central (Custodia Pasiva — Historial Inmutable)";
+    }
+    if (detalleData?.estadoActual === "RESUELTO") {
+      const entregaTxt = resumen.data?.estadoEntregaDetalle ?? detalleData?.estadoEntregaDetalle ?? "Resolución emitida";
+      return `${areaActualLabel} — ${entregaTxt}`;
     }
     if (detalleData?.estadoActual === "EN_FIRMA") {
-      return resolverNombreArea(detalleData.areaActualId) || "Dirección General";
+      return `${areaActualLabel} (Despacho de Firma)`;
     }
-    if (detalleData?.estadoActual === "DERIVADO" || detalleData?.estadoActual === "EN_REVISION" || detalleData?.estadoActual === "RESUELTO") {
-      return resolverNombreArea(detalleData.areaActualId);
+    if (detalleData?.estadoActual === "DERIVADO") {
+      return areaOrigenLabel && areaOrigenLabel !== areaActualLabel
+        ? `En tránsito hacia ${areaActualLabel} (desde ${areaOrigenLabel}) — Recepción pendiente`
+        : `En tránsito hacia ${areaActualLabel} — Recepción pendiente`;
     }
-    return "Mesa de Partes";
-  }, [detalleData, unidadesQuery.data]);
+    if (detalleData?.estadoActual === "EN_REVISION") {
+      return `Recibido — ${areaActualLabel} (Custodia activa)`;
+    }
+    if (detalleData?.estadoActual === "RECEPCIONADO" || detalleData?.estadoActual === "EN_CALIFICACION") {
+      return `Recibido — ${areaActualLabel}`;
+    }
+    if (detalleData?.estadoActual === "OBSERVADO" || detalleData?.estadoActual === "SUBSANADO") {
+      return `${areaActualLabel} (${detalleData.estadoActual === "OBSERVADO" ? "Observado" : "Subsanación pendiente de revisión"})`;
+    }
+    return areaActualLabel;
+  }, [detalleData, areaOrigenLabel, resumen.data?.estadoEntregaDetalle, unidadesQuery.data]);
 
   const responsableActual = useMemo(() => {
     if (detalleData?.estadoActual === "ARCHIVADO") {
-      return "Encargado de Archivo Central";
+      return "Archivo Central (Solo consulta)";
     }
+    const nombreAsignado =
+      asignacionActiva?.nombreCompleto ||
+      asignacionActiva?.personaNombre ||
+      detalleData?.usuarioAsignadoNombre;
     if (detalleData?.estadoActual === "RESUELTO") {
-      return "Secretario Académico / Director";
+      return nombreAsignado
+        ? `Emitido · Último asignado: ${nombreAsignado}`
+        : `${resolverNombreArea(detalleData?.areaActualId)} (Decisión emitida)`;
     }
     if (detalleData?.estadoActual === "EN_FIRMA") {
-      return "Director General (Titular con DNIe)";
+      return "Director General (Despacho de firma)";
     }
     if (detalleData?.estadoActual === "EN_REVISION") {
-      const nombreAsignado = asignacionActiva?.nombreCompleto || asignacionActiva?.personaNombre;
       if (nombreAsignado) {
-        return `${nombreAsignado} (Asignado)`;
+        return `${nombreAsignado} (Asignado vigente)`;
       }
-      return hayAsignacionActiva ? "Especialista asignado" : "Pendiente de asignación en área";
+      return hayAsignacionActiva ? "Especialista asignado" : `Pendiente de asignación en ${resolverNombreArea(detalleData?.areaActualId)}`;
     }
     if (detalleData?.estadoActual === "DERIVADO") {
-      return "Mesa de entrada / Despacho de área receptora";
+      return `Pendiente de recepción por ${resolverNombreArea(detalleData?.areaActualId)}`;
     }
     return "Operador de Mesa de Partes";
-  }, [detalleData, asignacionActiva, hayAsignacionActiva]);
+  }, [detalleData, asignacionActiva, hayAsignacionActiva, unidadesQuery.data]);
 
   const ultimaActuacion = useMemo(() => {
+    const mov = detalleData?.ultimoMovimiento;
     if (detalleData?.estadoActual === "ARCHIVADO") {
       return "Archivado formalmente en legajo institucional";
     }
     if (detalleData?.estadoActual === "RESUELTO") {
-      return "Acto administrativo emitido y depositado en Casilla";
+      return resumen.data?.estadoEntregaDetalle || "Acto administrativo emitido y firmado";
     }
     if (detalleData?.estadoActual === "EN_FIRMA") {
-      return "Remitido formalmente a Despacho de Dirección para emisión de resolución y firma digital DNIe";
+      return "Remitido formalmente a Despacho de Dirección para emisión de resolución y firma";
     }
     if (detalleData?.estadoActual === "EN_REVISION") {
-      return "Expediente recepcionado y en calificación técnica";
+      return `Recibido formalmente en ${resolverNombreArea(detalleData?.areaActualId)} y en atención`;
     }
     if (detalleData?.estadoActual === "DERIVADO") {
-      return detalleData?.areaActualId
-        ? `Derivado formalmente a ${resolverNombreArea(detalleData.areaActualId)}`
-        : "Derivado formalmente a la unidad orgánica correspondiente";
+      const dest = resolverNombreArea(detalleData?.areaActualId);
+      const motivoTxt = mov?.motivo ? ` (${mov.motivo})` : "";
+      return areaOrigenLabel && areaOrigenLabel !== dest
+        ? `Derivado de ${areaOrigenLabel} a ${dest} — En tránsito${motivoTxt}`
+        : `Derivado formalmente a ${dest} — En tránsito${motivoTxt}`;
     }
     if (pagoConfirmado) {
       return "Pago de derecho verificado y confirmado por Tesorería";
@@ -1322,7 +1461,11 @@ export default function ExpedienteDetallePage() {
       return "Trámite concluido (custodia pasiva definitiva)";
     }
     if (detalleData?.estadoActual === "RESUELTO") {
-      return "Inventariar y archivar legajo en custodia física";
+      const estadoEntrega = resumen.data?.estadoEntrega ?? detalleData?.estadoEntrega;
+      if (estadoEntrega === "PENDIENTE_ENTREGA" || estadoEntrega === "DISPONIBLE_PARA_ENTREGA") {
+        return resumen.data?.estadoEntregaDetalle ?? detalleData?.estadoEntregaDetalle ?? "Completar entrega o notificación al administrado antes de archivar";
+      }
+      return "Entrega registrada · Listo para inventario y archivo definitivo";
     }
     if (detalleData?.estadoActual === "EN_FIRMA") {
       if (evaluacionAcademicaPendiente) {
@@ -1334,10 +1477,10 @@ export default function ExpedienteDetallePage() {
       if (requiereAtencionTecnica) {
         if (!atencionTecnicaYaCompletada) {
           if (!estaEnAreaTecnica) {
-            return `Derivar a ${resolverNombreArea(areaResponsableTecnicaId)} (SDA) para evaluación académica`;
+            return `Derivar a ${resolverEtiquetaArea(areaResponsableTecnicaId)} para evaluación académica`;
           }
           if (!hayAsignacionEfectiva) {
-            return "Asignar especialista en Subdirección Académica";
+            return `Asignar especialista en ${resolverEtiquetaArea(areaResponsableTecnicaId)}`;
           }
           return "Registrar dictamen técnico (Especialista asignado)";
         }
@@ -1382,6 +1525,8 @@ export default function ExpedienteDetallePage() {
     estaEnAreaTecnica,
     hayAsignacionEfectiva,
     areaResponsableTecnicaId,
+    resumen.data?.estadoEntrega,
+    resumen.data?.estadoEntregaDetalle,
   ]);
 
   // Regla PM-5H-23 / PM-5H-24: Solo sugerir destino si proviene de configuración explícita verificable
@@ -1394,9 +1539,14 @@ export default function ExpedienteDetallePage() {
   const cantidadDocs = foliacionResumen?.cantidadDocumentos ?? detalleData?.resumenDocumentos?.cantidadDocumentos ?? documentosAdjuntos.length ?? 0;
   const foliosAsignados = foliacionResumen?.totalFolios ?? detalleData?.resumenDocumentos?.totalFolios ?? 0;
   const esFoliadoCompleto = foliacionResumen?.cantidadFoliados ? foliacionResumen.cantidadFoliados >= cantidadDocs : foliosAsignados > 0;
+  const areaResponsableConSigla = resolverEtiquetaArea(
+    detalleData?.estadoActual === "ARCHIVADO" ? null : detalleData?.areaActualId,
+    detalleData?.estadoActual === "ARCHIVADO" ? "Archivo Central" : detalleData?.areaActualNombre,
+    detalleData?.estadoActual === "ARCHIVADO" ? "ARCH" : detalleData?.areaActualCodigo,
+  );
 
   return (
-    <main className="mx-auto max-w-5xl space-y-6 p-4 sm:p-6 text-slate-800">
+    <main className="mx-auto max-w-5xl space-y-6 p-4 sm:p-6 pb-28 text-slate-800 overflow-x-hidden">
       {/* 1. Volver a la bandeja */}
       <nav aria-label="Navegación secundaria">
         <Link
@@ -1445,25 +1595,42 @@ export default function ExpedienteDetallePage() {
       >
         {detalleData && (
           <>
-            {/* Si está en modo fallback (legacy), renderizamos la estructura de compatibilidad exacta */}
+            {/* Si está en modo fallback (legacy), renderizamos estructura institucional limpia sin UUIDs visibles */}
             {debeUsarFallback ? (
-              <section aria-label="Detalle legacy">
-                <h1 className="text-2xl font-bold">Detalle de expediente</h1>
-                <h2>{detalleData.cut}</h2>
-                <p>{detalleData.asunto}</p>
-                <dl>
-                  <dt>UUID</dt>
-                  <dd className="break-all font-mono text-sm">{detalleData.idExpediente}</dd>
-                  <dt>Estado</dt>
-                  <dd>{detalleData.estadoActual}</dd>
-                  <dt>Radicación</dt>
-                  <dd><FechaRutaDoc valor={detalleData.fechaRadicacion} /></dd>
-                  <dt>Área actual</dt>
-                  <dd><IdentificadorRutaDoc valor={detalleData.areaActualId} /></dd>
-                  <dt>Solicitante UUID</dt>
-                  <dd><IdentificadorRutaDoc valor={detalleData.solicitanteId} /></dd>
-                  <dt>Resumen documental</dt>
-                  <dd>{`${cantidadDocs} ${cantidadDocs === 1 ? 'documento' : 'documentos'}, ${foliosAsignados} folios asignados`}</dd>
+              <section aria-label="Detalle legacy" className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h1 className="text-2xl font-bold text-slate-900">Detalle de expediente</h1>
+                    <h2 className="text-xl font-extrabold text-slate-800">{detalleData.cut}</h2>
+                  </div>
+                  <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${estadoInfo.badgeClass}`}>
+                    <span className={`w-2 h-2 rounded-full ${estadoInfo.dotClass}`} aria-hidden="true"></span>
+                    {estadoInfo.texto}
+                  </span>
+                </div>
+                <p className="text-sm font-medium text-slate-700">{detalleData.asunto}</p>
+                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 text-xs">
+                  <div>
+                    <dt className="text-slate-400 font-semibold">Radicación</dt>
+                    <dd className="font-medium text-slate-800"><FechaRutaDoc valor={detalleData.fechaRadicacion} /></dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-400 font-semibold">Área actual</dt>
+                    <dd className="font-medium text-slate-800">{areaResponsableConSigla}</dd>
+                  </div>
+                  {detalleData.programaEstudioNombre && (
+                    <div>
+                      <dt className="text-slate-400 font-semibold">Programa de estudios</dt>
+                      <dd className="font-medium text-slate-800">
+                        {detalleData.programaEstudioNombre}
+                        {detalleData.programaEstudioCodigo ? ` (${detalleData.programaEstudioCodigo})` : ""}
+                      </dd>
+                    </div>
+                  )}
+                  <div>
+                    <dt className="text-slate-400 font-semibold">Resumen documental</dt>
+                    <dd className="font-medium text-slate-800">{`${cantidadDocs} ${cantidadDocs === 1 ? 'documento' : 'documentos'}, ${foliosAsignados} folios asignados`}</dd>
+                  </div>
                 </dl>
               </section>
             ) : (
@@ -1471,18 +1638,27 @@ export default function ExpedienteDetallePage() {
               <>
                 {/* 2. CABECERA DEL EXPEDIENTE */}
                 <header className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Expediente</span>
-                        <span className="text-xs text-slate-400">·</span>
-                        <span className="text-xs text-slate-600 font-medium">Mesa de Partes</span>
+                  <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-bold uppercase tracking-wider text-slate-500">Expediente</span>
+                        <span className="text-slate-400">·</span>
+                        <span className="font-semibold text-slate-700">{areaResponsableConSigla}</span>
+                        {detalleData.programaEstudioNombre && (
+                          <>
+                            <span className="text-slate-400">·</span>
+                            <span className="inline-flex items-center rounded-md bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-semibold text-indigo-900">
+                              {detalleData.programaEstudioNombre}
+                              {detalleData.programaEstudioCodigo ? ` (${detalleData.programaEstudioCodigo})` : ""}
+                            </span>
+                          </>
+                        )}
                       </div>
-                      <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                      <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight break-words">
                         {detalleData.cut}
                       </h1>
                     </div>
-                    <div>
+                    <div className="shrink-0">
                       <span
                         className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${estadoInfo.badgeClass}`}
                       >
@@ -1492,21 +1668,35 @@ export default function ExpedienteDetallePage() {
                     </div>
                   </div>
 
-                  <p className="text-base sm:text-lg font-semibold text-slate-800 leading-snug">
-                    {detalleData.asunto || tupaResumen?.denominacion || "Trámite documentario institucional"}
-                  </p>
+                  <div className="space-y-1">
+                    <p className="text-base sm:text-lg font-bold text-slate-900 leading-snug">
+                      {detalleData.asunto || tupaResumen?.denominacion || "Trámite documentario institucional"}
+                    </p>
+                  </div>
 
-                  <div className="flex flex-wrap items-center gap-y-1.5 gap-x-4 pt-2 border-t border-slate-100 text-xs text-slate-600">
+                  <div className="flex flex-wrap items-center gap-y-2 gap-x-4 pt-2.5 border-t border-slate-100 text-xs text-slate-600">
+                    {detalleData.fechaPresentacion && (
+                      <div>
+                        <span className="text-slate-400">Presentado: </span>
+                        <span className="font-medium text-slate-800">{formatearFechaLarga(detalleData.fechaPresentacion)}</span>
+                      </div>
+                    )}
                     <div>
-                      <span className="text-slate-400">Radicado: </span>
+                      <span className="text-slate-400">Radicación legal: </span>
                       <span className="font-medium text-slate-800">{formatearFechaLarga(detalleData.fechaRadicacion)}</span>
+                      {detalleData.fueraDeHorario && (
+                        <span
+                          title="Ingresado fuera del horario laboral institucional (Lun–Vie 08:00–16:30); el cómputo legal inicia al siguiente día hábil."
+                          className="ml-1.5 inline-flex items-center rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900"
+                        >
+                          Fuera de horario · día hábil siguiente
+                        </span>
+                      )}
                     </div>
-                    <span>·</span>
                     <div>
-                      <span className="text-slate-400">Área actual: </span>
-                      <span className="font-medium text-slate-800">{resolverNombreArea(detalleData.areaActualId)}</span>
+                      <span className="text-slate-400">Área responsable: </span>
+                      <span className="font-semibold text-slate-800">{areaResponsableConSigla}</span>
                     </div>
-                    <span>·</span>
                     <div>
                       <span className="text-slate-400">Resumen: </span>
                       <span className="font-semibold text-slate-900">
@@ -1515,6 +1705,24 @@ export default function ExpedienteDetallePage() {
                     </div>
                   </div>
                 </header>
+
+                {/* PANEL GUIADO PARA BIENES PRODUCTIVOS TUPA, ABASTECIMIENTO (PECOSA) Y TRÁMITES INTERÁREA */}
+                <PanelFlujoOperativoSuiza
+                  expedienteId={detalleData.idExpediente}
+                  cut={detalleData.cut}
+                  asunto={detalleData.asunto || tupaResumen?.denominacion}
+                  codigoTupa={tupaResumen?.codigo}
+                  estadoActual={detalleData.estadoActual}
+                  areaActualId={detalleData.areaActualId}
+                  pagoConfirmado={pagoConfirmado}
+                  tieneOrdenPago={Boolean(ordenPago)}
+                  esContextoInstitucional={esContextoInstitucional}
+                  usuarioAreaId={usuario?.areaId}
+                  usuarioRol={usuario?.rol}
+                  onRefrescar={async () => {
+                    await queryClient.invalidateQueries({ queryKey: ["rutadoc", id] });
+                  }}
+                />
 
                 {/* TARJETA DE SEGUIMIENTO Y LIVE TRACKING OPERACIONAL */}
                 <section aria-label="Seguimiento operacional en vivo" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
@@ -1548,9 +1756,9 @@ export default function ExpedienteDetallePage() {
                       <span className="text-slate-400 font-bold uppercase tracking-wider text-[10px] block">
                         Área Responsable
                       </span>
-                      <p className="font-semibold text-slate-800 text-sm flex items-center gap-1.5">
+                      <p className="font-semibold text-slate-800 text-sm flex items-center gap-1.5 break-words">
                         <span>🏛️</span>
-                        <span>{areaResponsable}</span>
+                        <span>{areaResponsableConSigla}</span>
                       </p>
                     </div>
 
@@ -1559,7 +1767,7 @@ export default function ExpedienteDetallePage() {
                       <span className="text-slate-400 font-bold uppercase tracking-wider text-[10px] block">
                         Responsable Actual
                       </span>
-                      <p className="font-semibold text-slate-800 text-sm flex items-center gap-1.5">
+                      <p className="font-semibold text-slate-800 text-sm flex items-center gap-1.5 break-words">
                         <span>👤</span>
                         <span>{responsableActual}</span>
                       </p>
@@ -1579,31 +1787,109 @@ export default function ExpedienteDetallePage() {
                     </div>
 
                     {/* Última Actuación */}
-                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1 min-w-0">
                       <span className="text-slate-400 font-bold uppercase tracking-wider text-[10px] block">
                         Última Actuación
                       </span>
-                      <p className="font-medium text-slate-700 truncate" title={ultimaActuacion}>
+                      <p className="font-medium text-slate-700 break-words leading-snug" title={ultimaActuacion}>
                         {ultimaActuacion}
                       </p>
                     </div>
 
                     {/* Siguiente Acción */}
-                    <div className="p-3 rounded-xl bg-blue-50/60 border border-blue-100 space-y-1">
+                    <div className="p-3 rounded-xl bg-blue-50/60 border border-blue-100 space-y-1 min-w-0">
                       <span className="text-blue-700 font-bold uppercase tracking-wider text-[10px] block">
                         Siguiente Acción Requerida
                       </span>
-                      <p className="font-bold text-blue-950 truncate" title={siguienteAccion}>
+                      <p className="font-bold text-blue-950 break-words leading-snug" title={siguienteAccion}>
                         {siguienteAccion}
                       </p>
                     </div>
                   </div>
+
+                  {/* Estado de Plazos, Incidencias y Modalidad de Entrega (sin conclusión automática por vencimiento) */}
+                  {(resumen.data?.incidenciaPlazo && resumen.data.incidenciaPlazo !== "EN_PLAZO") || areaOrigenLabel ? (
+                    <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      {areaOrigenLabel ? (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-medium">
+                          <span>Origen de movimiento:</span>
+                          <strong className="text-slate-900">{areaOrigenLabel}</strong>
+                        </span>
+                      ) : <span />}
+
+                      {resumen.data?.incidenciaPlazo && resumen.data.incidenciaPlazo !== "EN_PLAZO" && (
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-semibold ${
+                            resumen.data.incidenciaPlazo === "PLAZO_ATENCION_VENCIDO" || resumen.data.incidenciaPlazo === "INASISTENCIA_REGISTRADA"
+                              ? "bg-amber-50 border-amber-300 text-amber-900"
+                              : resumen.data.incidenciaPlazo === "OBSERVADO" || resumen.data.incidenciaPlazo === "SUBSANACION_PENDIENTE"
+                                ? "bg-yellow-50 border-yellow-300 text-yellow-900"
+                                : resumen.data.incidenciaPlazo === "RESUELTO"
+                                  ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                                  : "bg-slate-100 border-slate-300 text-slate-800"
+                          }`}
+                        >
+                          {resumen.data.incidenciaPlazo === "OBSERVADO" && "Incidencia: Observado (espera subsanación)"}
+                          {resumen.data.incidenciaPlazo === "SUBSANACION_PENDIENTE" && "Incidencia: Subsanación pendiente de revisión"}
+                          {resumen.data.incidenciaPlazo === "PLAZO_ATENCION_VENCIDO" && "Plazo de atención vencido (sin abandono ni caducidad automática)"}
+                          {resumen.data.incidenciaPlazo === "INASISTENCIA_REGISTRADA" && "Incidencia: Inasistencia registrada"}
+                          {resumen.data.incidenciaPlazo === "RESUELTO" && (resumen.data.estadoEntregaDetalle ? `Resuelto — ${resumen.data.estadoEntregaDetalle}` : "Resuelto")}
+                          {resumen.data.incidenciaPlazo === "ARCHIVADO" && "Archivado — Solo consulta"}
+                        </span>
+                      )}
+                    </div>
+                  ) : null}
                 </section>
+
+                {/* RECORRIDO INSTITUCIONAL BASADO EN EVIDENCIA REAL (RutaDoc / Workflow) */}
+                {resumen.data?.recorridoInstitucional && (
+                  <RecorridoTramiteStepper recorrido={resumen.data.recorridoInstitucional} />
+                )}
+
+                {/* PANEL ACADÉMICO CENTRO DE IDIOMAS (PROGRAMACIÓN, ASISTENCIA, NOTA MCER, NSP, INFORME) */}
+                {id && esTramiteIdiomas && detalleData && (
+                  <CentroIdiomasFlujoPanel
+                    expedienteId={id}
+                    codigoProcedimiento={tupaResumen?.codigo || null}
+                    denominacionProcedimiento={tupaResumen?.denominacion || detalleData.asunto || null}
+                    puedeOperar={puedeOperar}
+                    rolUsuario={usuario?.rol || null}
+                    usuarioId={usuario?.id || null}
+                    usuarioAreaId={usuario?.areaId || null}
+                    areaActualId={detalleData.areaActualId || null}
+                    estadoRutaDoc={detalleData.estadoActual || null}
+                  />
+                )}
+
+                {/* BANNER OBSERVADO (EN ESPERA DE SUBSANACIÓN CIUDADANA) */}
+                {detalleData.estadoActual === "OBSERVADO" && resumen.data?.observacionActual && (
+                  <div className="rounded-2xl border border-amber-300 bg-amber-50/90 p-4 sm:p-5 space-y-2 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                          ⚠ Observación Activa #{resumen.data.observacionActual.numeroObservacion}
+                        </span>
+                        <h3 className="text-sm font-bold text-amber-950 uppercase tracking-wide">
+                          En espera de subsanación del administrado
+                        </h3>
+                      </div>
+                      {resumen.data.observacionActual.areaObservacionNombre && (
+                        <span className="text-xs font-semibold text-amber-900">
+                          Unidad observadora: {resumen.data.observacionActual.areaObservacionNombre}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-amber-950 bg-white/80 rounded-lg border border-amber-200 px-3 py-2 whitespace-pre-line">
+                      <strong>Motivo:</strong> {resumen.data.observacionActual.motivo}
+                    </p>
+                  </div>
+                )}
 
                 {/* BANNER SUBSANADO (PENDIENTE DE INICIAR REVISIÓN FORMAL) */}
                 {detalleData.estadoActual === "SUBSANADO" && (
-                  <div className="rounded-2xl border border-teal-300 bg-teal-50/90 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 shadow-xs">
-                    <div className="space-y-1">
+                  <div className="rounded-2xl border border-teal-300 bg-teal-50/90 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 shadow-xs">
+                    <div className="space-y-2 flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="w-2.5 h-2.5 rounded-full bg-teal-600 animate-pulse" aria-hidden="true" />
                         <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-teal-100 text-teal-800 border border-teal-300">
@@ -1612,12 +1898,55 @@ export default function ExpedienteDetallePage() {
                         <h3 className="text-sm font-bold text-teal-950 uppercase tracking-wide">
                           {esTitular ? "Pendiente de nueva revisión por la institución" : "Pendiente de Inicio de Revisión"}
                         </h3>
+                        {resumen.data?.observacionActual?.numeroConstancia && (
+                          <span className="font-mono text-[11px] font-bold bg-white text-teal-900 border border-teal-200 rounded px-2 py-0.5">
+                            {resumen.data.observacionActual.numeroConstancia}
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-teal-900">
                         {esTitular
                           ? "Su subsanación ha sido ingresada formalmente. El personal institucional procederá con la revisión correspondiente."
-                          : "El administrado completó el levantamiento de observaciones. Inicie la revisión formal para reanudar la calificación sustantiva del expediente."}
+                          : "El administrado completó el levantamiento de observaciones. Revise la respuesta y los adjuntos e inicie la revisión formal para reanudar la calificación."}
                       </p>
+                      {resumen.data?.observacionActual && (
+                        <div className="rounded-xl border border-teal-200 bg-white/85 p-3 space-y-1.5 text-xs text-slate-800">
+                          <p className="text-[11px] text-slate-500">
+                            <strong>Observación atendida:</strong> {resumen.data.observacionActual.motivo}
+                          </p>
+                          {resumen.data.observacionActual.motivoSubsanacion && (
+                            <p className="text-slate-900 whitespace-pre-line">
+                              <strong>Respuesta del administrado:</strong>{" "}
+                              {resumen.data.observacionActual.motivoSubsanacion}
+                            </p>
+                          )}
+                          {resumen.data.observacionActual.documentosSubsanacion &&
+                            resumen.data.observacionActual.documentosSubsanacion.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pt-1">
+                                {resumen.data.observacionActual.documentosSubsanacion.map((docSub) => {
+                                  const matchDoc = (resumen.data?.documentos ?? []).find(
+                                    (d) => d.idDocumento === docSub.documentoAdjuntoId,
+                                  );
+                                  return (
+                                    <button
+                                      key={docSub.documentoAdjuntoId}
+                                      type="button"
+                                      onClick={() => {
+                                        if (matchDoc) {
+                                          void handleVerPdf(matchDoc);
+                                        }
+                                      }}
+                                      disabled={!matchDoc || cargandoAccionDoc?.id === docSub.documentoAdjuntoId}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-900 hover:bg-teal-100 disabled:opacity-60 cursor-pointer"
+                                    >
+                                      📄 {docSub.nombreArchivo} ({Math.max(1, Math.round(docSub.tamanoBytes / 1024))} KB)
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                        </div>
+                      )}
                     </div>
                     {puedeOperar && !esTitular && (
                       <div className="shrink-0 flex flex-col items-end gap-1">
@@ -1723,35 +2052,216 @@ export default function ExpedienteDetallePage() {
 
                 {/* BANNER OPERACIONAL SDA / ATENCIÓN SEGÚN ESTADO FSM */}
                 {detalleData.estadoActual === "DERIVADO" && (
-                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/90 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 animate-pulse"></span>
-                        <h3 className="text-sm font-bold text-indigo-950 uppercase tracking-wide">
-                          Atención del Expediente — Pendiente de Recepción ({nombreAreaCustodia})
-                        </h3>
+                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/90 p-4 sm:p-5 space-y-3 shadow-xs">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 animate-pulse"></span>
+                          <h3 className="text-sm font-bold text-indigo-950 uppercase tracking-wide">
+                            Atención del Expediente — Pendiente de Recepción ({nombreAreaCustodia})
+                          </h3>
+                        </div>
+                        <p className="text-xs text-indigo-900">
+                          Este expediente fue derivado a su área. Verifique el proveído y actuados vinculados, y confirme la recepción formal para iniciar la evaluación técnica.
+                        </p>
                       </div>
-                      <p className="text-xs text-indigo-900">
-                        Este expediente fue derivado a su área. Debe confirmar la recepción formal para iniciar la evaluación técnica y sustantiva.
-                      </p>
+                      {puedeOperar && (
+                        <div className="shrink-0 flex flex-col items-end gap-1">
+                          <button
+                            type="button"
+                            disabled={acciones.recepcion.pending || !puedeRecepcionar}
+                            onClick={
+                              puedeRecepcionar
+                                ? () => {
+                                    const claveRec =
+                                      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+                                        ? `rec-${crypto.randomUUID()}`
+                                        : `rec-${Date.now()}`;
+                                    void acciones.recepcion.ejecutar({
+                                      expediente: refExpediente,
+                                      clave_idempotencia: claveRec,
+                                    });
+                                  }
+                                : undefined
+                            }
+                            className="shrink-0 rounded-xl bg-indigo-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-900 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
+                          >
+                            {acciones.recepcion.pending ? "Recepcionando..." : "📥 Recepcionar Expediente"}
+                          </button>
+                          {!puedeRecepcionar && (
+                            <span className="text-[11px] text-indigo-900">
+                              Solo personal de {nombreAreaCustodia} puede recepcionar
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    {puedeOperar && (
-                      <div className="shrink-0 flex flex-col items-end gap-1">
-                        <button
-                          type="button"
-                          disabled={acciones.recepcion.pending || !puedeRecepcionar}
-                          onClick={puedeRecepcionar ? () => void acciones.recepcion.ejecutar({ expediente: refExpediente }) : undefined}
-                          className="shrink-0 rounded-xl bg-indigo-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-900 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
-                        >
-                          {acciones.recepcion.pending ? "Recepcionando..." : "📥 Recepcionar Expediente"}
-                        </button>
-                        {!puedeRecepcionar && (
-                          <span className="text-[11px] text-indigo-900">
-                            Solo personal de {nombreAreaCustodia} puede recepcionar
-                          </span>
+
+                    {derivacionEntrante && (
+                      <div
+                        data-testid="ficha-derivacion-entrante"
+                        className="rounded-xl border border-indigo-200/80 bg-white/95 p-3 text-xs text-slate-800 space-y-2"
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                          <div>
+                            <span className="text-[11px] font-semibold text-slate-500 block">Remitente</span>
+                            <span className="font-semibold text-slate-900">
+                              {derivacionEntrante.remitente_nombre || "Operador de origen"}
+                            </span>
+                            {(derivacionEntrante.remitente_cargo || derivacionEntrante.remitente_rol) && (
+                              <span className="block text-[11px] text-slate-600">
+                                {[derivacionEntrante.remitente_cargo, derivacionEntrante.remitente_rol]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </span>
+                            )}
+                          </div>
+                          <div>
+                            <span className="text-[11px] font-semibold text-slate-500 block">Área de origen y envío</span>
+                            <span className="font-semibold text-slate-900">
+                              {derivacionEntrante.area_origen_nombre || "Mesa de Partes"}
+                              {derivacionEntrante.area_origen_codigo
+                                ? ` (${derivacionEntrante.area_origen_codigo})`
+                                : ""}
+                            </span>
+                            <span className="block text-[11px] text-slate-600">
+                              {formatearFechaLarga(derivacionEntrante.fecha_hora_envio)}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[11px] font-semibold text-slate-500 block">Estado de entrega</span>
+                            <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                              En tránsito — Pendiente de recepción
+                            </span>
+                          </div>
+                        </div>
+
+                        {derivacionEntrante.motivo && (
+                          <div className="text-[11px] text-slate-700 border-t border-slate-100 pt-1.5">
+                            <strong className="text-slate-600">Motivo / Disposición: </strong>
+                            {derivacionEntrante.motivo}
+                          </div>
+                        )}
+
+                        {derivacionEntrante.proveido && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                            <div className="text-[11px]">
+                              <span className="font-semibold text-slate-600">Proveído emitido: </span>
+                              <span className="font-bold text-indigo-950">
+                                {derivacionEntrante.proveido.numero_documento || derivacionEntrante.proveido.asunto}
+                              </span>
+                              {derivacionEntrante.proveido.codigo_verificacion && (
+                                <span className="ml-2 font-mono text-[10px] text-slate-500">
+                                  ({derivacionEntrante.proveido.codigo_verificacion})
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!id) return;
+                                try {
+                                  const blob = await descargarProveidoDerivacionPdf(
+                                    id,
+                                    derivacionEntrante.movimiento_derivacion_id,
+                                  );
+                                  abrirBlobPdfEnNuevaPestana(
+                                    blob,
+                                    `proveido-${derivacionEntrante.proveido?.numero_documento || id.slice(0, 8)}.pdf`,
+                                  );
+                                } catch {
+                                  // Silencioso en UI
+                                }
+                              }}
+                              className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100"
+                            >
+                              Ver Proveído PDF
+                            </button>
+                          </div>
+                        )}
+
+                        {derivacionEntrante.documentos_vinculados.length > 0 && (
+                          <div className="text-[11px] text-slate-600 border-t border-slate-100 pt-1.5">
+                            <strong>Documentos vinculados ({derivacionEntrante.documentos_vinculados.length}): </strong>
+                            {derivacionEntrante.documentos_vinculados
+                              .map((d) => `${d.nombreArchivo}${d.folios ? ` (${d.folios})` : ""}`)
+                              .join(" · ")}
+                          </div>
                         )}
                       </div>
                     )}
+                  </div>
+                )}
+
+                {detalleData.estadoActual !== "DERIVADO" && derivacionEntrante?.acuse_recepcion && (
+                  <div
+                    data-testid="constancia-acuse-recepcion-interna"
+                    className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-xs"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full border border-emerald-300 bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-950 font-mono">
+                          Acuse: {derivacionEntrante.acuse_recepcion.codigo_acuse}
+                        </span>
+                        <span className="font-bold text-emerald-950">
+                          Recepción formal registrada en {derivacionEntrante.acuse_recepcion.area_receptora_nombre}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-emerald-900">
+                        Recibido por <strong>{derivacionEntrante.acuse_recepcion.receptor_nombre}</strong> (
+                        {derivacionEntrante.acuse_recepcion.receptor_cargo}) el{" "}
+                        {formatearFechaLarga(derivacionEntrante.acuse_recepcion.fecha_hora_recepcion)}
+                        {derivacionEntrante.proveido?.numero_documento
+                          ? ` · Proveído ${derivacionEntrante.proveido.numero_documento}`
+                          : ""}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {derivacionEntrante.proveido && id && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const blob = await descargarProveidoDerivacionPdf(
+                                id,
+                                derivacionEntrante.movimiento_derivacion_id,
+                              );
+                              abrirBlobPdfEnNuevaPestana(
+                                blob,
+                                `proveido-${derivacionEntrante.proveido?.numero_documento || id.slice(0, 8)}.pdf`,
+                              );
+                            } catch {
+                              // Silencioso en UI
+                            }
+                          }}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          Ver Proveído PDF
+                        </button>
+                      )}
+                      {id && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const blob = await descargarAcuseRecepcionPdf(
+                                id,
+                                derivacionEntrante.acuse_recepcion!.movimiento_recepcion_id,
+                              );
+                              abrirBlobPdfEnNuevaPestana(
+                                blob,
+                                `acuse-${derivacionEntrante.acuse_recepcion!.codigo_acuse}.pdf`,
+                              );
+                            } catch {
+                              // Silencioso en UI
+                            }
+                          }}
+                          className="rounded-lg border border-emerald-300 bg-emerald-100 px-2.5 py-1 text-[11px] font-semibold text-emerald-950 hover:bg-emerald-200"
+                        >
+                          Ver Acuse de Recepción PDF
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -1763,12 +2273,12 @@ export default function ExpedienteDetallePage() {
                         <h3 className="text-sm font-bold text-amber-950 uppercase tracking-wide">
                           {requiereAtencionTecnica
                             ? atencionTecnicaYaCompletada
-                              ? "Revisión Académica: Dictamen Técnico Registrado"
+                              ? "Revisión Técnica: Dictamen Registrado"
                               : !estaEnAreaTecnica
-                                ? "Evaluación Académica Pendiente — Remitir a SDA"
+                                ? `Evaluación Técnica Pendiente — Remitir a ${resolverEtiquetaArea(areaResponsableTecnicaId)}`
                                 : !hayAsignacionEfectiva
-                                  ? "Calificación Académica (SDA) — Pendiente de Asignación"
-                                  : "Calificación Académica (SDA) — Evaluación por Especialista"
+                                  ? `Evaluación en ${areaResponsableConSigla} — Pendiente de Asignación`
+                                  : `Evaluación en ${areaResponsableConSigla} — En atención por Especialista`
                             : "Expediente en Calificación y Revisión"}
                         </h3>
                       </div>
@@ -1779,7 +2289,7 @@ export default function ExpedienteDetallePage() {
                               ? "✓ El dictamen de atención técnica fue registrado. El expediente se encuentra a disposición de la Secretaría del área para elevar a Despacho de Dirección."
                               : "✓ El dictamen de atención técnica fue registrado por el especialista. Proceda a elevar el expediente a Despacho de Dirección mediante 'Enviar a Firma'."
                             : !estaEnAreaTecnica
-                              ? `El procedimiento requiere asignación y dictamen técnico obligatorio en ${resolverNombreArea(areaResponsableTecnicaId)} antes de poder elevarse a firma o resolverse. Derive el expediente a dicha unidad.`
+                              ? `El procedimiento requiere asignación y dictamen técnico obligatorio en ${resolverEtiquetaArea(areaResponsableTecnicaId)} antes de poder elevarse a firma o resolverse. Derive el expediente a dicha unidad.`
                               : !hayAsignacionEfectiva
                                 ? "La Secretaría del área debe asignar formalmente un especialista antes de registrar el dictamen técnico."
                                 : `Especialista asignado (${asignacionActiva?.nombreCompleto || asignacionActiva?.personaNombre || "asignado"}). Registre el dictamen técnico para habilitar el envío a firma.`
@@ -1795,7 +2305,7 @@ export default function ExpedienteDetallePage() {
                             onClick={puedeDerivar ? () => setModal("derivacion") : undefined}
                             className="shrink-0 rounded-xl bg-blue-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-900 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
                           >
-                            🚀 Derivar a SDA
+                            🚀 Derivar a {resolverCodigoArea(areaResponsableTecnicaId) || "unidad técnica"}
                           </button>
                         )}
                         {esAccionVisible("asignacion") && (!requiereAtencionTecnica || estaEnAreaTecnica) && (
@@ -1810,23 +2320,35 @@ export default function ExpedienteDetallePage() {
                           </button>
                         )}
                         {requiereAtencionTecnica && !atencionTecnicaYaCompletada && estaEnAreaTecnica && esAccionVisible("atender") && (
-                          <button
-                            type="button"
-                            disabled={!puedeAtender}
-                            onClick={puedeAtender ? () => setModal("atender") : undefined}
-                            title={
-                              !puedeAtender
-                                ? !cumpleAsignacionAtender
-                                  ? hayAsignacionActiva
-                                    ? `Asignado a ${asignacionActiva?.nombreCompleto || asignacionActiva?.personaNombre || "otro especialista"}`
-                                    : "Requiere asignación formal previa"
-                                  : "Sin permiso para atender en este estado"
-                                : undefined
-                            }
-                            className="shrink-0 rounded-xl bg-emerald-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-900 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
-                          >
-                            📝 Registrar Dictamen Técnico
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              disabled={!puedeAtender}
+                              onClick={puedeAtender ? () => { setModoAtencionModal("dictamen"); setModal("atender"); } : undefined}
+                              title={
+                                !puedeAtender
+                                  ? !cumpleAsignacionAtender
+                                    ? hayAsignacionActiva
+                                      ? `Asignado a ${asignacionActiva?.nombreCompleto || asignacionActiva?.personaNombre || "otro especialista"}`
+                                      : "Requiere asignación formal previa"
+                                    : "Sin permiso para atender en este estado"
+                                  : undefined
+                              }
+                              className="shrink-0 rounded-xl bg-emerald-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-900 transition shadow-xs disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
+                            >
+                              📝 Registrar Dictamen Técnico
+                            </button>
+                            {esTramiteIdiomas && (
+                              <button
+                                type="button"
+                                disabled={!puedeAtender}
+                                onClick={puedeAtender ? () => { setModoAtencionModal("nsp"); setModal("atender"); } : undefined}
+                                className="shrink-0 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-800 hover:bg-rose-100 transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
+                              >
+                                ⚠ Registrar Inasistencia (NSP)
+                              </button>
+                            )}
+                          </>
                         )}
                         {(!requiereAtencionTecnica || atencionTecnicaYaCompletada) &&
                           esAccionVisible("enviar-a-firma") && (
@@ -1854,16 +2376,23 @@ export default function ExpedienteDetallePage() {
                         </h3>
                       </div>
                       <p className="text-xs text-emerald-900">
-                        El acto administrativo fue emitido y depositado en la Casilla Electrónica del administrado. El legajo está listo para su inventario y archivo formal en custodia física.
+                        {puedeArchivar
+                          ? "Prevalidación completa: resolución verificable y notificación ciudadana acreditada. El legajo puede pasar a inventario físico para archivamiento."
+                          : capacidadesBackend?.archivar?.motivo ??
+                            "El expediente alcanzó estado RESUELTO, pero requiere completar o verificar las condiciones previas de notificación, cierre y firma antes de archivar."}
                       </p>
                     </div>
-                    {puedeArchivar && esAccionVisible("archivar") && (
+                    {esAccionVisible("archivar") && (puedeArchivar || Boolean(capacidadesBackend?.archivar?.prevalidacion)) && (
                       <button
                         type="button"
                         onClick={() => setModal("archivar")}
-                        className="shrink-0 rounded-xl bg-amber-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-amber-900 transition shadow-xs"
+                        className={`shrink-0 rounded-xl px-4 py-2.5 text-xs font-bold transition shadow-xs ${
+                          puedeArchivar
+                            ? "bg-amber-800 text-white hover:bg-amber-900"
+                            : "border border-amber-400 bg-amber-100 text-amber-950 hover:bg-amber-200"
+                        }`}
                       >
-                        🗄️ Archivar Expediente
+                        {puedeArchivar ? "🗄️ Archivar Expediente" : "📋 Revisar Prevalidación de Archivo"}
                       </button>
                     )}
                   </div>
@@ -1887,32 +2416,49 @@ export default function ExpedienteDetallePage() {
                 <section aria-label="Resumen operativo" className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {/* Tarjeta Solicitante */}
                   <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs flex flex-col justify-between space-y-4">
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                           Solicitante
                         </span>
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
-                          {solicitanteResumen?.tipoDocumento || "Persona"}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {solicitanteResumen?.condicionInstitucional && (
+                            <span className="rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                              {solicitanteResumen.condicionInstitucional}
+                            </span>
+                          )}
+                          {solicitanteResumen?.vinculoVerificado ? (
+                            <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                              ✓ Vínculo institucional verificado
+                            </span>
+                          ) : solicitanteResumen?.estadoVinculacion === "VINCULO_POR_VERIFICAR" ? (
+                            <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                              Vínculo pendiente de verificación
+                            </span>
+                          ) : solicitanteResumen?.estadoVinculacion === "SOLO_CUENTA_CIUDADANA" || solicitanteResumen?.cuentaActiva ? (
+                            <span className="rounded-full bg-blue-50 border border-blue-200 px-2 py-0.5 text-[10px] font-semibold text-blue-800">
+                              Cuenta ciudadana registrada
+                            </span>
+                          ) : null}
+                        </div>
                       </div>
                       <div>
                         <h2 className="text-base font-bold text-slate-900">
                           {solicitanteResumen?.nombreCompleto
                             ? formatoNombre(solicitanteResumen.nombreCompleto)
-                            : "Administrado registrado"}
+                            : "Solicitante no identificado"}
                         </h2>
                         <p className="text-xs text-slate-600 font-mono mt-0.5">
                           {solicitanteResumen?.tipoDocumento || "DNI"}:{" "}
                           <span className="font-semibold text-slate-800">
-                            {solicitanteResumen?.documentoEnmascarado || "••••••••"}
+                            {solicitanteResumen?.documentoEnmascarado || "No registrado"}
                           </span>
                         </p>
                       </div>
-                      <div className="space-y-1 text-xs text-slate-600 pt-1 border-t border-slate-100">
-                        <div className="flex items-center gap-1.5 truncate">
-                          <span className="text-slate-400">Correo:</span>
-                          <span className="text-slate-800 font-medium truncate">
+                      <div className="space-y-1 text-xs text-slate-600 pt-2 border-t border-slate-100">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-slate-400 shrink-0">Correo:</span>
+                          <span className="text-slate-800 font-medium break-all">
                             {solicitanteResumen?.correo || "No registrado"}
                           </span>
                         </div>
@@ -1937,16 +2483,25 @@ export default function ExpedienteDetallePage() {
 
                   {/* Tarjeta Trámite TUPA */}
                   <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs flex flex-col justify-between space-y-4">
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                          Trámite solicitado
+                          Procedimiento TUPA
                         </span>
-                        {tupaResumen?.codigo && (
-                          <span className="rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[11px] font-bold text-blue-800">
-                            TUPA {tupaResumen.codigo}
-                          </span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {tupaResumen?.codigo && (
+                            <span className="rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[11px] font-bold text-blue-800">
+                              TUPA {tupaResumen.codigo}
+                            </span>
+                          )}
+                          {(tupaResumen?.versionCodigo || tupaResumen?.versionRevision) && (
+                            <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                              {[tupaResumen.versionCodigo, tupaResumen.versionRevision ? `Rev. ${tupaResumen.versionRevision}` : null]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div>
                         <h2 className="text-base font-bold text-slate-900 line-clamp-2">
@@ -1954,23 +2509,74 @@ export default function ExpedienteDetallePage() {
                         </h2>
                         <p className="text-xs text-slate-600 mt-0.5">
                           {humanizarClasificacion(tupaResumen?.clasificacion)}
+                          {tupaResumen?.unidadResponsableNombre && (
+                            <span className="text-slate-500">
+                              {" · "}Unidad TUPA: {tupaResumen.unidadResponsableNombre}
+                              {tupaResumen.unidadResponsableCodigo ? ` (${tupaResumen.unidadResponsableCodigo})` : ""}
+                            </span>
+                          )}
                         </p>
                       </div>
-                      <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-xs">
+                      <div className="grid grid-cols-2 gap-x-3 gap-y-2 pt-2 border-t border-slate-100 text-xs">
                         <div>
                           <span className="text-slate-400 block text-[11px]">Plazo de ley:</span>
                           <span className="font-semibold text-slate-800">
                             {tupaResumen?.plazoDias ? `${tupaResumen.plazoDias} días hábiles` : "30 días hábiles"}
                           </span>
+                          {slaResumen?.fechaLimite && (
+                            <span
+                              className="block text-[11px] text-slate-500"
+                              title={slaResumen.notaCalendario ?? undefined}
+                            >
+                              {slaResumen.estadoCalendario === "OFICIAL_INSTITUCIONAL"
+                                ? `Límite: ${formatearFechaCorta(slaResumen.fechaLimite)}`
+                                : `Límite referencial: ${formatearFechaCorta(slaResumen.fechaLimite)}`}
+                            </span>
+                          )}
+                          {slaResumen?.estadoCalendario === "PROVISIONAL_BASE_LEGAL_PERU" && (
+                            <span className="block text-[10px] text-amber-700">
+                              Descuenta feriados Perú; calendario interno pendiente
+                            </span>
+                          )}
+                          {slaResumen?.suspendidoActualmente && (
+                            <span className="block text-[10px] font-semibold text-indigo-700">
+                              Plazo suspendido por observación
+                            </span>
+                          )}
                         </div>
                         <div>
-                          <span className="text-slate-400 block text-[11px]">Costo:</span>
+                          <span className="text-slate-400 block text-[11px]">Derecho de tramitación:</span>
                           <span className="font-semibold text-slate-800">
                             {tupaResumen?.costo && tupaResumen.costo > 0
                               ? `S/ ${tupaResumen.costo.toFixed(2)}`
                               : "Gratuito"}
                           </span>
+                          {tieneCostoTupa && (
+                            <span className={`block text-[11px] font-medium ${pagoConfirmado ? "text-emerald-700" : "text-amber-700"}`}>
+                              {pagoConfirmado
+                                ? "Pago confirmado en Tesorería"
+                                : ordenPago
+                                  ? `Orden ${etiquetaExpediente(ordenPago.estado)}`
+                                  : "Pendiente de pago"}
+                            </span>
+                          )}
                         </div>
+                        {detalleData.canalIngreso && (
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Canal de ingreso:</span>
+                            <span className="font-medium text-slate-800">
+                              {etiquetaExpediente(detalleData.canalIngreso)}
+                            </span>
+                          </div>
+                        )}
+                        {detalleData.modalidadEntrega && (
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Entrega del resultado:</span>
+                            <span className="font-medium text-slate-800">
+                              {etiquetaExpediente(detalleData.modalidadEntrega)}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -2105,8 +2711,21 @@ export default function ExpedienteDetallePage() {
 
                           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
                             <span className="rounded bg-slate-100 px-2 py-0.5 text-slate-700 font-medium">
-                              {doc.tipoDocumental || 'Solicitud'}
+                              {humanizarClasificacionDocumentoAdjunto(doc)}
                             </span>
+                            {doc.origenEtiqueta && (
+                              <span className="rounded bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] text-indigo-800 font-medium">
+                                {doc.origenEtiqueta}
+                              </span>
+                            )}
+                            {doc.clasificacionRectificada?.aplicada && (
+                              <span
+                                className="rounded bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] text-amber-900 font-medium"
+                                title={doc.clasificacionRectificada.motivo}
+                              >
+                                Clasificación rectificada (histórico WORM intacto)
+                              </span>
+                            )}
                             <span>·</span>
                             <span>{formatearBytes(doc.tamanoBytes)}</span>
                             <span>·</span>
@@ -2254,6 +2873,12 @@ export default function ExpedienteDetallePage() {
                 ) : requisitosQuery.isPending ? (
                   <div className="p-4 text-center text-xs text-slate-500 animate-pulse">
                     Cargando requisitos del procedimiento...
+                  </div>
+                ) : requisitosQuery.isError ? (
+                  <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/70 text-xs text-amber-950">
+                    {(requisitosQuery.error as { status?: number })?.status === 403
+                      ? "Su usuario no cuenta con custodia o asignación vigente para consultar los requisitos de este expediente."
+                      : "No fue posible cargar el detalle de requisitos en este momento. Intente nuevamente."}
                   </div>
                 ) : requisitosQuery.data?.requisitos && requisitosQuery.data.requisitos.length > 0 ? (
                   <div className="space-y-3">
@@ -2837,6 +3462,457 @@ export default function ExpedienteDetallePage() {
                 )}
               </section>
 
+              {/* 5.4B PREPARACIÓN DE CERTIFICADO DE ESTUDIOS (BLOQUE 5A - p4-fila-06) */}
+              {puedeOperar &&
+                !esTitular &&
+                id &&
+                String(tupaResumen?.denominacion || tupaLegacy.data?.tupa?.denominacion || "")
+                  .toLowerCase()
+                  .includes("certificado") && <CertificadoEstudiosPanel expedienteId={id} />}
+
+              {/* 5.4C CONSTANCIA INSTITUCIONAL PROVISIONAL (BLOQUE 5B-2 - p4-fila-02) */}
+              {puedeOperar &&
+                !esTitular &&
+                id &&
+                String(tupaResumen?.denominacion || tupaLegacy.data?.tupa?.denominacion || "")
+                  .toLowerCase()
+                  .includes("constancia") && (() => {
+                  const constanciaVinculada = (contextoDocumentalQuery.data?.documentos_vinculados ?? []).find(
+                    (d) => d.tipo_documental_codigo === "CONST",
+                  );
+                  return (
+                    <section
+                      aria-label="Preparación de Constancia Institucional"
+                      data-testid="panel-expediente-constancia-bloque5b2"
+                      className="rounded-2xl border border-amber-300 bg-amber-50/70 p-4 sm:p-5 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px] font-bold">
+                              DOCUCORE · BLOQUE 5B-2
+                            </span>
+                            <h2 className="text-sm font-bold text-slate-900">
+                              Constancia Institucional Provisional ({tupaResumen?.codigo || "CONST"})
+                            </h2>
+                          </div>
+                          <p className="text-xs text-slate-700 mt-1">
+                            El expediente se integra al circuito DocuCore sin generar otro CUT. La preparación provisional requiere verificación explícita de Tesorería, Biblioteca y Laboratorios; no cierra automáticamente el expediente.
+                          </p>
+                        </div>
+                        {constanciaVinculada ? (
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/documentos/institucionales/${constanciaVinculada.documento_interno_id}`)}
+                            className="rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800 transition shrink-0"
+                          >
+                            Abrir Constancia ({constanciaVinculada.estado})
+                          </button>
+                        ) : !esEstadoConcluido && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const params = new URLSearchParams({
+                                expedienteId: detalleData.idExpediente,
+                                cut: detalleData.cut,
+                                tipo: "CONST",
+                                ...(detalleData.areaActualId ? { areaEmisoraId: detalleData.areaActualId } : {}),
+                                ...(tupaResumen?.codigo ? { tupaCodigo: tupaResumen.codigo } : {}),
+                              });
+                              navigate(`/documentos/institucionales/nuevo?${params.toString()}`);
+                            }}
+                            className="rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800 transition shrink-0"
+                          >
+                            + Preparar Constancia (CONST)
+                          </button>
+                        )}
+                      </div>
+                    </section>
+                  );
+                })()}
+
+              {/* 5.5 CONTEXTO DOCUMENTAL Y SUSTENTO DE ACTUACIONES (DOCUCORE) */}
+              {puedeOperar && !esTitular && (
+                <section aria-label="Documentos institucionales vinculados" className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-4">
+                  <div className="flex flex-col gap-3 border-b border-slate-100 pb-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-900">
+                          Gestión documental interna
+                        </span>
+                        <h2 className="text-base font-bold text-slate-900">
+                          Documentos Institucionales y Sustento de Actuaciones
+                        </h2>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Redacte o vincule memorandos, informes o proveídos al expediente sin alterar la custodia hasta ejecutar una actuación formal de RutaDoc.
+                      </p>
+                    </div>
+                    {!esEstadoConcluido && (contextoDocumentalQuery.data?.tipos_permitidos_area?.length ?? 0) > 0 && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {(contextoDocumentalQuery.data?.tipos_permitidos_area ?? []).map((t) => (
+                          <button
+                            key={t.codigo}
+                            type="button"
+                            onClick={() => {
+                              const params = new URLSearchParams({
+                                expedienteId: detalleData.idExpediente,
+                                cut: detalleData.cut,
+                                tipo: t.codigo,
+                                ...(detalleData.areaActualId ? { areaEmisoraId: detalleData.areaActualId } : {}),
+                              });
+                              navigate(`/documentos/institucionales/nuevo?${params.toString()}`);
+                            }}
+                            className={`rounded-xl px-3 py-1.5 text-xs font-bold transition shadow-xs ${
+                              t.codigo === "PROV"
+                                ? "bg-emerald-700 text-white hover:bg-emerald-800"
+                                : t.codigo === "INF"
+                                  ? "bg-blue-700 text-white hover:bg-blue-800"
+                                  : "bg-indigo-700 text-white hover:bg-indigo-800"
+                            }`}
+                          >
+                            + Redactar {etiquetaExpediente(t.codigo)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {contextoDocumentalQuery.data?.diagnostico_actor && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-slate-700">Diagnóstico de Capacidades en Custodia Actual:</span>
+                        <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                          contextoDocumentalQuery.data.diagnostico_actor.custodia_activa
+                            ? "bg-emerald-100 text-emerald-900"
+                            : "bg-amber-100 text-amber-900"
+                        }`}>
+                          {contextoDocumentalQuery.data.diagnostico_actor.custodia_activa ? "Con custodia en el área" : "Sin custodia directa"}
+                        </span>
+                        {contextoDocumentalQuery.data.diagnostico_actor.encargatura_activa && (
+                          <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-100 text-blue-900">
+                            Responsabilidad temporal activa en área
+                          </span>
+                        )}
+                        {!contextoDocumentalQuery.data.expediente.vinculado_tupa && (
+                          <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-200 text-slate-800">
+                            Sin vínculo TUPA registrado
+                          </span>
+                        )}
+                      </div>
+                      {contextoDocumentalQuery.data.reglas_actuacion && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] pt-0.5">
+                          <span className="font-semibold text-slate-600">Política de sustento por actuación:</span>
+                          {(["DERIVAR", "ENVIAR_A_FIRMA", "ATENDER", "OBSERVAR"] as const).map((accionKey) => {
+                            const reglasAcc = contextoDocumentalQuery.data?.reglas_actuacion?.[accionKey] ?? [];
+                            const modo = reglasAcc.some((r) => r.modo_sustento === "OBLIGATORIO")
+                              ? "OBLIGATORIO"
+                              : reglasAcc.some((r) => r.modo_sustento === "OPCIONAL")
+                                ? "OPCIONAL"
+                                : "NO_REQUIERE";
+                            return (
+                              <span
+                                key={accionKey}
+                                className={`px-2 py-0.5 rounded border font-medium ${
+                                  modo === "OBLIGATORIO"
+                                    ? "bg-amber-50 border-amber-300 text-amber-950"
+                                    : modo === "OPCIONAL"
+                                      ? "bg-white border-slate-200 text-slate-700"
+                                      : "bg-slate-100 border-slate-200 text-slate-500"
+                                }`}
+                              >
+                                {etiquetaExpediente(accionKey)}: {humanizarPoliticaModo(modo)}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {(() => {
+                        const bloqueadas = contextoDocumentalQuery.data.diagnostico_actor.motivos_bloqueo_actuacion.filter(
+                          (m) => ["DERIVAR", "ENVIAR_A_FIRMA", "ATENDER"].includes(m.actuacion) && !m.habilitado
+                        );
+                        if (bloqueadas.length === 0) return null;
+                        return (
+                          <ul className="space-y-1 text-[11px] text-slate-600 list-disc pl-4">
+                            {bloqueadas.map((b) => (
+                              <li key={b.actuacion}>
+                                <strong className="text-slate-800">{etiquetaExpediente(b.actuacion)}:</strong> {b.motivo}
+                              </li>
+                            ))}
+                          </ul>
+                        );
+                      })()}
+                    </div>
+                  )}
+
+                  {/* Asociar documento institucional autónomo existente al expediente (carga bajo demanda, sin mover custodia FSM) */}
+                  {!esEstadoConcluido && (
+                    <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-3 text-xs space-y-2">
+                      {!verAsociarDocAutonomo ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-slate-600">
+                            ¿Desea respaldar el trámite con un memorando o informe autónomo ya emitido en su unidad?
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setVerAsociarDocAutonomo(true)}
+                            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                          >
+                            + Asociar documento autónomo existente
+                          </button>
+                        </div>
+                      ) : documentosAutonomosQuery.isLoading ? (
+                        <p className="text-xs text-slate-500">Consultando documentos autónomos de la unidad...</p>
+                      ) : (documentosAutonomosQuery.data?.registros?.filter((d) => d.estado !== "ANULADO").length ?? 0) === 0 ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-slate-500 italic">
+                            No hay documentos autónomos disponibles para asociar en este momento.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setVerAsociarDocAutonomo(false)}
+                            className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 underline"
+                          >
+                            Ocultar
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                          <label htmlFor="vincular-doc-autonomo" className="font-semibold text-slate-700 shrink-0">
+                            Asociar documento autónomo existente:
+                          </label>
+                          <select
+                            id="vincular-doc-autonomo"
+                            value={docAutonomoSeleccionado}
+                            onChange={(e) => setDocAutonomoSeleccionado(e.target.value)}
+                            className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                          >
+                            <option value="">-- Seleccione un documento autónomo de su unidad --</option>
+                            {(documentosAutonomosQuery.data?.registros ?? [])
+                              .filter((d) => d.estado !== "ANULADO")
+                              .map((d) => (
+                                <option key={d.documento_interno_id} value={d.documento_interno_id}>
+                                  [{d.tipo_documental_codigo} · {d.estado}] {d.numero_documento || "Borrador"} — {d.asunto}
+                                </option>
+                              ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={!docAutonomoSeleccionado || vincularDocumentoMutation.isPending}
+                            onClick={async () => {
+                              if (!docAutonomoSeleccionado || !id) return;
+                              setAvisoVinculacionDoc(null);
+                              try {
+                                await vincularDocumentoMutation.mutateAsync({
+                                  documentoId: docAutonomoSeleccionado,
+                                  expediente_id: id,
+                                });
+                                setDocAutonomoSeleccionado("");
+                                setAvisoVinculacionDoc({
+                                  tipo: "ok",
+                                  texto: "Documento asociado al expediente sin modificar su custodia FSM.",
+                                });
+                              } catch (err: unknown) {
+                                setAvisoVinculacionDoc({
+                                  tipo: "err",
+                                  texto: err instanceof Error ? err.message : "No fue posible asociar el documento.",
+                                });
+                              }
+                            }}
+                            className="shrink-0 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50 transition"
+                          >
+                            {vincularDocumentoMutation.isPending ? "Asociando..." : "Asociar al expediente"}
+                          </button>
+                        </div>
+                      )}
+                      {avisoVinculacionDoc && (
+                        <p className={`text-[11px] font-medium ${avisoVinculacionDoc.tipo === "ok" ? "text-emerald-800" : "text-rose-700"}`}>
+                          {avisoVinculacionDoc.texto}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {contextoDocumentalQuery.data?.sustento_atencion && (() => {
+                    const sa = contextoDocumentalQuery.data.sustento_atencion;
+                    const estadoVisualOk = sa.actuacion_atencion_registrada && sa.informe_sustento_valido;
+                    return (
+                    <div
+                      data-testid="panel-sustento-atencion-tecnica"
+                      className={`rounded-xl border p-3.5 text-xs space-y-2 ${
+                        estadoVisualOk
+                          ? "border-emerald-200 bg-emerald-50/70"
+                          : "border-amber-200 bg-amber-50/70"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold uppercase tracking-wide text-slate-900">
+                          Sustento Documental de Atención Técnica
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            estadoVisualOk
+                              ? "bg-emerald-100 text-emerald-900"
+                              : sa.puede_registrar_atencion_provisional_lab
+                                ? "bg-sky-100 text-sky-900"
+                                : "bg-amber-100 text-amber-900"
+                          }`}
+                        >
+                          {estadoVisualOk
+                            ? "Sustento provisional completo (emisión oficial pendiente)"
+                            : sa.puede_registrar_atencion_provisional_lab
+                              ? "Listo para atención técnica"
+                              : "Atención técnica pendiente"}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-700 leading-relaxed">
+                        Un borrador o informe sin revisión independiente <strong>no registra atención técnica</strong> ni habilita la elevación a firma.
+                        {sa.actuacion_atencion_registrada
+                          ? " La atención técnica ya se encuentra registrada en trazabilidad (emisión oficial sujeta a firma digital e integración académica)."
+                          : " Todavía no se registra la actuación de atención técnica."}
+                      </p>
+                      {sa.informe_principal ? (
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-700 space-y-0.5">
+                          <div className="font-semibold text-slate-900">
+                            Informe v{sa.informe_principal.version_documental} ·{" "}
+                            {etiquetaExpediente(sa.informe_principal.estado_revision)} ·{" "}
+                            {sa.informe_principal.asunto}
+                          </div>
+                          <div>
+                            Elaborado por: {sa.informe_principal.autor_nombre || "No registrado"} ·
+                            Revisado por: {sa.informe_principal.revisado_por_nombre || "Pendiente de revisión independiente"}
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-slate-700">
+                          Sin Informe Técnico de atención vinculado y validado para este expediente.
+                        </p>
+                      )}
+                      {sa.informe_principal?.limitacion_datos_academicos && (
+                        <p className="text-[11px] text-amber-900 bg-amber-100/70 border border-amber-200 rounded-md px-2.5 py-1.5">
+                          <strong>Limitación académica declarada:</strong>{" "}
+                          {sa.informe_principal.limitacion_datos_academicos}
+                        </p>
+                      )}
+                      {sa.bloqueos.length > 0 && (
+                        <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-amber-900">
+                          {sa.bloqueos.map((b) => (
+                            <li key={b.codigo}>
+                              <strong>{ETIQUETAS_BLOQUEO_DOCUCORE[b.codigo] ?? etiquetaExpediente(b.codigo)}:</strong> {b.detalle}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {sa.dependencias_pendientes.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {sa.dependencias_pendientes.map((dep) => (
+                            <span
+                              key={dep}
+                              className="px-2 py-0.5 rounded bg-slate-200/80 text-slate-800 text-[10px] font-semibold"
+                            >
+                              Pendiente: {ETIQUETAS_BLOQUEO_DOCUCORE[dep] ?? etiquetaExpediente(dep)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    );
+                  })()}
+
+                  {contextoDocumentalQuery.isLoading ? (
+                    <p className="text-xs text-slate-500">Consultando documentos vinculados...</p>
+                  ) : (contextoDocumentalQuery.data?.documentos_vinculados?.length ?? 0) === 0 ? (
+                    <p className="text-xs text-slate-500 italic">
+                      No existen memorandos, informes o proveídos internos vinculados a este expediente todavía.
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {contextoDocumentalQuery.data?.documentos_vinculados?.map((doc) => (
+                        <div
+                          key={doc.documento_interno_id}
+                          className="rounded-xl border border-slate-200 p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white hover:bg-slate-50/70 transition"
+                        >
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-white">
+                                {etiquetaExpediente(doc.tipo_documental_codigo)}
+                              </span>
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                doc.estado === "EMITIDO"
+                                  ? "bg-emerald-100 text-emerald-900"
+                                  : doc.estado === "FIRMADO"
+                                    ? "bg-sky-100 text-sky-900"
+                                    : doc.estado === "PENDIENTE_FIRMA"
+                                      ? "bg-indigo-100 text-indigo-900"
+                                      : "bg-amber-100 text-amber-900"
+                              }`}>
+                                {etiquetaExpediente(doc.estado)}
+                              </span>
+                              {doc.estado_revision && (
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-teal-100 text-teal-900">
+                                  Revisión: {etiquetaExpediente(doc.estado_revision)}
+                                </span>
+                              )}
+                              {typeof doc.version_documental === "number" && (
+                                <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700">
+                                  v{doc.version_documental}
+                                </span>
+                              )}
+                              <span className="font-mono text-xs font-semibold text-indigo-900">
+                                {doc.numero_documento || (doc.requiere_numeracion ? "Sin numeración" : "Sin correlativo (por política)")}
+                              </span>
+                            </div>
+                            <p className="text-xs font-semibold text-slate-900">{doc.asunto}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {doc.area_emisora_nombre} → {doc.area_destinataria_nombre}
+                              {doc.creado_por_nombre ? ` · Autor: ${doc.creado_por_nombre}` : ""}
+                              {doc.creado_en ? ` · ${formatearFechaLarga(doc.creado_en)}` : ""}
+                              {doc.vinculos_actuacion.some((v) => v.movimiento_id) && (
+                                <span className="ml-2 text-emerald-800 font-semibold">
+                                  · Sustenta actuación ({doc.vinculos_actuacion.filter((v) => v.movimiento_id).map((v) => etiquetaExpediente(v.accion_rutadoc)).join(", ")})
+                                </span>
+                              )}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setDocumentoPdfPreview(doc)}
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100 transition"
+                            >
+                              Ver PDF A4
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/documentos/institucionales/${doc.documento_interno_id}`)}
+                              className="px-2.5 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-xs font-semibold text-blue-800 hover:bg-blue-100 transition"
+                            >
+                              {doc.estado === "BORRADOR" ? "Editar / Consolidar" : "Consultar"}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* 5.6 OBSERVACIONES Y DEVOLUCIONES INTERNAS ENTRE UNIDADES (CIRCUITO B) */}
+              {puedeOperar && !esTitular && (
+                <ObservacionDevolucionInternaPanel
+                  expedienteId={detalleData.idExpediente}
+                  codigoExpediente={detalleData.cut}
+                  estadoActual={detalleData.estadoActual}
+                  areaActualId={detalleData.areaActualId ?? null}
+                  areaActualNombre={nombreAreaCustodia}
+                  usuarioAreaId={usuario?.areaId ?? null}
+                  usuarioId={usuario?.id ?? null}
+                  capacidadObservarInterna={capacidadesBackend?.observarInterna ?? null}
+                  capacidadDevolver={capacidadesBackend?.devolver ?? null}
+                  documentosVinculados={contextoDocumentalQuery.data?.documentos_vinculados ?? []}
+                />
+              )}
+
               {/* 6. ACCIONES DEL EXPEDIENTE (FSM STRICT) */}
               <section aria-label="Acciones del expediente" className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-4">
                 <div className="border-b border-slate-100 pb-2">
@@ -3055,59 +4131,66 @@ export default function ExpedienteDetallePage() {
                   </div>
                 </details>
 
-                {/* Acordeón Información técnica y auditoría */}
+                {/* Acordeón Referencia institucional de auditoría (sin UUIDs crudos) */}
                 <details className="group rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-xs">
                   <summary className="flex items-center justify-between p-4 cursor-pointer hover:bg-slate-50 transition list-none font-semibold text-sm text-slate-800">
                     <div className="flex items-center gap-2">
                       <span className="text-slate-400 group-open:rotate-90 transition-transform">▸</span>
-                      <span>Información técnica y auditoría</span>
+                      <span>Referencia institucional y auditoría</span>
                     </div>
-                    <span className="text-xs font-mono text-slate-400">UUID & metadata</span>
+                    <span className="text-xs text-slate-500">
+                      {detalleData.numeroRegistro ? `Asiento ${detalleData.numeroRegistro}` : "Registro de actuación"}
+                    </span>
                   </summary>
                   <div className="p-4 border-t border-slate-100 bg-slate-50 text-xs text-slate-700 space-y-3">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="p-2.5 rounded-xl bg-white border border-slate-200">
-                        <span className="text-slate-400 block text-[11px]">UUID Expediente:</span>
-                        <div className="flex items-center justify-between gap-2 mt-1">
-                          <span className="font-mono text-xs break-all text-slate-800">{detalleData.idExpediente}</span>
-                          <button
-                            type="button"
-                            onClick={() => copiarTexto(detalleData.idExpediente, "exp")}
-                            className="text-xs text-blue-800 underline hover:text-blue-900 shrink-0"
-                          >
-                            {copiadoId === "exp" ? "Copiado" : "Copiar"}
-                          </button>
-                        </div>
-                      </div>
-
-                      {detalleData.solicitanteId && (
+                      {detalleData.numeroRegistro && (
                         <div className="p-2.5 rounded-xl bg-white border border-slate-200">
-                          <span className="text-slate-400 block text-[11px]">UUID Solicitante:</span>
+                          <span className="text-slate-400 block text-[11px]">N.º Asiento de Registro:</span>
                           <div className="flex items-center justify-between gap-2 mt-1">
-                            <span className="font-mono text-xs break-all text-slate-800">{detalleData.solicitanteId}</span>
+                            <span className="font-mono text-xs font-semibold text-slate-900">
+                              {detalleData.numeroRegistro}
+                            </span>
                             <button
                               type="button"
-                              onClick={() => copiarTexto(detalleData.solicitanteId!, "sol")}
+                              onClick={() => copiarTexto(detalleData.numeroRegistro!, "asiento")}
                               className="text-xs text-blue-800 underline hover:text-blue-900 shrink-0"
                             >
-                              {copiadoId === "sol" ? "Copiado" : "Copiar"}
+                              {copiadoId === "asiento" ? "Copiado" : "Copiar"}
                             </button>
                           </div>
+                        </div>
+                      )}
+                      {detalleData.canalIngreso && (
+                        <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                          <span className="text-slate-400 block text-[11px]">Canal de ingreso:</span>
+                          <span className="font-semibold text-slate-900 mt-1 block">
+                            {etiquetaExpediente(detalleData.canalIngreso)}
+                          </span>
                         </div>
                       )}
                     </div>
 
                     {detalleData.ultimoMovimiento && (
                       <div className="p-2.5 rounded-xl bg-white border border-slate-200 space-y-1">
-                        <span className="text-slate-400 block text-[11px]">Último movimiento:</span>
-                        <div className="text-xs text-slate-700">
-                          <span className="font-semibold">{detalleData.ultimoMovimiento.evento}</span> ·{" "}
-                          <span>{detalleData.ultimoMovimiento.estadoNuevo}</span> ·{" "}
+                        <span className="text-slate-400 block text-[11px]">Último movimiento registrado:</span>
+                        <div className="text-xs text-slate-800 font-medium">
+                          <span>{etiquetaExpediente(detalleData.ultimoMovimiento.evento)}</span> ·{" "}
+                          <span>{etiquetaExpediente(detalleData.ultimoMovimiento.estadoNuevo)}</span> ·{" "}
                           <span>{formatearFechaLarga(detalleData.ultimoMovimiento.fechaHora)}</span>
                         </div>
-                        <div className="font-mono text-[11px] text-slate-500 truncate">
-                          Operador ID: {detalleData.ultimoMovimiento.usuarioOperadorId} · Movimiento: {detalleData.ultimoMovimiento.idMovimiento}
-                        </div>
+                        {esContextoInstitucional && !esTitular && (
+                          <div className="text-[11px] text-slate-600">
+                            Operador:{" "}
+                            <strong>{detalleData.ultimoMovimiento.operadorNombre || "Personal institucional autorizado"}</strong>
+                            {(detalleData.ultimoMovimiento.operadorCargo || detalleData.ultimoMovimiento.operadorRol) && (
+                              <span className="text-slate-500">
+                                {" "}
+                                ({[detalleData.ultimoMovimiento.operadorCargo, detalleData.ultimoMovimiento.operadorRol].filter(Boolean).join(" · ")})
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -3130,6 +4213,9 @@ export default function ExpedienteDetallePage() {
             accion={acciones.derivacion}
             destinoSugeridoId={destinoSugeridoId}
             destinoSugeridoNombre={destinoSugeridoNombre}
+            documentosSustento={contextoDocumentalQuery.data?.documentos_vinculados ?? []}
+            reglasSustento={contextoDocumentalQuery.data?.reglas_actuacion?.DERIVAR ?? []}
+            contextoInteligente={derivacionInteligenteQuery.data?.remitente ? derivacionInteligenteQuery.data : null}
           />
           <ObservacionModal
             open={modal === "observacion" && puedeObservar}
@@ -3156,6 +4242,13 @@ export default function ExpedienteDetallePage() {
             expediente={refExpediente}
             accion={acciones.atencion}
             esIntermediaTecnica={Boolean(resumen.data?.flujoAtencion?.requiereAtencionTecnica)}
+            modoInicial={modoAtencionModal}
+            esTramiteIdiomas={esTramiteIdiomas}
+            organoInstructor={fichaNormativaExpediente?.organoInstructorLey30512}
+            baseLegal={fichaNormativaExpediente?.baseLegalEspecifica}
+            actoSalida={fichaNormativaExpediente?.actoSalida}
+            documentosSustento={contextoDocumentalQuery.data?.documentos_vinculados ?? []}
+            reglasSustento={contextoDocumentalQuery.data?.reglas_actuacion?.ATENDER ?? []}
           />
           <AsignacionModal
             open={modal === "asignacion" && puedeAsignar}
@@ -3171,6 +4264,8 @@ export default function ExpedienteDetallePage() {
             onClose={() => setModal(null)}
             expediente={refExpediente}
             accion={acciones.enviarAFirma}
+            documentosSustento={contextoDocumentalQuery.data?.documentos_vinculados ?? []}
+            reglasSustento={contextoDocumentalQuery.data?.reglas_actuacion?.ENVIAR_A_FIRMA ?? []}
           />
           <ResolverModal
             open={modal === "resolver" && puedeResolverEfectivo}
@@ -3179,10 +4274,23 @@ export default function ExpedienteDetallePage() {
             accion={acciones.resolver}
           />
           <ArchivadoModal
-            open={modal === "archivar" && puedeArchivar}
+            open={modal === "archivar" && esAccionVisible("archivar") && (puedeArchivar || Boolean(capacidadesBackend?.archivar?.prevalidacion))}
             onClose={() => setModal(null)}
             expediente={refExpediente}
             accion={acciones.archivado}
+            prevalidacion={capacidadesBackend?.archivar?.prevalidacion ?? null}
+            bloqueadoPorCapacidad={!puedeArchivar}
+            motivoBloqueo={capacidadesBackend?.archivar?.motivo ?? null}
+            documentosSustento={contextoDocumentalQuery.data?.documentos_vinculados ?? []}
+            reglasSustento={contextoDocumentalQuery.data?.reglas_actuacion?.ARCHIVAR ?? []}
+          />
+          <ModalVistaPreviaPdf
+            documentoId={documentoPdfPreview?.documento_interno_id ?? null}
+            asunto={documentoPdfPreview?.asunto}
+            estado={documentoPdfPreview?.estado}
+            numeroDocumento={documentoPdfPreview?.numero_documento}
+            isOpen={Boolean(documentoPdfPreview)}
+            onClose={() => setDocumentoPdfPreview(null)}
           />
         </>
       )}
@@ -3236,16 +4344,19 @@ export default function ExpedienteDetallePage() {
                   <span className="font-semibold text-slate-800">{solicitanteResumen.telefono}</span>
                 </div>
               )}
+              {solicitanteResumen?.condicionInstitucional && (
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Condición institucional:</span>
+                  <span className="font-semibold text-slate-800">
+                    {solicitanteResumen.condicionInstitucional}
+                    {solicitanteResumen.cuentaVerificada ? " · Cuenta verificada" : ""}
+                  </span>
+                </div>
+              )}
               {solicitanteResumen?.direccion && (
                 <div>
                   <span className="text-slate-400 block text-[11px]">Dirección declarada:</span>
                   <span className="font-semibold text-slate-800">{solicitanteResumen.direccion}</span>
-                </div>
-              )}
-              {solicitanteResumen?.idPersona && (
-                <div>
-                  <span className="text-slate-400 block text-[11px]">ID de persona:</span>
-                  <span className="font-mono text-[11px] text-slate-500 break-all">{solicitanteResumen.idPersona}</span>
                 </div>
               )}
             </div>

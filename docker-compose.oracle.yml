@@ -1,0 +1,190 @@
+# ==============================================================================
+# SIGD IESTP "Suiza" — Stack Web Productivo para Oracle Cloud Always Free (ARM)
+# Incluye:
+#   - PostgreSQL 18 (con volumen persistente, ejecutando migraciones M01..M84)
+#   - Redis 7 autenticado (sesiones de firma DNIe, rate-limiting y preparación)
+#   - MinIO S3 + creación automática de bucket `sigd-expedientes`
+#   - Aplicación SIGD unificada (Frontend React + Backend Express)
+#   - Caddy Reverse Proxy con HTTPS automático (Let's Encrypt) y SSE streaming
+#
+# Uso en el servidor Ubuntu:
+#   docker compose --env-file .env.oracle -f docker-compose.oracle.yml up -d --build
+# ==============================================================================
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: sigd_prod_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD en .env.oracle}
+      POSTGRES_DB: ${POSTGRES_DB:-sigd_suiza}
+    volumes:
+      - pgdata_oracle:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-sigd_suiza}"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - sigd_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: sigd_prod_redis
+    restart: unless-stopped
+    command:
+      - sh
+      - -c
+      - 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"'
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Defina REDIS_PASSWORD en .env.oracle}
+    volumes:
+      - redisdata_oracle:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - sigd_net
+
+  minio:
+    image: minio/minio:latest
+    container_name: sigd_prod_minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Defina MINIO_ROOT_USER en .env.oracle}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Defina MINIO_ROOT_PASSWORD en .env.oracle}
+    volumes:
+      - miniodata_oracle:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - sigd_net
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: sigd_prod_minio_init
+    restart: "no"
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Defina MINIO_ROOT_USER en .env.oracle}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Defina MINIO_ROOT_PASSWORD en .env.oracle}
+      S3_BUCKET: ${S3_BUCKET:-sigd-expedientes}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" &&
+        mc mb --ignore-existing "local/$$S3_BUCKET" &&
+        echo "[MINIO-INIT] Bucket '$$S3_BUCKET' verificado."
+    networks:
+      - sigd_net
+
+  sigd:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sigd_prod_app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DB_POOL_MAX: "10"
+      DB_SSL: "false"
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:-sigd_suiza}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Defina AUTH_JWT_SECRET (>=32 chars) en .env.oracle}
+      DEMO_QR_SECRET: ${DEMO_QR_SECRET:?Defina DEMO_QR_SECRET (>=32 chars) en .env.oracle}
+      DEMO_QR_ENABLED: "false"
+      SERVE_STATIC_FRONTEND: "true"
+      DISABLE_EMBEDDED_VITE: "true"
+      SEED_DEMO_ON_BOOT: "false"
+      SIGD_MIGRATION_PROFILE: PRODUCTION_2026_V1
+      MIGRATE_ON_BOOT: "true"
+      STORAGE_DRIVER: s3
+      DISABLE_S3: "false"
+      S3_ENDPOINT: http://minio:9000
+      S3_REGION: us-east-1
+      S3_BUCKET: ${S3_BUCKET:-sigd-expedientes}
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:?}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?}
+      S3_FORCE_PATH_STYLE: "true"
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?Defina PUBLIC_DOMAIN (ej. sigd-suiza.duckdns.org) en .env.oracle}
+      CORS_ORIGIN: https://${PUBLIC_DOMAIN:?}
+      FRONTEND_URL: https://${PUBLIC_DOMAIN:?}
+      HOST_PUBLICO: https://${PUBLIC_DOMAIN:?}
+      REFIRMA_HOSTS_PERMITIDOS: ${PUBLIC_DOMAIN:?}
+      REFIRMA_EXIGIR_HTTPS: "true"
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_SECURE: ${SMTP_SECURE:-true}
+      SMTP_USER: ${SMTP_USER:?Defina SMTP_USER en .env.oracle}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?Defina SMTP_PASSWORD en .env.oracle}
+      SMTP_FROM: ${SMTP_FROM:-SIGD IESTP Suiza <no-reply@iestp-suiza.edu.pe>}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          Promise.all([fetch('http://127.0.0.1:3000/health'), fetch('http://127.0.0.1:3000/ready')])
+          .then(async ([h, r]) => {
+            if (!h.ok || !r.ok) process.exit(1);
+            const hb = await h.json();
+            const rb = await r.json();
+            if (hb.status !== 'ok' || rb.status !== 'ok' || rb.estado !== 'READY') process.exit(1);
+          }).catch(() => process.exit(1))
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    networks:
+      - sigd_net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: sigd_prod_caddy
+    restart: unless-stopped
+    depends_on:
+      sigd:
+        condition: service_healthy
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?Defina PUBLIC_DOMAIN en .env.oracle}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/oracle/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data_oracle:/data
+      - caddy_config_oracle:/config
+    networks:
+      - sigd_net
+
+networks:
+  sigd_net:
+    driver: bridge
+
+volumes:
+  pgdata_oracle:
+  redisdata_oracle:
+  miniodata_oracle:
+  caddy_data_oracle:
+  caddy_config_oracle:

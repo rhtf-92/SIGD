@@ -239,7 +239,7 @@ export const PROGRAMAS_ESTUDIO_CATALOGO: readonly ProgramaEstudioItem[] = [
   { value: "EIND", label: "Electricidad Industrial", description: "Sistemas electrotécnicos, automatización y mantenimiento industrial" },
   { value: "ENF", label: "Enfermería Técnica", description: "Salud pública, atención integral y cuidados comunitarios" },
   { value: "MFOR", label: "Manejo Forestal", description: "Conservación ambiental, silvicultura e industrias madereras" },
-  { value: "MAUT", label: "Mecánica Automotriz", description: "Diagnóstico electrónico, motores térmicos y electromovilidad" },
+  { value: "MAUT", label: "Mecatrónica Automotriz", description: "Diagnóstico electrónico, motores térmicos y electromovilidad" },
   { value: "PAGR", label: "Producción Agropecuaria", description: "Cultivos tropicales, zootecnia y sanidad agropecuaria" },
 ] as const;
 

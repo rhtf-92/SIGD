@@ -23,6 +23,14 @@ import {
 } from "lucide-react";
 import AdminPageHeader from "../../components/administracion/AdminPageHeader";
 import { useAuthStore } from "../../stores/authStore";
+import {
+  obtenerRequisitosProcedimiento,
+  crearRequisitoTupaAdmin,
+  actualizarRequisitoTupaAdmin,
+  subirAnexoOficialRequisitoAdmin,
+  obtenerUrlDescargaAnexoTupa,
+  type DtoRequisitoTupa,
+} from "../../services/procedimientosTupa.service";
 
 export interface TupaVersionItem {
   id: string;
@@ -45,7 +53,11 @@ export interface TupaProcedimientoItem {
   requisitos: string[];
   costoUit?: number;
   costoSoles: number;
+  montoTexto?: string;
   plazoDiasHabiles: number;
+  plazoTexto?: string;
+  totalRequisitos?: number;
+  totalAnexosDigitales?: number;
   calificacion: string;
   autoridadCompetente: string;
   admiteRadicacionSigd: boolean;
@@ -174,6 +186,109 @@ export default function TupaAdminPage() {
 
   const [publicandoVersion, setPublicandoVersion] = useState(false);
 
+  // Modal de administración de requisitos y anexos por procedimiento/versión
+  const [procRequisitosModal, setProcRequisitosModal] = useState<TupaProcedimientoItem | null>(null);
+  const [listaReqsModal, setListaReqsModal] = useState<DtoRequisitoTupa[]>([]);
+  const [cargandoReqsModal, setCargandoReqsModal] = useState(false);
+  const [guardandoReqModal, setGuardandoReqModal] = useState(false);
+  const [nuevoReqForm, setNuevoReqForm] = useState({
+    nombre: "",
+    descripcion: "",
+    tipoRequisito: "DOCUMENTAL",
+    esAnexoDigital: true,
+    obligatorio: true,
+    orden: 1,
+  });
+
+  const abrirModalRequisitos = async (proc: TupaProcedimientoItem) => {
+    setProcRequisitosModal(proc);
+    setCargandoReqsModal(true);
+    setError(null);
+    try {
+      const info = await obtenerRequisitosProcedimiento(proc.id || proc.codigo);
+      setListaReqsModal(info.requisitos || []);
+      setNuevoReqForm((prev) => ({ ...prev, orden: (info.requisitos?.length || 0) + 1 }));
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "No se pudieron cargar los requisitos del procedimiento.");
+      setListaReqsModal([]);
+    } finally {
+      setCargandoReqsModal(false);
+    }
+  };
+
+  const handleCrearRequisitoModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!versionSeleccionada || !procRequisitosModal || !nuevoReqForm.nombre.trim()) return;
+    setGuardandoReqModal(true);
+    setError(null);
+    try {
+      await crearRequisitoTupaAdmin(versionSeleccionada.id, procRequisitosModal.id, {
+        nombre: nuevoReqForm.nombre.trim(),
+        descripcion: nuevoReqForm.descripcion.trim() || null,
+        tipoRequisito: nuevoReqForm.tipoRequisito,
+        esAnexoDigital: nuevoReqForm.esAnexoDigital,
+        obligatorio: nuevoReqForm.obligatorio,
+        orden: nuevoReqForm.orden,
+      });
+      setNuevoReqForm({
+        nombre: "",
+        descripcion: "",
+        tipoRequisito: "DOCUMENTAL",
+        esAnexoDigital: true,
+        obligatorio: true,
+        orden: listaReqsModal.length + 2,
+      });
+      await abrirModalRequisitos(procRequisitosModal);
+      await cargarProcedimientos(versionSeleccionada.id);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Error al crear requisito TUPA.");
+    } finally {
+      setGuardandoReqModal(false);
+    }
+  };
+
+  const handleToggleObligatorioReq = async (reqItem: DtoRequisitoTupa) => {
+    if (!versionSeleccionada || !procRequisitosModal) return;
+    setGuardandoReqModal(true);
+    try {
+      await actualizarRequisitoTupaAdmin(versionSeleccionada.id, reqItem.idRequisito, {
+        obligatorio: !reqItem.obligatorio,
+      });
+      await abrirModalRequisitos(procRequisitosModal);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Error al actualizar requisito.");
+    } finally {
+      setGuardandoReqModal(false);
+    }
+  };
+
+  const handleSubirAnexoPdfReq = async (reqItem: DtoRequisitoTupa, file: File) => {
+    if (!versionSeleccionada || !procRequisitosModal) return;
+    setGuardandoReqModal(true);
+    setError(null);
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let bin = "";
+      for (let i = 0; i < bytes.byteLength; i++) bin += String.fromCharCode(bytes[i]);
+      const base64 = btoa(bin);
+      const codigoAnexo = `ANX-${procRequisitosModal.codigo.toUpperCase()}-${reqItem.orden}`;
+      await subirAnexoOficialRequisitoAdmin(versionSeleccionada.id, reqItem.idRequisito, {
+        codigoAnexo,
+        nombre: `Plantilla - ${reqItem.nombre}`,
+        versionEtiqueta: versionSeleccionada.codigo,
+        nombreArchivo: file.name,
+        contenidoBase64: base64,
+      });
+      await abrirModalRequisitos(procRequisitosModal);
+      await cargarProcedimientos(versionSeleccionada.id);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "No se pudo subir la plantilla oficial PDF.");
+    } finally {
+      setGuardandoReqModal(false);
+    }
+  };
+
   // Cargar lista de versiones
   const cargarVersiones = useCallback(async () => {
     setCargandoVersiones(true);
@@ -223,22 +338,29 @@ export default function TupaAdminPage() {
       if (!res.ok) throw new Error("Error al obtener los procedimientos de la versión");
       const data = await res.json();
       const rawProcs: Array<Record<string, unknown>> = Array.isArray(data) ? data : (data.procedimientos || []);
-      const lista: TupaProcedimientoItem[] = rawProcs.map((p) => ({
-        id: String(p.id_procedimiento || p.id || p.registroVersionId || ""),
-        idVersion: String(p.id_version || idVersion),
-        codigo: String(p.codigo || p.codigoRef || ""),
-        denominacion: String(p.denominacion || ""),
-        clasificacion: String(p.clasificacion || p.categoria || "PROCEDIMIENTO_APROBADO"),
-        baseLegal: p.base_legal ? String(p.base_legal) : p.baseLegal ? String(p.baseLegal) : undefined,
-        requisitos: Array.isArray(p.requisitos) ? (p.requisitos as string[]) : [],
-        costoSoles: Number(p.monto ?? p.costoSoles ?? 0),
-        plazoDiasHabiles: Number(p.plazo_dias_habiles ?? p.plazoDiasHabiles ?? 30),
-        calificacion: String(p.calificacion || "PREVIA_EVALUACION"),
-        autoridadCompetente: String(p.autoridad_competente || p.autoridadCompetente || ""),
-        admiteRadicacionSigd: Boolean(p.admite_radicacion_sigd ?? p.generaExpediente ?? false),
-        activo: p.activo !== undefined ? Boolean(p.activo) : true,
-        orden: Number(p.orden || 0),
-      }));
+      const lista: TupaProcedimientoItem[] = rawProcs.map((p) => {
+        const plazoVal = p.plazo_dias_habiles ?? p.plazoDiasHabiles;
+        return {
+          id: String(p.idProcedimiento || p.id_procedimiento || p.id || p.registroVersionId || ""),
+          idVersion: String(p.id_version || p.idVersion || idVersion),
+          codigo: String(p.codigo || p.codigoRef || ""),
+          denominacion: String(p.denominacion || ""),
+          clasificacion: String(p.clasificacion || p.categoria || "PROCEDIMIENTO_APROBADO"),
+          baseLegal: p.base_legal ? String(p.base_legal) : p.baseLegal ? String(p.baseLegal) : undefined,
+          requisitos: Array.isArray(p.requisitos) ? (p.requisitos as string[]) : [],
+          costoSoles: Number(p.costoSoles ?? p.montoNumero ?? (typeof p.monto === "number" ? p.monto : 0)),
+          montoTexto: typeof p.monto === "string" ? p.monto : undefined,
+          plazoDiasHabiles: typeof plazoVal === "number" ? plazoVal : 0,
+          plazoTexto: p.plazo ? String(p.plazo) : undefined,
+          totalRequisitos: typeof p.totalRequisitos === "number" ? p.totalRequisitos : undefined,
+          totalAnexosDigitales: typeof p.totalAnexosDigitales === "number" ? p.totalAnexosDigitales : undefined,
+          calificacion: String(p.calificacion || "PREVIA_EVALUACION"),
+          autoridadCompetente: String(p.autoridad_competente || p.autoridadCompetente || ""),
+          admiteRadicacionSigd: Boolean(p.admite_radicacion_sigd ?? p.generaExpediente ?? false),
+          activo: p.activo !== undefined ? Boolean(p.activo) : true,
+          orden: Number(p.orden || 0),
+        };
+      });
       setProcedimientos(lista);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Error al cargar procedimientos");
@@ -1408,12 +1530,14 @@ export default function TupaAdminPage() {
                             </span>
                           </td>
                           <td className="py-3 px-4 text-right font-semibold text-slate-700">
-                            {Number(item.costoSoles || 0) > 0
+                            {item.montoTexto
+                              ? item.montoTexto
+                              : Number(item.costoSoles || 0) > 0
                               ? `S/. ${Number(item.costoSoles).toFixed(2)}`
-                              : "Gratuito"}
+                              : "Por determinar"}
                           </td>
                           <td className="py-3 px-4 text-center text-slate-600 font-medium">
-                            {item.plazoDiasHabiles} días
+                            {item.plazoTexto || (item.plazoDiasHabiles > 0 ? `${item.plazoDiasHabiles} días` : "Según calendario")}
                           </td>
                           <td className="py-3 px-4 text-center">
                             {item.admiteRadicacionSigd ? (
@@ -1427,18 +1551,28 @@ export default function TupaAdminPage() {
                             )}
                           </td>
                           <td className="py-3 px-4 text-center">
-                            {esBorrador ? (
+                            <div className="inline-flex flex-wrap items-center justify-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => handleAbrirEdicion(item)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100 transition"
+                                onClick={() => void abrirModalRequisitos(item)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
                               >
-                                <Edit className="h-3 w-3" />
-                                Editar
+                                <FileText className="h-3 w-3" />
+                                Req. ({item.totalRequisitos ?? item.requisitos.length})
                               </button>
-                            ) : (
-                              <span className="text-[11px] text-slate-400">Publicado</span>
-                            )}
+                              {esBorrador ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAbrirEdicion(item)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100 transition cursor-pointer"
+                                >
+                                  <Edit className="h-3 w-3" />
+                                  Editar
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">Publicado</span>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -1927,6 +2061,173 @@ export default function TupaAdminPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: REQUISITOS Y ANEXOS POR PROCEDIMIENTO Y VERSIÓN */}
+      {procRequisitosModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white shadow-2xl border border-slate-200 p-6 space-y-4">
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3 gap-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Requisitos y Anexos — {procRequisitosModal.codigo}
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">{procRequisitosModal.denominacion}</p>
+                {!esBorrador && (
+                  <p className="text-[11px] text-amber-700 mt-1">
+                    Versión en estado {versionSeleccionada?.estado}: solo lectura. Para modificar requisitos o plantillas, clone la versión como BORRADOR.
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setProcRequisitosModal(null)}
+                className="text-slate-400 hover:text-slate-700 font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            {cargandoReqsModal ? (
+              <p className="text-xs text-slate-500 py-4 text-center">Cargando requisitos estructurados...</p>
+            ) : listaReqsModal.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center border border-dashed rounded-xl">
+                No existen requisitos estructurados registrados para este procedimiento aún.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {listaReqsModal.map((r) => (
+                  <div
+                    key={r.idRequisito}
+                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="font-bold text-slate-900">
+                        {r.orden}. {r.nombre}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Tipo: <strong>{r.tipoRequisito}</strong> · {r.obligatorio ? "Obligatorio" : "Opcional"} · {r.esAnexoDigital ? "Adjunto PDF" : "Informativo"}
+                      </p>
+                      {r.anexo?.activo && r.anexo.esDescargable ? (
+                        <a
+                          href={obtenerUrlDescargaAnexoTupa(r.anexo.codigo)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 hover:underline"
+                        >
+                          <Download className="h-3 w-3" /> Descargar plantilla ({r.anexo.nombreArchivo})
+                        </a>
+                      ) : r.esAnexoDigital ? (
+                        <span className="text-[11px] text-slate-400">Sin plantilla oficial cargada</span>
+                      ) : null}
+                    </div>
+                    {esBorrador && (
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={guardandoReqModal}
+                          onClick={() => void handleToggleObligatorioReq(r)}
+                          className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          {r.obligatorio ? "Hacer opcional" : "Hacer obligatorio"}
+                        </button>
+                        <label className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100 cursor-pointer">
+                          <UploadCloud className="h-3 w-3" /> Subir plantilla PDF
+                          <input
+                            type="file"
+                            accept=".pdf,application/pdf"
+                            className="sr-only"
+                            disabled={guardandoReqModal}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) void handleSubirAnexoPdfReq(r, file);
+                            }}
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {esBorrador && (
+              <form onSubmit={(e) => void handleCrearRequisitoModal(e)} className="border-t border-slate-200 pt-4 space-y-3 text-xs">
+                <h4 className="font-bold text-slate-800">Agregar nuevo requisito en versión BORRADOR</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="sm:col-span-2">
+                    <label className="block font-semibold text-slate-700 mb-1">Nombre del requisito *</label>
+                    <input
+                      type="text"
+                      required
+                      value={nuevoReqForm.nombre}
+                      onChange={(e) => setNuevoReqForm((p) => ({ ...p, nombre: e.target.value }))}
+                      placeholder="Ej. Formulario FUT firmado / Solicitud de reserva"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Tipo</label>
+                    <select
+                      value={nuevoReqForm.tipoRequisito}
+                      onChange={(e) => setNuevoReqForm((p) => ({ ...p, tipoRequisito: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white"
+                    >
+                      <option value="DOCUMENTAL">DOCUMENTAL</option>
+                      <option value="FINANCIERO">FINANCIERO</option>
+                      <option value="DECLARATIVO">DECLARATIVO</option>
+                      <option value="INTERNO">INTERNO</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Orden</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={nuevoReqForm.orden}
+                      onChange={(e) => setNuevoReqForm((p) => ({ ...p, orden: Number(e.target.value) || 1 }))}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-4">
+                  <label className="flex items-center gap-1.5 font-semibold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={nuevoReqForm.esAnexoDigital}
+                      onChange={(e) => setNuevoReqForm((p) => ({ ...p, esAnexoDigital: e.target.checked }))}
+                    />
+                    Solicita adjunto PDF
+                  </label>
+                  <label className="flex items-center gap-1.5 font-semibold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={nuevoReqForm.obligatorio}
+                      onChange={(e) => setNuevoReqForm((p) => ({ ...p, obligatorio: e.target.checked }))}
+                    />
+                    Obligatorio
+                  </label>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setProcRequisitosModal(null)}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-700"
+                  >
+                    Cerrar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={guardandoReqModal}
+                    className="rounded-lg bg-blue-700 px-4 py-1.5 font-bold text-white hover:bg-blue-800 disabled:opacity-50"
+                  >
+                    {guardandoReqModal ? "Guardando..." : "Agregar requisito"}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

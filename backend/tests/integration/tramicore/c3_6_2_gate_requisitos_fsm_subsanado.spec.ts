@@ -56,8 +56,13 @@ describe('FASE C3.6.2: Gate de Requisitos Documentales y FSM Subsanado', () => {
         'postgres://postgres:postgres_password@172.20.157.19:5432/sigd_prueba',
     });
 
-    const connTest = await pool.query('SELECT current_database(), current_user');
-    expect(connTest.rows[0].current_database).toBe('sigd_prueba');
+    const connTest = await pool.query<{ current_database: string }>('SELECT current_database()');
+    const dbName = connTest.rows[0].current_database;
+    if (dbName === 'sigd_prueba' || dbName === 'sigd_produccion' || !process.env.ALLOW_INVASIVE_TESTS_ON_DB) {
+      throw new Error(
+        `[GUARDA DE SEGURIDAD] Ejecución invasiva bloqueada: la base '${dbName}' está protegida contra suites que mutan datos. Ejecute exclusivamente en una base aislada de pruebas (ej. sigd_test_isolated) con ALLOW_INVASIVE_TESTS_ON_DB=true.`,
+      );
+    }
 
     app = construirApp(pool);
 
@@ -160,29 +165,26 @@ describe('FASE C3.6.2: Gate de Requisitos Documentales y FSM Subsanado', () => {
   afterAll(async () => {
     const client = await pool.connect();
     try {
-      await client.query("SET session_replication_role = 'replica';");
-
       if (idsLimpieza.expedientes.size > 0) {
         const arr = Array.from(idsLimpieza.expedientes);
-        await client.query('DELETE FROM sigd_rut.workflow_instancia WHERE expediente_id = ANY($1::uuid[])', [arr]).catch(() => {});
-        await client.query('DELETE FROM sigd_rut.expediente_asignacion WHERE expediente_id = ANY($1::uuid[])', [arr]).catch(() => {});
-        await client.query('DELETE FROM sigd_rut.expediente_observacion WHERE expediente_id = ANY($1::uuid[])', [arr]).catch(() => {});
-        await client.query('DELETE FROM sigd_doc.expediente_evidencia_requisito WHERE expediente_id = ANY($1::uuid[])', [arr]).catch(() => {});
-        await client.query('DELETE FROM sigd_rut.estado_actual_expediente WHERE expediente_id = ANY($1::uuid[])', [arr]).catch(() => {});
-        await client.query('DELETE FROM sigd_doc.documento_adjunto WHERE expediente_tra_id = ANY($1::uuid[])', [arr]).catch(() => {});
-        await client.query('DELETE FROM sigd_doc.expediente_tupa_vinculo WHERE expediente_id = ANY($1::uuid[])', [arr]).catch(() => {});
-        await client.query('DELETE FROM sigd_tra.recibo_pago WHERE orden_pago_id IN (SELECT orden_pago_id FROM sigd_tra.orden_pago WHERE expediente_id = ANY($1::uuid[]))', [arr]).catch(() => {});
-        await client.query('DELETE FROM sigd_tra.orden_pago WHERE expediente_id = ANY($1::uuid[])', [arr]).catch(() => {});
-        await client.query('DELETE FROM sigd_rut.movimiento_tramite WHERE expediente_id = ANY($1::uuid[])', [arr]).catch(() => {});
-        await client.query('DELETE FROM sigd_rut.movimiento_identidad WHERE expediente_id = ANY($1::uuid[])', [arr]).catch(() => {});
-        await client.query('DELETE FROM sigd_rut.movimiento_secuencia WHERE expediente_id = ANY($1::uuid[])', [arr]).catch(() => {});
-        await client.query('DELETE FROM sigd_tra.asiento_registro WHERE expediente_id = ANY($1::uuid[])', [arr]).catch(() => {});
-        await client.query('DELETE FROM sigd_tra.tramite WHERE expediente_id = ANY($1::uuid[])', [arr]).catch(() => {});
-        await client.query('DELETE FROM sigd_audit.evento_outbox WHERE payload->>\'expedienteId\' = ANY($1::text[])', [arr]).catch(() => {});
-        await client.query('DELETE FROM sigd_tra.expediente WHERE expediente_id = ANY($1::uuid[])', [arr]).catch(() => {});
+        await client.query('DELETE FROM sigd_rut.workflow_instancia WHERE expediente_id = ANY($1::uuid[])', [arr]);
+        await client.query('DELETE FROM sigd_rut.expediente_asignacion WHERE expediente_id = ANY($1::uuid[])', [arr]);
+        await client.query('DELETE FROM sigd_rut.expediente_observacion WHERE expediente_id = ANY($1::uuid[])', [arr]);
+        await client.query('DELETE FROM sigd_doc.expediente_evidencia_requisito WHERE expediente_id = ANY($1::uuid[])', [arr]);
+        await client.query('DELETE FROM sigd_rut.estado_actual_expediente WHERE expediente_id = ANY($1::uuid[])', [arr]);
+        await client.query('DELETE FROM sigd_doc.documento_adjunto WHERE expediente_tra_id = ANY($1::uuid[])', [arr]);
+        await client.query('DELETE FROM sigd_doc.expediente_tupa_vinculo WHERE expediente_id = ANY($1::uuid[])', [arr]);
+        await client.query('DELETE FROM sigd_tra.recibo_pago WHERE orden_pago_id IN (SELECT orden_pago_id FROM sigd_tra.orden_pago WHERE expediente_id = ANY($1::uuid[]))', [arr]);
+        await client.query('DELETE FROM sigd_tra.orden_pago WHERE expediente_id = ANY($1::uuid[])', [arr]);
+        await client.query('DELETE FROM sigd_rut.movimiento_tramite WHERE expediente_id = ANY($1::uuid[])', [arr]);
+        await client.query('DELETE FROM sigd_rut.movimiento_identidad WHERE expediente_id = ANY($1::uuid[])', [arr]);
+        await client.query('DELETE FROM sigd_rut.movimiento_secuencia WHERE expediente_id = ANY($1::uuid[])', [arr]);
+        await client.query('DELETE FROM sigd_tra.asiento_registro WHERE expediente_id = ANY($1::uuid[])', [arr]);
+        await client.query('DELETE FROM sigd_tra.tramite WHERE expediente_id = ANY($1::uuid[])', [arr]);
+        await client.query('DELETE FROM sigd_audit.evento_outbox WHERE payload->>\'expedienteId\' = ANY($1::text[])', [arr]);
+        await client.query('DELETE FROM sigd_tra.expediente WHERE expediente_id = ANY($1::uuid[])', [arr]);
       }
     } finally {
-      await client.query("SET session_replication_role = 'origin';");
       client.release();
       await pool.end();
     }

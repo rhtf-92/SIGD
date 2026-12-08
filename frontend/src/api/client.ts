@@ -39,17 +39,36 @@ export const apiClient = axios.create({
 // Interceptor de Petición: Inyección de X-Correlation-ID, Bearer Token y X-Contexto-Operacion
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
+    if (
+      typeof window !== "undefined" &&
+      window.location?.hostname &&
+      window.location.hostname !== "localhost" &&
+      window.location.hostname !== "127.0.0.1" &&
+      config.baseURL &&
+      /localhost|127\.0\.0\.1/.test(config.baseURL)
+    ) {
+      config.baseURL = "";
+    }
+
     const correlationId = generateCorrelationId();
     if (!config.headers["X-Correlation-ID"]) {
       config.headers["X-Correlation-ID"] = correlationId;
     }
 
-    // Inyección de token JWT si existe en almacenamiento local o de sesión
-    const token =
-      (typeof localStorage !== "undefined" &&
-        (localStorage.getItem("sigd_token") || localStorage.getItem("token"))) ||
-      (typeof sessionStorage !== "undefined" &&
-        (sessionStorage.getItem("sigd_token") || sessionStorage.getItem("token")));
+    let token: string | null = null;
+    try {
+      token = useAuthStore.getState().accessToken;
+    } catch {
+      token = null;
+    }
+    if (!token) {
+      token =
+        (typeof localStorage !== "undefined" &&
+          (localStorage.getItem("sigd_token") || localStorage.getItem("token"))) ||
+        (typeof sessionStorage !== "undefined" &&
+          (sessionStorage.getItem("sigd_token") || sessionStorage.getItem("token"))) ||
+        null;
+    }
 
     if (token && !config.headers["Authorization"]) {
       config.headers["Authorization"] = `Bearer ${token}`;

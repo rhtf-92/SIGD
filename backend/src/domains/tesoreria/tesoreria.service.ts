@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import {
   ConflictError,
   ForbiddenError,
@@ -62,8 +62,10 @@ export class TesoreriaService {
     return {
       ordenPagoId: fila.orden_pago_id,
       codigoPago: fila.codigo_pago,
-      expedienteId: fila.expediente_id,
-      codigoExpediente: fila.codigo_expediente ?? '',
+      expedienteId: fila.expediente_id ?? null,
+      solicitudDinamicaId: fila.solicitud_dinamica_id ?? null,
+      codigoExpediente: fila.codigo_expediente ?? fila.codigo_solicitud ?? '',
+      codigoSolicitud: fila.codigo_solicitud ?? null,
       solicitanteId: fila.solicitante_id,
       solicitanteNombre: fila.nombre_solicitante ?? 'Administrado',
       documentoEnmascarado: masked,
@@ -413,10 +415,15 @@ export class TesoreriaService {
       referenciaOperacion?: string | null;
     },
     tesoreroId: string,
+    idPersonaTesoreroDeclarado?: string,
+    clienteTransaccional?: PoolClient,
   ): Promise<DtoOrdenPago> {
-    const cliente = await this.pool.connect();
+    const esTransaccionExterna = Boolean(clienteTransaccional);
+    const cliente = clienteTransaccional ?? (await this.pool.connect());
     try {
-      await cliente.query('BEGIN');
+      if (!esTransaccionExterna) {
+        await cliente.query('BEGIN');
+      }
 
       // Bloqueo pesimista contra carreras y dobles confirmaciones concurrentes
       const orden = await this.repository.obtenerOrdenPorIdConLock(cliente, ordenPagoId);
@@ -440,6 +447,83 @@ export class TesoreriaService {
         throw new ConflictError({
           code: 'ORDEN_VENCIDA',
           message: 'La orden de pago ha vencido. Mesa de Partes debe emitir una nueva orden.',
+        });
+      }
+
+      // =========================================================================
+      // CONTROL DE SEGREGACIÓN DE FUNCIONES Y CONFLICTO DE INTERÉS (FASE 0)
+      // Un operador de Tesorería no puede confirmar el pago de su propio trámite.
+      // Se compara la identidad canónica (id_persona), documento de identidad y cuenta.
+      // =========================================================================
+      if (!tesoreroId || typeof tesoreroId !== 'string') {
+        throw new UnauthorizedError({
+          detail: 'Identificador del operador de Tesorería no proporcionado o inválido.',
+        });
+      }
+
+      // Consulta de la identidad canónica del operador en la base de datos viva
+      const resTesorero = await cliente.query<{
+        id_persona: string | null;
+        activo: boolean;
+        estado_cuenta: string | null;
+        id_documento: string | null;
+      }>(
+        `SELECT cu.id_persona, cu.activo, cu.estado_cuenta, p.id_documento
+           FROM sigd_auth.cuenta_usuario cu
+           LEFT JOIN sigd_auth.persona p ON p.id_persona = cu.id_persona
+          WHERE cu.id_usuario = $1::uuid
+          LIMIT 1`,
+        [tesoreroId],
+      );
+
+      const tesoreroData = resTesorero.rows[0];
+      if (!tesoreroData) {
+        throw new UnauthorizedError({
+          detail: 'No se encontró la cuenta institucional del operador de Tesorería.',
+        });
+      }
+
+      if (tesoreroData.activo === false || (tesoreroData.estado_cuenta && tesoreroData.estado_cuenta !== 'ACTIVA')) {
+        throw new ForbiddenError({
+          code: 'CUENTA_TESORERO_INACTIVA',
+          message: 'La cuenta del operador de Tesorería se encuentra inactiva o suspendida.',
+        });
+      }
+
+      const idPersonaTesoreroDb = tesoreroData.id_persona;
+      if (!idPersonaTesoreroDb) {
+        throw new ForbiddenError({
+          code: 'IDENTIDAD_OPERADOR_NO_RESOLUBLE',
+          message: 'No se pudo resolver la identidad canónica del operador de Tesorería para verificar conflicto de interés.',
+        });
+      }
+
+      if (idPersonaTesoreroDeclarado && idPersonaTesoreroDeclarado !== idPersonaTesoreroDb) {
+        throw new ForbiddenError({
+          code: 'DISCREPANCIA_IDENTIDAD_OPERADOR',
+          message: 'Discrepancia detectada en la identidad del operador entre la sesión y la base de datos.',
+        });
+      }
+
+      const solicitantePersonaId = orden.solicitante_id;
+      if (!solicitantePersonaId) {
+        throw new ValidationError({
+          message: 'La orden de pago presenta una inconsistencia de identidad del solicitante.',
+          invalidParams: [{ name: 'solicitante_id', reason: 'IDENTIDAD_SOLICITANTE_NO_RESOLUBLE' }],
+        });
+      }
+
+      const docTesorero = tesoreroData.id_documento?.trim();
+      const docSolicitante = orden.numero_documento_solicitante?.trim() ?? orden.dni_solicitante?.trim();
+
+      const coincidePersona = String(solicitantePersonaId) === String(idPersonaTesoreroDb);
+      const coincideDocumento = Boolean(docTesorero && docSolicitante && docTesorero === docSolicitante);
+      const coincideUsuario = Boolean(orden.id_usuario_creador && String(orden.id_usuario_creador) === String(tesoreroId));
+
+      if (coincidePersona || coincideDocumento || coincideUsuario) {
+        throw new ForbiddenError({
+          code: 'CONFLICTO_INTERES_PAGO_PROPIO',
+          message: 'Principio de Segregación de Funciones: Un operador de Tesorería no puede auto-confirmar ni registrar el pago de su propia orden de pago o trámite personal.',
         });
       }
 
@@ -488,14 +572,140 @@ export class TesoreriaService {
         fechaPago: ahora,
       });
 
-      // Desbloqueo atómico del expediente: transiciona a REGISTRADO para habilitar calificación/derivación
-      await cliente.query(
-        `UPDATE sigd_tra.expediente
-            SET estado = 'REGISTRADO'
-          WHERE expediente_id = $1::uuid
-            AND estado = 'PENDIENTE_PAGO'`,
-        [orden.expediente_id],
-      );
+      // Desbloqueo atómico del expediente o actualización de solicitud comercial dinámica
+      if (orden.expediente_id) {
+        await cliente.query(
+          `UPDATE sigd_tra.expediente
+              SET estado = 'REGISTRADO'
+            WHERE expediente_id = $1::uuid
+              AND estado = 'PENDIENTE_PAGO'`,
+          [orden.expediente_id],
+        );
+      } else if (orden.solicitud_dinamica_id) {
+        const solRes = await cliente.query<{
+          id_solicitud: string;
+          codigo_solicitud: string;
+          denominacion: string;
+          estado: string;
+          id_persona: string;
+          correo: string;
+          area_asignada_id: string | null;
+          config_comercial_id: string | null;
+          cantidad_aceptada: string | null;
+          requiere_autorizacion_salida: boolean | null;
+          autorizacion_unidades_requeridas: unknown;
+        }>(
+          `SELECT sd.id_solicitud,
+                  sd.codigo_solicitud,
+                  sd.denominacion,
+                  sd.estado,
+                  sd.id_persona,
+                  sd.correo,
+                  sd.area_asignada_id::text,
+                  sd.config_comercial_id::text,
+                  sd.cantidad_aceptada::text,
+                  cac.requiere_autorizacion_salida,
+                  cac.autorizacion_unidades_requeridas
+             FROM sigd_doc.solicitud_tramite_dinamico sd
+             LEFT JOIN sigd_doc.configuracion_atencion_comercial cac ON cac.config_id = sd.config_comercial_id
+            WHERE sd.id_solicitud = $1::uuid
+            FOR UPDATE OF sd`,
+          [orden.solicitud_dinamica_id],
+        );
+
+        const sol = solRes.rows[0];
+        if (sol) {
+          const requiereAut = sol.requiere_autorizacion_salida !== false;
+          const estadoFinalPostPago = requiereAut ? 'PENDIENTE_AUTORIZACION_SALIDA' : 'LISTA_PARA_ENTREGA';
+          const autEstado = requiereAut ? 'PENDIENTE_CONFIGURACION_INSTITUCIONAL' : 'NO_APLICA';
+
+          await cliente.query(
+            `UPDATE sigd_doc.solicitud_tramite_dinamico
+                SET estado = $2,
+                    autorizacion_salida_estado = $3,
+                    version_concurrencia = COALESCE(version_concurrencia, 1) + 1,
+                    fecha_actualizacion = now()
+              WHERE id_solicitud = $1::uuid`,
+            [sol.id_solicitud, estadoFinalPostPago, autEstado],
+          );
+
+          await cliente.query(
+            `INSERT INTO sigd_doc.solicitud_comercial_historial (
+               id_solicitud, actor_usuario_id, tipo_evento, estado_anterior, estado_posterior,
+               cantidad_aceptada_snap, detalle, metadatos
+             ) VALUES
+             ($1::uuid, $2::uuid, 'PAGO_CONFIRMADO', $3, 'PAGADA', $4, $5, $6::jsonb),
+             ($1::uuid, $2::uuid, 'AUTORIZACION_SALIDA', 'PAGADA', $7, $4, $8, $9::jsonb)`,
+            [
+              sol.id_solicitud,
+              tesoreroId,
+              sol.estado,
+              sol.cantidad_aceptada ? Number(sol.cantidad_aceptada) : null,
+              `Pago confirmado en Tesorería (${datos.metodoPago}). Comprobante: ${codigoRecibo}.`,
+              JSON.stringify({ ordenPagoId, codigoPago: orden.codigo_pago, codigoRecibo, monto: montoOficial }),
+              estadoFinalPostPago,
+              requiereAut
+                ? 'Pago confirmado. Requiere papeleta de autorización de salida (unidades administrativas/proyectos/abastecimiento pendientes de configuración oficial).'
+                : 'Pago confirmado. Solicitud habilitada para entrega.',
+              JSON.stringify({ autEstado }),
+            ],
+          );
+
+          if (requiereAut) {
+            const unidades = Array.isArray(sol.autorizacion_unidades_requeridas) && sol.autorizacion_unidades_requeridas.length > 0
+              ? (sol.autorizacion_unidades_requeridas as string[])
+              : ['UNIDAD_ADMINISTRATIVA', 'PROYECTOS_PRODUCTIVOS', 'ABASTECIMIENTO_PATRIMONIO'];
+            for (const rolUnidad of unidades) {
+              await cliente.query(
+                `INSERT INTO sigd_doc.solicitud_comercial_autorizacion (
+                   id_solicitud, tipo_actuacion, rol_unidad_tupa, estado, observacion
+                 ) VALUES ($1::uuid, 'PAPELETA_SALIDA', $2, 'PENDIENTE_CONFIGURACION_INSTITUCIONAL',
+                   'Pendiente de confirmación institucional de área/cargo firmante conforme al TUPA.')
+                 ON CONFLICT (id_solicitud, tipo_actuacion, rol_unidad_tupa) DO NOTHING`,
+                [sol.id_solicitud, String(rolUnidad)],
+              );
+            }
+          }
+
+          const creadorRes = await cliente.query<{ actor_usuario_id: string | null }>(
+            `SELECT actor_usuario_id::text
+               FROM sigd_doc.solicitud_comercial_historial
+              WHERE id_solicitud = $1::uuid AND tipo_evento = 'RADICADA' AND actor_usuario_id IS NOT NULL
+              ORDER BY creado_en ASC LIMIT 1`,
+            [sol.id_solicitud],
+          );
+          const areaCorreoRes = sol.area_asignada_id
+            ? await cliente.query<{ correo: string }>(
+                `SELECT cu.correo
+                   FROM sigd_org.asignacion_perfil_operativo ap
+                   JOIN sigd_auth.cuenta_usuario cu ON cu.id_usuario = ap.id_usuario AND cu.activo = true
+                  WHERE ap.area_id = $1::uuid AND ap.estado = 'ACTIVO'
+                  ORDER BY ap.creado_en ASC LIMIT 1`,
+                [sol.area_asignada_id],
+              )
+            : { rows: [] as Array<{ correo: string }> };
+
+          await insertarEvento(cliente, {
+            agregado: 'SOLICITUD_COMERCIAL',
+            tipo_evento: 'SolicitudComercialActualizada',
+            payload: {
+              solicitud_dinamica_id: sol.id_solicitud,
+              codigo_solicitud: sol.codigo_solicitud,
+              cut: sol.codigo_solicitud,
+              persona_id: sol.id_persona,
+              usuario_id: creadorRes.rows[0]?.actor_usuario_id ?? null,
+              correo_destinatario: sol.correo,
+              correo_area: areaCorreoRes.rows[0]?.correo ?? null,
+              area_id: sol.area_asignada_id,
+              estado_nuevo: estadoFinalPostPago,
+              producto: sol.denominacion,
+              tipo_acto: 'COMPROBANTE_PAGO',
+              asunto: `Pago confirmado (${codigoRecibo}) — ${sol.codigo_solicitud}`,
+              mensaje: `Tesorería confirmó el pago ${orden.codigo_pago} con recibo ${codigoRecibo} (S/ ${montoOficial.toFixed(2)}). Estado actual: ${estadoFinalPostPago}.`,
+            },
+          });
+        }
+      }
 
       // Auditoría inmutable de la confirmación
       await registrarMutacion(cliente, {
@@ -529,15 +739,21 @@ export class TesoreriaService {
         },
       });
 
-      await cliente.query('COMMIT');
+      if (!esTransaccionExterna) {
+        await cliente.query('COMMIT');
+      }
 
-      const ordenActualizada = await this.repository.obtenerOrdenPorId(this.pool, ordenPagoId);
+      const ordenActualizada = await this.repository.obtenerOrdenPorId(cliente, ordenPagoId);
       return this.mapearFilaADto(ordenActualizada!);
     } catch (error) {
-      try { await cliente.query('ROLLBACK'); } catch { /* ignore */ }
+      if (!esTransaccionExterna) {
+        try { await cliente.query('ROLLBACK'); } catch { /* ignore */ }
+      }
       throw error;
     } finally {
-      cliente.release();
+      if (!esTransaccionExterna) {
+        cliente.release();
+      }
     }
   }
 
@@ -1938,6 +2154,126 @@ export class TesoreriaService {
       throw error;
     } finally {
       cliente.release();
+    }
+  }
+
+  /**
+   * Genera o reutiliza idempotente una orden de pago vinculada directamente a una
+   * solicitud dinámica comercial (`SOL-*`) sin crear expediente CUT artificial.
+   */
+  async generarOrdenPagoParaSolicitudDinamica(params: {
+    solicitudDinamicaId: string;
+    solicitanteId: string;
+    registroVersionId: string | null;
+    codigoTupa: string;
+    concepto: string;
+    monto: number;
+    clienteTransaccional?: PoolClient;
+  }): Promise<DtoOrdenPago> {
+    if (!Number.isFinite(params.monto) || params.monto <= 0) {
+      throw new ValidationError({
+        code: 'TARIFA_NO_CONFIRMADA',
+        message: 'No existe una tarifa confirmada mayor a cero para generar orden de pago.',
+        invalidParams: [{ name: 'monto', reason: 'El importe calculado debe ser mayor a S/ 0.00.' }],
+      });
+    }
+
+    const db = params.clienteTransaccional ?? this.pool;
+    const ordenExistente = await this.repository.obtenerOrdenActivaPorSolicitudDinamica(
+      db,
+      params.solicitudDinamicaId,
+    );
+
+    const ahora = new Date();
+    if (ordenExistente) {
+      if (ordenExistente.estado === 'CONFIRMADO') {
+        throw new ConflictError({
+          code: 'PAGO_YA_CONFIRMADO',
+          message: 'La solicitud comercial ya cuenta con un pago confirmado en Tesorería.',
+        });
+      }
+      if (ordenExistente.estado === 'PENDIENTE') {
+        if (ahora <= new Date(ordenExistente.fecha_vencimiento)) {
+          return this.mapearFilaADto(ordenExistente);
+        }
+        await this.repository.marcarOrdenVencida(db, ordenExistente.orden_pago_id);
+      }
+    }
+
+    const cliente = params.clienteTransaccional ?? (await this.pool.connect());
+    const esTransaccionExterna = Boolean(params.clienteTransaccional);
+    try {
+      if (!esTransaccionExterna) {
+        await cliente.query('BEGIN');
+      }
+
+      const anio = ahora.getFullYear();
+      const codigoPago = await this.repository.obtenerSiguienteCodigoPago(cliente, anio);
+      const fechaVencimiento = calcularVencimientoOrdenPago(ahora);
+
+      const nuevaOrden = await this.repository.insertarOrdenPago(cliente, {
+        codigoPago,
+        expedienteId: null,
+        solicitudDinamicaId: params.solicitudDinamicaId,
+        registroVersionId: params.registroVersionId,
+        solicitanteId: params.solicitanteId,
+        concepto: params.concepto,
+        codigoTupa: params.codigoTupa,
+        monto: Number(params.monto.toFixed(2)),
+        moneda: 'PEN',
+        fechaVencimiento,
+        tipoOrden: 'PRINCIPAL',
+      });
+
+      await registrarMutacion(cliente, {
+        esquema: 'sigd_tra',
+        tabla: 'orden_pago',
+        operacion: 'INSERT',
+        datos_despues: {
+          ordenPagoId: nuevaOrden.orden_pago_id,
+          codigoPago: nuevaOrden.codigo_pago,
+          solicitudDinamicaId: params.solicitudDinamicaId,
+          monto: nuevaOrden.monto,
+          tipoOrden: nuevaOrden.tipo_orden,
+          fechaVencimiento,
+        },
+      });
+
+      if (!esTransaccionExterna) {
+        await cliente.query('COMMIT');
+      }
+
+      const ordenCompleta = await this.repository.obtenerOrdenPorId(cliente, nuevaOrden.orden_pago_id);
+      return this.mapearFilaADto(ordenCompleta ?? nuevaOrden);
+    } catch (error) {
+      if (!esTransaccionExterna) {
+        try { await cliente.query('ROLLBACK'); } catch { /* ignore */ }
+      }
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === '23505' &&
+        'constraint' in error &&
+        error.constraint === 'uq_tra_orden_pago_sol_principal_activa'
+      ) {
+        const existente = await this.repository.obtenerOrdenActivaPorSolicitudDinamica(
+          db,
+          params.solicitudDinamicaId,
+        );
+        if (existente?.estado === 'PENDIENTE') return this.mapearFilaADto(existente);
+        if (existente?.estado === 'CONFIRMADO') {
+          throw new ConflictError({
+            code: 'PAGO_YA_CONFIRMADO',
+            message: 'La solicitud comercial ya cuenta con un pago confirmado.',
+          });
+        }
+      }
+      throw error;
+    } finally {
+      if (!esTransaccionExterna) {
+        cliente.release();
+      }
     }
   }
 }

@@ -1,8 +1,18 @@
 import React, { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { apiClient } from "../../api/client";
 import { formatearFechaHoraLegible } from "../../utils/expedientePresentacion";
 import { tesoreriaService, type DtoOrdenPago, type DtoSaldosExpediente, type CausalDevolucion } from "../../services/tesoreria.service";
+import {
+  listarMisSolicitudesDinamicas,
+  type SolicitudDinamicaCiudadanoDto,
+} from "../../services/procedimientosTupa.service";
+import SubsanacionCiudadanaModal from "../../components/tramite/SubsanacionCiudadanaModal";
+import {
+  atencionComercialService,
+  type SolicitudComercialDetalleDto,
+} from "../../services/atencionComercial.service";
+import { useAuthStore } from "../../stores/authStore";
 import emptyExpedientesImg from "../../assets/sigd/empty-expedientes.webp";
 
 export interface SolicitudVinculacionDto {
@@ -28,6 +38,22 @@ export interface DtoExpedienteCiudadano {
   fechaRadicacion: string;
   canalIngreso: string;
   totalFolios: number;
+  resolucionNumero?: string | null;
+  resolucionEstado?: string | null;
+  resolucionDisponible?: boolean;
+  cvd?: string | null;
+  notificacionId?: string | null;
+  notificacionEstadoDetallado?: 'PUESTA_A_DISPOSICION' | 'LEIDA' | 'DESCARGADA' | 'ACUSE_CONFIRMADO' | null;
+  tieneAcuse?: boolean;
+  observacionActiva?: {
+    idObservacion: string;
+    estadoObservacion: string;
+    motivo: string;
+    areaObservacionNombre: string | null;
+    numeroConstancia: string | null;
+    subsanadoEn: string | null;
+    fechaLimiteSubsanacion: string | null;
+  } | null;
 }
 
 
@@ -40,7 +66,10 @@ export interface PasoProgresoCiudadano {
   badgeClase: string;
 }
 
-export function calcularProgresoCiudadano(estadoExpediente: string): PasoProgresoCiudadano[] {
+export function calcularProgresoCiudadano(
+  estadoExpediente: string,
+  notificacionEstadoDetallado?: DtoExpedienteCiudadano['notificacionEstadoDetallado'],
+): PasoProgresoCiudadano[] {
   const norm = estadoExpediente.toUpperCase();
   const esArchivado = norm === 'ARCHIVADO';
   const esResuelto = norm === 'RESUELTO' || norm === 'ATENDIDO' || esArchivado;
@@ -78,24 +107,34 @@ export function calcularProgresoCiudadano(estadoExpediente: string): PasoProgres
     },
     {
       id: 'paso-4',
-      titulo: 'En evaluación',
+      titulo: norm === 'OBSERVADO' ? 'Observado' : norm === 'SUBSANADO' ? 'Subsanación enviada' : 'En evaluación',
       estado: esResuelto
         ? 'COMPLETADO'
-        : norm === 'EN_REVISION' || norm === 'RECEPCIONADO' || norm === 'DERIVADO'
+        : norm === 'OBSERVADO' || norm === 'SUBSANADO' || norm === 'EN_REVISION' || norm === 'RECEPCIONADO' || norm === 'DERIVADO'
         ? 'EN_CURSO'
         : 'PENDIENTE',
       icono: esResuelto
         ? '✓'
-        : norm === 'EN_REVISION' || norm === 'RECEPCIONADO' || norm === 'DERIVADO'
+        : norm === 'OBSERVADO'
+        ? '!'
+        : norm === 'SUBSANADO' || norm === 'EN_REVISION' || norm === 'RECEPCIONADO' || norm === 'DERIVADO'
         ? '●'
         : '○',
       descripcion: esResuelto
         ? 'Evaluación y calificación finalizada'
+        : norm === 'OBSERVADO'
+        ? 'Requiere respuesta o subsanación del administrado'
+        : norm === 'SUBSANADO'
+        ? 'Subsanación ingresada, pendiente de revisión institucional'
         : norm === 'EN_REVISION' || norm === 'RECEPCIONADO' || norm === 'DERIVADO'
         ? 'Revisión técnica de requisitos por especialista'
         : 'En espera de turno de calificación',
       badgeClase: esResuelto
         ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+        : norm === 'OBSERVADO'
+        ? 'bg-rose-50 border-rose-300 text-rose-900'
+        : norm === 'SUBSANADO'
+        ? 'bg-teal-50 border-teal-300 text-teal-900'
         : norm === 'EN_REVISION' || norm === 'RECEPCIONADO' || norm === 'DERIVADO'
         ? 'bg-amber-50 border-amber-200 text-amber-900 animate-pulse'
         : 'bg-slate-50 border-slate-200 text-slate-500',
@@ -105,9 +144,15 @@ export function calcularProgresoCiudadano(estadoExpediente: string): PasoProgres
       titulo: 'Respuesta / Notificación',
       estado: esResuelto ? 'COMPLETADO' : 'PENDIENTE',
       icono: esResuelto ? '✓' : '○',
-      descripcion: esResuelto
-        ? 'Documento oficial depositado en Casilla Electrónica'
-        : 'Pendiente de emisión de acto administrativo',
+      descripcion: !esResuelto
+        ? 'Pendiente de emisión de acto administrativo'
+        : notificacionEstadoDetallado === 'ACUSE_CONFIRMADO'
+          ? 'Notificación entregada y acuse confirmado'
+          : notificacionEstadoDetallado === 'DESCARGADA'
+            ? 'Resolución descargada en Casilla (acuse pendiente)'
+            : notificacionEstadoDetallado === 'LEIDA'
+              ? 'Notificación leída en Casilla (descarga/acuse pendientes)'
+              : 'Puesta a disposición en Casilla (entrega/acuse pendiente)',
       badgeClase: esResuelto
         ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
         : 'bg-slate-50 border-slate-200 text-slate-500',
@@ -129,9 +174,12 @@ export function calcularProgresoCiudadano(estadoExpediente: string): PasoProgres
 
 export default function MisExpedientesPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [expedientes, setExpedientes] = useState<DtoExpedienteCiudadano[]>([]);
+  const [misSolicitudesDinamicas, setMisSolicitudesDinamicas] = useState<SolicitudDinamicaCiudadanoDto[]>([]);
   const [cargando, setCargando] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [expedienteSubsanarId, setExpedienteSubsanarId] = useState<string | null>(null);
 
   const [modalPago, setModalPago] = useState<{
     cargando: boolean;
@@ -159,6 +207,53 @@ export default function MisExpedientesPage() {
   const [enviandoVinculacion, setEnviandoVinculacion] = useState<boolean>(false);
   const [errorVinculacion, setErrorVinculacion] = useState<string | null>(null);
   const [exitoVinculacion, setExitoVinculacion] = useState<string | null>(null);
+  const [descargandoExpId, setDescargandoExpId] = useState<string | null>(null);
+  const [errorDescargaResolucion, setErrorDescargaResolucion] = useState<string | null>(null);
+  const [modalComercial, setModalComercial] = useState<{
+    cargando: boolean;
+    procesando: boolean;
+    error: string | null;
+    detalle: SolicitudComercialDetalleDto | null;
+  } | null>(null);
+
+  const abrirDetalleComercial = async (codigoSolicitud: string) => {
+    setModalComercial({ cargando: true, procesando: false, error: null, detalle: null });
+    try {
+      const det = await atencionComercialService.obtenerDetalle(codigoSolicitud);
+      setModalComercial({ cargando: false, procesando: false, error: null, detalle: det });
+    } catch (err: any) {
+      setModalComercial({
+        cargando: false,
+        procesando: false,
+        error: err?.response?.data?.detail || err?.response?.data?.message || 'No se pudo cargar el detalle comercial.',
+        detalle: null,
+      });
+    }
+  };
+
+  const responderOfertaComercial = async (aceptar: boolean) => {
+    const det = modalComercial?.detalle;
+    if (!det) return;
+    setModalComercial((prev) => (prev ? { ...prev, procesando: true, error: null } : prev));
+    try {
+      const updated = await atencionComercialService.confirmarDisponibilidadCiudadano(det.codigoSolicitud, {
+        aceptar,
+        versionEsperada: det.versionConcurrencia,
+      });
+      setModalComercial({ cargando: false, procesando: false, error: null, detalle: updated });
+      void cargarExpedientes();
+    } catch (err: any) {
+      setModalComercial((prev) =>
+        prev
+          ? {
+              ...prev,
+              procesando: false,
+              error: err?.response?.data?.detail || err?.response?.data?.message || 'No se pudo registrar su confirmación.',
+            }
+          : prev,
+      );
+    }
+  };
 
   const cargarSolicitudesVinculacion = async () => {
     try {
@@ -232,6 +327,49 @@ export default function MisExpedientesPage() {
     }
   };
 
+  const descargarResolucionExpediente = async (exp: DtoExpedienteCiudadano) => {
+    setErrorDescargaResolucion(null);
+    setDescargandoExpId(exp.expedienteId);
+    try {
+      const resp = await apiClient.get<{
+        downloadUrl: string;
+        nombreArchivo: string;
+        notificacionId?: string | null;
+      }>(`/api/v1/tramites/expedientes/${exp.expedienteId}/resolucion/descargar`);
+
+      const { downloadUrl, nombreArchivo, notificacionId } = resp.data;
+      if (!downloadUrl) {
+        throw new Error('No se obtuvo enlace de descarga válido para la resolución.');
+      }
+
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.download = nombreArchivo || `Resolucion_${exp.cut}.pdf`;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      const idNotifConfirm = notificacionId || exp.notificacionId;
+      if (idNotifConfirm) {
+        await apiClient
+          .post(`/api/v1/casilla/notificaciones/${idNotifConfirm}/descarga`)
+          .catch(() => undefined);
+      }
+      void cargarExpedientes();
+    } catch (err: unknown) {
+      const detalle =
+        (err as { response?: { data?: { detail?: string; message?: string } } })?.response?.data
+          ?.detail ||
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        (err instanceof Error ? err.message : 'No se pudo descargar el PDF resolutivo.');
+      setErrorDescargaResolucion(`${exp.cut}: ${detalle}`);
+    } finally {
+      setDescargandoExpId(null);
+    }
+  };
+
   const enviarDevolucion = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!saldosDevolucion || enviandoDevolucion) return;
@@ -269,7 +407,7 @@ export default function MisExpedientesPage() {
       const response = await apiClient.get<DtoExpedienteCiudadano[]>(
         "/api/v1/tramites/mis-expedientes"
       );
-      setExpedientes(response.data);
+      setExpedientes(Array.isArray(response.data) ? response.data : []);
     } catch (err: unknown) {
       const mensaje =
         err instanceof Error ? err.message : "Error al cargar sus expedientes.";
@@ -279,10 +417,61 @@ export default function MisExpedientesPage() {
     }
   };
 
+  const cargarSolicitudesDinamicas = async () => {
+    try {
+      const lista = await listarMisSolicitudesDinamicas();
+      setMisSolicitudesDinamicas(lista);
+    } catch {
+      // No bloquear la vista principal si falla este bloque secundario
+    }
+  };
+
+  const abrirAnexoSolicitudDinamica = async (codigoSolicitud: string, sha256: string, nombreArchivo: string) => {
+    const tokenActual = useAuthStore.getState().accessToken;
+    if (!tokenActual) return;
+    try {
+      const res = await fetch(
+        `/api/v1/tramites/solicitudes-dinamicas/${encodeURIComponent(codigoSolicitud)}/anexos/${encodeURIComponent(sha256)}`,
+        { headers: { Authorization: `Bearer ${tokenActual}` } },
+      );
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = nombreArchivo || "anexo.pdf";
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch {
+      // Silencio seguro
+    }
+  };
+
   useEffect(() => {
     void cargarExpedientes();
     void cargarSolicitudesVinculacion();
+    void cargarSolicitudesDinamicas();
   }, []);
+
+  useEffect(() => {
+    const targetSubsanar = searchParams.get("subsanar")?.trim();
+    if (!targetSubsanar || expedientes.length === 0) return;
+    const encontrado = expedientes.find(
+      (e) =>
+        e.expedienteId === targetSubsanar ||
+        e.cut.toUpperCase() === targetSubsanar.toUpperCase(),
+    );
+    if (encontrado) {
+      setExpedienteSubsanarId(encontrado.expedienteId);
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete("subsanar");
+      setSearchParams(nextParams, { replace: true });
+    }
+  }, [expedientes, searchParams, setSearchParams]);
 
   const formatFecha = (isoString: string) => formatearFechaHoraLegible(isoString);
 
@@ -442,6 +631,21 @@ export default function MisExpedientesPage() {
         {/* Contenido principal: listado o estado vacío */}
         {!cargando && !error && (
           <>
+            {errorDescargaResolucion && (
+              <div
+                className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 flex items-center justify-between gap-3"
+                role="alert"
+              >
+                <span>{errorDescargaResolucion}</span>
+                <button
+                  type="button"
+                  onClick={() => setErrorDescargaResolucion(null)}
+                  className="font-semibold text-amber-800 hover:underline shrink-0"
+                >
+                  Cerrar
+                </button>
+              </div>
+            )}
             {expedientes.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 sm:p-12 text-center shadow-xs">
                 <div className="mx-auto mb-3 flex justify-center">
@@ -530,12 +734,75 @@ export default function MisExpedientesPage() {
                               <span>{expandido[exp.expedienteId] ? "▲ Ocultar" : "▼ Progreso"}</span>
                             </button>
                             {(exp.estado === 'RESUELTO' || exp.estado === 'ATENDIDO' || exp.estado === 'ARCHIVADO') && (
-                              <Link
-                                to="/casilla"
-                                className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition inline-flex items-center gap-1 shadow-2xs"
+                              <>
+                                {exp.resolucionDisponible ? (
+                                  <button
+                                    type="button"
+                                    disabled={descargandoExpId === exp.expedienteId}
+                                    onClick={() => void descargarResolucionExpediente(exp)}
+                                    className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-800 hover:bg-indigo-100 transition inline-flex items-center gap-1 disabled:opacity-50"
+                                    title={exp.resolucionNumero ? `Descargar ${exp.resolucionNumero}` : 'Descargar resolución PDF'}
+                                  >
+                                    {descargandoExpId === exp.expedienteId ? 'Abriendo…' : '⬇ PDF'}
+                                  </button>
+                                ) : (
+                                  <span
+                                    className="inline-flex items-center rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800"
+                                    title="Resolución aún no disponible como archivo PDF descargable"
+                                  >
+                                    PDF pendiente
+                                  </span>
+                                )}
+                                {exp.cvd && (
+                                  <Link
+                                    to={`/validador-cvd?cvd=${encodeURIComponent(exp.cvd)}`}
+                                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition inline-flex items-center gap-1"
+                                    title={`Verificar CVD ${exp.cvd}`}
+                                  >
+                                    CVD
+                                  </Link>
+                                )}
+                                <Link
+                                  to="/casilla"
+                                  title={
+                                    exp.notificacionEstadoDetallado === 'ACUSE_CONFIRMADO'
+                                      ? 'Acuse legal confirmado en Casilla'
+                                      : exp.notificacionEstadoDetallado === 'DESCARGADA'
+                                        ? 'Resolución descargada (acuse pendiente)'
+                                        : exp.notificacionEstadoDetallado === 'LEIDA'
+                                          ? 'Leída en Casilla (acuse pendiente)'
+                                          : 'Puesta a disposición en Casilla (entrega pendiente)'
+                                  }
+                                  className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition inline-flex items-center gap-1 shadow-2xs"
+                                >
+                                  <span>📫</span>{' '}
+                                  {exp.notificacionEstadoDetallado === 'ACUSE_CONFIRMADO'
+                                    ? 'Casilla (Acuse OK)'
+                                    : exp.notificacionEstadoDetallado === 'DESCARGADA'
+                                      ? 'Casilla (Descargada)'
+                                      : exp.notificacionEstadoDetallado === 'LEIDA'
+                                        ? 'Casilla (Leída)'
+                                        : 'Casilla'}
+                                </Link>
+                              </>
+                            )}
+                            {exp.estado === 'OBSERVADO' && (
+                              <button
+                                type="button"
+                                onClick={() => setExpedienteSubsanarId(exp.expedienteId)}
+                                className="rounded-lg bg-amber-600 hover:bg-amber-700 px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition cursor-pointer"
                               >
-                                <span>📫</span> Casilla
-                              </Link>
+                                ⚠ Subsanar observación
+                              </button>
+                            )}
+                            {exp.estado === 'SUBSANADO' && (
+                              <button
+                                type="button"
+                                onClick={() => setExpedienteSubsanarId(exp.expedienteId)}
+                                className="rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 px-2.5 py-1.5 text-xs font-bold text-teal-900 transition cursor-pointer"
+                              >
+                                ✓ Ver subsanación
+                              </button>
                             )}
                             <button
                               type="button"
@@ -570,7 +837,7 @@ export default function MisExpedientesPage() {
                                   </span>
                                 </div>
                                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5 pt-1">
-                                  {calcularProgresoCiudadano(exp.estado).map((paso) => (
+                                  {calcularProgresoCiudadano(exp.estado, exp.notificacionEstadoDetallado).map((paso) => (
                                     <div
                                       key={paso.id}
                                       className={`p-3 rounded-xl border flex flex-col justify-between space-y-1.5 shadow-2xs ${paso.badgeClase}`}
@@ -599,6 +866,82 @@ export default function MisExpedientesPage() {
                   <span>Actualizado en tiempo real</span>
                 </div>
               </div>
+            )}
+
+            {/* Mis Solicitudes de Servicios Académicos, Alquileres y Otros (SOL) */}
+            {misSolicitudesDinamicas.length > 0 && (
+              <section className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden" aria-label="Mis solicitudes de servicio">
+                <div className="border-b border-slate-100 bg-slate-50/60 px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Mis Solicitudes de Servicio y Reserva ({misSolicitudesDinamicas.length})
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Solicitudes de servicios académicos, alquileres y atenciones registradas con código SOL.
+                    </p>
+                  </div>
+                  <Link
+                    to="/tupa"
+                    className="text-xs font-semibold text-blue-700 hover:underline"
+                  >
+                    + Nueva solicitud de servicio
+                  </Link>
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {misSolicitudesDinamicas.map((sol) => {
+                    const adjuntos = Array.isArray(sol.datosFormulario?.anexosAdjuntos)
+                      ? (sol.datosFormulario.anexosAdjuntos as Array<{ nombreArchivo?: string; sha256?: string; folios?: number }>)
+                      : [];
+                    return (
+                      <div key={sol.idSolicitud} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-bold text-blue-800">{sol.codigoSolicitud}</span>
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                              {sol.tipoFormulario}
+                            </span>
+                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold border ${getBadgeEstado(sol.estado)}`}>
+                              {sol.estado}
+                            </span>
+                          </div>
+                          <p className="font-semibold text-slate-900">{sol.denominacion}</p>
+                          <p className="text-slate-500">
+                            Registrada: {formatFecha(sol.fechaSolicitud)}
+                            {Number(sol.montoTotal) > 0 ? ` · Importe: S/ ${Number(sol.montoTotal).toFixed(2)}` : ""}
+                          </p>
+                          {adjuntos.length > 0 && (
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              {adjuntos.map((adj, i) =>
+                                adj.sha256 ? (
+                                  <button
+                                    key={`${sol.idSolicitud}-${adj.sha256}-${i}`}
+                                    type="button"
+                                    onClick={() => void abrirAnexoSolicitudDinamica(sol.codigoSolicitud, adj.sha256!, adj.nombreArchivo || "anexo.pdf")}
+                                    className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
+                                  >
+                                    📄 {adj.nombreArchivo || "Anexo PDF"} {adj.folios ? `(${adj.folios} págs)` : ""}
+                                  </button>
+                                ) : null
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        {sol.tipoFormulario === 'VENTA_BIEN' && (
+                          <div className="shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => void abrirDetalleComercial(sol.codigoSolicitud)}
+                              className="rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 px-3 py-1.5 text-xs font-bold text-sky-900 transition"
+                            >
+                              Gestionar / Ver Detalle
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
             )}
           </>
         )}
@@ -844,6 +1187,105 @@ export default function MisExpedientesPage() {
               </div>
             </div>
           </div>
+        )}
+
+        {/* MODAL DETALLE Y CONFIRMACIÓN DE SOLICITUD COMERCIAL */}
+        {modalComercial && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+            <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl p-6 space-y-4 text-xs">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-sky-800">Solicitud Comercial Productiva</span>
+                  <h3 className="text-base font-bold text-slate-900">
+                    {modalComercial.detalle?.codigoSolicitud ?? 'Detalle de Solicitud'}
+                  </h3>
+                </div>
+                <button type="button" onClick={() => setModalComercial(null)} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100">
+                  ✕
+                </button>
+              </div>
+              {modalComercial.cargando ? (
+                <p className="py-6 text-center text-slate-500">Cargando información de atención comercial...</p>
+              ) : modalComercial.error ? (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-rose-800">{modalComercial.error}</div>
+              ) : modalComercial.detalle ? (
+                <div className="space-y-3">
+                  <p className="font-bold text-slate-900">{modalComercial.detalle.denominacion}</p>
+                  <p className="text-slate-600">
+                    Estado: <strong>{modalComercial.detalle.estado}</strong> · Unidad: {modalComercial.detalle.areaAsignadaNombre ?? modalComercial.detalle.areaAsignadaCodigo}
+                  </p>
+                  <div className="grid grid-cols-5 gap-1.5 text-center">
+                    {[
+                      { k: 'Solic.', v: modalComercial.detalle.cantidadSolicitada },
+                      { k: 'Disp.', v: modalComercial.detalle.cantidadDisponible },
+                      { k: 'Ofrec.', v: modalComercial.detalle.cantidadOfrecida },
+                      { k: 'Acept.', v: modalComercial.detalle.cantidadAceptada },
+                      { k: 'Entreg.', v: modalComercial.detalle.cantidadEntregada },
+                    ].map((x) => (
+                      <div key={x.k} className="rounded border border-slate-200 p-1.5 bg-slate-50">
+                        <span className="text-[10px] text-slate-400 block">{x.k}</span>
+                        <strong className="font-mono">{x.v ?? '—'}</strong>
+                      </div>
+                    ))}
+                  </div>
+                  {modalComercial.detalle.observacionOperativa && (
+                    <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 text-slate-700">
+                      <strong>Respuesta del área:</strong> {modalComercial.detalle.observacionOperativa}
+                    </div>
+                  )}
+                  {(modalComercial.detalle.estado === 'DISPONIBILIDAD_CONFIRMADA' ||
+                    modalComercial.detalle.estado === 'PENDIENTE_CONFIRMACION_CIUDADANO') && (
+                    <div className="rounded-xl bg-indigo-50 border border-indigo-200 p-3 space-y-2">
+                      <p className="font-semibold text-indigo-950">
+                        ¿Confirma aceptar {modalComercial.detalle.cantidadOfrecida} {modalComercial.detalle.unidadMedida} por S/ {modalComercial.detalle.montoTotal.toFixed(2)}?
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={modalComercial.procesando}
+                          onClick={() => void responderOfertaComercial(true)}
+                          className="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 font-bold"
+                        >
+                          Aceptar y Generar Orden de Pago
+                        </button>
+                        <button
+                          type="button"
+                          disabled={modalComercial.procesando}
+                          onClick={() => void responderOfertaComercial(false)}
+                          className="rounded-lg border border-rose-300 bg-white hover:bg-rose-50 text-rose-800 px-3 py-1.5 font-bold"
+                        >
+                          Rechazar Oferta
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {modalComercial.detalle.ordenPago && (
+                    <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-amber-950">
+                      <p className="font-bold">
+                        Orden: <span className="font-mono">{modalComercial.detalle.ordenPago.codigoPago}</span> ({modalComercial.detalle.ordenPago.estado})
+                      </p>
+                      <p>
+                        S/ {modalComercial.detalle.ordenPago.monto.toFixed(2)}
+                        {modalComercial.detalle.ordenPago.codigoRecibo ? ` · Recibo: ${modalComercial.detalle.ordenPago.codigoRecibo}` : ' · Pendiente en Tesorería'}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        )}
+
+        {/* MODAL DE SUBSANACIÓN CIUDADANA */}
+        {expedienteSubsanarId && (
+          <SubsanacionCiudadanaModal
+            isOpen={Boolean(expedienteSubsanarId)}
+            expedienteId={expedienteSubsanarId}
+            onClose={() => setExpedienteSubsanarId(null)}
+            onSubsanadoSuccess={() => {
+              void cargarExpedientes();
+            }}
+          />
         )}
       </div>
     </main>

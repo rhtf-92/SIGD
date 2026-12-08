@@ -27,6 +27,15 @@ export interface DestinoTupaCalculado {
   intervencionFinanciera: string | null;
   destinoEnrutable: boolean;
   motivoNoEnrutable: string | null;
+  // Campos de Coordinación Académica (Fase 4 - Migración 57):
+  programaEstudiosId?: string | null;
+  programaCodigo?: string | null;
+  programaNombre?: string | null;
+  coordinacionAcademicaId?: string | null;
+  coordinacionAcademicaCodigo?: string | null;
+  coordinacionAcademicaNombre?: string | null;
+  coordinacionEnrutable?: boolean;
+  motivoCoordinacionNoEnrutable?: string | null;
 }
 
 export interface DestinoProcedimientoCalculado {
@@ -53,6 +62,15 @@ export interface DestinoProcedimientoCalculado {
   intervencionFinanciera: string | null;
   destinoEnrutable: boolean;
   motivoNoEnrutable: string | null;
+  // Campos de Coordinación Académica (Fase 4 - Migración 57):
+  programaEstudiosId?: string | null;
+  programaCodigo?: string | null;
+  programaNombre?: string | null;
+  coordinacionAcademicaId?: string | null;
+  coordinacionAcademicaCodigo?: string | null;
+  coordinacionAcademicaNombre?: string | null;
+  coordinacionEnrutable?: boolean;
+  motivoCoordinacionNoEnrutable?: string | null;
 }
 
 export class TupaDestinoService {
@@ -243,6 +261,65 @@ export class TupaDestinoService {
       motivoNoEnrutable = null;
     }
 
+    // 3. Evaluar vinculación académica con programa de estudios (Fase 4 - Migración 57)
+    let programaEstudiosId: string | null = null;
+    let programaCodigo: string | null = null;
+    let programaNombre: string | null = null;
+    let coordinacionAcademicaId: string | null = null;
+    let coordinacionAcademicaCodigo: string | null = null;
+    let coordinacionAcademicaNombre: string | null = null;
+    let coordinacionEnrutable: boolean = false;
+    let motivoCoordinacionNoEnrutable: string | null = null;
+
+    const tablaProgRes = await db.query<{ existe: boolean }>(
+      `SELECT (to_regclass('sigd_org.programa_estudio') IS NOT NULL AND EXISTS (
+         SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'sigd_tra' AND table_name = 'expediente' AND column_name = 'programa_estudios_id'
+       )) AS existe`
+    );
+
+    if (tablaProgRes.rows[0]?.existe) {
+      const expProgRes = await db.query<{
+        programa_estudios_id: string | null;
+        codigo: string | null;
+        nombre_oficial: string | null;
+        area_coordinacion_id: string | null;
+        coord_codigo: string | null;
+        coord_nombre: string | null;
+      }>(
+        `SELECT e.programa_estudios_id::text,
+                pe.codigo,
+                pe.nombre_oficial,
+                pe.area_coordinacion_id::text,
+                c.codigo AS coord_codigo,
+                c.nombre AS coord_nombre
+           FROM sigd_tra.expediente e
+           LEFT JOIN sigd_org.programa_estudio pe ON pe.programa_id = e.programa_estudios_id
+           LEFT JOIN sigd_org.area c ON c.area_id = pe.area_coordinacion_id
+          WHERE e.expediente_id = $1::uuid`,
+        [expedienteId],
+      );
+
+      const progRow = expProgRes.rows[0];
+      if (progRow?.programa_estudios_id) {
+        programaEstudiosId = progRow.programa_estudios_id;
+        programaCodigo = progRow.codigo;
+        programaNombre = progRow.nombre_oficial;
+        coordinacionAcademicaId = progRow.area_coordinacion_id;
+        coordinacionAcademicaCodigo = progRow.coord_codigo;
+        coordinacionAcademicaNombre = progRow.coord_nombre;
+
+        if (coordinacionAcademicaId) {
+          const evalCoord = await this.enrutabilidadService.evaluarEnrutabilidadArea(
+            coordinacionAcademicaId,
+            db,
+          );
+          coordinacionEnrutable = evalCoord.enrutable;
+          motivoCoordinacionNoEnrutable = evalCoord.enrutable ? null : (evalCoord.motivo ?? 'COORDINACION_NO_ENRUTABLE');
+        }
+      }
+    }
+
     return {
       expedienteId,
       vinculadoTupa: true,
@@ -266,6 +343,15 @@ export class TupaDestinoService {
       intervencionFinanciera: fila.intervencion_financiera,
       destinoEnrutable,
       motivoNoEnrutable,
+      // Fase 4: Vinculación Académica
+      programaEstudiosId,
+      programaCodigo,
+      programaNombre,
+      coordinacionAcademicaId,
+      coordinacionAcademicaCodigo,
+      coordinacionAcademicaNombre,
+      coordinacionEnrutable,
+      motivoCoordinacionNoEnrutable,
     };
   }
 

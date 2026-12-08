@@ -1,10 +1,14 @@
 import { z } from "zod";
 
-export const PESTANAS = ["PENDIENTES", "EN_TRAMITE", "DERIVADOS", "POR_FIRMAR", "ATENDIDOS", "ARCHIVADOS"] as const;
+export const PESTANAS = ["PENDIENTES", "DERIVADOS", "EN_TRAMITE", "POR_FIRMAR", "ATENDIDOS", "ARCHIVADOS"] as const;
 export type Pestana = typeof PESTANAS[number];
 export const ETIQUETAS: Record<Pestana, string> = {
-  PENDIENTES: "Pendientes", EN_TRAMITE: "En trámite", DERIVADOS: "Derivados",
-  POR_FIRMAR: "Por firmar", ATENDIDOS: "Atendidos", ARCHIVADOS: "Archivados",
+  PENDIENTES: "Pendientes",
+  DERIVADOS: "Derivados",
+  EN_TRAMITE: "En atención / Observados",
+  POR_FIRMAR: "Por firmar",
+  ATENDIDOS: "Resueltos",
+  ARCHIVADOS: "Archivados",
 };
 export const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
 const fecha = z.string().refine(v => Number.isFinite(Date.parse(v)), "Fecha inválida");
@@ -17,8 +21,23 @@ export const resumenSchema = z.object({
   estadoActual: estado, areaActualId: z.string().nullable(),
   areaActualNombre: z.string().nullable().optional(),
   areaActualCodigo: z.string().nullable().optional(),
+  areaOrigenId: z.string().nullable().optional(),
+  areaOrigenNombre: z.string().nullable().optional(),
+  areaOrigenCodigo: z.string().nullable().optional(),
+  estadoRecepcion: z.enum(["EN_TRANSITO", "RECIBIDO", "CONCLUIDO", "PENDIENTE_CALIFICACION"]).optional(),
+  estadoEntrega: z.enum(["ENTREGADO", "NOTIFICADO", "DISPONIBLE_PARA_ENTREGA", "PENDIENTE_ENTREGA", "NO_APLICA"]).optional(),
+  estadoEntregaDetalle: z.string().nullable().optional(),
   personaAsignadaId: z.string().nullable().optional(),
   usuarioAsignadoId: z.string().nullable().optional(),
+  usuarioAsignadoNombre: z.string().nullable().optional(),
+  fechaPresentacion: fecha.nullable().optional(),
+  fueraDeHorario: z.boolean().optional(),
+  canalIngreso: z.string().nullable().optional(),
+  numeroRegistro: z.string().nullable().optional(),
+  programaEstudioId: z.string().nullable().optional(),
+  programaEstudioCodigo: z.string().nullable().optional(),
+  programaEstudioNombre: z.string().nullable().optional(),
+  modalidadEntrega: z.string().nullable().optional(),
 });
 export const detalleSchema = resumenSchema.extend({
   solicitanteId: uuid.nullable(),
@@ -27,8 +46,23 @@ export const detalleSchema = resumenSchema.extend({
     totalFolios: entero,
     cantidadFoliados: entero.optional(),
   }).nullable(),
-  ultimoMovimiento: z.object({ idMovimiento: uuid, evento: z.string(), estadoNuevo: estado,
-    fechaHora: fecha, usuarioOperadorId: decimal }).nullable(), sla: z.null(),
+  ultimoMovimiento: z.object({
+    idMovimiento: uuid,
+    evento: z.string(),
+    estadoNuevo: estado,
+    fechaHora: fecha,
+    usuarioOperadorId: decimal,
+    operadorNombre: z.string().nullable().optional(),
+    operadorCargo: z.string().nullable().optional(),
+    operadorRol: z.string().nullable().optional(),
+    areaOrigenId: z.string().nullable().optional(),
+    areaOrigenNombre: z.string().nullable().optional(),
+    areaDestinoId: z.string().nullable().optional(),
+    areaDestinoNombre: z.string().nullable().optional(),
+    motivo: z.string().nullable().optional(),
+    estadoRecepcion: z.enum(["EN_TRANSITO_PENDIENTE_RECEPCION", "RECIBIDO", "NO_APLICA"]).optional(),
+  }).nullable(),
+  sla: z.null(),
 });
 export const bandejaSchema = z.object({
   elementos: z.array(resumenSchema), siguienteCursor: z.string().min(1).nullable(), tieneMas: z.boolean(),
@@ -39,18 +73,58 @@ export const trazabilidadSchema = z.object({
   expedienteId: uuid,
   eventos: z.array(z.object({
     id: z.string().min(1),
-    tipo: z.enum(["RADICACION", "ORDEN_PAGO", "PAGO_CONFIRMADO", "MOVIMIENTO", "NOTIFICACION"]),
+    tipo: z.enum(["RADICACION", "ORDEN_PAGO", "PAGO_CONFIRMADO", "MOVIMIENTO", "NOTIFICACION", "DEVOLUCION_SOLICITADA", "DEVOLUCION_APROBADA", "DEVOLUCION_PROCESADA"]),
     fechaHora: fecha,
     titulo: z.string().min(1),
     detalle: z.string().nullable(),
   })).default([]),
   actuaciones: z.array(z.object({
-    movimientoId: uuid, secuencia: decimal, fechaHora: fecha,
-    estadoAnterior: estado, evento: z.string(), estadoNuevo: estado, usuarioOperadorId: decimal,
-    areaAnteriorId: z.string().nullable(), areaDestinoId: z.string().nullable(),
-    remitente: z.string().nullable(), destinatario: z.string().nullable(),
-    proveido: z.unknown(), datosAsociados: z.record(z.string(), z.unknown()),
-    duracionMs: z.number().nonnegative().nullable(), duracionMinutos: z.number().nonnegative().nullable(),
+    movimientoId: uuid,
+    codigoExpediente: z.string().nullable().optional(),
+    secuencia: decimal,
+    fechaHora: fecha,
+    estadoAnterior: estado,
+    evento: z.string(),
+    estadoNuevo: estado,
+    usuarioOperadorId: decimal,
+    usuarioResponsableNombre: z.string().nullable().optional(),
+    actorRol: z.string().nullable().optional(),
+    actorCargo: z.string().nullable().optional(),
+    codigoVerificacionProveido: z.string().nullable().optional(),
+    acuseRecepcionCodigo: z.string().nullable().optional(),
+    acuseRecepcionFechaHora: z.string().nullable().optional(),
+    receptorNombre: z.string().nullable().optional(),
+    receptorRol: z.string().nullable().optional(),
+    receptorCargo: z.string().nullable().optional(),
+    areaAnteriorId: z.string().nullable(),
+    areaAnteriorNombre: z.string().nullable().optional(),
+    areaAnteriorCodigo: z.string().nullable().optional(),
+    areaDestinoId: z.string().nullable(),
+    areaDestinoNombre: z.string().nullable().optional(),
+    areaDestinoCodigo: z.string().nullable().optional(),
+    custodiaActual: z.string().nullable().optional(),
+    estadoRecepcion: z.enum(["EN_TRANSITO_PENDIENTE_RECEPCION", "RECIBIDO", "NO_APLICA"]).optional(),
+    motivo: z.string().nullable().optional(),
+    documentoRelacionado: z.string().nullable().optional(),
+    documentoInternoId: z.string().nullable().optional(),
+    documentoInternoTipo: z.string().nullable().optional(),
+    documentoInternoNumero: z.string().nullable().optional(),
+    documentoInternoAsunto: z.string().nullable().optional(),
+    documentoInternoEstado: z.string().nullable().optional(),
+    documentoInternoEstadoHistorico: z.string().nullable().optional(),
+    documentoInternoEstadoActual: z.string().nullable().optional(),
+    documentoInternoVersion: z.number().int().nullable().optional(),
+    documentoInternoVersionActual: z.number().int().nullable().optional(),
+    documentoInternoSha256: z.string().nullable().optional(),
+    documentoInternoAreaCodigo: z.string().nullable().optional(),
+    documentoInternoEstadoRevisionHistorico: z.string().nullable().optional(),
+    documentoInternoEstadoRevisionActual: z.string().nullable().optional(),
+    remitente: z.string().nullable(),
+    destinatario: z.string().nullable(),
+    proveido: z.unknown(),
+    datosAsociados: z.record(z.string(), z.unknown()),
+    duracionMs: z.number().nonnegative().nullable(),
+    duracionMinutos: z.number().nonnegative().nullable(),
     tipoActuacion: z.enum(["NORMAL", "COMPENSATORIA"]),
   })),
 });
@@ -64,6 +138,11 @@ export const slaSchema = z.object({
   diasHabilesLimite: entero.positive(), diasHabilesTranscurridos: entero,
   diasHabilesRestantes: z.number().int().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
   porcentaje: z.number().finite(), estado: z.enum(["VERDE", "AMARILLO", "ROJO"]),
+  diasHabilesSuspendidos: entero.optional(),
+  suspendidoActualmente: z.boolean().optional(),
+  estadoCalendario: z.enum(["OFICIAL_INSTITUCIONAL", "PROVISIONAL_BASE_LEGAL_PERU"]).optional(),
+  notaCalendario: z.string().nullable().optional(),
+  feriadosExcluidos: z.array(z.string()).optional(),
 });
 export type Resumen = z.infer<typeof resumenSchema>;
 export type Detalle = z.infer<typeof detalleSchema>;
@@ -78,6 +157,15 @@ export const documentoAdjuntoSchema = z.object({
   mimeType: z.string(),
   sha256: z.string().nullable(),
   tipoDocumental: z.string(),
+  categoriaDocumental: z.string().optional(),
+  origenDocumental: z.enum(["APORTADO_CIUDADANO", "GENERADO_SISTEMA", "EMITIDO_AREA", "RESULTADO_FINAL"]).optional(),
+  origenEtiqueta: z.string().optional(),
+  clasificacionRectificada: z.object({
+    aplicada: z.boolean(),
+    tipoCatalogoHistorico: z.string(),
+    nombreCatalogoHistorico: z.string().nullable(),
+    motivo: z.string(),
+  }).nullable().optional(),
   creadoEn: z.string(),
   foliado: z.boolean(),
   folios: z.string().nullable(),
@@ -93,10 +181,26 @@ export const solicitanteResumenSchema = z.object({
   correo: z.string().nullable().optional(),
   telefono: z.string().nullable().optional(),
   direccion: z.string().nullable().optional(),
+  condicionInstitucional: z.string().nullable().optional(),
+  cuentaActiva: z.boolean().optional(),
+  vinculoVerificado: z.boolean().optional(),
+  cuentaVerificada: z.boolean().optional(),
+  estadoVinculacion: z.enum(["VINCULO_VERIFICADO", "VINCULO_POR_VERIFICAR", "SOLO_CUENTA_CIUDADANA", "SIN_CUENTA"]).optional(),
+  vinculosInstitucionales: z.array(z.object({
+    codigo: z.string(),
+    nombre: z.string(),
+    verificado: z.boolean(),
+  })).optional(),
 });
 export type SolicitanteResumenDto = z.infer<typeof solicitanteResumenSchema>;
 export interface Filtros {
-  pestana: Pestana; limite: number; terminoBusqueda?: string;
-  areaId?: string; fechaDesde?: string; fechaHasta?: string; cursor?: string;
+  pestana: Pestana;
+  limite: number;
+  terminoBusqueda?: string;
+  areaId?: string;
+  estadoEspecifico?: z.infer<typeof estado>;
+  fechaDesde?: string;
+  fechaHasta?: string;
+  cursor?: string;
   bandeja?: "PERSONAL" | "AREA";
 }

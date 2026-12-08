@@ -128,8 +128,26 @@ export function useCasilla() {
       setIsModalOpen(true);
 
       // Si la notificación aún no ha sido leída, marcarla automáticamente
-      if (notificacion.estado === "NO_LEIDO") {
+      if (
+        notificacion.estado === "NO_LEIDO" ||
+        notificacion.estado === "PUESTA_A_DISPOSICION" ||
+        notificacion.estado === "GENERADA"
+      ) {
         marcarLeidoMutation.mutate(notificacion.id);
+      }
+
+      // Enriquecer con detalle completo real (firmantes, peso real y verificación física en MinIO)
+      const detalleReq = casillaService.getNotificacionById?.(notificacion.id);
+      if (detalleReq && typeof detalleReq.then === "function") {
+        void detalleReq
+          .then((detalle) => {
+            if (detalle?.id) {
+              setSelectedNotificacion((prev) =>
+                prev && prev.id === detalle.id ? detalle : prev,
+              );
+            }
+          })
+          .catch(() => undefined);
       }
     },
     [marcarLeidoMutation],

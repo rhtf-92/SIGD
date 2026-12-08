@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/domain/errors/index.js';
 import { CutService } from './cut.service.js';
 import { calcularHorarioCorte, type ResultadoHorarioCorte } from './horarioCorte.util.js';
+import { resolverTipoDocumentalIngreso } from '../docucore/clasificacionDocumental.util.js';
 import type { RadicacionVirtualInput } from './tramites.schemas.js';
 import type { DtoContextoTupa } from './tupaVersionado.service.js';
 import { TesoreriaRepository } from '../tesoreria/tesoreria.repository.js';
@@ -11,6 +12,10 @@ import { registrarMutacion } from '../../audit/bitacora-auditoria.repository.js'
 import { TupaRequisitosService } from './tupaRequisitos.service.js';
 import { TupaVersionRepository } from './tupaVersion.repository.js';
 import { WorkflowService } from '../rutadoc/workflow.service.js';
+import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
+import { EntregaExternaService, type ModalidadEntrega } from './entregaExterna.service.js';
+import { CalendarioLaboralPostgresRutaDoc } from '../rutadoc/sla.calendario.js';
+import { insertarEvento } from '../../audit/evento-outbox.repository.js';
 
 /**
  * T-BE-TC-02 y T-BE-TC-03 — Logica de negocio de la radicacion virtual
@@ -46,6 +51,8 @@ export interface ResultadoRadicacion {
   mensajeLegal: string;
   totalFolios: number;
   registroVersionId?: string | null;
+  modalidadEntrega?: ModalidadEntrega;
+  correoVerificado?: boolean;
   cargoDigital: {
     codigo: string;
     hashSha256: string;
@@ -104,14 +111,20 @@ export class RadicacionVirtualService {
   private readonly tupaRequisitosService: TupaRequisitosService;
   private readonly tupaVersionRepository: TupaVersionRepository;
   private readonly workflowService: WorkflowService;
+  private readonly entregaExternaService: EntregaExternaService;
   private readonly obtenerFeriados: ProveedorFeriados;
 
-  constructor(private readonly pool: Pool, obtenerFeriados?: ProveedorFeriados) {
+  constructor(
+    private readonly pool: Pool,
+    obtenerFeriados?: ProveedorFeriados,
+    entregaExternaService?: EntregaExternaService,
+  ) {
     this.cutService = new CutService(pool);
     this.obtenerFeriados = obtenerFeriados ?? crearProveedorFeriados(pool);
     this.tupaRequisitosService = new TupaRequisitosService(pool);
     this.tupaVersionRepository = new TupaVersionRepository(pool);
     this.workflowService = new WorkflowService(pool);
+    this.entregaExternaService = entregaExternaService ?? new EntregaExternaService(pool);
   }
 
   async radicar(datos: RadicacionVirtualInput, now: Date = new Date()): Promise<ResultadoRadicacion> {
@@ -128,17 +141,15 @@ export class RadicacionVirtualService {
 
       let tipoDocId = datos.tipoDocumentalId;
       if (!tipoDocId) {
-        const defaultDoc = await cliente.query<{ tipo_documental_id: string }>(
-          `SELECT tipo_documental_id FROM sigd_doc.tipo_documento WHERE vigente = TRUE ORDER BY codigo ASC LIMIT 1`,
-        );
-        if (!defaultDoc.rows[0]) {
+        const tipoResuelto = await resolverTipoDocumentalIngreso(cliente, 'FUT_SOLICITUD');
+        if (!tipoResuelto) {
           throw new ValidationError({
             invalidParams: [
               { name: 'tipoDocumentalId', reason: 'TIPO_DOCUMENTAL_REQUERIDO: la radicacion exige un tipo documental vigente.' },
             ],
           });
         }
-        tipoDocId = defaultDoc.rows[0].tipo_documental_id;
+        tipoDocId = tipoResuelto;
       } else {
         await this.verificarTipoDocumental(cliente, tipoDocId);
       }
@@ -216,7 +227,7 @@ export class RadicacionVirtualService {
                   expediente.expediente_id,
                   tipoDocId,
                   doc.nombreArchivo,
-                  'sigd-expedientes',
+                  obtenerConfiguracionS3().bucket,
                   doc.storagePath ?? `presentados/${expediente.expediente_id}/${doc.nombreArchivo}`,
                   doc.hashSha256 ?? '0000000000000000000000000000000000000000000000000000000000000000',
                   doc.tamanoBytes ?? 1024,
@@ -289,7 +300,48 @@ export class RadicacionVirtualService {
           }
         }
       }
+      const modalidadRegistrada = await this.entregaExternaService.registrarModalidadRadicacion(cliente, {
+        expedienteId: expediente.expediente_id,
+        idUsuarioCreador: datos.idUsuarioCreador ?? null,
+        correoDeclarado: datos.correo,
+        documentoIdentidad: persona.id_documento,
+        modalidadSolicitada: datos.idUsuarioCreador ? 'CASILLA_CUENTA' : undefined,
+      });
+
       const cargo = this.emitirCargoDigital(expediente.expediente_id, datos, now);
+
+      try {
+        await cliente.query('SAVEPOINT sp_outbox_radicado_virtual');
+        await insertarEvento(cliente, {
+          agregado: 'Expediente',
+          tipo_evento: 'ExpedienteRadicado',
+          payload: {
+            expediente_id: expediente.expediente_id,
+            cut,
+            codigo_cargo: cargo.codigo,
+            tipo_acto: 'CARGO_RECEPCION',
+            numero_documento: cargo.codigo,
+            persona_id: persona.id_persona,
+            usuario_id: datos.idUsuarioCreador ?? null,
+            correo_destinatario: datos.correo?.trim()?.toLowerCase() || null,
+            solicitante_nombre: datos.nombreSolicitante ?? null,
+            asunto: datos.asunto,
+            area_destino_id: null,
+            area_destino_nombre: 'Mesa de Partes Virtual',
+            modalidad_entrega: modalidadRegistrada.modalidad,
+            total_folios: datos.totalFolios,
+            identidad: {
+              expediente_id: expediente.expediente_id,
+              codigo_expediente: cut,
+              persona_id: persona.id_persona,
+              usuario_id: datos.idUsuarioCreador ?? null,
+            },
+          },
+        });
+        await cliente.query('RELEASE SAVEPOINT sp_outbox_radicado_virtual');
+      } catch {
+        await Promise.resolve(cliente.query('ROLLBACK TO SAVEPOINT sp_outbox_radicado_virtual')).catch(() => undefined);
+      }
 
       await cliente.query('COMMIT');
       transaccionAbierta = false;
@@ -305,6 +357,8 @@ export class RadicacionVirtualService {
         mensajeLegal: redactarMensajeLegal(horario),
         totalFolios: datos.totalFolios,
         registroVersionId: datos.registroVersionId ?? null,
+        modalidadEntrega: modalidadRegistrada.modalidad,
+        correoVerificado: modalidadRegistrada.correoVerificado,
         cargoDigital: cargo,
       };
     } catch (error) {
@@ -590,19 +644,10 @@ function redactarMensajeLegal(horario: ResultadoHorarioCorte): string {
 }
 
 export function crearProveedorFeriados(pool: Pool): ProveedorFeriados {
+  const calendario = new CalendarioLaboralPostgresRutaDoc(pool);
   return async function obtenerFeriados(): Promise<string[]> {
-    const cliente = await pool.connect();
-    try {
-      const resultado = await cliente.query<{ fecha: string }>(
-        `SELECT to_char(fecha, 'YYYY-MM-DD') AS fecha
-           FROM sigd_org.calendario_laboral
-          WHERE es_feriado = TRUE`,
-      );
-      return resultado.rows.map((fila) => fila.fecha);
-    } catch {
-      return [];
-    } finally {
-      cliente.release();
-    }
+    const anio = new Date().getUTCFullYear();
+    const dias = await calendario.obtenerDiasNoLaborables(`${anio - 1}-01-01`, `${anio + 1}-12-31`);
+    return [...dias];
   };
 }

@@ -185,7 +185,7 @@ describe('SIGD — Verificación Funcional E2E: Radicación Pública Mesa de Par
           ORDER BY creado_en ASC`,
         [resultado.expedienteId],
       );
-      expect(docsRes.rows.length).toBe(2); // Solicitud Principal + Cargo Digital
+      expect(docsRes.rows.length).toBe(3); // Solicitud Principal + Cargo Digital + FUT Digital Oficial
 
       const docPresentado = docsRes.rows[0];
       expect(docPresentado.nombre_archivo).toBe('Solicitud_Certificado_Ingles.pdf');
@@ -196,6 +196,10 @@ describe('SIGD — Verificación Funcional E2E: Radicación Pública Mesa de Par
       const docCargo = docsRes.rows[1];
       expect(docCargo.nombre_archivo).toContain('Cargo_Mesa_Digital');
       minioKeysToCleanup.push(docCargo.s3_key);
+
+      const docFut = docsRes.rows[2];
+      expect(docFut.nombre_archivo).toBe(`FUT_${resultado.cut}.pdf`);
+      minioKeysToCleanup.push(docFut.s3_key);
 
       // Foliación en sigd_tra.expediente_documento_folio
       const foliosRes = await client.query<{ folio_inicio: number; folio_fin: number }>(

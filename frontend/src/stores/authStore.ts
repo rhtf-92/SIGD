@@ -25,6 +25,24 @@ export interface UsuarioPerfil {
   cargoId?: string;
   perfiles?: string[];
   permisos?: string[];
+  condicionActor?: "EXTERNO" | "INTERNO";
+  vinculos?: Array<{
+    idVinculo: string;
+    codigo: string;
+    nombre: string;
+    categoriaActor: string;
+    estado: string;
+    verificado: boolean;
+  }>;
+  habilitacionesActivas?: Array<{
+    habilitacionId: string;
+    rolCodigo: string;
+    areaId: string | null;
+    fechaInicio: string;
+    fechaFin: string | null;
+    motivo: string;
+  }>;
+  ambitoDelegado?: Record<string, unknown>;
 }
 
 interface LoginCredentials {
@@ -127,10 +145,20 @@ function createStore() {
       const ctxDisponibles: ContextoInfo[] = data.contextos ?? [
         { tipo: "PERSONAL", descripcion: "Trámites personales", rol: "CIUDADANO" },
       ];
+      const esLoginPersonal =
+        data.contextoActivo === "PERSONAL" ||
+        (!data.contextoActivo && data.usuario?.rol === "CIUDADANO");
+      const perfilesInst =
+        data.usuario?.perfiles ?? ctxDisponibles.find((c) => c.tipo === "INSTITUCIONAL")?.perfiles;
       const usuarioObj: UsuarioPerfil | null = data.usuario
         ? {
             ...data.usuario,
-            perfiles: data.usuario.perfiles ?? (ctxDisponibles.find((c) => c.tipo === "INSTITUCIONAL")?.perfiles),
+            ...(esLoginPersonal
+              ? { perfiles: [], permisos: [] }
+              : {
+                  ...(perfilesInst !== undefined ? { perfiles: perfilesInst } : {}),
+                  ...(data.usuario.permisos !== undefined ? { permisos: data.usuario.permisos } : {}),
+                }),
             ...(data.contextoActivo ? { contexto: ctxActivo } : (data.usuario.contexto ? { contexto: data.usuario.contexto } : {})),
           }
         : null;
@@ -151,6 +179,11 @@ function createStore() {
           window.localStorage.setItem("sigd_contexto", ctxActivo);
           if (usuarioObj?.rol) {
             window.localStorage.setItem("sigd_rol", usuarioObj.rol);
+          }
+          if (esLoginPersonal) {
+            window.localStorage.removeItem("sigd_permisos");
+          } else {
+            window.localStorage.setItem("sigd_permisos", JSON.stringify(usuarioObj?.permisos ?? []));
           }
         }
       } catch {
@@ -227,11 +260,18 @@ function createStore() {
         data.usuario?.rol ??
         (nuevoContexto === "PERSONAL" ? "CIUDADANO" : (state.usuario?.rol ?? "ESPECIALISTA"));
 
-      const perfilesActualizados =
-        data.usuario?.perfiles ??
-        (nuevoContexto === "PERSONAL"
-          ? undefined
-          : (state.contextosDisponibles.find((c) => c.tipo === "INSTITUCIONAL")?.perfiles ?? state.usuario?.perfiles));
+      const esPersonal = nuevoContexto === "PERSONAL";
+      const perfilesActualizados = esPersonal
+        ? []
+        : (data.usuario?.perfiles ??
+            state.contextosDisponibles.find((c) => c.tipo === "INSTITUCIONAL")?.perfiles ??
+            state.usuario?.perfiles ??
+            []);
+      const permisosActualizados: string[] = esPersonal
+        ? []
+        : Array.isArray(data.usuario?.permisos)
+          ? data.usuario.permisos
+          : (state.usuario?.permisos ?? []);
 
       const usuarioActualizado: UsuarioPerfil = {
         ...(state.usuario ?? {
@@ -245,14 +285,19 @@ function createStore() {
         nombreCompleto: data.usuario?.nombreCompleto ?? state.usuario?.nombreCompleto ?? "",
         rol: rolActualizado,
         contexto: nuevoContexto,
-        areaId: data.usuario?.areaId ?? (nuevoContexto === "PERSONAL" ? undefined : state.usuario?.areaId),
+        areaId: esPersonal ? undefined : (data.usuario?.areaId ?? state.usuario?.areaId),
+        cargoId: esPersonal ? undefined : (data.usuario?.cargoId ?? state.usuario?.cargoId),
         perfiles: perfilesActualizados,
+        permisos: permisosActualizados,
       };
 
       set({
         accessToken: data.accessToken ?? state.accessToken,
         usuario: usuarioActualizado,
         contextoActivo: nuevoContexto,
+        contextosDisponibles: Array.isArray(data.contextos)
+          ? data.contextos
+          : state.contextosDisponibles,
       });
 
       try {
@@ -263,6 +308,11 @@ function createStore() {
           }
           window.localStorage.setItem("sigd_rol", rolActualizado);
           window.localStorage.setItem("sigd_contexto", nuevoContexto);
+          if (esPersonal) {
+            window.localStorage.removeItem("sigd_permisos");
+          } else {
+            window.localStorage.setItem("sigd_permisos", JSON.stringify(permisosActualizados));
+          }
         }
       } catch {
         // Ignore
@@ -292,6 +342,9 @@ function createStore() {
               rol: "CIUDADANO",
               contexto: "PERSONAL",
               areaId: undefined,
+              cargoId: undefined,
+              perfiles: [],
+              permisos: [],
             };
             set({
               contextoActivo: "PERSONAL",
@@ -301,6 +354,7 @@ function createStore() {
             if (typeof window !== "undefined" && window.localStorage) {
               window.localStorage.setItem("sigd_rol", "CIUDADANO");
               window.localStorage.setItem("sigd_contexto", "PERSONAL");
+              window.localStorage.removeItem("sigd_permisos");
             }
           } else {
             set({

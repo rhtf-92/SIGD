@@ -10,6 +10,8 @@ import { z } from 'zod';
 export const AtenderExpedienteSchema = z.object({
   resultado_resumen: z.string().min(1, { message: 'El resumen de la atención es obligatorio.' }),
   observacion_interna: z.string().optional(),
+  es_inasistencia_nsp: z.boolean().optional(),
+  documento_interno_id: z.string().uuid({ message: 'El ID del documento de sustento debe ser UUID válido.' }).optional(),
   documento_respuesta_id: z.string().uuid().optional(),
   s3_key: z.string().optional(),
   sha256: z.string().optional(),

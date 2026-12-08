@@ -8,6 +8,182 @@ export const INSTITUCION_NOMBRE = 'INSTITUTO DE EDUCACIÓN SUPERIOR TECNOLÓGICO
 export const INSTITUCION_SIGLA = 'IESTP "SUIZA"';
 export const INSTITUCION_DIRECCION = 'Av. Túpac Amaru s/n, Pucallpa – Ucayali';
 export const INSTITUCION_SISTEMA = 'Sistema Integral de Gestión Documentaria (SIGD)';
+export const LEMA_OFICIAL_INST_2026 = '"Año de la Esperanza y el Fortalecimiento de la Democracia"';
+
+export interface ParamsCabeceraSobriaPdf {
+  page: PDFPage;
+  yTop: number;
+  margenX: number;
+  anchoPage?: number;
+  fontNormal: PDFFont;
+  fontBold: PDFFont;
+  fontItalic: PDFFont;
+  logoImg?: PDFImage;
+  areaEmisoraNombre: string;
+  mostrarDireccion?: boolean;
+  lema?: string;
+}
+
+/**
+ * Dibuja la cabecera sobria unificada del IESTP "Suiza" (fondo blanco, escudo a la izquierda,
+ * membrete centrado y doble línea horizontal negra) sin cajas pesadas ni franjas de color.
+ */
+export function dibujarCabeceraSobriaInstitucionalPdf(params: ParamsCabeceraSobriaPdf): { nextY: number } {
+  const {
+    page,
+    yTop,
+    margenX,
+    anchoPage = A4_ANCHO,
+    fontNormal,
+    fontBold,
+    fontItalic,
+    logoImg,
+    areaEmisoraNombre,
+    mostrarDireccion = false,
+    lema = LEMA_OFICIAL_INST_2026,
+  } = params;
+  const negro = rgb(0, 0, 0);
+  const grisTexto = rgb(0.24, 0.24, 0.24);
+  const bordeSobrio = rgb(0.28, 0.28, 0.28);
+  const anchoUtil = anchoPage - margenX * 2;
+  let y = yTop;
+
+  if (logoImg) {
+    const box = 42;
+    const dims = logoImg.scale(1);
+    const ratio = dims.width / dims.height;
+    const drawW = ratio >= 1 ? box : box * ratio;
+    const drawH = ratio >= 1 ? box / ratio : box;
+    page.drawImage(logoImg, {
+      x: margenX,
+      y: y - 40 + (box - drawH) / 2,
+      width: drawW,
+      height: drawH,
+    });
+  } else {
+    page.drawRectangle({
+      x: margenX,
+      y: y - 40,
+      width: 40,
+      height: 40,
+      borderColor: negro,
+      borderWidth: 1.2,
+    });
+    page.drawText('IESTP', {
+      x: margenX + 7,
+      y: y - 24,
+      size: 8.5,
+      font: fontBold,
+      color: negro,
+    });
+  }
+
+  const xMembrete = margenX + 52;
+  const maxWidthMembrete = anchoUtil - 52;
+  const nombreInst = sanitizarTextoWinAnsi(INSTITUCION_NOMBRE.toUpperCase());
+  const areaEmisoraUpp = sanitizarTextoWinAnsi(areaEmisoraNombre.toUpperCase());
+
+  const lineasInst = envolverLineasPdf(nombreInst, fontBold, 9.2, maxWidthMembrete);
+  let yMem = y - 10;
+  for (const li of lineasInst.slice(0, 2)) {
+    page.drawText(li, { x: xMembrete, y: yMem, size: 9.2, font: fontBold, color: negro });
+    yMem -= 11;
+  }
+  const lineasArea = envolverLineasPdf(areaEmisoraUpp, fontBold, 8.0, maxWidthMembrete);
+  for (const la of lineasArea.slice(0, 2)) {
+    page.drawText(la, { x: xMembrete, y: yMem, size: 8.0, font: fontBold, color: negro });
+    yMem -= 10;
+  }
+  if (mostrarDireccion) {
+    const dirSan = sanitizarTextoWinAnsi(INSTITUCION_DIRECCION);
+    page.drawText(dirSan, { x: xMembrete, y: yMem, size: 7.4, font: fontNormal, color: grisTexto });
+    yMem -= 9;
+  }
+
+  y = Math.min(y - 44, yMem) - 2;
+  if (lema) {
+    const lemaSan = sanitizarTextoWinAnsi(lema);
+    const wLema = fontItalic.widthOfTextAtSize(lemaSan, 8.1);
+    page.drawText(lemaSan, {
+      x: margenX + Math.max(0, (anchoUtil - wLema) / 2),
+      y,
+      size: 8.1,
+      font: fontItalic,
+      color: negro,
+    });
+    y -= 9;
+  }
+
+  page.drawLine({
+    start: { x: margenX, y },
+    end: { x: anchoPage - margenX, y },
+    thickness: 1.5,
+    color: negro,
+  });
+  page.drawLine({
+    start: { x: margenX, y: y - 3 },
+    end: { x: anchoPage - margenX, y: y - 3 },
+    thickness: 0.5,
+    color: bordeSobrio,
+  });
+
+  return { nextY: y - 3 };
+}
+
+/**
+ * Dibuja el pie de página institucional limpio (regla delgada superior + texto izquierdo + Página X de Y).
+ */
+export function dibujarPieSobrioInstitucionalPdf(params: {
+  page: PDFPage;
+  margenX: number;
+  margenInf: number;
+  anchoPage?: number;
+  fontNormal: PDFFont;
+  fontBold: PDFFont;
+  textoIzquierda: string;
+  paginaActual: number;
+  totalPaginas: number;
+}): void {
+  const {
+    page,
+    margenX,
+    margenInf,
+    anchoPage = A4_ANCHO,
+    fontNormal,
+    fontBold,
+    textoIzquierda,
+    paginaActual,
+    totalPaginas,
+  } = params;
+  const negro = rgb(0, 0, 0);
+  const bordeSobrio = rgb(0.28, 0.28, 0.28);
+
+  page.drawLine({
+    start: { x: margenX, y: margenInf - 16 },
+    end: { x: anchoPage - margenX, y: margenInf - 16 },
+    thickness: 0.5,
+    color: bordeSobrio,
+  });
+
+  const pieIzq = sanitizarTextoWinAnsi(textoIzquierda);
+  page.drawText(pieIzq, {
+    x: margenX,
+    y: margenInf - 27,
+    size: 7.2,
+    font: fontNormal,
+    color: negro,
+  });
+
+  const pieDer = `Página ${paginaActual} de ${totalPaginas}`;
+  const wPieDer = fontBold.widthOfTextAtSize(pieDer, 7.4);
+  page.drawText(pieDer, {
+    x: anchoPage - margenX - wPieDer,
+    y: margenInf - 27,
+    size: 7.4,
+    font: fontBold,
+    color: negro,
+  });
+}
 
 const A4_ANCHO = 595.28;
 const A4_ALTO = 841.89;
@@ -152,6 +328,48 @@ export async function generarQrPngBuffer(contenido: string, width = 220): Promis
   return Buffer.from(base64, 'base64');
 }
 
+/**
+ * Detecta si el cuerpo de un documento (texto plano o árbol Tiptap estructurado)
+ * ya concluye con una fórmula de despedida ("Atentamente", "Cordialmente", "Atte.")
+ * para evitar imprimir un "Atentamente," duplicado antes de la firma.
+ */
+export function cuerpoYaTerminaConDespedida(
+  cuerpoPlano: string | null | undefined,
+  contenidoEstructurado?: {
+    content?: Array<{ type?: string; text?: string; content?: unknown[] }>;
+  } | null,
+): boolean {
+  const extraerUltimoTexto = (nodos: unknown[]): string => {
+    for (let i = nodos.length - 1; i >= 0; i -= 1) {
+      const nodo = nodos[i] as { type?: string; text?: string; content?: unknown[] } | null;
+      if (!nodo) continue;
+      if (typeof nodo.text === 'string' && nodo.text.trim()) {
+        return nodo.text.trim();
+      }
+      if (Array.isArray(nodo.content) && nodo.content.length > 0) {
+        const encontrado = extraerUltimoTexto(nodo.content);
+        if (encontrado) return encontrado;
+      }
+    }
+    return '';
+  };
+
+  let candidato = '';
+  if (contenidoEstructurado?.content?.length) {
+    candidato = extraerUltimoTexto(contenidoEstructurado.content);
+  }
+  if (!candidato && cuerpoPlano) {
+    const lineas = String(cuerpoPlano)
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    candidato = lineas[lineas.length - 1] ?? '';
+  }
+
+  const limpio = sanitizarTextoWinAnsi(candidato).trim();
+  return /^(atentamente|cordialmente|atte\.?)[.,:;\s]*$/i.test(limpio);
+}
+
 export interface FilaClaveValor {
   label: string;
   value: string;
@@ -242,110 +460,114 @@ export class A4InstitutionalDocBuilder {
     this.pages.push(page);
     this.page = page;
 
-    const topY = A4_ALTO - MARGEN_SUPERIOR;
+    const { nextY } = dibujarCabeceraSobriaInstitucionalPdf({
+      page,
+      yTop: A4_ALTO - MARGEN_SUPERIOR + 8,
+      margenX: MARGEN_X,
+      anchoPage: A4_ANCHO,
+      fontNormal: this.fontNormal,
+      fontBold: this.fontBold,
+      fontItalic: this.fontItalic,
+      logoImg: this.logoImg,
+      areaEmisoraNombre: this.opts.unidadEmisora,
+      mostrarDireccion: true,
+      lema: LEMA_OFICIAL_INST_2026,
+    });
 
-    // Escudo institucional a la izquierda (proporcional en caja 42x42)
-    if (this.logoImg) {
-      const dims = this.logoImg.scale(1);
-      const ratio = dims.width > 0 && dims.height > 0 ? dims.width / dims.height : 1;
-      const box = 42;
-      const drawW = ratio >= 1 ? box : box * ratio;
-      const drawH = ratio >= 1 ? box / ratio : box;
-      page.drawImage(this.logoImg, {
+    const negro = rgb(0, 0, 0);
+    const bordeSobrio = rgb(0.32, 0.35, 0.40);
+    const refBoxW = 174;
+    const titleAreaW = ANCHO_CONTENIDO - refBoxW - 14;
+    const topBandY = nextY - 12;
+
+    const tituloLines = envolverLineasPdf(this.opts.tituloDocumento, this.fontBold, 11.5, titleAreaW).slice(0, 2);
+    const subtituloLines = this.opts.subtituloDocumento
+      ? envolverLineasPdf(this.opts.subtituloDocumento, this.fontNormal, 7.8, titleAreaW).slice(0, 2)
+      : [];
+
+    const refLines = envolverLineasPdf(this.opts.codigoReferencia, this.fontBold, 8.2, refBoxW - 14).slice(0, 2);
+    const fechaLines = this.opts.fechaEmisionTexto
+      ? envolverLineasPdf(this.opts.fechaEmisionTexto, this.fontNormal, 6.9, refBoxW - 14).slice(0, 2)
+      : [];
+
+    const leftH = tituloLines.length * 14 + (subtituloLines.length > 0 ? subtituloLines.length * 10 + 3 : 0);
+    const rightH = 12 + refLines.length * 10.5 + (fechaLines.length > 0 ? fechaLines.length * 9 + 4 : 0);
+    const bandH = Math.max(40, leftH, rightH);
+    const bandBottomY = topBandY - bandH;
+
+    let yTitle = topBandY - 10;
+    for (const tl of tituloLines) {
+      page.drawText(tl, {
         x: MARGEN_X,
-        y: topY - 40 + (box - drawH) / 2,
-        width: drawW,
-        height: drawH,
+        y: yTitle,
+        size: 11.5,
+        font: this.fontBold,
+        color: negro,
       });
+      yTitle -= 14;
+    }
+    for (const sl of subtituloLines) {
+      page.drawText(sl, {
+        x: MARGEN_X,
+        y: yTitle,
+        size: 7.8,
+        font: this.fontNormal,
+        color: COLOR_SECUNDARIO,
+      });
+      yTitle -= 10;
     }
 
-    // Textos del membrete centrados en la zona útil (respetando caja de logo de 48pt)
-    const textAreaLeft = MARGEN_X + (this.logoImg ? 50 : 0);
-    const textAreaRight = A4_ANCHO - MARGEN_X - (this.logoImg ? 50 : 0);
-    const drawCenteredHeader = (text: string, yPos: number, size: number, font: PDFFont, color: RGB) => {
-      const clean = sanitizarTextoWinAnsi(text);
-      const w = font.widthOfTextAtSize(clean, size);
-      const centerX = (textAreaLeft + textAreaRight - w) / 2;
-      page.drawText(clean, {
-        x: Math.max(MARGEN_X, centerX),
-        y: yPos,
-        size,
-        font,
-        color,
-      });
-    };
-
-    drawCenteredHeader(INSTITUCION_NOMBRE, topY - 10, 9.2, this.fontBold, COLOR_NAVY);
-    drawCenteredHeader(this.opts.unidadEmisora, topY - 23, 8.5, this.fontBold, COLOR_TEXTO);
-    drawCenteredHeader(INSTITUCION_DIRECCION, topY - 35, 7.6, this.fontNormal, COLOR_SECUNDARIO);
-
-    // Doble línea institucional separadora
-    const ruleY = topY - 47;
-    page.drawLine({
-      start: { x: MARGEN_X, y: ruleY },
-      end: { x: A4_ANCHO - MARGEN_X, y: ruleY },
-      thickness: 1.4,
-      color: COLOR_NAVY,
-    });
-    page.drawLine({
-      start: { x: MARGEN_X, y: ruleY - 2.6 },
-      end: { x: A4_ANCHO - MARGEN_X, y: ruleY - 2.6 },
-      thickness: 0.5,
-      color: COLOR_NAVY,
-    });
-
-    // Banda de título del documento
-    const bannerH = this.opts.subtituloDocumento ? 44 : 36;
-    const bannerBottomY = ruleY - 10 - bannerH;
+    const refBoxX = A4_ANCHO - MARGEN_X - refBoxW;
     page.drawRectangle({
-      x: MARGEN_X,
-      y: bannerBottomY,
-      width: ANCHO_CONTENIDO,
-      height: bannerH,
-      color: COLOR_NAVY,
+      x: refBoxX,
+      y: bandBottomY,
+      width: refBoxW,
+      height: bandH,
+      borderColor: bordeSobrio,
+      borderWidth: 0.7,
     });
 
-    page.drawText(sanitizarTextoWinAnsi(this.opts.tituloDocumento), {
-      x: MARGEN_X + 12,
-      y: bannerBottomY + bannerH - 16,
-      size: 11,
-      font: this.fontBold,
-      color: rgb(1, 1, 1),
-    });
-
-    if (this.opts.subtituloDocumento) {
-      page.drawText(sanitizarTextoWinAnsi(this.opts.subtituloDocumento), {
-        x: MARGEN_X + 12,
-        y: bannerBottomY + 10,
+    let yRef = topBandY - 12;
+    for (const rl of refLines) {
+      const wRef = this.fontBold.widthOfTextAtSize(rl, 8.2);
+      page.drawText(rl, {
+        x: refBoxX + Math.max(6, (refBoxW - wRef) / 2),
+        y: yRef,
         size: 8.2,
-        font: this.fontNormal,
-        color: rgb(0.86, 0.91, 0.97),
+        font: this.fontBold,
+        color: negro,
       });
+      yRef -= 10.5;
+    }
+    if (fechaLines.length > 0) {
+      page.drawLine({
+        start: { x: refBoxX + 8, y: yRef + 4 },
+        end: { x: refBoxX + refBoxW - 8, y: yRef + 4 },
+        thickness: 0.4,
+        color: COLOR_BORDE,
+      });
+      yRef -= 5;
+      for (const fl of fechaLines) {
+        const wF = this.fontNormal.widthOfTextAtSize(fl, 6.9);
+        page.drawText(fl, {
+          x: refBoxX + Math.max(6, (refBoxW - wF) / 2),
+          y: yRef,
+          size: 6.9,
+          font: this.fontNormal,
+          color: COLOR_SECUNDARIO,
+        });
+        yRef -= 9;
+      }
     }
 
-    const refClean = sanitizarTextoWinAnsi(this.opts.codigoReferencia);
-    const refW = this.fontBold.widthOfTextAtSize(refClean, 9.5);
-    page.drawText(refClean, {
-      x: A4_ANCHO - MARGEN_X - 12 - refW,
-      y: bannerBottomY + bannerH - 16,
-      size: 9.5,
-      font: this.fontBold,
-      color: rgb(1, 1, 1),
+    page.drawLine({
+      start: { x: MARGEN_X, y: bandBottomY - 6 },
+      end: { x: A4_ANCHO - MARGEN_X, y: bandBottomY - 6 },
+      thickness: 0.6,
+      color: COLOR_BORDE,
     });
 
-    if (this.opts.fechaEmisionTexto) {
-      const fechaClean = sanitizarTextoWinAnsi(this.opts.fechaEmisionTexto);
-      const fechaW = this.fontNormal.widthOfTextAtSize(fechaClean, 7.6);
-      page.drawText(fechaClean, {
-        x: A4_ANCHO - MARGEN_X - 12 - fechaW,
-        y: bannerBottomY + 10,
-        size: 7.6,
-        font: this.fontNormal,
-        color: rgb(0.86, 0.91, 0.97),
-      });
-    }
-
-    this.y = bannerBottomY - 14;
+    this.y = bandBottomY - 18;
   }
 
   private startContinuationPage(): void {
@@ -381,41 +603,40 @@ export class A4InstitutionalDocBuilder {
 
   public drawSectionTitle(titulo: string): void {
     this.ensureSpace(26);
-    const barY = this.y - 12;
-    this.page.drawRectangle({
+    this.y -= 2;
+    this.page.drawText(sanitizarTextoWinAnsi(titulo.toUpperCase()), {
       x: MARGEN_X,
-      y: barY,
-      width: 3,
-      height: 12,
-      color: COLOR_NAVY,
-    });
-    this.page.drawText(sanitizarTextoWinAnsi(titulo), {
-      x: MARGEN_X + 8,
-      y: barY + 2,
-      size: 9.3,
+      y: this.y - 9,
+      size: 8.6,
       font: this.fontBold,
-      color: COLOR_NAVY,
+      color: rgb(0, 0, 0),
     });
+    const ruleY = this.y - 13;
     this.page.drawLine({
-      start: { x: MARGEN_X, y: barY - 4 },
-      end: { x: A4_ANCHO - MARGEN_X, y: barY - 4 },
-      thickness: 0.6,
-      color: COLOR_BORDE,
+      start: { x: MARGEN_X, y: ruleY },
+      end: { x: A4_ANCHO - MARGEN_X, y: ruleY },
+      thickness: 0.85,
+      color: rgb(0, 0, 0),
     });
-    this.y = barY - 10;
+    this.y = ruleY - 8;
   }
 
-  public drawKeyValueTable(rows: readonly FilaClaveValor[], labelColWidth = 152): void {
+  public drawKeyValueTable(
+    rows: readonly FilaClaveValor[],
+    labelColWidth = 152,
+    opciones?: { compact?: boolean },
+  ): void {
+    const compact = Boolean(opciones?.compact);
     const valueColWidth = ANCHO_CONTENIDO - labelColWidth;
     const padX = 8;
-    const padY = 5;
-    const lineHeight = 11.5;
+    const padY = compact ? 3.2 : 5;
+    const lineHeight = compact ? 10.2 : 11.5;
 
     for (let i = 0; i < rows.length; i += 1) {
       const row = rows[i];
       const fontVal = row.mono ? this.fontMono : row.highlight ? this.fontBold : this.fontNormal;
-      const sizeVal = row.mono ? 8.0 : 8.6;
-      const labelLines = envolverLineasPdf(row.label, this.fontBold, 8.3, labelColWidth - padX * 2);
+      const sizeVal = row.mono ? (compact ? 7.8 : 8.0) : compact ? 8.1 : 8.5;
+      const labelLines = envolverLineasPdf(row.label, this.fontBold, compact ? 7.8 : 8.1, labelColWidth - padX * 2);
       const valueLines = envolverLineasPdf(row.value || '—', fontVal, sizeVal, valueColWidth - padX * 2);
       const rowLines = Math.max(labelLines.length, valueLines.length);
       const rowH = rowLines * lineHeight + padY * 2;
@@ -428,9 +649,8 @@ export class A4InstitutionalDocBuilder {
         y: bottomY,
         width: ANCHO_CONTENIDO,
         height: rowH,
-        color: row.highlight ? COLOR_FONDO_SUAVE : i % 2 === 0 ? COLOR_FONDO_FILA : rgb(1, 1, 1),
         borderColor: COLOR_BORDE,
-        borderWidth: 0.5,
+        borderWidth: 0.55,
       });
 
       this.page.drawLine({
@@ -443,8 +663,8 @@ export class A4InstitutionalDocBuilder {
       for (let l = 0; l < labelLines.length; l += 1) {
         this.page.drawText(labelLines[l], {
           x: MARGEN_X + padX,
-          y: bottomY + rowH - padY - 8 - l * lineHeight,
-          size: 8.3,
+          y: bottomY + rowH - padY - 7.5 - l * lineHeight,
+          size: compact ? 7.8 : 8.1,
           font: this.fontBold,
           color: COLOR_SECUNDARIO,
         });
@@ -453,17 +673,17 @@ export class A4InstitutionalDocBuilder {
       for (let v = 0; v < valueLines.length; v += 1) {
         this.page.drawText(valueLines[v], {
           x: MARGEN_X + labelColWidth + padX,
-          y: bottomY + rowH - padY - 8 - v * lineHeight,
+          y: bottomY + rowH - padY - 7.5 - v * lineHeight,
           size: sizeVal,
           font: fontVal,
-          color: row.highlight ? COLOR_NAVY : COLOR_TEXTO,
+          color: row.highlight ? rgb(0, 0, 0) : COLOR_TEXTO,
         });
       }
 
       this.y = bottomY;
     }
 
-    this.y -= 10;
+    this.y -= compact ? 6 : 10;
   }
 
   public drawParagraph(texto: string, options?: { size?: number; bold?: boolean; indent?: number }): void {
@@ -505,18 +725,24 @@ export class A4InstitutionalDocBuilder {
 
     this.ensureSpace(boxH + 8);
     const bottomY = this.y - boxH;
-    const bgColor = tone === 'warn' ? COLOR_FONDO_AVISO : COLOR_FONDO_SUAVE;
-    const borderColor = tone === 'warn' ? COLOR_BORDE_AVISO : COLOR_BORDE;
-    const titleColor = tone === 'warn' ? rgb(0.55, 0.34, 0.04) : COLOR_NAVY;
+    const isWarn = tone === 'warn';
+    const borderColor = isWarn ? COLOR_BORDE_AVISO : rgb(0.45, 0.48, 0.54);
+    const titleColor = isWarn ? rgb(0.55, 0.34, 0.04) : rgb(0, 0, 0);
 
     this.page.drawRectangle({
       x: MARGEN_X,
       y: bottomY,
       width: ANCHO_CONTENIDO,
       height: boxH,
-      color: bgColor,
       borderColor,
-      borderWidth: 0.75,
+      borderWidth: 0.7,
+    });
+    this.page.drawRectangle({
+      x: MARGEN_X,
+      y: bottomY,
+      width: 2.5,
+      height: boxH,
+      color: isWarn ? COLOR_BORDE_AVISO : rgb(0.18, 0.21, 0.25),
     });
 
     let cursorY = bottomY + boxH - padY - 8;
@@ -586,8 +812,7 @@ export class A4InstitutionalDocBuilder {
       y: bottomY,
       width: ANCHO_CONTENIDO,
       height: cardH,
-      color: COLOR_FONDO_SUAVE,
-      borderColor: COLOR_NAVY,
+      borderColor: rgb(0.32, 0.35, 0.40),
       borderWidth: 0.75,
     });
 
@@ -613,7 +838,7 @@ export class A4InstitutionalDocBuilder {
         y: qrY - 12 - idx * 8.5,
         size: 6.8,
         font: this.fontBold,
-        color: COLOR_NAVY,
+        color: rgb(0, 0, 0),
       });
     });
 
@@ -631,9 +856,9 @@ export class A4InstitutionalDocBuilder {
     this.page.drawText(sanitizarTextoWinAnsi(params.titulo), {
       x: rightX,
       y: cursorY,
-      size: 8.6,
+      size: 8.5,
       font: this.fontBold,
-      color: COLOR_NAVY,
+      color: rgb(0, 0, 0),
     });
     cursorY -= 13;
 
@@ -690,7 +915,7 @@ export class A4InstitutionalDocBuilder {
       });
     };
 
-    drawCentered(cargo, 12, 8.6, this.fontBold, COLOR_NAVY);
+    drawCentered(cargo, 12, 8.6, this.fontBold, rgb(0, 0, 0));
     drawCentered(responsable, 24, 8.6, this.fontNormal, COLOR_TEXTO);
     if (entidad) {
       drawCentered(entidad, 35, 7.8, this.fontItalic, COLOR_SECUNDARIO);

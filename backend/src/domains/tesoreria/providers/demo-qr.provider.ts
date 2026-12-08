@@ -31,8 +31,15 @@ export class DemoQrProvider {
     if (!this.enabled || this.secret.length < 32) return false;
     try {
       const url = new URL(this.publicUrl);
-      const protocolAllowed = url.protocol === 'https:' ||
-        (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname));
+      const esProd = process.env.NODE_ENV === 'production';
+      const isPrivateOrLocalHttp =
+        url.protocol === 'http:' &&
+        (['localhost', '127.0.0.1'].includes(url.hostname) ||
+          (!esProd &&
+            /^(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)$/.test(
+              url.hostname,
+            )));
+      const protocolAllowed = url.protocol === 'https:' || isPrivateOrLocalHttp;
       return protocolAllowed && url.origin === this.publicUrl && !url.username && !url.password;
     } catch {
       return false;

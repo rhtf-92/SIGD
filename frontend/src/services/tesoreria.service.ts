@@ -32,8 +32,10 @@ export interface DtoConfiguracionDemoQr {
 export interface DtoOrdenPago {
   ordenPagoId: string;
   codigoPago: string;
-  expedienteId: string;
+  expedienteId: string | null;
   codigoExpediente: string;
+  solicitudDinamicaId?: string | null;
+  codigoSolicitud?: string | null;
   solicitanteId: string;
   solicitanteNombre: string;
   documentoEnmascarado: string;

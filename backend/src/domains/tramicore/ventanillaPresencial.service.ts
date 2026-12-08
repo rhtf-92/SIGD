@@ -31,6 +31,9 @@ import { documentoStorageService } from '../../core/storage/documento-storage.se
 import { TupaRequisitosService } from './tupaRequisitos.service.js';
 import { TupaVersionRepository } from './tupaVersion.repository.js';
 import { WorkflowService } from '../rutadoc/workflow.service.js';
+import { inicializarFlujoCertificadoSiAplica } from '../rutadoc/flujoCertificado.service.js';
+import { EntregaExternaService, type ModalidadEntrega } from './entregaExterna.service.js';
+import { resolverTiposDocumentalesIngreso } from '../docucore/clasificacionDocumental.util.js';
 
 export interface DocumentoAdjuntoPresencialInput {
   nombreArchivo: string;
@@ -64,6 +67,9 @@ export interface DatosRecepcionFisica {
   areaDestinoId?: string;
   tipoDocumentalId?: string;
   registroVersionId?: string;
+  modalidadEntrega?: ModalidadEntrega;
+  verificacionCorreoId?: string;
+  tokenVerificacionCorreo?: string;
   documentosAdjuntos?: DocumentoAdjuntoPresencialInput[];
 }
 
@@ -73,6 +79,8 @@ export interface ResultadoVentanilla {
   anioFiscal: number;
   fechaRadicacion: string;
   registroVersionId?: string | null;
+  modalidadEntrega?: ModalidadEntrega;
+  correoVerificado?: boolean;
   ordenPago?: {
     ordenPagoId: string;
     codigoPago: string;
@@ -123,15 +131,18 @@ export class VentanillaPresencialService {
   private readonly tupaRequisitosService: TupaRequisitosService;
   private readonly tupaVersionRepository: TupaVersionRepository;
   private readonly workflowService: WorkflowService;
+  private readonly entregaExternaService: EntregaExternaService;
 
   constructor(
     private readonly pool: Pool,
     private readonly tesoreriaRepository: TesoreriaRepository = new TesoreriaRepository(),
     tupaRequisitosService?: TupaRequisitosService,
+    entregaExternaService?: EntregaExternaService,
   ) {
     this.tupaRequisitosService = tupaRequisitosService ?? new TupaRequisitosService(pool);
     this.tupaVersionRepository = new TupaVersionRepository(pool);
     this.workflowService = new WorkflowService(pool);
+    this.entregaExternaService = entregaExternaService ?? new EntregaExternaService(pool);
   }
 
   public async registrarExpedienteVentanilla(
@@ -190,18 +201,25 @@ export class VentanillaPresencialService {
     try {
       if (debeManejarTx) await cliente.query('BEGIN');
 
-      // Si no se proveyó tipoDocumentalId, resolver el tipo documental activo institucional
+      // Si no se proveyó tipoDocumentalId, resolver tipo documental semántico vigente (evitando seleccionar ACTA por orden alfabético)
       let tipoDocId = datos.tipoDocumentalId;
+      let tipoDocCargoId = datos.tipoDocumentalId;
+      let tipoDocAnexoId = datos.tipoDocumentalId;
       if (!tipoDocId) {
-        const defaultDoc = await cliente.query<{ tipo_documental_id: string }>(
-          `SELECT tipo_documental_id FROM sigd_doc.tipo_documento WHERE vigente = TRUE ORDER BY codigo ASC LIMIT 1`,
-        );
-        if (!defaultDoc.rows[0]) {
+        const tiposResueltos = await resolverTiposDocumentalesIngreso(cliente, [
+          'FUT_SOLICITUD',
+          'CARGO_RECEPCION',
+          'ANEXO',
+        ]);
+        const tipoResuelto = tiposResueltos.get('FUT_SOLICITUD') ?? null;
+        if (!tipoResuelto) {
           throw new ValidationError({
             invalidParams: [{ name: 'tipoDocumentalId', reason: 'TIPO_DOCUMENTAL_REQUERIDO: la recepción física exige un tipo documental vigente.' }],
           });
         }
-        tipoDocId = defaultDoc.rows[0].tipo_documental_id;
+        tipoDocId = tipoResuelto;
+        tipoDocCargoId = tiposResueltos.get('CARGO_RECEPCION') ?? tipoDocId;
+        tipoDocAnexoId = tiposResueltos.get('ANEXO') ?? tipoDocId;
       } else {
         const tipoDocumental = await cliente.query<FilaTipoDocumental>(
           `SELECT vigente
@@ -451,6 +469,13 @@ export class VentanillaPresencialService {
           cliente,
         );
 
+        await inicializarFlujoCertificadoSiAplica(cliente, {
+          expedienteId,
+          registroVersionId: datos.registroVersionId,
+          canalEntrega: datos.modalidadEntrega === 'DIGITAL_EMAIL' ? 'DIGITAL' : 'PRESENCIAL',
+          usuarioId: datos.idOperadorVentanilla ?? null,
+        });
+
         const contextoPago = await this.tesoreriaRepository.obtenerContextoExpedienteParaPago(
           cliente,
           expedienteId,
@@ -600,7 +625,7 @@ export class VentanillaPresencialService {
          )`,
         [
           expedienteId,
-          tipoDocId,
+          tipoDocCargoId,
           `Cargo_Recepcion_${cut}.pdf`,
           cargoVerificado.s3Bucket,
           cargoVerificado.s3Key,
@@ -737,7 +762,7 @@ export class VentanillaPresencialService {
              ) RETURNING documento_adjunto_id;`,
             [
               expedienteId,
-              doc.tipoDocumentalId ?? tipoDocId,
+              doc.tipoDocumentalId ?? (doc.idRequisito ? tipoDocAnexoId : tipoDocId),
               doc.nombreArchivo,
               docVerificado.s3Bucket,
               docVerificado.s3Key,
@@ -832,6 +857,43 @@ export class VentanillaPresencialService {
         );
       }
 
+      let idUsuarioCiudadanoParaEntrega: string | null = null;
+      if (datos.modalidadEntrega === 'CASILLA_CUENTA') {
+        const cuentaCiudadanaRes = await cliente.query<{ id_usuario: string }>(
+          `SELECT id_usuario::text AS id_usuario
+             FROM sigd_auth.cuenta_usuario
+            WHERE id_persona = $1::uuid
+              AND activo = TRUE
+              AND estado_cuenta = 'ACTIVA'
+              AND condicion_actor = 'EXTERNO'
+            ORDER BY creado_en DESC
+            LIMIT 1`,
+          [solicitanteId],
+        );
+        idUsuarioCiudadanoParaEntrega = cuentaCiudadanaRes.rows[0]?.id_usuario ?? null;
+        if (!idUsuarioCiudadanoParaEntrega) {
+          throw new ValidationError({
+            invalidParams: [
+              {
+                name: 'modalidadEntrega',
+                reason:
+                  'El administrado no cuenta con una cuenta ciudadana activa; seleccione RECOJO_PRESENCIAL o DIGITAL_EMAIL con correo verificado.',
+              },
+            ],
+          });
+        }
+      }
+
+      const modalidadRegistrada = await this.entregaExternaService.registrarModalidadRadicacion(cliente, {
+        expedienteId,
+        idUsuarioCreador: idUsuarioCiudadanoParaEntrega,
+        correoDeclarado: datos.correo ?? '',
+        documentoIdentidad: numDoc,
+        modalidadSolicitada: datos.modalidadEntrega ?? 'RECOJO_PRESENCIAL',
+        verificacionCorreoId: datos.verificacionCorreoId,
+        tokenVerificacionCorreo: datos.tokenVerificacionCorreo,
+      });
+
       if (debeManejarTx) {
         await cliente.query('COMMIT');
         dbCommitted = true;
@@ -857,6 +919,8 @@ export class VentanillaPresencialService {
         anioFiscal: anioActual,
         fechaRadicacion: fechaRadicacion.toISOString(),
         registroVersionId: datos.registroVersionId ?? null,
+        modalidadEntrega: modalidadRegistrada.modalidad,
+        correoVerificado: modalidadRegistrada.correoVerificado,
         ordenPago: ordenPagoGenerada,
         ticketImpresion,
         cargo: {

@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback, type FormEvent } from "react";
 import { apiClient } from "../../api/client";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import BandejaTabFilter from "../../components/expedientes/BandejaTabFilter";
 import ExpedienteTable from "../../components/expedientes/ExpedienteTable";
+import NuevoTramiteInterareaModal from "../../components/expedientes/NuevoTramiteInterareaModal";
 import { useBandejaExpedientes } from "../../hooks/useBandejaExpedientes";
 import { useAuthStore } from "../../stores/authStore";
-import { AREA_ID_DIR, AREA_ID_SDA } from "../../utils/areaPresentacion";
+import { AREA_ID_DIR, AREA_ID_SDA, AREAS_INSTITUCIONALES } from "../../utils/areaPresentacion";
 import type { Filtros } from "./rutadoc/rutadoc.dto";
 import RutaDocEstado from "./rutadoc/RutaDocEstado";
 import { tesoreriaService, type DtoSolicitudDevolucion } from "../../services/tesoreria.service";
@@ -27,8 +28,12 @@ export interface SolicitudVinculacionPendiente {
 
 export default function BandejaExpedientesPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const usuario = useAuthStore((state) => state.usuario);
   const rol = usuario?.rol;
+  const [modalInterareaOpen, setModalInterareaOpen] = useState(
+    () => searchParams.get("nuevoInterarea") === "true"
+  );
 
   const esAdminOGlobal = rol === "ADMINISTRADOR" || rol === "DIRECTOR";
   const esOperadorSDA = rol === "ESPECIALISTA" || rol === "SECRETARIO";
@@ -133,7 +138,12 @@ export default function BandejaExpedientesPage() {
     let areaIdFiltro = texto("areaId");
     if (areaIdFiltro) {
       const limpia = areaIdFiltro.trim().toUpperCase();
-      if (limpia === "SDA" || limpia.includes("SUBDIRECCIÓN ACADÉMICA")) {
+      const coincidenciaDirecta = AREAS_INSTITUCIONALES.find(
+        (a) => a.codigo.toUpperCase() === limpia || a.id.toUpperCase() === limpia,
+      );
+      if (coincidenciaDirecta) {
+        areaIdFiltro = coincidenciaDirecta.id;
+      } else if (limpia === "SDA" || limpia.includes("SUBDIRECCIÓN ACADÉMICA")) {
         areaIdFiltro = AREA_ID_SDA;
       } else if (limpia === "DIR" || limpia.includes("DIRECCIÓN GENERAL")) {
         areaIdFiltro = AREA_ID_DIR;
@@ -209,8 +219,8 @@ export default function BandejaExpedientesPage() {
   const infoRol = obtenerInfoRolBandeja();
 
   return (
-    <main className="mx-auto max-w-7xl space-y-6 p-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <main className="mx-auto w-full min-w-0 max-w-7xl space-y-5 px-3 py-4 sm:space-y-6 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
         <button
           type="button"
           className="rounded px-2 py-1 text-blue-800 underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
@@ -242,6 +252,13 @@ export default function BandejaExpedientesPage() {
               )}
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setModalInterareaOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800 shadow-2xs hover:bg-emerald-100 transition cursor-pointer"
+          >
+            <span>+ Nuevo Trámite Interno / Abastecimiento</span>
+          </button>
           <span className={`inline-block rounded px-2.5 py-1 text-xs font-bold border uppercase tracking-wide ${infoRol.badgeClase}`}>
             {infoRol.badge}
           </span>
@@ -258,7 +275,7 @@ export default function BandejaExpedientesPage() {
         <div
           role="tablist"
           aria-label="Tipo de bandeja institucional"
-          className="flex items-center rounded-xl bg-slate-100 p-1 border border-slate-200 text-xs font-bold"
+          className="flex flex-wrap max-w-full items-center gap-1 rounded-xl bg-slate-100 p-1 border border-slate-200 text-xs font-bold"
         >
           <button
             type="button"
@@ -336,7 +353,7 @@ export default function BandejaExpedientesPage() {
 
       <form
         onSubmit={filtrar}
-        className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 [&_label]:flex [&_label]:min-w-0 [&_label]:flex-col [&_label]:gap-1 [&_input]:min-w-0 [&_input]:w-full [&_input]:rounded [&_input]:border [&_input]:border-slate-500 [&_input]:bg-white [&_input]:px-3 [&_input]:py-2 [&_select]:w-full [&_select]:rounded [&_select]:border [&_select]:border-slate-500 [&_select]:bg-white [&_select]:px-3 [&_select]:py-2 [&_input:focus-visible]:outline-2 [&_input:focus-visible]:outline-offset-2 [&_input:focus-visible]:outline-blue-700 [&_select:focus-visible]:outline-2 [&_select:focus-visible]:outline-offset-2 [&_select:focus-visible]:outline-blue-700"
+        className="w-full min-w-0 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 [&_label]:flex [&_label]:min-w-0 [&_label]:flex-col [&_label]:gap-1 [&_input]:min-w-0 [&_input]:w-full [&_input]:rounded [&_input]:border [&_input]:border-slate-500 [&_input]:bg-white [&_input]:px-3 [&_input]:py-2 [&_select]:min-w-0 [&_select]:w-full [&_select]:rounded [&_select]:border [&_select]:border-slate-500 [&_select]:bg-white [&_select]:px-3 [&_select]:py-2 [&_input:focus-visible]:outline-2 [&_input:focus-visible]:outline-offset-2 [&_input:focus-visible]:outline-blue-700 [&_select:focus-visible]:outline-2 [&_select:focus-visible]:outline-offset-2 [&_select:focus-visible]:outline-blue-700"
       >
         <label>
           <span className="text-sm font-medium text-slate-700">Buscar CUT o asunto</span>
@@ -385,7 +402,7 @@ export default function BandejaExpedientesPage() {
         </label>
         <button
           type="submit"
-          className="self-end rounded border border-blue-800 bg-blue-800 px-4 py-2 font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+          className="w-full sm:w-auto sm:self-end rounded border border-blue-800 bg-blue-800 px-4 py-2 font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
         >
           Aplicar filtros
         </button>
@@ -397,9 +414,49 @@ export default function BandejaExpedientesPage() {
         estadoConteos={consulta.isPending ? "cargando" : consulta.isError ? "error" : "disponible"}
         onCambiarEstado={(pestana) => {
           setAnteriores([]);
-          setFiltros((f) => ({ ...f, pestana, cursor: undefined }));
+          setFiltros((f) => ({ ...f, pestana, estadoEspecifico: undefined, cursor: undefined }));
         }}
       />
+
+      {filtros.pestana === "EN_TRAMITE" && (
+        <div className="flex flex-wrap items-center gap-2 text-xs" role="group" aria-label="Subfiltros de atención e incidencias">
+          <span className="font-semibold text-slate-600">Filtrar vista:</span>
+          {[
+            { valor: undefined, texto: "Todos en atención" },
+            { valor: "EN_REVISION" as const, texto: "En revisión activa" },
+            { valor: "OBSERVADO" as const, texto: "Observados" },
+            { valor: "SUBSANADO" as const, texto: "Subsanación pendiente de revisión" },
+          ].map((opt) => {
+            const activo = filtros.estadoEspecifico === opt.valor;
+            return (
+              <button
+                key={opt.texto}
+                type="button"
+                onClick={() => {
+                  setAnteriores([]);
+                  setFiltros((f) => ({ ...f, estadoEspecifico: opt.valor, cursor: undefined }));
+                }}
+                className={`rounded-full border px-3 py-1 font-medium transition ${
+                  activo
+                    ? "border-blue-800 bg-blue-800 text-white"
+                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                {opt.texto}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <p className="text-xs text-slate-600">
+        {filtros.pestana === "PENDIENTES" && "Actuaciones pendientes de calificación o atención inicial bajo responsabilidad de su unidad."}
+        {filtros.pestana === "DERIVADOS" && "Seguimiento de expedientes enviados o pendientes de recepción formal en destino (en tránsito)."}
+        {filtros.pestana === "EN_TRAMITE" && "Expedientes recibidos en atención vigente, observados o con subsanación pendiente de revisión."}
+        {filtros.pestana === "POR_FIRMAR" && "Expedientes elevados a despacho para firma resolutiva."}
+        {filtros.pestana === "ATENDIDOS" && "Expedientes con decisión final emitida (RESUELTO), incluyendo aquellos con entrega digital o recojo presencial pendiente."}
+        {filtros.pestana === "ARCHIVADOS" && "Historial inmutable de solo consulta sin operaciones de trámite ordinario."}
+      </p>
 
       <RutaDocEstado
         pendiente={consulta.isPending}
@@ -608,6 +665,18 @@ export default function BandejaExpedientesPage() {
           </div>
         </div>
       )}
+
+      <NuevoTramiteInterareaModal
+        abierto={modalInterareaOpen}
+        onCerrar={() => setModalInterareaOpen(false)}
+        onCreado={(expedienteId) => {
+          setModalInterareaOpen(false);
+          void consulta.refetch();
+          if (expedienteId) {
+            navigate(`/expedientes/${expedienteId}`);
+          }
+        }}
+      />
     </main>
   );
 }

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { esIdExpediente } from './rutadoc.cursor.js';
 import { ESTADOS_POR_PESTANA } from './rutadoc.types.js';
+import { ESTADOS_RUTADOC } from './rutadoc.fsm.js';
 
 const fecha = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(
   (valor) => !Number.isNaN(Date.parse(`${valor}T00:00:00.000Z`)) &&
@@ -14,6 +15,7 @@ export const filtrosSchema = z.object({
   limite: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(100)).default(20),
   terminoBusqueda: z.string().trim().min(1).max(100).optional(),
   areaId: z.guid().optional(),
+  estadoEspecifico: z.enum(ESTADOS_RUTADOC).optional(),
   bandeja: z.enum(['AREA', 'PERSONAL', 'GENERAL']).optional(),
   fechaDesde: fecha.optional(),
   fechaHasta: fecha.optional(),
