@@ -10,6 +10,7 @@ import {
   A4InstitutionalDocBuilder,
   INSTITUCION_SISTEMA,
 } from '../docucore/institucionalPdf.helper.js';
+import { obtenerUrlBasePublica } from '../../shared/urlPublica.js';
 
 export interface DestinatarioCedula {
   nombresCompletos: string;
@@ -133,8 +134,8 @@ export async function generarCedulaAcusePdf(datos: DatosCedulaAcuse): Promise<Bu
     'legal',
   );
 
-  const portalBase = (process.env.APP_URL || process.env.HOST_PUBLICO || 'http://localhost:5173').replace(/\/$/, '');
-  const urlVerificacionCvd = `${portalBase}/api/v1/validador-cvd/verificar/${encodeURIComponent(datos.cvdAcuse)}`;
+  const portalBase = obtenerUrlBasePublica('http://localhost:5173');
+  const urlVerificacionCvd = `${portalBase}/validador-cvd/${encodeURIComponent(datos.cvdAcuse)}`;
 
   await builder.drawVerificationCard({
     qrContent: urlVerificacionCvd,

@@ -7,6 +7,7 @@ import {
   construirRecorridoInstitucional,
   type RecorridoInstitucionalDto,
 } from '../rutadoc/recorridoInstitucional.service.js';
+import { obtenerUrlBasePublica } from '../../shared/urlPublica.js';
 
 function resolverPasoSiguiente(estado: string): string {
   switch (estado) {
@@ -401,7 +402,7 @@ export class ConsultaPublicaService {
     const smtpAceptadoEn = envioRow?.enviado_en ? new Date(envioRow.enviado_en).toISOString() : null;
 
     const ticketRow = ticketQuery.rows[0];
-    const frontendBase = (process.env.FRONTEND_URL ?? 'https://sigd.iestp-suiza.edu.pe').replace(/\/+$/, '');
+    const frontendBase = obtenerUrlBasePublica();
     const ticketRecojo: DtoTicketRecojoPublico | null =
       resolucionEmitida && archivoDisponible && ticketRow
         ? {

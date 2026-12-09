@@ -14,6 +14,7 @@ import {
   NotFoundError,
   ValidationError,
 } from '../../shared/domain/errors/index.js';
+import { obtenerUrlBasePublica } from '../../shared/urlPublica.js';
 
 export type ModalidadEntrega = 'CASILLA_CUENTA' | 'DIGITAL_EMAIL' | 'RECOJO_PRESENCIAL';
 
@@ -38,7 +39,7 @@ function compararSha256Seguro(a: string, b: string): boolean {
 }
 
 function frontendBaseUrl(): string {
-  return (process.env.FRONTEND_URL ?? 'http://localhost:5173').replace(/\/+$/, '');
+  return obtenerUrlBasePublica('http://localhost:5173');
 }
 
 function generarCodigoRecojo(): string {

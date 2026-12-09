@@ -34,6 +34,7 @@ import { WorkflowService } from '../rutadoc/workflow.service.js';
 import { inicializarFlujoCertificadoSiAplica } from '../rutadoc/flujoCertificado.service.js';
 import { EntregaExternaService, type ModalidadEntrega } from './entregaExterna.service.js';
 import { resolverTiposDocumentalesIngreso } from '../docucore/clasificacionDocumental.util.js';
+import { construirUrlConsultaPublica } from '../../shared/urlPublica.js';
 
 export interface DocumentoAdjuntoPresencialInput {
   nombreArchivo: string;
@@ -564,8 +565,8 @@ export class VentanillaPresencialService {
         }
       }
 
-      // 6. Generar y almacenar el Cargo Físico oficial en MinIO S3 y registrarlo en sigd_doc.documento_adjunto
-      const qrUrlSeguimiento = `https://sigd.iestp-suiza.edu.pe/consulta/${encodeURIComponent(cut)}`;
+      // 6. Generar y almacenar el Cargo Físico oficial en S3 y registrarlo en sigd_doc.documento_adjunto
+      const qrUrlSeguimiento = construirUrlConsultaPublica(cut);
       const s3KeyCargo = documentoStorageService.generarKeyCargo(expedienteId);
 
       const cargoPdfBuffer = await documentoStorageService.generarCargoPdf({

@@ -15,6 +15,7 @@ import {
   A4InstitutionalDocBuilder,
   INSTITUCION_SISTEMA,
 } from '../../domains/docucore/institucionalPdf.helper.js';
+import { construirUrlConsultaPublica } from '../../shared/urlPublica.js';
 
 export interface DocumentoPresentadoCargo {
   nombre: string;
@@ -300,7 +301,7 @@ export class DocumentoStorageService {
     }
 
     const urlTracking =
-      datos.urlConsulta || `https://sigd.iestp-suiza.edu.pe/consulta/${encodeURIComponent(datos.cut)}`;
+      datos.urlConsulta || construirUrlConsultaPublica(datos.cut);
 
     await builder.drawVerificationCard({
       qrContent: urlTracking,

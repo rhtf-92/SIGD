@@ -8,6 +8,7 @@ import { SmtpService, smtpEstaConfigurado } from '../core/notifications/smtp.ser
 import { EntregaExternaService } from '../domains/tramicore/entregaExterna.service.js';
 import { DocumentoStorageService } from '../core/storage/documento-storage.service.js';
 import { estamparSelloPagoVerificadoEnFutPdf } from '../domains/tramicore/futPdf.helper.js';
+import { obtenerUrlBasePublica } from '../shared/urlPublica.js';
 
 function escaparHtml(valor: string): string {
   return valor
@@ -433,7 +434,7 @@ export class DestinoEmail implements DestinoNotificacion {
       if (!correoObservadorResuelto) correoObservadorResuelto = resContacto.rows[0]?.correo_observador ?? null;
     }
 
-    const frontendUrl = (process.env.FRONTEND_URL ?? process.env.HOST_PUBLICO ?? 'http://localhost:5174').replace(/\/+$/, '');
+    const frontendUrl = obtenerUrlBasePublica('http://localhost:5174');
 
     if (!correo && !esSubsanacion && !esRadicacion && !esPagoConfirmado) return;
 

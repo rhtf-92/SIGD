@@ -37,6 +37,7 @@ import { EntregaExternaService, type ModalidadEntrega } from './entregaExterna.s
 import { requiereProgramaEstudiosTupa } from './programaEstudiosTupa.helper.js';
 import { insertarEvento } from '../../audit/evento-outbox.repository.js';
 import { generarFutOficialPdf } from './futPdf.helper.js';
+import { construirUrlConsultaPublica } from '../../shared/urlPublica.js';
 
 function limpiarEtiquetaLab(valor?: string | null): string {
   return String(valor ?? '')
@@ -670,8 +671,8 @@ export class MesaPartesDigitalService {
         }
       }
 
-      // 9. Generar y almacenar Cargo Digital oficial + Orden de Cargo en MinIO (URL QR sin DNI por Ley 29733)
-      const trackingUrl = `https://sigd.iestp-suiza.edu.pe/consulta/${encodeURIComponent(cut)}`;
+      // 9. Generar y almacenar Cargo Digital oficial + Orden de Cargo en S3 (URL QR sin DNI por Ley 29733)
+      const trackingUrl = construirUrlConsultaPublica(cut);
       const codigoCargo = `CARGO-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
       const infoAreasResp = await cliente
         .query<{

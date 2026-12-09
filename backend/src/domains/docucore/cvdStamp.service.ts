@@ -21,7 +21,7 @@ export class CvdStampService {
 
     const urlPortal = this.portalPublico.replace(/\/$/, '');
     const urlValidacion =
-      `${urlPortal}/api/v1/validador-cvd/verificar/` +
+      `${urlPortal}/validador-cvd/` +
       encodeURIComponent(cvd);
 
     const qrDataUrl = await QRCode.toDataURL(urlValidacion, {

@@ -14,6 +14,7 @@ import { dibujarSelloFirmaDigitalReniecPdf } from '../../shared/escudoPeruSelloR
 import { normalizarEnlaceParaMovil } from '../../core/email/notificador-institucional.service.js';
 import type { ContenidoResolucion } from './types.js';
 import { AppError, NotFoundError } from '../../shared/domain/errors/index.js';
+import { obtenerUrlBasePublica } from '../../shared/urlPublica.js';
 
 const SHA256_CONTENIDO_VACIO =
   'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
@@ -774,7 +775,7 @@ export async function generarActoResolutivoInstitucional(
 
   // 10. Estampar CVD y QR con cvdStampService y validar bytes PDF reales (no vacíos)
   const cvd = `CVD-${anio}-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
-  const portalPublico = process.env.APP_URL || process.env.HOST_PUBLICO || 'http://localhost:5173';
+  const portalPublico = obtenerUrlBasePublica('http://localhost:5173');
   const cvdStampService = new CvdStampService(portalPublico);
   const pdfEstampado = await cvdStampService.estampar(Buffer.from(docA4.bytes), cvd);
   const hashSha256 = crypto.createHash('sha256').update(pdfEstampado).digest('hex');
@@ -1005,7 +1006,7 @@ export async function actualizarActoResolutivoConFirmaRealDnie(
   );
   const nombreProcedimiento = resProc.rows[0]?.procedimiento || 'Procedimiento Institucional TUPA';
   const numeroResolucion = info.nombre_archivo.replace(/^Resolucion_/, '').replace(/\.pdf$/i, '') || 'RD-2026';
-  const portalPublico = process.env.FRONTEND_URL || process.env.APP_URL || process.env.HOST_PUBLICO || 'http://localhost:5173';
+  const portalPublico = obtenerUrlBasePublica('http://localhost:5173');
 
   const nuevoCertBuffer = await generarCertificadoOficialIestpSuizaBuffer({
     codigoExpediente: info.codigo_expediente,
@@ -1546,7 +1547,7 @@ export async function generarCertificadoOficialIestpSuizaBuffer(
   });
 
   const urlBaseMovil = normalizarEnlaceParaMovil(datos.portalPublico || 'http://localhost:5173').replace(/\/$/, '');
-  const urlQr = `${urlBaseMovil}/validador?cvd=${encodeURIComponent(datos.cvd)}`;
+  const urlQr = `${urlBaseMovil}/validador-cvd?cvd=${encodeURIComponent(datos.cvd)}`;
   try {
     const qrDataUrl = await QRCode.toDataURL(urlQr, {
       errorCorrectionLevel: 'M',
@@ -1792,7 +1793,7 @@ export async function generarMemorandumInasistenciaInstitucional(
 
   const docA4 = await a4GeneratorService.generar(contenido, opciones);
   const cvd = `CVD-${anio}-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
-  const portalPublico = process.env.APP_URL || process.env.HOST_PUBLICO || 'http://localhost:5173';
+  const portalPublico = obtenerUrlBasePublica('http://localhost:5173');
   const cvdStampService = new CvdStampService(portalPublico);
   const pdfEstampado = await cvdStampService.estampar(Buffer.from(docA4.bytes), cvd);
   const hashSha256 = crypto.createHash('sha256').update(pdfEstampado).digest('hex');

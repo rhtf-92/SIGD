@@ -43,6 +43,7 @@ import { extraerTokenBearer, verificarTokenAcceso } from '../../core/auth/jwt.se
 import { validarEstadoSesionJwt } from '../../core/auth/session-revocation.guard.js';
 import { TupaAccesoRepository, type EstadoSolicitudTupa } from './tupaAcceso.repository.js';
 import { SolicitudDinamicaRepository, type TipoFormularioDinamico } from './solicitudDinamica.repository.js';
+import { construirUrlConsultaPublica } from '../../shared/urlPublica.js';
 import { TupaVersionRepository, type FilaTupaProcedimiento } from './tupaVersion.repository.js';
 import type { ClaimsJwt } from '../../core/auth/jwt.service.js';
 import { CATEGORIA_TUPA_72 } from './tupa72.categorias.js';
@@ -3718,7 +3719,7 @@ export function crearRouterTramites(
       timestamp: new Date(asiento.fecha_asiento),
       folios: Number(asiento.folios),
       hashSha256: crypto.createHash('sha256').update(asiento.cut).digest('hex'),
-      qrUrlSeguimiento: `https://sigd.iestp-suiza.edu.pe/consulta/${encodeURIComponent(asiento.cut)}`,
+      qrUrlSeguimiento: construirUrlConsultaPublica(asiento.cut),
     });
 
     res.status(200).json({

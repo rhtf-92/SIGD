@@ -22,6 +22,7 @@ import { ExpedienteAsignacionService } from './expedienteAsignacion.service.js';
 import { EnrutabilidadService } from './enrutabilidad.service.js';
 import { WorkflowService } from './workflow.service.js';
 import { notificadorInstitucional } from '../../core/email/notificador-institucional.service.js';
+import { obtenerUrlBasePublica } from '../../shared/urlPublica.js';
 import {
   FlujoCertificadoRepository,
   type CanalEntregaCertificado,
@@ -2787,7 +2788,7 @@ export class FlujoCertificadoService {
         );
         const correo = solRes.rows[0]?.correo;
         if (correo && correo.includes('@')) {
-          const frontendBase = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
+          const frontendBase = obtenerUrlBasePublica('http://localhost:5173');
           void notificadorInstitucional.notificarEntregaCertificado({
             correo,
             nombreSolicitante: datos.nombre_receptor || 'Estudiante',

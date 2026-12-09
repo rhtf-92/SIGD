@@ -27,6 +27,7 @@ import {
   verificarEncargaturaDespacho,
   rollbackSavepointSeguro,
 } from './derivaciones.service.js';
+import { obtenerUrlBasePublica } from '../../shared/urlPublica.js';
 import {
   DevolverExpedienteSchema,
   RegistrarObservacionInternaSchema,
@@ -1748,7 +1749,7 @@ export function crearRouterDerivaciones(
             );
             const row = expData.rows[0];
             if (row && row.correo && row.correo.includes('@')) {
-              const frontendBase = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
+              const frontendBase = obtenerUrlBasePublica('http://localhost:5173');
               const pdfUrl = cvdMemo
                 ? `${frontendBase}/api/v1/validador/cvd/${encodeURIComponent(cvdMemo)}/pdf`
                 : undefined;
@@ -4033,7 +4034,7 @@ export function crearRouterDerivaciones(
 
         const firma = firmaRes.rows[0];
         const cvd = firma?.cvd || 'CVD-2026-OFICIAL';
-        const frontendBase = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
+        const frontendBase = obtenerUrlBasePublica('http://localhost:5173');
         const trackingUrl = `${frontendBase}/consulta/${encodeURIComponent(exp.codigo_expediente)}`;
 
         await cliente.query(

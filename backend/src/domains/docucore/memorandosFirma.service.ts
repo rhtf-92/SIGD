@@ -38,6 +38,7 @@ import {
   firmarPdfPadesConWindowsKsp,
 } from './lectorWindowsPcSc.service.js';
 import type { FirmarLocalPadesMemorandoDto } from './memorandos.types.js';
+import { obtenerUrlBasePublica } from '../../shared/urlPublica.js';
 
 export interface OpcionesMemorandosFirmaService {
   storage: MemorandoStorageService;
@@ -58,7 +59,7 @@ export class MemorandosFirmaService {
     this.storage = opciones.storage;
     this.padesVerifier = opciones.padesVerifier ?? new PadesVerifierService();
     this.prepStore = opciones.prepStore ?? obtenerDniePreparationStore();
-    const portal = opciones.portalPublico ?? process.env.HOST_PUBLICO ?? 'https://sigd.iestp-suiza.edu.pe';
+    const portal = opciones.portalPublico ?? obtenerUrlBasePublica();
     this.cvdStamp = new CvdStampService(portal);
     this.ahora = opciones.ahora ?? (() => new Date());
   }

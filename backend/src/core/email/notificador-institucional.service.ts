@@ -38,10 +38,38 @@ function obtenerIpLanActiva(): string {
   return '192.168.1.50';
 }
 
+function resolverDominioPublicoNoLocal(): string {
+  const dominioRaw = (process.env.PUBLIC_DOMAIN ?? '').trim();
+  const dominioConEsquema = dominioRaw
+    ? /^https?:\/\//i.test(dominioRaw)
+      ? dominioRaw
+      : `https://${dominioRaw}`
+    : '';
+  const candidatas = [
+    process.env.PUBLIC_APP_URL,
+    process.env.RENDER_EXTERNAL_URL,
+    process.env.FRONTEND_URL,
+    process.env.HOST_PUBLICO,
+    process.env.APP_URL,
+    dominioConEsquema,
+  ];
+  for (const raw of candidatas) {
+    const limpia = (raw ?? '').trim().replace(/\/+$/, '');
+    if (
+      limpia &&
+      /^https?:\/\//i.test(limpia) &&
+      !/^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+)(:\d+)?$/i.test(limpia)
+    ) {
+      return limpia;
+    }
+  }
+  return '';
+}
+
 export function normalizarEnlaceParaMovil(url?: string): string {
   if (!url) return '';
-  const dominioPublico = (process.env.PUBLIC_APP_URL || process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
-  if (dominioPublico && /^https?:\/\//i.test(dominioPublico)) {
+  const dominioPublico = resolverDominioPublicoNoLocal();
+  if (dominioPublico) {
     return url
       .replace(/^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+)(:\d+)?/i, dominioPublico)
       .replace(/^https?:\/\/sigd\.iestp-?suiza\.edu\.pe(:\d+)?/i, dominioPublico);
