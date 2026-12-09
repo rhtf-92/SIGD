@@ -1,10 +1,12 @@
 import crypto from 'node:crypto';
+import express from 'express';
 import { describe, expect, it, vi } from 'vitest';
 import { Argon2Service } from '../../../../src/domains/identicore/argon2.service.js';
 import {
   firmarDocumentoInstitucionalServidor,
   validarAlgoritmoYVerificarFirma,
 } from '../../../../src/domains/docucore/dnieFirma.service.js';
+import { crearRouterDnieFirma } from '../../../../src/domains/docucore/dnieFirma.router.js';
 import { InMemoryDniePreparationStore } from '../../../../src/domains/docucore/dniePreparation.store.js';
 import { CERT_VALIDO_DIRECTOR_PEM, KEY_VALIDO_DIRECTOR_PEM } from '../../../fixtures/dnie-test-certs.js';
 
@@ -136,5 +138,26 @@ describe('Firma Digital Institucional en Servidor (Modo Híbrido)', () => {
     const firmaB64 = String(insertCall!.params![13]);
     const certObj = new crypto.X509Certificate(CERT_VALIDO_DIRECTOR_PEM);
     expect(validarAlgoritmoYVerificarFirma(hashSha256, firmaB64, certObj, 'SHA256withRSA')).toBe(true);
+  });
+
+  it('expone GET /api/v1/firma/dnie/conector-windows con binario PE válido (MZ)', async () => {
+    const app = express();
+    app.use('/api/v1/firma/dnie', crearRouterDnieFirma({} as any));
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+
+    try {
+      const addr = server.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      const res = await fetch(`http://127.0.0.1:${port}/api/v1/firma/dnie/conector-windows`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-disposition')).toContain('Conector-DNIe-Suiza.exe');
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      expect(bytes.length).toBeGreaterThan(10_000);
+      expect(String.fromCharCode(bytes[0], bytes[1])).toBe('MZ');
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+    }
   });
 });
