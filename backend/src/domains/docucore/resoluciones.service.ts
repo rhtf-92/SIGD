@@ -958,8 +958,16 @@ export interface OpcionesSelloFirmaDigitalModerno {
   portalPublico?: string;
 }
 
+function limpiarNombreFirmanteDisplay(nombreRaw: string): string {
+  const limpio = (nombreRaw ?? '')
+    .replace(/\((?:FIR|FIRMA|AUT|CIF|FA)\)|\b(?:FIR|FIRMA|AUT|CIF|FA|P_FAU|P_FA|hard)\b|\b\d{8}\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return limpio || (nombreRaw ?? '').trim();
+}
+
 /**
- * Estampa una tarjeta minimalista moderna de 2 columnas (Firma Digital + QR CVD)
+ * Estampa una tarjeta minimalista moderna de 2 columnas (Logo IESTP Suiza + Firma Digital + QR CVD)
  * sobre la zona reservada de la última página de `pdfBuffer` para la copia visual `firmados/`.
  */
 export async function estamparSelloFirmaDigitalModernoPdf(
@@ -975,6 +983,16 @@ export async function estamparSelloFirmaDigitalModernoPdf(
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
 
+  let logoImg: Awaited<ReturnType<typeof doc.embedPng>> | null = null;
+  try {
+    const logoBytes = cargarLogoInstitucionalPng();
+    if (logoBytes && logoBytes.byteLength > 0) {
+      logoImg = await doc.embedPng(logoBytes);
+    }
+  } catch {
+    logoImg = null;
+  }
+
   const keywordsRaw = doc.getKeywords() ?? '';
   const matchSignY = keywordsRaw.match(/SIGD_SIGN_Y:(-?\d+)/);
   const signY = matchSignY ? Number(matchSignY[1]) : 110;
@@ -984,7 +1002,7 @@ export async function estamparSelloFirmaDigitalModernoPdf(
   const cardW = Math.max(260, width - margenX * 2);
   const cardH = 74;
   const cardY = Math.max(108, Math.min(signY + 2, height - 180));
-  const dividerX = cardX + Math.round(cardW * 0.657);
+  const dividerX = cardX + Math.round(cardW * 0.675);
 
   const colorFondo = rgb(0.975, 0.985, 0.996);
   const colorBorde = rgb(0.79, 0.84, 0.90);
@@ -1019,35 +1037,50 @@ export async function estamparSelloFirmaDigitalModernoPdf(
     color: colorDivider,
   });
 
+  if (logoImg) {
+    const logoBox = 44;
+    const dims = logoImg.scale(1);
+    const ratio = dims.width / Math.max(1, dims.height);
+    const drawW = ratio >= 1 ? logoBox : logoBox * ratio;
+    const drawH = ratio >= 1 ? logoBox / ratio : logoBox;
+    ultima.drawImage(logoImg, {
+      x: cardX + 11,
+      y: cardY + (cardH - drawH) / 2,
+      width: drawW,
+      height: drawH,
+    });
+  }
+
   // Columna izquierda: datos reales de firma digital
-  const leftX = cardX + 12;
+  const leftX = logoImg ? cardX + 65 : cardX + 12;
   const maxLeftW = Math.max(120, dividerX - leftX - 10);
 
   ultima.drawText('FIRMADO DIGITALMENTE', {
     x: leftX,
     y: cardY + 58,
-    size: 7,
+    size: 6.8,
     font: fontBold,
     color: colorNavy,
   });
 
   const etiquetaModalidad =
     opts.modalidad === 'DNIE_RENIEC' ? 'DNIe · RENIEC' : 'CERTIFICADO INSTITUCIONAL';
-  const wBadge = fontBold.widthOfTextAtSize(etiquetaModalidad, 6.4);
+  const wBadge = fontBold.widthOfTextAtSize(etiquetaModalidad, 6.2);
   ultima.drawText(etiquetaModalidad, {
     x: dividerX - 10 - wBadge,
     y: cardY + 58,
-    size: 6.4,
+    size: 6.2,
     font: fontBold,
     color: colorEsmeralda,
   });
 
-  const nombreSan = sanitizarTextoWinAnsi((opts.firmanteNombre || 'FUNCIONARIO AUTORIZADO').toUpperCase());
-  const lineasNombre = envolverLineasPdf(nombreSan, fontBold, 8.4, maxLeftW);
+  const nombreLimpio = limpiarNombreFirmanteDisplay(opts.firmanteNombre || 'FUNCIONARIO AUTORIZADO');
+  const nombreSan = sanitizarTextoWinAnsi(nombreLimpio.toUpperCase());
+  const lineasNombre = envolverLineasPdf(nombreSan, fontBold, 8.1, maxLeftW);
   ultima.drawText(lineasNombre[0] ?? nombreSan, {
     x: leftX,
     y: cardY + 45,
-    size: 8.4,
+    size: 8.1,
     font: fontBold,
     color: colorOscuro,
   });
@@ -1055,24 +1088,24 @@ export async function estamparSelloFirmaDigitalModernoPdf(
   const dniTexto = opts.firmanteDni?.trim() || '—';
   const cargoTexto = opts.cargoAutoridad?.trim() || 'DIRECTOR GENERAL';
   const lineaDniCargo = sanitizarTextoWinAnsi(`DNI: ${dniTexto}  ·  Cargo: ${cargoTexto}`);
-  ultima.drawText(envolverLineasPdf(lineaDniCargo, font, 7.1, maxLeftW)[0] ?? lineaDniCargo, {
+  ultima.drawText(envolverLineasPdf(lineaDniCargo, font, 7.0, maxLeftW)[0] ?? lineaDniCargo, {
     x: leftX,
     y: cardY + 34,
-    size: 7.1,
+    size: 7.0,
     font,
     color: colorSlate,
   });
 
-  const nomNorm = (opts.firmanteNombre ?? '').trim().toUpperCase();
+  const nomNorm = nombreLimpio.toUpperCase();
   const autNorm = (opts.autoridadNombre ?? '').trim().toUpperCase();
   const lineaDetalle =
     autNorm && autNorm !== nomNorm
       ? sanitizarTextoWinAnsi(`Autoridad de despacho: ${opts.autoridadNombre!.trim()}`)
       : 'Motivo: Soy el autor del documento';
-  ultima.drawText(envolverLineasPdf(lineaDetalle, font, 6.8, maxLeftW)[0] ?? lineaDetalle, {
+  ultima.drawText(envolverLineasPdf(lineaDetalle, font, 6.7, maxLeftW)[0] ?? lineaDetalle, {
     x: leftX,
     y: cardY + 23,
-    size: 6.8,
+    size: 6.7,
     font,
     color: colorMuted,
   });
@@ -1089,18 +1122,18 @@ export async function estamparSelloFirmaDigitalModernoPdf(
     hour12: false,
   });
   const lineaFecha = sanitizarTextoWinAnsi(`Fecha: ${fechaLima} (-05:00)  ·  IESTP "Suiza"`);
-  ultima.drawText(envolverLineasPdf(lineaFecha, font, 6.8, maxLeftW)[0] ?? lineaFecha, {
+  ultima.drawText(envolverLineasPdf(lineaFecha, font, 6.7, maxLeftW)[0] ?? lineaFecha, {
     x: leftX,
     y: cardY + 11,
-    size: 6.8,
+    size: 6.7,
     font,
     color: colorMuted,
   });
 
   // Columna derecha: QR nítido + Validación CVD
-  const qrSize = 50;
-  const qrX = dividerX + 10;
-  const qrY = cardY + 12;
+  const qrSize = 48;
+  const qrX = dividerX + 9;
+  const qrY = cardY + 13;
   const urlBase = (opts.portalPublico || obtenerUrlBasePublica('https://sigd-suiza.duckdns.org')).replace(/\/$/, '');
   const urlValidacion = `${urlBase}/validador-cvd/${encodeURIComponent(opts.cvd)}`;
 
@@ -1124,22 +1157,22 @@ export async function estamparSelloFirmaDigitalModernoPdf(
     // Continuar si fallara renderizado auxiliar de QR
   }
 
-  const txX = qrX + qrSize + 8;
-  const maxRightW = Math.max(40, cardX + cardW - txX - 8);
+  const txX = qrX + qrSize + 7;
+  const maxRightW = Math.max(40, cardX + cardW - txX - 6);
   ultima.drawText('VALIDACIÓN CVD', {
     x: txX,
     y: cardY + 56,
-    size: 6.3,
+    size: 6.2,
     font: fontBold,
     color: colorNavy,
   });
-  const lineasCvd = envolverLineasPdf(opts.cvd, fontBold, 6.0, maxRightW);
+  const lineasCvd = envolverLineasPdf(opts.cvd, fontBold, 5.9, maxRightW);
   let yCvd = cardY + 45;
   for (const lineaCvd of lineasCvd.slice(0, 2)) {
     ultima.drawText(lineaCvd, {
       x: txX,
       y: yCvd,
-      size: 6.0,
+      size: 5.9,
       font: fontBold,
       color: colorOscuro,
     });
@@ -1148,14 +1181,14 @@ export async function estamparSelloFirmaDigitalModernoPdf(
   ultima.drawText('Escanea para verificar', {
     x: txX,
     y: cardY + 22,
-    size: 5.8,
+    size: 5.7,
     font,
     color: colorMuted,
   });
   ultima.drawText('autenticidad en línea', {
     x: txX,
     y: cardY + 14,
-    size: 5.8,
+    size: 5.7,
     font,
     color: colorMuted,
   });

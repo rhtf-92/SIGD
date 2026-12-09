@@ -1,6 +1,6 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import * as QRCode from 'qrcode';
-import { envolverLineasPdf, sanitizarTextoWinAnsi } from './institucionalPdf.helper.js';
+import { cargarLogoInstitucionalPng, envolverLineasPdf, sanitizarTextoWinAnsi } from './institucionalPdf.helper.js';
 
 /**
  * Debe ejecutarse ANTES de firmar el documento.
@@ -81,7 +81,17 @@ export class CvdStampService {
         const cardH = 74;
         const cardW = Math.max(260, width - margenX * 2);
         const cardY = Math.max(108, Math.min(signYRaw + 2, height - 180));
-        const dividerX = margenX + Math.round(cardW * 0.657);
+        const dividerX = margenX + Math.round(cardW * 0.675);
+
+        let logoImg: Awaited<ReturnType<typeof pdf.embedPng>> | null = null;
+        try {
+          const logoBytes = cargarLogoInstitucionalPng();
+          if (logoBytes && logoBytes.byteLength > 0) {
+            logoImg = await pdf.embedPng(logoBytes);
+          }
+        } catch {
+          logoImg = null;
+        }
 
         pagina.drawRectangle({
           x: margenX,
@@ -106,31 +116,50 @@ export class CvdStampService {
           color: colorDivider,
         });
 
+        if (logoImg) {
+          const logoBox = 42;
+          const dims = logoImg.scale(1);
+          const ratio = dims.width / Math.max(1, dims.height);
+          const drawW = ratio >= 1 ? logoBox : logoBox * ratio;
+          const drawH = ratio >= 1 ? logoBox / ratio : logoBox;
+          pagina.drawImage(logoImg, {
+            x: margenX + 11,
+            y: cardY + (cardH - drawH) / 2,
+            width: drawW,
+            height: drawH,
+            opacity: 0.85,
+          });
+        }
+
+        const leftX = logoImg ? margenX + 63 : margenX + 12;
+        const maxLeftW = Math.max(120, dividerX - leftX - 10);
+
         pagina.drawText('DOCUMENTO EN PROCESO DE FIRMA DIGITAL', {
-          x: margenX + 12,
+          x: leftX,
           y: cardY + 52,
-          size: 7.2,
+          size: 7.0,
           font: fuenteBold,
           color: colorNavy,
         });
-        pagina.drawText('Estado: Pendiente de suscripción por la autoridad competente', {
-          x: margenX + 12,
+        const subEstado = 'Estado: Pendiente de suscripción por la autoridad competente';
+        pagina.drawText(envolverLineasPdf(subEstado, fuente, 6.9, maxLeftW)[0] ?? subEstado, {
+          x: leftX,
           y: cardY + 37,
-          size: 7.2,
+          size: 6.9,
           font: fuente,
           color: colorTexto,
         });
         pagina.drawText(sanitizarTextoWinAnsi('IESTP "Suiza" · Verificación de autenticidad en línea'), {
-          x: margenX + 12,
+          x: leftX,
           y: cardY + 22,
-          size: 6.8,
+          size: 6.7,
           font: fuente,
           color: colorMuted,
         });
 
-        const qrSize = 50;
-        const qrX = dividerX + 10;
-        const qrY = cardY + 12;
+        const qrSize = 48;
+        const qrX = dividerX + 9;
+        const qrY = cardY + 13;
         pagina.drawImage(qr, {
           x: qrX,
           y: qrY,
@@ -138,22 +167,22 @@ export class CvdStampService {
           height: qrSize,
         });
 
-        const txX = qrX + qrSize + 8;
-        const maxRightW = Math.max(40, margenX + cardW - txX - 8);
+        const txX = qrX + qrSize + 7;
+        const maxRightW = Math.max(40, margenX + cardW - txX - 6);
         pagina.drawText('VALIDACIÓN CVD', {
           x: txX,
           y: cardY + 56,
-          size: 6.3,
+          size: 6.2,
           font: fuenteBold,
           color: colorNavy,
         });
-        const lineasCvd = envolverLineasPdf(cvd, fuenteBold, 6.0, maxRightW);
+        const lineasCvd = envolverLineasPdf(cvd, fuenteBold, 5.9, maxRightW);
         let yCvd = cardY + 45;
         for (const l of lineasCvd.slice(0, 2)) {
           pagina.drawText(l, {
             x: txX,
             y: yCvd,
-            size: 6.0,
+            size: 5.9,
             font: fuenteBold,
             color: colorTexto,
           });
@@ -162,14 +191,14 @@ export class CvdStampService {
         pagina.drawText('Escanea para verificar', {
           x: txX,
           y: cardY + 22,
-          size: 5.8,
+          size: 5.7,
           font: fuente,
           color: colorMuted,
         });
         pagina.drawText('autenticidad en línea', {
           x: txX,
           y: cardY + 14,
-          size: 5.8,
+          size: 5.7,
           font: fuente,
           color: colorMuted,
         });
