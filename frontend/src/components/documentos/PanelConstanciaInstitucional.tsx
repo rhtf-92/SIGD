@@ -416,7 +416,7 @@ export const PanelFlujoConstancia: React.FC<PanelFlujoConstanciaProps> = ({
   const manejarDescargarPdf = async () => {
     setDescargandoPdf(true);
     try {
-      const { blob, sha256 } = await motorDocumentalService.descargarPdfProvisional(documentoId);
+      const { blob } = await motorDocumentalService.descargarPdfProvisional(documentoId);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -427,7 +427,7 @@ export const PanelFlujoConstancia: React.FC<PanelFlujoConstanciaProps> = ({
       URL.revokeObjectURL(url);
       notificar(
         'ok',
-        `PDF provisional descargado (${sha256 ? `SHA-256: ${sha256.slice(0, 16)}...` : esLab ? 'SIN VALIDEZ OFICIAL' : 'Borrador preliminar'}).`,
+        `PDF provisional descargado (${esLab ? 'Borrador sin validez oficial' : 'Borrador preliminar'}).`,
       );
     } catch (e) {
       notificar('error', e);
@@ -447,7 +447,7 @@ export const PanelFlujoConstancia: React.FC<PanelFlujoConstanciaProps> = ({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-bold text-slate-900">
-              Circuito de Verificación — Constancia Institucional (Bloque 5B-2)
+              Circuito de Verificación — Constancia Institucional
             </h3>
             <span
               data-testid="badge-estado-constancia"
@@ -696,7 +696,7 @@ export const PanelFlujoConstancia: React.FC<PanelFlujoConstanciaProps> = ({
         <ul className="list-disc pl-5 text-[11px] text-red-900 space-y-0.5">
           {(detalle?.motivos_bloqueo ?? [
             caps?.motivo_bloqueo_emision_oficial ??
-              'Emisión oficial y firma digital permanecen bloqueadas en Bloque 5B-2.',
+              'Emisión oficial y firma digital pendientes de validación institucional.',
           ]).map((m, idx) => (
             <li key={idx}>{m}</li>
           ))}
@@ -819,7 +819,6 @@ export const PanelFlujoConstancia: React.FC<PanelFlujoConstanciaProps> = ({
                 {h.detalle && <p className="mt-0.5 text-slate-700">{h.detalle}</p>}
                 <div className="text-[10px] text-slate-500 mt-0.5">
                   Actor: {h.actor_nombre ?? 'Sistema'} {h.area_actor_codigo ? `(${h.area_actor_codigo})` : ''}
-                  {h.sha256_pdf ? ` · SHA-256: ${h.sha256_pdf.slice(0, 14)}...` : ''}
                 </div>
               </li>
             ))}

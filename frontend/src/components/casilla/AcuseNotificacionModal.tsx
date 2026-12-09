@@ -149,27 +149,34 @@ export default function AcuseNotificacionModal({
                   <dd className="mt-1">{formatFechaHora(acuse.selladoTiempo)}</dd>
                 </div>
                 <div>
-                  <dt className="font-bold text-slate-900">Sello de tiempo ISO-8601</dt>
-                  <dd className="mt-1 break-all font-mono text-xs">{acuse.selladoTiempo}</dd>
-                </div>
-                <div>
-                  <dt className="font-bold text-slate-900">Hash criptográfico SHA-256</dt>
-                  <dd className="mt-1 break-all rounded-md bg-slate-950 p-3 font-mono text-xs text-emerald-300">
-                    {acuse.hashSha256}
-                  </dd>
-                </div>
-                <div>
                   <dt className="font-bold text-slate-900">Identificador de acuse</dt>
                   <dd className="mt-1 font-mono">{acuse.idAcuse}</dd>
                 </div>
               </dl>
+              <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                <summary className="cursor-pointer font-semibold hover:text-slate-800 select-none">
+                  Detalles técnicos del acuse
+                </summary>
+                <dl className="mt-2 space-y-2">
+                  <div>
+                    <dt className="font-bold text-slate-900">Sello de tiempo ISO-8601</dt>
+                    <dd className="mt-0.5 break-all font-mono">{acuse.selladoTiempo}</dd>
+                  </div>
+                  <div>
+                    <dt className="font-bold text-slate-900">Hash SHA-256</dt>
+                    <dd className="mt-1 break-all rounded-md bg-slate-950 p-2.5 font-mono text-[11px] text-emerald-300">
+                      {acuse.hashSha256}
+                    </dd>
+                  </div>
+                </dl>
+              </details>
             </div>
           ) : (
             <>
               <p>
                 Al confirmar, se solicitará al servidor el registro del acuse de
                 recepción. La constancia solo aparecerá si la respuesta contiene
-                un identificador, sello de tiempo y hash SHA-256 válidos.
+                un identificador oficial y fecha certificada válidos.
               </p>
               <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-300 bg-slate-50 p-4 font-medium text-slate-900">
                 <input

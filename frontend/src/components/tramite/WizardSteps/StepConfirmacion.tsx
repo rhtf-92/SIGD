@@ -327,12 +327,15 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
                 {formatearFechaHoraLegible(cargoEmitido.fechaRecepcionOficial)}
               </span>
             </div>
-            <div className="flex justify-between pt-0.5">
-              <span className="font-bold text-slate-900">Hash SHA-256:</span>
-              <span className="text-[10px] text-slate-500 font-mono truncate max-w-[220px]">
-                {cargoEmitido.hashTransaccion}
-              </span>
-            </div>
+            <details className="pt-1">
+              <summary className="cursor-pointer text-[11px] text-slate-500 hover:text-slate-700 select-none">
+                Detalles técnicos de radicación
+              </summary>
+              <div className="mt-1 flex justify-between text-[10px] text-slate-500 font-mono">
+                <span className="font-sans font-semibold text-slate-600">Hash SHA-256:</span>
+                <span className="truncate max-w-[220px]">{cargoEmitido.hashTransaccion}</span>
+              </div>
+            </details>
           </div>
 
           {/* Botonera Posterior */}
@@ -569,7 +572,7 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
           </button>
           {isSubmitting && (uploadStatus === 'requesting-url' || uploadStatus === 'uploading') && (
             <p role="status" className="mt-2 text-xs text-emerald-900">
-              Almacenando PDF en MinIO: {uploadProgress}%
+              Subiendo documento PDF: {uploadProgress}%
             </p>
           )}
         </div>

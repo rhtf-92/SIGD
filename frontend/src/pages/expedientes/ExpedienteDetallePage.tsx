@@ -293,6 +293,26 @@ export default function ExpedienteDetallePage() {
 
   const foliacionResumen = usaResumen ? resumen.data?.foliacionResumen : null;
   const documentosAdjuntos: DocumentoAdjuntoDto[] = usaResumen ? (resumen.data?.documentos ?? []) : [];
+  const documentoResolucionFirmada = useMemo(() => {
+    if (!documentosAdjuntos.length) return null;
+    const candidatos = documentosAdjuntos.filter(
+      (d) =>
+        d.origenDocumental === "RESULTADO_FINAL" ||
+        d.tipoDocumental === "RESOLUCION" ||
+        /^Resolucion_/i.test(d.nombreArchivo) ||
+        (d.origenDocumental === "EMITIDO_AREA" && !d.nombreArchivo.startsWith("FUT_CARGO"))
+    );
+    const lista =
+      candidatos.length > 0
+        ? candidatos
+        : documentosAdjuntos.filter(
+            (d) =>
+              d.origenDocumental !== "APORTADO_CIUDADANO" &&
+              !d.nombreArchivo.startsWith("FUT_CARGO")
+          );
+    if (lista.length === 0) return null;
+    return [...lista].sort((a, b) => Date.parse(b.creadoEn) - Date.parse(a.creadoEn))[0];
+  }, [documentosAdjuntos]);
   const solicitanteResumen: SolicitanteResumenDto | null = usaResumen ? (resumen.data?.solicitanteResumen ?? null) : null;
   const tupaResumen = usaResumen ? (resumen.data?.tupaResumen ?? null) : null;
   const slaResumen = usaResumen ? (resumen.data?.slaResumen ?? null) : null;
@@ -2377,24 +2397,39 @@ export default function ExpedienteDetallePage() {
                       </div>
                       <p className="text-xs text-emerald-900">
                         {puedeArchivar
-                          ? "Prevalidación completa: resolución verificable y notificación ciudadana acreditada. El legajo puede pasar a inventario físico para archivamiento."
+                          ? "Resolución emitida y notificación enviada al solicitante. El expediente ya puede pasar a archivo."
                           : capacidadesBackend?.archivar?.motivo ??
-                            "El expediente alcanzó estado RESUELTO, pero requiere completar o verificar las condiciones previas de notificación, cierre y firma antes de archivar."}
+                            "El expediente fue resuelto. Completa las verificaciones pendientes para proceder con el archivo."}
                       </p>
                     </div>
-                    {esAccionVisible("archivar") && (puedeArchivar || Boolean(capacidadesBackend?.archivar?.prevalidacion)) && (
-                      <button
-                        type="button"
-                        onClick={() => setModal("archivar")}
-                        className={`shrink-0 rounded-xl px-4 py-2.5 text-xs font-bold transition shadow-xs ${
-                          puedeArchivar
-                            ? "bg-amber-800 text-white hover:bg-amber-900"
-                            : "border border-amber-400 bg-amber-100 text-amber-950 hover:bg-amber-200"
-                        }`}
-                      >
-                        {puedeArchivar ? "🗄️ Archivar Expediente" : "📋 Revisar Prevalidación de Archivo"}
-                      </button>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {documentoResolucionFirmada && (
+                        <button
+                          type="button"
+                          onClick={() => void handleVerPdf(documentoResolucionFirmada)}
+                          disabled={cargandoAccionDoc?.id === documentoResolucionFirmada.idDocumento}
+                          className="shrink-0 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-800 transition shadow-xs disabled:opacity-50"
+                        >
+                          {cargandoAccionDoc?.id === documentoResolucionFirmada.idDocumento &&
+                          cargandoAccionDoc.tipo === "preview"
+                            ? "Abriendo PDF..."
+                            : "📄 Ver documento firmado (PDF)"}
+                        </button>
+                      )}
+                      {esAccionVisible("archivar") && (puedeArchivar || Boolean(capacidadesBackend?.archivar?.prevalidacion)) && (
+                        <button
+                          type="button"
+                          onClick={() => setModal("archivar")}
+                          className={`shrink-0 rounded-xl px-4 py-2.5 text-xs font-bold transition shadow-xs ${
+                            puedeArchivar
+                              ? "bg-amber-800 text-white hover:bg-amber-900"
+                              : "border border-amber-400 bg-amber-100 text-amber-950 hover:bg-amber-200"
+                          }`}
+                        >
+                          {puedeArchivar ? "🗄️ Archivar Expediente" : "📋 Revisar Requisitos de Archivo"}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -2723,7 +2758,7 @@ export default function ExpedienteDetallePage() {
                                 className="rounded bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] text-amber-900 font-medium"
                                 title={doc.clasificacionRectificada.motivo}
                               >
-                                Clasificación rectificada (histórico WORM intacto)
+                                Clasificación rectificada (registro histórico intacto)
                               </span>
                             )}
                             <span>·</span>
@@ -2746,11 +2781,11 @@ export default function ExpedienteDetallePage() {
                             </span>
                           </div>
 
-                          {/* Integridad criptográfica verificada */}
+                          {/* Integridad verificada */}
                           <div className="flex items-center gap-2 pt-0.5">
                             {doc.sha256?.trim().toLowerCase() === "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" || doc.tamanoBytes <= 0 ? (
                               <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                                ⚠ Artefacto sin contenido íntegro (hash vacío)
+                                ⚠ Archivo sin contenido disponible
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
@@ -2763,7 +2798,7 @@ export default function ExpedienteDetallePage() {
                                 onClick={() => toggleSha(doc.idDocumento)}
                                 className="text-[11px] text-slate-500 hover:text-slate-800 underline transition"
                               >
-                                {expandirShaDoc[doc.idDocumento] ? "Ocultar SHA-256" : "Detalles técnicos"}
+                                {expandirShaDoc[doc.idDocumento] ? "Ocultar detalles" : "Detalles técnicos"}
                               </button>
                             )}
                           </div>
@@ -3490,14 +3525,14 @@ export default function ExpedienteDetallePage() {
                         <div>
                           <div className="flex items-center gap-2">
                             <span className="px-2 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px] font-bold">
-                              DOCUCORE · BLOQUE 5B-2
+                              DOCUMENTO INSTITUCIONAL
                             </span>
                             <h2 className="text-sm font-bold text-slate-900">
                               Constancia Institucional Provisional ({tupaResumen?.codigo || "CONST"})
                             </h2>
                           </div>
                           <p className="text-xs text-slate-700 mt-1">
-                            El expediente se integra al circuito DocuCore sin generar otro CUT. La preparación provisional requiere verificación explícita de Tesorería, Biblioteca y Laboratorios; no cierra automáticamente el expediente.
+                            La constancia se prepara dentro de este mismo expediente sin generar un nuevo código de trámite. Requiere verificación previa de Tesorería, Biblioteca y Laboratorios.
                           </p>
                         </div>
                         {constanciaVinculada ? (

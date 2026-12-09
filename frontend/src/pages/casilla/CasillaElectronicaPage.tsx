@@ -261,7 +261,7 @@ export default function CasillaElectronicaPage() {
               {isLoadingStats ? "..." : stats.notificados}
             </p>
             <p className="mt-1 text-[11px] text-emerald-700 font-semibold">
-              Con fecha cierta y hash SHA-256
+              Con fecha y hora certificada
             </p>
           </div>
         </section>

@@ -557,7 +557,7 @@ export default function EncargaturasYAutorizacionPanel({
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <History className="h-4 w-4 text-blue-700" />
-            Auditoría WORM de Modificaciones RBAC ({auditoria.length})
+            Auditoría de Modificaciones RBAC ({auditoria.length})
           </h3>
           <button
             type="button"

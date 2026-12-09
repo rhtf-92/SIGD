@@ -113,10 +113,10 @@ export const ModalVistaPreviaPdf: React.FC<Props> = ({
             <div>
               <h2 id="modal-preview-title" className="text-base font-semibold text-slate-800">
                 {esFirmadoOEmitido
-                  ? `Documento Firmado PAdES A4 — ${numeroDocumento ?? 'Numerado'}`
+                  ? `Documento Firmado (PDF) — ${numeroDocumento ?? 'Numerado'}`
                   : esPreparadoCongelado
-                    ? `Documento Preparado A4 — ${numeroDocumento ?? 'Numerado'}`
-                    : 'Vista Previa Institucional A4 — Borrador'}
+                    ? `Documento Listo para Firma — ${numeroDocumento ?? 'Numerado'}`
+                    : 'Vista Previa — Borrador'}
               </h2>
               <p className="text-xs text-slate-500 truncate max-w-lg">
                 {asunto || 'Documento sin asunto'}
@@ -169,7 +169,7 @@ export const ModalVistaPreviaPdf: React.FC<Props> = ({
                 FIRMADO
               </span>
               <span className="font-medium">
-                Firma PAdES verificada e inmutable (WORM). La validación pública del CVD permanecerá inactiva hasta la emisión oficial.
+                Documento firmado digitalmente. La validación pública del código CVD se activará al emitirse oficialmente.
               </span>
             </div>
             <span className="font-mono text-[11px] font-semibold text-sky-800">
@@ -183,7 +183,7 @@ export const ModalVistaPreviaPdf: React.FC<Props> = ({
                 {estado}
               </span>
               <span className="font-medium">
-                Versión congelada y numerada — Pendiente de suscripción digital con DNIe. Sin emisión oficial aún.
+                Documento numerado — Pendiente de firma digital con DNIe.
               </span>
             </div>
             <span className="font-mono text-[11px] font-semibold text-indigo-800">
@@ -211,10 +211,10 @@ export const ModalVistaPreviaPdf: React.FC<Props> = ({
               <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin" />
               <p className="text-xs font-medium text-slate-600">
                 {esFirmadoOEmitido
-                  ? 'Verificando integridad SHA-256 y cargando PDF firmado...'
+                  ? 'Cargando documento firmado...'
                   : esPreparadoCongelado
-                    ? 'Verificando hash y cargando PDF congelado...'
-                    : 'Generando vista previa A4...'}
+                    ? 'Cargando documento...'
+                    : 'Generando vista previa...'}
               </p>
             </div>
           )}

@@ -101,13 +101,13 @@ export default function FileUploadDropzone({
             {selectedFile.name} ({(selectedFile.size / (1024 * 1024)).toFixed(2)} MB)
           </p>
         )}
-        {status === "validating" && <p>Validando tipo y firma del archivo...</p>}
-        {status === "hashing" && <p>Calculando SHA-256 localmente...</p>}
+        {status === "validating" && <p>Validando archivo PDF...</p>}
+        {status === "hashing" && <p>Verificando integridad del archivo...</p>}
       </div>
       {(status === "requesting-url" || status === "uploading") && (
         <div role="status" aria-live="polite" aria-atomic="true">
           <div className="mb-1 flex justify-between text-sm">
-            <span>{status === "uploading" ? "Subiendo a almacenamiento..." : "Solicitando URL prefirmada..."}</span>
+            <span>{status === "uploading" ? "Subiendo archivo..." : "Preparando carga..."}</span>
             <span>{progress}%</span>
           </div>
           <progress
@@ -136,10 +136,13 @@ export default function FileUploadDropzone({
         </p>
       )}
       {result && status === "success" && (
-        <p className="rounded border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
+        <div className="rounded border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
           <span className="block font-semibold">Carga completada</span>
-          <span className="block break-all">SHA-256: <code>{result.sha256}</code></span>
-        </p>
+          <details className="mt-1 text-xs text-emerald-800/80">
+            <summary className="cursor-pointer select-none">Detalles técnicos</summary>
+            <span className="block break-all mt-1">SHA-256: <code>{result.sha256}</code></span>
+          </details>
+        </div>
       )}
     </section>
   );

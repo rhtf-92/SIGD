@@ -695,8 +695,8 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
                             <span className="font-mono truncate max-w-xs sm:max-w-md">
                               📄 {docCargado.nombre} ({(docCargado.peso / 1024).toFixed(1)} KB)
                             </span>
-                            <span className="font-mono text-slate-400 text-[10px]">
-                              SHA-256: {docCargado.hashSha256.substring(0, 16)}...
+                            <span className="text-emerald-700 font-semibold text-[10px]">
+                              ✓ PDF verificado
                             </span>
                           </div>
                         )}
@@ -834,7 +834,7 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
               {procesandoArchivo ? 'Analizando páginas y foliación...' : 'Haga clic aquí para seleccionar su archivo PDF'}
             </span>
             <span className="text-xs text-slate-400 mt-0.5">
-              Cálculo de integridad criptográfica SHA-256 y foliación física en navegador
+              Validación y conteo automático de páginas del PDF
             </span>
             <input
               id={`${formId}-file-upload`}
@@ -890,8 +890,7 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
                           Folios {archivo.folioInicio} - {archivo.folioFin} ({archivo.paginas}p)
                         </span>
                       </div>
-                      <p className="text-slate-400 font-mono text-[10px] truncate">
-                        SHA-256: {archivo.hashSha256.substring(0, 24)}... •{' '}
+                      <p className="text-slate-500 text-[10px] truncate">
                         {(archivo.peso / 1024).toFixed(1)} KB
                       </p>
                     </div>

@@ -283,7 +283,7 @@ describe("Entrega segura del resultado al ciudadano (Fases 2, 3 y 4)", () => {
 
     expect(screen.getByText(/Documento descargado \(Acuse pendiente\)/i)).toBeInTheDocument();
     expect(
-      screen.getByText(/El archivo PDF resolutivo aún no se encuentra disponible en el repositorio documental \(MinIO\)/i),
+      screen.getByText(/El archivo PDF resolutivo aún no se encuentra disponible en el repositorio documental\./i),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Descargar Acto Administrativo/i })).not.toBeInTheDocument();
   });

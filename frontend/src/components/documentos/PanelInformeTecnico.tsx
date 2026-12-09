@@ -564,7 +564,7 @@ export const PanelFlujoInformeTecnico: React.FC<PanelFlujoInformeTecnicoProps> =
         <button
           type="button"
           disabled
-          title="Deshabilitado en Bloque 6A-1: lector DNIe pendiente."
+          title="Pendiente de firma digital con DNIe."
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-200 text-slate-500 text-xs font-semibold cursor-not-allowed"
         >
           <Lock className="w-3.5 h-3.5" /> Firmar / Emitir Oficial (Bloqueado — DNIe pendiente)
@@ -580,7 +580,7 @@ export const PanelFlujoInformeTecnico: React.FC<PanelFlujoInformeTecnicoProps> =
       {historial.length > 0 && (
         <div className="pt-2 border-t border-slate-100 space-y-1">
           <div className="flex items-center gap-1.5 font-bold text-slate-700 text-[11px]">
-            <History className="w-3.5 h-3.5" /> Historial WORM ({historial.length})
+            <History className="w-3.5 h-3.5" /> Historial del documento ({historial.length})
           </div>
           <ul className="divide-y divide-slate-100">
             {historial.map((h) => (

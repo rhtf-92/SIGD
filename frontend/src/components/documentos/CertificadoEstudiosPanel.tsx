@@ -182,7 +182,7 @@ export function CertificadoEstudiosPanel({ expedienteId }: Props) {
             <div>
               <strong>Código Documental:</strong>{' '}
               <span className="font-mono font-bold text-slate-900">
-                {cert.numeroDocumento ?? 'BORRADOR SIN CORRELATIVO DEFINITIVO'}
+                {cert.numeroDocumento ?? 'Borrador en preparación'}
               </span>
             </div>
             <div>
@@ -190,11 +190,16 @@ export function CertificadoEstudiosPanel({ expedienteId }: Props) {
               <span className="font-mono text-indigo-900">{cert.codigoVerificacion}</span>
             </div>
           </div>
-          <div className="text-[11px] text-slate-600 break-all">
-            <strong>Plantilla:</strong> {cert.plantillaCodigo} v{cert.plantillaVersion} ·{' '}
-            <strong>Fuente datos:</strong> {cert.fuenteDatosAcademicos} ·{' '}
-            <strong>SHA-256 PDF:</strong> {cert.sha256Pdf ?? 'Pendiente'}
-          </div>
+          <details className="text-[11px] text-slate-600">
+            <summary className="cursor-pointer hover:text-slate-800 select-none">
+              Detalles técnicos del borrador
+            </summary>
+            <div className="mt-1 break-all">
+              <strong>Plantilla:</strong> {cert.plantillaCodigo} v{cert.plantillaVersion} ·{' '}
+              <strong>Origen académico:</strong> {cert.fuenteDatosAcademicos} ·{' '}
+              <strong>Hash SHA-256:</strong> {cert.sha256Pdf ?? 'Pendiente'}
+            </div>
+          </details>
 
           {cert.historial.length > 0 && (
             <div className="pt-1 space-y-1">

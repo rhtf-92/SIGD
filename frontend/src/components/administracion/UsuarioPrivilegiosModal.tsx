@@ -503,7 +503,7 @@ export default function UsuarioPrivilegiosModal({
                       >
                         <option value="AREA">AREA (acotado a unidad)</option>
                         <option value="EXPEDIENTE_ASIGNADO">EXPEDIENTE_ASIGNADO</option>
-                        <option value="PROPIO">PROPIO (BOLA titular)</option>
+                        <option value="PROPIO">PROPIO (solo titular)</option>
                       </select>
 
                       <select

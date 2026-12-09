@@ -299,7 +299,7 @@ describe('TupaAdminPage — Administración del Catálogo y Versiones TUPA', () 
 
     expect(screen.getByText(/Aviso de Independencia del Catálogo Estructurado/i)).toBeInTheDocument();
     expect(screen.getByText(/No altera ni borra ninguno de los 72 procedimientos/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Confirmar y Cargar en MinIO/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Confirmar y Cargar PDF/i })).toBeDisabled();
   });
 
   it('elimina fallback Base64: si falla la URL prefirmada no intenta subir Base64 ni llama a /subir', async () => {
@@ -344,7 +344,7 @@ describe('TupaAdminPage — Administración del Catálogo y Versiones TUPA', () 
       return defaultHandler(url, opts);
     });
 
-    const botonSubir = screen.getByRole('button', { name: /Confirmar y Cargar en MinIO/i });
+    const botonSubir = screen.getByRole('button', { name: /Confirmar y Cargar PDF/i });
     expect(botonSubir).toBeEnabled();
     const form = botonSubir.closest('form')!;
     fireEvent.submit(form);
@@ -423,7 +423,7 @@ describe('TupaAdminPage — Administración del Catálogo y Versiones TUPA', () 
       return defaultHandler(url, opts);
     });
 
-    const botonSubir = screen.getByRole('button', { name: /Confirmar y Cargar en MinIO/i });
+    const botonSubir = screen.getByRole('button', { name: /Confirmar y Cargar PDF/i });
     expect(botonSubir).toBeEnabled();
     const form = botonSubir.closest('form')!;
     fireEvent.submit(form);
@@ -444,7 +444,7 @@ describe('TupaAdminPage — Administración del Catálogo y Versiones TUPA', () 
     fireEvent.submit(form);
 
     await waitFor(() => {
-      expect(screen.getByText(/actualizada y auditada exitosamente en MinIO\/S3/i)).toBeInTheDocument();
+      expect(screen.getByText(/actualizada y verificada exitosamente en el repositorio documental/i)).toBeInTheDocument();
     });
 
     // NO se volvió a subir el archivo a S3 (putS3Count sigue en 1)

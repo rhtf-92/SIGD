@@ -1038,7 +1038,7 @@ export default function CentroIdiomasFlujoPanel({
               >
                 {usarEscaneoContingencia
                   ? "Otorgar V/B y Registrar Certificado Escaneado"
-                  : "Otorgar V/B y Generar Certificado Demostrativo"}
+                  : "Otorgar V/B y Generar Certificado"}
               </button>
             </form>
           )}
@@ -1100,10 +1100,10 @@ export default function CentroIdiomasFlujoPanel({
                   <h3 className="font-bold text-emerald-950 uppercase">
                     {flujo.firmaDigitalCvd || !esModoLaboratorio()
                       ? "Certificado Disponible para Descarga"
-                      : "Certificado Demostrativo Disponible (Sin Validez Oficial RENIEC)"}
+                      : "Certificado Disponible (Pendiente de Firma Digital)"}
                   </h3>
                   <p className="text-emerald-900">
-                    Código: <strong>{flujo.codigoCertificado || "DEMO"}</strong> · CVD:{" "}
+                    Código: <strong>{flujo.codigoCertificado || "PROVISIONAL"}</strong> · CVD:{" "}
                     <strong className="font-mono">{flujo.firmaDigitalCvd || "-"}</strong>
                   </p>
                 </div>

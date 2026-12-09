@@ -165,6 +165,20 @@ describe('ResolverModal con DNIe (Fase 5I)', () => {
       return Promise.reject(new Error(`URL no manejada: ${url}`));
     });
 
+    // Mock API client get (para abrir documento firmado PDF)
+    const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValue({
+      data: {
+        url: 'https://storage.example/firmados/Resolucion_Directoral_045.pdf?token=xyz',
+        downloadUrl: 'https://storage.example/firmados/Resolucion_Directoral_045.pdf?token=xyz',
+        nombreArchivo: 'Resolucion_Directoral_045.pdf',
+        mimeType: 'application/pdf',
+        tamanoBytes: 12345,
+        sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        expiraEnSegundos: 900,
+      },
+    } as any);
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => ({} as Window));
+
     const ejecutar = vi.fn(async () => true);
     const cerrar = vi.fn();
 
@@ -190,11 +204,27 @@ describe('ResolverModal con DNIe (Fase 5I)', () => {
     expect(btnFirmar).toBeEnabled();
     await user.click(btnFirmar);
 
-    // 3. Verificar que la firma se haya verificado y registrado con CVD
+    // 3. Verificar que la firma se haya verificado, registrado con CVD y muestre acceso directo al PDF firmado
     await waitFor(() => {
-      expect(screen.getByText(/Firma Digital Criptográfica Verificada y Asentada/i)).toBeInTheDocument();
+      expect(screen.getByText(/Documento firmado digitalmente/i)).toBeInTheDocument();
     });
     expect(screen.getByText(/CVD-2026-TEST5I001/)).toBeInTheDocument();
+
+    const btnVerFirmado = screen.getByRole('button', { name: /Ver documento firmado \(PDF\)/i });
+    expect(btnVerFirmado).toBeEnabled();
+    await user.click(btnVerFirmado);
+
+    await waitFor(() => {
+      expect(getSpy).toHaveBeenCalledWith(
+        expect.stringContaining(`/api/v1/expedientes/${expediente.id}/documentos/doc-adj-001/url-archivo`),
+        expect.any(Object)
+      );
+    });
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://storage.example/firmados/Resolucion_Directoral_045.pdf?token=xyz',
+      '_blank',
+      'noopener,noreferrer'
+    );
 
     // 4. Ahora el botón "Emitir Resolución Formal" debe estar habilitado
     const btnResolver = screen.getByRole('button', { name: /Emitir Resolución Formal/i });

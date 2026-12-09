@@ -62,7 +62,7 @@ export default function RolePermissionMatrix({
                       aria-label={`${columna.etiqueta} en ${fila.modulo}`}
                       title={
                         bloqueado
-                          ? "Acción bloqueada por inmutabilidad (principio WORM)"
+                          ? "Acción bloqueada por política de registro histórico inmutable"
                           : undefined
                       }
                     />
@@ -75,7 +75,7 @@ export default function RolePermissionMatrix({
       </table>
       <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
         El módulo Auditoría mantiene las acciones crear, editar, derivar y
-        eliminar deshabilitadas incluso para el Administrador (principio WORM).
+        eliminar deshabilitadas incluso para el Administrador por inmutabilidad del registro histórico.
       </p>
     </div>
   );

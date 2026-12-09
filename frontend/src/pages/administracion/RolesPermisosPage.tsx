@@ -119,7 +119,7 @@ export default function RolesPermisosPage() {
         description={
           esSoloAuditor
             ? "Modo inspección de solo lectura: organigrama institucional, perfiles, permisos efectivos, comparador y auditoría."
-            : "Gobierno centralizado de unidades orgánicas, perfiles operativos, permisos granulares, encargaturas temporales y auditoría WORM."
+            : "Gobierno centralizado de unidades orgánicas, perfiles operativos, permisos granulares, encargaturas temporales y registro histórico inmutable."
         }
       />
 

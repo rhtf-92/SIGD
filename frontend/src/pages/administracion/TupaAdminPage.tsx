@@ -704,13 +704,13 @@ export default function TupaAdminPage() {
           });
 
           if (!resS3.ok) {
-            throw new Error(`MinIO respondió con código ${resS3.status}`);
+            throw new Error(`El almacenamiento respondió con código ${resS3.status}`);
           }
           cargaParaAsociar = { uploadId: presignedData.uploadId, storageKey: presignedData.storageKey };
           setCargaPendiente(cargaParaAsociar);
         } catch (err: unknown) {
-          console.error("Error al transferir binario a MinIO:", err);
-          setError("Error al transferir el archivo al almacenamiento MinIO/S3. Reintente la operación.");
+          console.error("Error al transferir binario al repositorio:", err);
+          setError("Error al transferir el archivo al repositorio documental. Reintente la operación.");
           return;
         }
       }
@@ -758,7 +758,7 @@ export default function TupaAdminPage() {
 
       // Proceso completado exitosamente
       setCargaPendiente(null);
-      setMensajeExito(`Copia oficial ${formReemplazo.nombreArchivo} actualizada y auditada exitosamente en MinIO/S3.`);
+      setMensajeExito(`Copia oficial ${formReemplazo.nombreArchivo} actualizada y verificada exitosamente en el repositorio documental.`);
       setModalReemplazarDoc(false);
       setFormReemplazo({
         archivo: null,
@@ -1022,8 +1022,8 @@ export default function TupaAdminPage() {
                   </h3>
                   <p className="text-xs text-blue-800/90 mt-1 leading-relaxed">
                     El sistema SIGD administra dos representaciones complementarias del TUPA institucional:
-                    la <strong>Copia Oficial Escaneada</strong> (PDF físico original en almacenamiento MinIO/S3 para consulta legal y fiscalización inmutable)
-                    y el <strong>Catálogo Estructurado</strong> (72 procedimientos en PostgreSQL consumidos en tiempo real por Mesa de Partes Virtual y Ventanilla Presencial).
+                    la <strong>Copia Oficial Escaneada</strong> (PDF físico original en repositorio institucional para consulta legal y fiscalización inmutable)
+                    y el <strong>Catálogo Estructurado</strong> (72 procedimientos en base de datos consumidos en tiempo real por Mesa de Partes Virtual y Ventanilla Presencial).
                   </p>
                 </div>
               </div>
@@ -1108,7 +1108,7 @@ export default function TupaAdminPage() {
               {docOficial?.asociado ? (
                 <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
                   <div className="rounded-xl bg-slate-50 p-4 border border-slate-100">
-                    <span className="text-slate-400 font-medium">Archivo físico en MinIO:</span>
+                    <span className="text-slate-400 font-medium">Archivo oficial:</span>
                     <p className="font-bold text-slate-800 mt-1 font-mono">
                       {docOficial.documentoOficialNombre || "TUPA_2026_OFICIAL.pdf"}
                     </p>
@@ -1118,7 +1118,7 @@ export default function TupaAdminPage() {
                   </div>
 
                   <div className="rounded-xl bg-slate-50 p-4 border border-slate-100">
-                    <span className="text-slate-400 font-medium">Checksum SHA-256:</span>
+                    <span className="text-slate-400 font-medium">Código de verificación (SHA-256):</span>
                     <p className="font-mono text-[11px] text-slate-700 mt-1 truncate" title={docOficial.documentoOficialSha256 || ""}>
                       {docOficial.documentoOficialSha256 || "N/A"}
                     </p>
@@ -1189,7 +1189,7 @@ export default function TupaAdminPage() {
                     Copia Oficial Escaneada del TUPA ({versionSeleccionada?.codigo || "TUPA-2026"})
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Documento original de solo lectura almacenado de manera inmutable en MinIO/S3.
+                    Documento original de solo lectura almacenado en el repositorio documental institucional.
                   </p>
                 </div>
 
@@ -1232,7 +1232,7 @@ export default function TupaAdminPage() {
 
               {cargandoDocOficial ? (
                 <div className="py-12 text-center text-xs text-slate-400 animate-pulse">
-                  Consultando información del documento oficial en MinIO/S3...
+                  Consultando información del documento oficial...
                 </div>
               ) : docOficial?.asociado ? (
                 <div className="mt-6 space-y-6">
@@ -1288,7 +1288,7 @@ export default function TupaAdminPage() {
                       </div>
 
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-600 font-medium">Clave Storage (MinIO):</span>
+                        <span className="text-slate-600 font-medium">Ubicación en repositorio:</span>
                         <span className="font-mono text-[11px] text-slate-700 truncate max-w-[220px]">
                           {docOficial.documentoOficialKey}
                         </span>
@@ -1356,7 +1356,7 @@ export default function TupaAdminPage() {
                   <FileText className="h-10 w-10 text-slate-300 mx-auto mb-2" />
                   <p className="text-sm font-bold text-slate-700">Sin copia oficial escaneada asociada</p>
                   <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
-                    Esta versión TUPA aún no cuenta con un archivo PDF digitalizado oficial vinculado en MinIO.
+                    Esta versión TUPA aún no cuenta con un archivo PDF digitalizado oficial vinculado.
                   </p>
                   {esAdmin && (
                     <button
@@ -1667,7 +1667,7 @@ export default function TupaAdminPage() {
                     Visor Oficial: {docOficial?.documentoOficialNombre || "TUPA_2026_OFICIAL.pdf"}
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    Documento original de solo lectura — Respaldo MinIO/S3
+                    Documento original de solo lectura — Repositorio institucional
                   </p>
                 </div>
               </div>
@@ -1730,8 +1730,8 @@ export default function TupaAdminPage() {
                 Aviso de Independencia del Catálogo Estructurado:
               </p>
               <p className="text-[11px] leading-relaxed">
-                Esta acción solo reemplaza el archivo físico PDF de respaldo documental en MinIO/S3 y registra la auditoría histórica.
-                <strong> No altera ni borra ninguno de los 72 procedimientos</strong> registrados en la base de datos PostgreSQL.
+                Esta acción solo reemplaza el archivo PDF de respaldo documental y registra la auditoría histórica.
+                <strong> No altera ni borra ninguno de los 72 procedimientos</strong> registrados en el catálogo.
               </p>
             </div>
 
@@ -1794,16 +1794,16 @@ export default function TupaAdminPage() {
                     className="mt-0.5 h-4 w-4 rounded text-blue-600 focus:ring-blue-500"
                   />
                   <span className="font-semibold text-slate-700 text-[11px] leading-snug">
-                    Confirmo que este reemplazo actualiza el PDF escaneado oficial en MinIO sin alterar las 72 entradas estructuradas en PostgreSQL.
+                    Confirmo que este reemplazo actualiza el PDF escaneado oficial sin alterar los 72 procedimientos del catálogo.
                   </span>
                 </label>
               </div>
 
               {cargaPendiente && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
-                  <p className="font-bold">Archivo transferido a almacenamiento MinIO</p>
+                  <p className="font-bold">Archivo transferido al repositorio documental</p>
                   <p>
-                    El archivo ya está subido con clave: <code className="break-all font-mono text-[10px]">{cargaPendiente.storageKey}</code>.
+                    El archivo ya está subido con código: <code className="break-all font-mono text-[10px]">{cargaPendiente.storageKey}</code>.
                     No es necesario transferir nuevamente el PDF. Puede reintentar la confirmación del registro directamente.
                   </p>
                 </div>
@@ -1829,7 +1829,7 @@ export default function TupaAdminPage() {
                     ? "Procesando..."
                     : cargaPendiente
                     ? "Reintentar confirmación"
-                    : "Confirmar y Cargar en MinIO"}
+                    : "Confirmar y Cargar PDF"}
                 </button>
               </div>
             </form>

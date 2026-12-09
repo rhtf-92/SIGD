@@ -533,7 +533,7 @@ export const PanelFlujoResolucion: React.FC<PanelFlujoResolucionProps> = ({
   const descargarPdfProvisional = async () => {
     setDescargandoPdf(true);
     try {
-      const { blob, sha256 } = await motorDocumentalService.descargarPdfProvisional(documentoId);
+      const { blob } = await motorDocumentalService.descargarPdfProvisional(documentoId);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -544,7 +544,7 @@ export const PanelFlujoResolucion: React.FC<PanelFlujoResolucionProps> = ({
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       onActualizarMensaje({
         tipo: 'ok',
-        texto: `PDF provisional descargado (${sha256 ? `SHA-256: ${sha256.slice(0, 14)}...` : esLab ? 'SIN VALIDEZ OFICIAL' : 'Borrador preliminar'}).`,
+        texto: `PDF provisional descargado (${esLab ? 'Borrador sin validez oficial' : 'Borrador preliminar'}).`,
       });
     } catch (err) {
       onActualizarMensaje({
@@ -655,7 +655,7 @@ export const PanelFlujoResolucion: React.FC<PanelFlujoResolucionProps> = ({
   const bloqueos = detalle?.motivos_bloqueo ?? [
     capsEmisora?.motivo_bloqueo_emision_oficial ??
       (esLab
-        ? 'Firma digital, numeración oficial y emisión oficial deshabilitadas en Bloque 5B-3 Fase 2A.'
+        ? 'Firma digital y emisión oficial pendientes de validación.'
         : 'Pendiente de firma digital y numeración oficial.'),
   ];
   const dependencias = detalle?.dependencias_pendientes ?? capsEmisora?.dependencias_fase2b ?? [];
@@ -815,7 +815,7 @@ export const PanelFlujoResolucion: React.FC<PanelFlujoResolucionProps> = ({
             aria-disabled="true"
             title={
               esLab
-                ? 'Deshabilitado en Bloque 5B-3 Fase 2A: pendiente homologación oficial y PKI RENIEC.'
+                ? 'Pendiente validación institucional y certificado digital.'
                 : 'Pendiente de firma digital con certificado autorizado.'
             }
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-200 text-slate-500 cursor-not-allowed"
@@ -830,7 +830,7 @@ export const PanelFlujoResolucion: React.FC<PanelFlujoResolucionProps> = ({
             aria-disabled="true"
             title={
               esLab
-                ? 'Deshabilitado en Bloque 5B-3 Fase 2A: emisión oficial pendiente de Fase 2B.'
+                ? 'Emisión oficial pendiente de firma digital.'
                 : 'Pendiente de firma digital y numeración oficial.'
             }
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-200 text-slate-500 cursor-not-allowed"

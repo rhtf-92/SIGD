@@ -322,28 +322,8 @@ export default function NotificacionDetailModal({
                     </div>
                   </div>
 
-                  <div className="mt-3 space-y-1">
+                  <div className="mt-3 space-y-2">
                     <p className="text-[11px] font-semibold text-slate-500">
-                      Hash SHA-256 (Integridad):
-                    </p>
-                    <div className="flex items-center gap-1 rounded bg-slate-100 px-2 py-1 font-mono text-[10px] text-slate-700 truncate">
-                      <span className="truncate">{acto.hashIntegridadSha256}</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          copyToClipboard(
-                            acto.hashIntegridadSha256,
-                            "hash-doc",
-                          )
-                        }
-                        className="ml-auto text-blue-700 hover:text-blue-900 shrink-0 font-sans text-xs font-semibold"
-                        title="Copiar Hash"
-                      >
-                        {copiedHash === "hash-doc" ? "✓" : "Copiar"}
-                      </button>
-                    </div>
-
-                    <p className="mt-2 text-[11px] font-semibold text-slate-500">
                       Código de Verificación Digital (CVD):
                     </p>
                     <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2">
@@ -360,13 +340,34 @@ export default function NotificacionDetailModal({
                         </Link>
                       )}
                     </div>
+                    <details className="pt-1 text-[11px] text-slate-500">
+                      <summary className="cursor-pointer hover:text-slate-700 select-none">
+                        Detalles técnicos del archivo
+                      </summary>
+                      <div className="mt-1 flex items-center gap-1 rounded bg-slate-100 px-2 py-1 font-mono text-[10px] text-slate-700 truncate">
+                        <span className="truncate">SHA-256: {acto.hashIntegridadSha256}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyToClipboard(
+                              acto.hashIntegridadSha256,
+                              "hash-doc",
+                            )
+                          }
+                          className="ml-auto text-blue-700 hover:text-blue-900 shrink-0 font-sans text-xs font-semibold"
+                          title="Copiar Hash"
+                        >
+                          {copiedHash === "hash-doc" ? "✓" : "Copiar"}
+                        </button>
+                      </div>
+                    </details>
                   </div>
                 </div>
 
                 {notificacion.archivoDisponible === false ||
                 acto.archivoDisponible === false ? (
                   <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-800">
-                    El archivo PDF resolutivo aún no se encuentra disponible en el repositorio documental (MinIO).
+                    El archivo PDF resolutivo aún no se encuentra disponible en el repositorio documental.
                   </div>
                 ) : (
                   <button
@@ -485,41 +486,51 @@ export default function NotificacionDetailModal({
                 </div>
 
                 {/* Datos del Acuse Oficial generados por el servidor */}
-                <div className="grid gap-3 sm:grid-cols-2 text-xs">
-                  <div>
-                    <p className="font-semibold text-slate-500">
-                      Timestamp Oficial Servidor (ISO-8601):
-                    </p>
-                    <div className="mt-1 flex items-center justify-between rounded-lg bg-slate-900 px-3 py-2 font-mono text-emerald-400">
-                      <span>{acuse.timestampGeneracionIso}</span>
+                <div className="space-y-2 text-xs">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2">
+                      <p className="font-semibold text-slate-500 text-[11px]">
+                        Fecha y hora certificada:
+                      </p>
+                      <p className="mt-0.5 font-bold text-slate-900">
+                        {formatIsoFecha(acuse.timestampGeneracionIso)}
+                      </p>
                     </div>
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      Hora local certificada:{" "}
-                      {formatIsoFecha(acuse.timestampGeneracionIso)}
-                    </p>
-                  </div>
-
-                  <div>
-                    <p className="font-semibold text-slate-500">
-                      Hash SHA-256 del Acuse (Inmutable):
-                    </p>
-                    <div className="mt-1 flex items-center justify-between rounded-lg bg-slate-900 px-3 py-2 font-mono text-xs text-emerald-400">
-                      <span className="truncate">{acuse.hashSha256Acuse}</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          copyToClipboard(acuse.hashSha256Acuse, "hash-acuse")
-                        }
-                        className="ml-2 text-xs font-sans font-bold text-emerald-300 hover:text-white shrink-0 underline"
-                      >
-                        {copiedHash === "hash-acuse" ? "Copiado!" : "Copiar"}
-                      </button>
+                    <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2">
+                      <p className="font-semibold text-slate-500 text-[11px]">
+                        Código de Verificación (CVD):
+                      </p>
+                      <p className="mt-0.5 font-mono font-bold text-slate-900">
+                        {acuse.cvdAcuse}
+                      </p>
                     </div>
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      CVD de Verificación:{" "}
-                      <strong className="text-slate-800">{acuse.cvdAcuse}</strong>
-                    </p>
                   </div>
+                  <details className="rounded-lg border border-emerald-200/70 bg-white/70 px-3 py-2 text-[11px] text-slate-600">
+                    <summary className="cursor-pointer hover:text-slate-800 select-none font-medium">
+                      Detalles técnicos del acuse
+                    </summary>
+                    <div className="mt-2 space-y-1.5 font-mono text-[10px] text-slate-700">
+                      <div>
+                        <span className="font-sans font-semibold text-slate-500">Marca de tiempo ISO-8601: </span>
+                        {acuse.timestampGeneracionIso}
+                      </div>
+                      <div className="flex items-center gap-2 break-all">
+                        <span>
+                          <span className="font-sans font-semibold text-slate-500">Hash SHA-256: </span>
+                          {acuse.hashSha256Acuse}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyToClipboard(acuse.hashSha256Acuse, "hash-acuse")
+                          }
+                          className="ml-auto text-xs font-sans font-bold text-emerald-700 hover:underline shrink-0"
+                        >
+                          {copiedHash === "hash-acuse" ? "Copiado!" : "Copiar"}
+                        </button>
+                      </div>
+                    </div>
+                  </details>
                 </div>
 
                 {/* Surtimiento de Efecto y Cómputo de Plazos */}
@@ -593,12 +604,12 @@ export default function NotificacionDetailModal({
                   </p>
                   <ul className="mt-1 list-disc list-inside space-y-0.5 text-slate-600">
                     <li>
-                      El servidor del SIGD registrará la marca de tiempo cierta
-                      (formato ISO-8601).
+                      Se registrará la fecha y hora exacta de recepción en la
+                      institución.
                     </li>
                     <li>
-                      Se generará y sellará el código criptográfico SHA-256
-                      inmutable.
+                      Se generará un código de verificación único e inalterable
+                      para la constancia.
                     </li>
                     <li>
                       Podrá descargar la cédula de acuse como constancia oficial.
