@@ -53,15 +53,10 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
   const [errorHardware, setErrorHardware] = useState<string | null>(null);
 
   // Estados del flujo criptográfico (Preparación -> Firma -> Registro)
-  const [modoFirma, setModoFirma] = useState<"BRIDGE" | "EXTERNA">("BRIDGE");
-  const [modoSeleccionadoManual, setModoSeleccionadoManual] = useState(false);
   const [pasoFirma, setPasoFirma] = useState<"DETECTANDO" | "PREPARANDO" | "LISTO_PARA_FIRMAR" | "FIRMANDO" | "FIRMADO" | "ERROR">("DETECTANDO");
   const [preparacion, setPreparacion] = useState<PreparacionFirmaResponse | null>(null);
   const [registroFirma, setRegistroFirma] = useState<RegistroFirmaResponse | null>(null);
   const [errorFirma, setErrorFirma] = useState<string | null>(null);
-  const [archivoPdfFirmado, setArchivoPdfFirmado] = useState<File | null>(null);
-  const [descargandoPdf, setDescargandoPdf] = useState(false);
-  const [subiendoPdf, setSubiendoPdf] = useState(false);
 
   const resumenRef = useRef<HTMLTextAreaElement>(null);
   const formulario = useFormularioExpediente(accion);
@@ -70,54 +65,41 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
   async function detectarHardwareYPreparar(cancelCheck?: () => boolean) {
     setCargandoDispositivo(true);
     setErrorHardware(null);
-
-    const promesaPrep = apiClient
-      .post<PreparacionFirmaResponse>("/api/v1/firma/dnie/preparar", { expedienteId: expediente.id })
-      .then((resp) => ({ ok: true as const, data: resp.data }))
-      .catch((err: any) => ({ ok: false as const, error: err }));
-
     try {
       const adaptador = obtenerAdaptadorDnie();
-      const [disp, prepRes] = await Promise.all([adaptador.detectarDispositivo(), promesaPrep]);
+      const disp = await adaptador.detectarDispositivo();
       if (cancelCheck?.()) return;
-
       setEstadoDisp(disp);
 
-      if (prepRes.ok) {
-        setPreparacion(prepRes.data);
-        setPasoFirma((prev) => (prev === "FIRMADO" ? "FIRMADO" : "LISTO_PARA_FIRMAR"));
-      } else if (disp.estado === "CERTIFICADO_VALIDO" && disp.certificados.length > 0) {
-        const msj =
-          prepRes.error?.response?.data?.message ||
-          prepRes.error?.message ||
-          "No se pudo preparar el documento para firma.";
-        setErrorFirma(msj);
-        setPasoFirma("ERROR");
-      }
-
-      if (!modoSeleccionadoManual) {
-        setModoFirma(disp.estado === "CERTIFICADO_VALIDO" ? "BRIDGE" : "EXTERNA");
+      if (disp.estado === "CERTIFICADO_VALIDO" && disp.certificados.length > 0) {
+        setPasoFirma("PREPARANDO");
+        try {
+          const resp = await apiClient.post<PreparacionFirmaResponse>(
+            "/api/v1/firma/dnie/preparar",
+            { expedienteId: expediente.id }
+          );
+          if (cancelCheck?.()) return;
+          setPreparacion(resp.data);
+          setPasoFirma("LISTO_PARA_FIRMAR");
+        } catch (err: any) {
+          if (cancelCheck?.()) return;
+          const msj = err?.response?.data?.message || err?.message || "No se pudo preparar el documento para firma.";
+          setErrorFirma(msj);
+          setPasoFirma("ERROR");
+        }
+      } else {
+        setPasoFirma("DETECTANDO");
       }
     } catch (err: any) {
       if (cancelCheck?.()) return;
       setErrorHardware(err?.message || "Error al comunicarse con el adaptador DNIe.");
-      if (!modoSeleccionadoManual) {
-        setModoFirma("EXTERNA");
-      }
-      const prepRes = await promesaPrep;
-      if (cancelCheck?.()) return;
-      if (prepRes.ok) {
-        setPreparacion(prepRes.data);
-        setPasoFirma("LISTO_PARA_FIRMAR");
-      } else {
-        setPasoFirma("ERROR");
-      }
+      setPasoFirma("ERROR");
     } finally {
       if (!cancelCheck?.()) setCargandoDispositivo(false);
     }
   }
 
-  // 1. Detectar hardware DNIe y preparar documento al abrir el modal
+  // 1. Detectar hardware DNIe al abrir el modal
   useEffect(() => {
     let cancelado = false;
     void detectarHardwareYPreparar(() => cancelado);
@@ -126,7 +108,7 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
     };
   }, [expediente.id]);
 
-  // 2. Ejecutar firma criptográfica con el hardware / adapter (Puente Local)
+  // 2. Ejecutar firma criptográfica con el hardware / adapter
   async function ejecutarFirmaDnie() {
     if (!preparacion || !estadoDisp || estadoDisp.certificados.length === 0) return;
     setPasoFirma("FIRMANDO");
@@ -163,72 +145,6 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
       const msj = err?.response?.data?.message || err?.message || "Error durante la verificación de la firma digital.";
       setErrorFirma(msj);
       setPasoFirma("ERROR");
-    }
-  }
-
-  async function descargarPdfOficialPreparado() {
-    if (!preparacion) return;
-    setDescargandoPdf(true);
-    setErrorFirma(null);
-    try {
-      const resp = await apiClient.get<Blob>(
-        `/api/v1/firma/dnie/preparaciones/${encodeURIComponent(preparacion.preparacionId)}/descargar-pdf`,
-        { responseType: "blob" }
-      );
-      const blob = resp.data instanceof Blob ? resp.data : new Blob([resp.data], { type: "application/pdf" });
-      const urlObj = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = urlObj;
-      link.download = preparacion.documentoNombre || `Resolucion_${preparacion.cut}.pdf`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(urlObj);
-    } catch (err: any) {
-      setErrorFirma(err?.response?.data?.message || err?.message || "No se pudo descargar el PDF oficial preparado.");
-    } finally {
-      setDescargandoPdf(false);
-    }
-  }
-
-  async function subirYVerificarPdfExterno() {
-    if (!preparacion || !archivoPdfFirmado) return;
-    setSubiendoPdf(true);
-    setPasoFirma("FIRMANDO");
-    setErrorFirma(null);
-    try {
-      const pdfFirmadoB64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const res = typeof reader.result === "string" ? reader.result : "";
-          const idx = res.indexOf(",");
-          resolve(idx >= 0 ? res.slice(idx + 1) : res);
-        };
-        reader.onerror = () => reject(new Error("No se pudo leer el archivo PDF seleccionado."));
-        reader.readAsDataURL(archivoPdfFirmado);
-      });
-
-      const respRegistro = await apiClient.post<RegistroFirmaResponse>(
-        "/api/v1/firma/dnie/registrar-pdf-firmado",
-        {
-          preparacionId: preparacion.preparacionId,
-          expedienteId: preparacion.expedienteId,
-          documentoId: preparacion.documentoId,
-          pdfFirmadoB64,
-        },
-        { timeout: 60000 }
-      );
-      setRegistroFirma(respRegistro.data);
-      setPasoFirma("FIRMADO");
-    } catch (err: any) {
-      const msj =
-        err?.response?.data?.message ||
-        err?.message ||
-        "El PDF subido no superó la verificación criptográfica PAdES.";
-      setErrorFirma(msj);
-      setPasoFirma("ERROR");
-    } finally {
-      setSubiendoPdf(false);
     }
   }
 
@@ -303,9 +219,20 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
           </div>
 
           <div className="flex items-center justify-between gap-2 mb-2">
-            <p className="text-slate-600">
-              {cargandoDispositivo ? "Consultando lector y certificados..." : estadoDisp?.mensaje}
-            </p>
+            <div className="text-slate-600 space-y-1">
+              <p>
+                {cargandoDispositivo ? "Consultando lector y certificados..." : estadoDisp?.mensaje}
+              </p>
+              {!cargandoDispositivo &&
+                (estadoDisp?.estado === "LECTOR_NO_PRESENTE" ||
+                  estadoDisp?.mensaje === "Failed to fetch") && (
+                  <p className="text-[11px] text-amber-800">
+                    Para conectar tu lectora USB desde tu sesión visible de Windows, ejecuta{" "}
+                    <code>Iniciar-Puente-DNIe-SIGD.bat</code> en tu PC y luego presiona{" "}
+                    <strong>Reintentar detección</strong>.
+                  </p>
+                )}
+            </div>
             {!cargandoDispositivo && (
               <button
                 type="button"
@@ -381,91 +308,20 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
               </div>
             </div>
 
-            {/* SELECTOR DE MODO DE FIRMA + ACCIÓN */}
+            {/* BOTÓN O ESTADO DE FIRMA */}
             {pasoFirma !== "FIRMADO" ? (
-              <div className="space-y-3 pt-1">
-                <div className="flex flex-wrap gap-1.5 rounded-md bg-white p-1 border border-indigo-100">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setModoSeleccionadoManual(true);
-                      setModoFirma("BRIDGE");
-                    }}
-                    className={`flex-1 rounded px-2.5 py-1.5 text-[11px] font-bold transition ${
-                      modoFirma === "BRIDGE"
-                        ? "bg-indigo-700 text-white shadow-xs"
-                        : "text-slate-600 hover:bg-slate-100"
-                    }`}
-                  >
-                    Lector USB Directo (Puente Local)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setModoSeleccionadoManual(true);
-                      setModoFirma("EXTERNA");
-                    }}
-                    className={`flex-1 rounded px-2.5 py-1.5 text-[11px] font-bold transition ${
-                      modoFirma === "EXTERNA"
-                        ? "bg-indigo-700 text-white shadow-xs"
-                        : "text-slate-600 hover:bg-slate-100"
-                    }`}
-                  >
-                    Firma Externa (ReFirma PDF / Firma Perú)
-                  </button>
-                </div>
-
-                {modoFirma === "BRIDGE" ? (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-600">
-                      {pasoFirma === "FIRMANDO"
-                        ? "Sujetando firma en dispositivo..."
-                        : certActivo && certActivo.esVigente
-                          ? "El hash debe ser firmado digitalmente antes de resolver."
-                          : "Abre Iniciar-Puente-DNIe-SIGD.bat en tu PC o usa la pestaña Firma Externa."}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void ejecutarFirmaDnie()}
-                      disabled={pasoFirma === "FIRMANDO" || !certActivo || !certActivo.esVigente}
-                      className="rounded-md bg-indigo-700 px-3 py-1.5 font-bold text-white hover:bg-indigo-800 disabled:opacity-50 transition shadow-xs text-xs shrink-0"
-                    >
-                      {pasoFirma === "FIRMANDO" ? "Firmando con DNIe..." : "Firmar Documento con DNIe"}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="rounded bg-white border border-indigo-100 p-2.5 space-y-2.5">
-                    <p className="text-[11px] text-slate-600">
-                      Sin depender del puente local: descarga el PDF oficial, fírmalo con{" "}
-                      <strong>ReFirma PDF / Firma Perú</strong> usando tu DNIe y vuelve a subirlo aquí para verificación RENIEC.
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={descargandoPdf}
-                        onClick={() => void descargarPdfOficialPreparado()}
-                        className="rounded-md border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50 transition"
-                      >
-                        {descargandoPdf ? "Descargando PDF..." : "1. Descargar PDF Oficial"}
-                      </button>
-                      <input
-                        type="file"
-                        accept="application/pdf,.pdf"
-                        aria-label="Seleccionar PDF firmado con ReFirma o Firma Perú"
-                        onChange={(e) => setArchivoPdfFirmado(e.target.files?.[0] ?? null)}
-                        className="block text-[11px] text-slate-700 file:mr-2 file:rounded file:border-0 file:bg-slate-100 file:px-2.5 file:py-1 file:text-[11px] file:font-semibold file:text-slate-700 hover:file:bg-slate-200"
-                      />
-                      <button
-                        type="button"
-                        disabled={!archivoPdfFirmado || subiendoPdf}
-                        onClick={() => void subirYVerificarPdfExterno()}
-                        className="rounded-md bg-indigo-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-800 disabled:opacity-50 transition ml-auto"
-                      >
-                        {subiendoPdf ? "Verificando PAdES..." : "2. Subir y Verificar PDF Firmado"}
-                      </button>
-                    </div>
-                  </div>
-                )}
+              <div className="pt-1 flex items-center justify-between">
+                <span className="text-slate-600">
+                  {pasoFirma === "FIRMANDO" ? "Sujetando firma en dispositivo..." : "El hash debe ser firmado digitalmente antes de resolver."}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void ejecutarFirmaDnie()}
+                  disabled={pasoFirma === "FIRMANDO" || !certActivo || !certActivo.esVigente}
+                  className="rounded-md bg-indigo-700 px-3 py-1.5 font-bold text-white hover:bg-indigo-800 disabled:opacity-50 transition shadow-xs text-xs"
+                >
+                  {pasoFirma === "FIRMANDO" ? "Firmando con DNIe..." : "Firmar Documento con DNIe"}
+                </button>
               </div>
             ) : (
               <div className="rounded bg-emerald-50 border border-emerald-300 p-2.5 text-xs text-emerald-900 space-y-1">
