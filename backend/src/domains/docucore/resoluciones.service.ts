@@ -1004,36 +1004,26 @@ export async function estamparSelloFirmaDigitalModernoPdf(
   const cardY = Math.max(108, Math.min(signY + 2, height - 180));
   const dividerX = cardX + Math.round(cardW * 0.675);
 
-  const colorFondo = rgb(0.975, 0.985, 0.996);
-  const colorBorde = rgb(0.79, 0.84, 0.90);
+  const colorBlanco = rgb(1, 1, 1);
   const colorNavy = rgb(0.08, 0.22, 0.39);
   const colorEsmeralda = rgb(0.04, 0.45, 0.28);
   const colorOscuro = rgb(0.07, 0.11, 0.17);
   const colorSlate = rgb(0.24, 0.29, 0.37);
   const colorMuted = rgb(0.36, 0.42, 0.50);
-  const colorDivider = rgb(0.82, 0.86, 0.91);
+  const colorDivider = rgb(0.86, 0.89, 0.92);
 
-  // Tarjeta opaca para cubrir cualquier placeholder pre-firma limpiamente
+  // Máscara blanca pura sin bordes ni fondo gris para limpiar cualquier texto pre-firma sobre la hoja blanca
   ultima.drawRectangle({
-    x: cardX,
-    y: cardY,
-    width: cardW,
-    height: cardH,
-    color: colorFondo,
-    borderColor: colorBorde,
-    borderWidth: 0.7,
-  });
-  ultima.drawRectangle({
-    x: cardX,
-    y: cardY,
-    width: 3,
-    height: cardH,
-    color: colorNavy,
+    x: cardX - 2,
+    y: cardY - 2,
+    width: cardW + 4,
+    height: cardH + 4,
+    color: colorBlanco,
   });
   ultima.drawLine({
     start: { x: dividerX, y: cardY + 8 },
     end: { x: dividerX, y: cardY + cardH - 8 },
-    thickness: 0.6,
+    thickness: 0.5,
     color: colorDivider,
   });
 
@@ -1044,15 +1034,15 @@ export async function estamparSelloFirmaDigitalModernoPdf(
     const drawW = ratio >= 1 ? logoBox : logoBox * ratio;
     const drawH = ratio >= 1 ? logoBox / ratio : logoBox;
     ultima.drawImage(logoImg, {
-      x: cardX + 11,
+      x: cardX,
       y: cardY + (cardH - drawH) / 2,
       width: drawW,
       height: drawH,
     });
   }
 
-  // Columna izquierda: datos reales de firma digital
-  const leftX = logoImg ? cardX + 65 : cardX + 12;
+  // Columna izquierda: datos reales de firma digital alineados limpiamente al margen
+  const leftX = logoImg ? cardX + 54 : cardX;
   const maxLeftW = Math.max(120, dividerX - leftX - 10);
 
   ultima.drawText('FIRMADO DIGITALMENTE', {
@@ -1130,9 +1120,9 @@ export async function estamparSelloFirmaDigitalModernoPdf(
     color: colorMuted,
   });
 
-  // Columna derecha: QR nítido + Validación CVD
+  // Columna derecha: QR nítido + Validación CVD alineados al margen derecho de la hoja
   const qrSize = 48;
-  const qrX = dividerX + 9;
+  const qrX = dividerX + 10;
   const qrY = cardY + 13;
   const urlBase = (opts.portalPublico || obtenerUrlBasePublica('https://sigd-suiza.duckdns.org')).replace(/\/$/, '');
   const urlValidacion = `${urlBase}/validador-cvd/${encodeURIComponent(opts.cvd)}`;
@@ -1157,8 +1147,8 @@ export async function estamparSelloFirmaDigitalModernoPdf(
     // Continuar si fallara renderizado auxiliar de QR
   }
 
-  const txX = qrX + qrSize + 7;
-  const maxRightW = Math.max(40, cardX + cardW - txX - 6);
+  const txX = qrX + qrSize + 8;
+  const maxRightW = Math.max(40, cardX + cardW - txX);
   ultima.drawText('VALIDACIÓN CVD', {
     x: txX,
     y: cardY + 56,

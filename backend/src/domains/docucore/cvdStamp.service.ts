@@ -52,9 +52,7 @@ export class CvdStampService {
     const colorMuted = rgb(0.42, 0.47, 0.54);
     const colorNavy = rgb(0.08, 0.22, 0.39);
     const colorTexto = rgb(0.14, 0.19, 0.26);
-    const colorBorde = rgb(0.81, 0.85, 0.90);
-    const colorFondo = rgb(0.98, 0.99, 1.0);
-    const colorDivider = rgb(0.84, 0.88, 0.92);
+    const colorDivider = rgb(0.86, 0.89, 0.92);
 
     for (let i = 0; i < paginas.length; i += 1) {
       const pagina = paginas[i];
@@ -93,26 +91,10 @@ export class CvdStampService {
           logoImg = null;
         }
 
-        pagina.drawRectangle({
-          x: margenX,
-          y: cardY,
-          width: cardW,
-          height: cardH,
-          color: colorFondo,
-          borderColor: colorBorde,
-          borderWidth: 0.65,
-        });
-        pagina.drawRectangle({
-          x: margenX,
-          y: cardY,
-          width: 2.5,
-          height: cardH,
-          color: colorBorde,
-        });
         pagina.drawLine({
           start: { x: dividerX, y: cardY + 8 },
           end: { x: dividerX, y: cardY + cardH - 8 },
-          thickness: 0.55,
+          thickness: 0.5,
           color: colorDivider,
         });
 
@@ -123,7 +105,7 @@ export class CvdStampService {
           const drawW = ratio >= 1 ? logoBox : logoBox * ratio;
           const drawH = ratio >= 1 ? logoBox / ratio : logoBox;
           pagina.drawImage(logoImg, {
-            x: margenX + 11,
+            x: margenX,
             y: cardY + (cardH - drawH) / 2,
             width: drawW,
             height: drawH,
@@ -131,7 +113,7 @@ export class CvdStampService {
           });
         }
 
-        const leftX = logoImg ? margenX + 63 : margenX + 12;
+        const leftX = logoImg ? margenX + 52 : margenX;
         const maxLeftW = Math.max(120, dividerX - leftX - 10);
 
         pagina.drawText('DOCUMENTO EN PROCESO DE FIRMA DIGITAL', {
@@ -158,7 +140,7 @@ export class CvdStampService {
         });
 
         const qrSize = 48;
-        const qrX = dividerX + 9;
+        const qrX = dividerX + 10;
         const qrY = cardY + 13;
         pagina.drawImage(qr, {
           x: qrX,
@@ -167,8 +149,8 @@ export class CvdStampService {
           height: qrSize,
         });
 
-        const txX = qrX + qrSize + 7;
-        const maxRightW = Math.max(40, margenX + cardW - txX - 6);
+        const txX = qrX + qrSize + 8;
+        const maxRightW = Math.max(40, margenX + cardW - txX);
         pagina.drawText('VALIDACIÓN CVD', {
           x: txX,
           y: cardY + 56,
