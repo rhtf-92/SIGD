@@ -17,12 +17,17 @@ using Microsoft.Win32;
 
 namespace SigdConectorDnie
 {
-    internal static class Program
+    public static class Program
     {
         private const string MutexName = @"Local\SIGD_Conector_DNIe_Suiza_4789";
 
         [STAThread]
         private static void Main()
+        {
+            RunFromHost(null);
+        }
+
+        public static void RunFromHost(string hostScriptPath)
         {
             bool createdNew;
             using (var mutex = new Mutex(true, MutexName, out createdNew))
@@ -38,9 +43,11 @@ namespace SigdConectorDnie
                     return;
                 }
 
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                Application.ThreadException += delegate { };
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                using (var app = new TrayBridgeContext())
+                using (var app = new TrayBridgeContext(hostScriptPath))
                 {
                     Application.Run(app);
                 }
@@ -53,12 +60,14 @@ namespace SigdConectorDnie
         private const string StartupRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string StartupValueName = "SIGDConectorDNIe";
 
+        private readonly string _hostScriptPath;
         private readonly NotifyIcon _trayIcon;
         private readonly ToolStripMenuItem _startupItem;
         private readonly BridgeHttpServer _server;
 
-        public TrayBridgeContext()
+        public TrayBridgeContext(string hostScriptPath)
         {
+            _hostScriptPath = hostScriptPath;
             _server = new BridgeHttpServer(4789);
             _server.Start();
 
@@ -152,8 +161,38 @@ namespace SigdConectorDnie
                     }
                     else
                     {
-                        string exeQuoted = "\"" + Application.ExecutablePath + "\"";
-                        key.SetValue(StartupValueName, exeQuoted, RegistryValueKind.String);
+                        string startupCommand;
+                        if (!string.IsNullOrEmpty(_hostScriptPath) && File.Exists(_hostScriptPath))
+                        {
+                            string appDir = Path.Combine(
+                                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                "SIGD"
+                            );
+                            Directory.CreateDirectory(appDir);
+                            string cmdDest = Path.Combine(appDir, "Conector-DNIe-Suiza.cmd");
+                            if (!string.Equals(Path.GetFullPath(_hostScriptPath), Path.GetFullPath(cmdDest), StringComparison.OrdinalIgnoreCase))
+                            {
+                                File.Copy(_hostScriptPath, cmdDest, true);
+                            }
+
+                            string ps1Path = Path.Combine(appDir, "iniciar-conector.ps1");
+                            string ps1Body =
+                                "$p = '" + cmdDest.Replace("'", "''") + "'\r\n" +
+                                "$raw = [System.IO.File]::ReadAllText($p, [System.Text.Encoding]::UTF8)\r\n" +
+                                "$m = '###SIGD_' + 'CSHARP_START###'\r\n" +
+                                "$i = $raw.LastIndexOf($m)\r\n" +
+                                "$src = $raw.Substring($i + $m.Length).Trim()\r\n" +
+                                "Add-Type -TypeDefinition $src -ReferencedAssemblies @('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Security.dll','System.Web.Extensions.dll')\r\n" +
+                                "[SigdConectorDnie.Program]::RunFromHost($p)\r\n";
+                            File.WriteAllText(ps1Path, ps1Body, new UTF8Encoding(false));
+                            startupCommand = "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -STA -File \"" + ps1Path + "\"";
+                        }
+                        else
+                        {
+                            startupCommand = "\"" + Application.ExecutablePath + "\"";
+                        }
+
+                        key.SetValue(StartupValueName, startupCommand, RegistryValueKind.String);
                         _startupItem.Checked = true;
                     }
                 }
@@ -267,114 +306,131 @@ namespace SigdConectorDnie
 
         private void HandleClient(object state)
         {
-            using (var client = (TcpClient)state)
+            try
             {
-                client.ReceiveTimeout = 15000;
-                client.SendTimeout = 30000;
-                using (NetworkStream stream = client.GetStream())
+                using (var client = (TcpClient)state)
                 {
-                    string allowedOriginForError = null;
-                    try
+                    client.ReceiveTimeout = 15000;
+                    client.SendTimeout = 30000;
+                    using (NetworkStream stream = client.GetStream())
                     {
-                        HttpRequestData req = ReadHttpRequest(stream);
-                        if (req == null) return;
-
-                        string origin;
-                        req.Headers.TryGetValue("origin", out origin);
-                        if (!string.IsNullOrEmpty(origin) && !_allowedOrigins.Contains(origin))
+                        string allowedOriginForError = null;
+                        try
                         {
-                            WriteJsonResponse(stream, 403, "Forbidden", null, new Dictionary<string, object>
+                            HttpRequestData req = ReadHttpRequest(stream);
+                            if (req == null) return;
+
+                            string origin;
+                            req.Headers.TryGetValue("origin", out origin);
+                            if (!string.IsNullOrEmpty(origin) && !_allowedOrigins.Contains(origin))
                             {
-                                { "code", "ORIGEN_NO_PERMITIDO" },
-                                { "message", "Origen no autorizado en puente local DNIe." }
-                            });
-                            return;
-                        }
-                        allowedOriginForError = origin;
-
-                        if (string.Equals(req.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
-                        {
-                            WriteNoContentResponse(stream, origin);
-                            return;
-                        }
-
-                        string pathOnly = req.Path;
-                        int qIdx = pathOnly.IndexOf('?');
-                        if (qIdx >= 0) pathOnly = pathOnly.Substring(0, qIdx);
-
-                        if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
-                            (string.Equals(pathOnly, "/estado", StringComparison.OrdinalIgnoreCase) ||
-                             string.Equals(pathOnly, "/health", StringComparison.OrdinalIgnoreCase)))
-                        {
-                            EstadoLectorPayload payload = PcScBridgeService.ObtenerEstadoCacheado(false);
-                            WriteJsonResponse(stream, 200, "OK", origin, payload);
-                            return;
-                        }
-
-                        if (string.Equals(req.Method, "POST", StringComparison.OrdinalIgnoreCase) &&
-                            string.Equals(pathOnly, "/firmar", StringComparison.OrdinalIgnoreCase))
-                        {
-                            Dictionary<string, object> body = ParseJsonBody(req.Body);
-
-                            string hashRaw = (GetStr(body, "hashSha256") ?? GetStr(body, "hashHex") ?? "").Trim();
-                            if (!Regex.IsMatch(hashRaw, "^[0-9a-fA-F]{64}$"))
-                            {
-                                WriteJsonResponse(stream, 400, "Bad Request", origin, new Dictionary<string, object>
+                                WriteJsonResponse(stream, 403, "Forbidden", null, new Dictionary<string, object>
                                 {
-                                    { "code", "HASH_INVALIDO" },
-                                    { "message", "Se requiere hashSha256 hexadecimal válido de 64 caracteres." }
+                                    { "code", "ORIGEN_NO_PERMITIDO" },
+                                    { "message", "Origen no autorizado en puente local DNIe." }
                                 });
                                 return;
                             }
+                            allowedOriginForError = origin;
 
-                            string thumbRaw = (GetStr(body, "thumbprint") ?? GetStr(body, "certificadoId") ?? "").Trim();
-                            string thumbObjetivo = Regex.IsMatch(thumbRaw, "^[0-9a-fA-F]{40,64}$")
-                                ? thumbRaw.ToLowerInvariant()
-                                : null;
-
-                            ResultadoFirmaPayload firmado = EjecutarFirmaEnHiloSta(hashRaw, thumbObjetivo);
-
-                            using (var certObj = new X509Certificate2(PcScBridgeService.PemToDer(firmado.certificadoPem)))
+                            if (string.Equals(req.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
                             {
-                                bool firmaValida = VerificarFirmaRsaSha256(hashRaw, firmado.firmaB64, certObj);
-                                if (!firmaValida)
+                                WriteNoContentResponse(stream, origin);
+                                return;
+                            }
+
+                            string pathOnly = req.Path;
+                            int qIdx = pathOnly.IndexOf('?');
+                            if (qIdx >= 0) pathOnly = pathOnly.Substring(0, qIdx);
+
+                            if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
+                                (string.Equals(pathOnly, "/estado", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(pathOnly, "/health", StringComparison.OrdinalIgnoreCase)))
+                            {
+                                EstadoLectorPayload payload = PcScBridgeService.ObtenerEstadoCacheado(false);
+                                WriteJsonResponse(stream, 200, "OK", origin, payload);
+                                return;
+                            }
+
+                            if (string.Equals(req.Method, "POST", StringComparison.OrdinalIgnoreCase) &&
+                                string.Equals(pathOnly, "/firmar", StringComparison.OrdinalIgnoreCase))
+                            {
+                                Dictionary<string, object> body = ParseJsonBody(req.Body);
+
+                                string hashRaw = (GetStr(body, "hashSha256") ?? GetStr(body, "hashHex") ?? "").Trim();
+                                if (!Regex.IsMatch(hashRaw, "^[0-9a-fA-F]{64}$"))
                                 {
-                                    WriteJsonResponse(stream, 422, "Unprocessable Entity", origin, new Dictionary<string, object>
+                                    WriteJsonResponse(stream, 400, "Bad Request", origin, new Dictionary<string, object>
                                     {
-                                        { "code", "FIRMA_HARDWARE_NO_VERIFICABLE" },
-                                        { "message", "La firma devuelta por el chip no superó la verificación criptográfica RSA-SHA256." }
+                                        { "code", "HASH_INVALIDO" },
+                                        { "message", "Se requiere hashSha256 hexadecimal válido de 64 caracteres." }
                                     });
                                     return;
                                 }
+
+                                string thumbRaw = (GetStr(body, "thumbprint") ?? GetStr(body, "certificadoId") ?? "").Trim();
+                                string thumbObjetivo = Regex.IsMatch(thumbRaw, "^[0-9a-fA-F]{40,64}$")
+                                    ? thumbRaw.ToLowerInvariant()
+                                    : null;
+
+                                ResultadoFirmaPayload firmado = EjecutarFirmaEnHiloSta(hashRaw, thumbObjetivo);
+
+                                using (var certObj = new X509Certificate2(PcScBridgeService.PemToDer(firmado.certificadoPem)))
+                                {
+                                    bool firmaValida = VerificarFirmaRsaSha256(hashRaw, firmado.firmaB64, certObj);
+                                    if (!firmaValida)
+                                    {
+                                        WriteJsonResponse(stream, 422, "Unprocessable Entity", origin, new Dictionary<string, object>
+                                        {
+                                            { "code", "FIRMA_HARDWARE_NO_VERIFICABLE" },
+                                            { "message", "La firma devuelta por el chip no superó la verificación criptográfica RSA-SHA256." }
+                                        });
+                                        return;
+                                    }
+                                }
+
+                                WriteJsonResponse(stream, 200, "OK", origin, firmado);
+                                return;
                             }
 
-                            WriteJsonResponse(stream, 200, "OK", origin, firmado);
-                            return;
+                            WriteJsonResponse(stream, 404, "Not Found", origin, new Dictionary<string, object>
+                            {
+                                { "code", "RUTA_NO_ENCONTRADA" },
+                                { "message", "Ruta no soportada en puente local DNIe." }
+                            });
                         }
-
-                        WriteJsonResponse(stream, 404, "Not Found", origin, new Dictionary<string, object>
+                        catch (IOException)
                         {
-                            { "code", "RUTA_NO_ENCONTRADA" },
-                            { "message", "Ruta no soportada en puente local DNIe." }
-                        });
-                    }
-                    catch (AppBridgeException ex)
-                    {
-                        WriteJsonResponse(stream, ex.StatusCode, "Error", allowedOriginForError, new Dictionary<string, object>
+                            // Conexión cerrada o cancelada por el navegador antes de completar la lectura/escritura
+                        }
+                        catch (SocketException)
                         {
-                            { "code", ex.Code },
-                            { "message", ex.Message }
-                        });
-                    }
-                    catch (Exception ex)
-                    {
-                        WriteJsonResponse(stream, 500, "Internal Server Error", allowedOriginForError, new Dictionary<string, object>
+                        }
+                        catch (ObjectDisposedException)
                         {
-                            { "code", "ERROR_PUENTE_LOCAL" },
-                            { "message", ex.Message }
-                        });
+                        }
+                        catch (AppBridgeException ex)
+                        {
+                            WriteJsonResponse(stream, ex.StatusCode, "Error", allowedOriginForError, new Dictionary<string, object>
+                            {
+                                { "code", ex.Code },
+                                { "message", ex.Message }
+                            });
+                        }
+                        catch (Exception ex)
+                        {
+                            WriteJsonResponse(stream, 500, "Internal Server Error", allowedOriginForError, new Dictionary<string, object>
+                            {
+                                { "code", "ERROR_PUENTE_LOCAL" },
+                                { "message", ex.Message }
+                            });
+                        }
                     }
                 }
+            }
+            catch
+            {
+                // Garantiza que una excepción de red en un hilo de cliente nunca aborte el proceso de bandeja
             }
         }
 
@@ -549,8 +605,14 @@ namespace SigdConectorDnie
             sb.Append("Content-Length: 0\r\n");
             sb.Append("Connection: close\r\n\r\n");
             byte[] raw = Encoding.ASCII.GetBytes(sb.ToString());
-            stream.Write(raw, 0, raw.Length);
-            stream.Flush();
+            try
+            {
+                stream.Write(raw, 0, raw.Length);
+                stream.Flush();
+            }
+            catch (IOException) { }
+            catch (SocketException) { }
+            catch (ObjectDisposedException) { }
         }
 
         private void WriteJsonResponse(NetworkStream stream, int status, string reason, string origin, object payload)
@@ -567,9 +629,15 @@ namespace SigdConectorDnie
             sb.Append("Connection: close\r\n\r\n");
 
             byte[] headerBytes = Encoding.ASCII.GetBytes(sb.ToString());
-            stream.Write(headerBytes, 0, headerBytes.Length);
-            stream.Write(bodyBytes, 0, bodyBytes.Length);
-            stream.Flush();
+            try
+            {
+                stream.Write(headerBytes, 0, headerBytes.Length);
+                stream.Write(bodyBytes, 0, bodyBytes.Length);
+                stream.Flush();
+            }
+            catch (IOException) { }
+            catch (SocketException) { }
+            catch (ObjectDisposedException) { }
         }
     }
 

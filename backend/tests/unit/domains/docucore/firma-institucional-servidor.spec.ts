@@ -140,7 +140,7 @@ describe('Firma Digital Institucional en Servidor (Modo Híbrido)', () => {
     expect(validarAlgoritmoYVerificarFirma(hashSha256, firmaB64, certObj, 'SHA256withRSA')).toBe(true);
   });
 
-  it('expone GET /api/v1/firma/dnie/conector-windows con binario PE válido (MZ)', async () => {
+  it('expone GET /api/v1/firma/dnie/conector-windows con lanzador .cmd autocontenido válido', async () => {
     const app = express();
     app.use('/api/v1/firma/dnie', crearRouterDnieFirma({} as any));
     const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
@@ -152,10 +152,11 @@ describe('Firma Digital Institucional en Servidor (Modo Híbrido)', () => {
       const port = typeof addr === 'object' && addr ? addr.port : 0;
       const res = await fetch(`http://127.0.0.1:${port}/api/v1/firma/dnie/conector-windows`);
       expect(res.status).toBe(200);
-      expect(res.headers.get('content-disposition')).toContain('Conector-DNIe-Suiza.exe');
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      expect(bytes.length).toBeGreaterThan(10_000);
-      expect(String.fromCharCode(bytes[0], bytes[1])).toBe('MZ');
+      expect(res.headers.get('content-disposition')).toContain('Conector-DNIe-Suiza.cmd');
+      const cuerpo = await res.text();
+      expect(cuerpo.length).toBeGreaterThan(10_000);
+      expect(cuerpo.startsWith('@echo off')).toBe(true);
+      expect(cuerpo).toContain('###SIGD_CSHARP_START###');
     } finally {
       await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
     }

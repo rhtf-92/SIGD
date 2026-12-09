@@ -162,26 +162,26 @@ export function crearRouterDnieFirma(pool: Pool, prepStore?: DniePreparationStor
 
   /**
    * GET /api/v1/firma/dnie/conector-windows
-   * Descarga directa y pública del Conector DNIe portable para Windows (.exe sin instalación ni consola).
+   * Descarga directa y pública del Conector DNIe portable para Windows (.cmd firmado por runtime Microsoft, sin consola).
    */
   router.get('/conector-windows', (_req: Request, res: Response, next: NextFunction) => {
     try {
       const candidatos = [
-        path.resolve(process.cwd(), 'src/assets/downloads/Conector-DNIe-Suiza.exe'),
-        path.resolve(process.cwd(), 'backend/src/assets/downloads/Conector-DNIe-Suiza.exe'),
-        '/app/backend/src/assets/downloads/Conector-DNIe-Suiza.exe',
+        path.resolve(process.cwd(), 'src/assets/downloads/Conector-DNIe-Suiza.cmd'),
+        path.resolve(process.cwd(), 'backend/src/assets/downloads/Conector-DNIe-Suiza.cmd'),
+        '/app/backend/src/assets/downloads/Conector-DNIe-Suiza.cmd',
       ];
       const rutaEjecutable = candidatos.find((ruta) => fs.existsSync(ruta));
       if (!rutaEjecutable) {
         res.status(404).json({
           code: 'CONECTOR_NO_DISPONIBLE',
-          message: 'El ejecutable del Conector DNIe para Windows no se encuentra disponible.',
+          message: 'El lanzador del Conector DNIe para Windows no se encuentra disponible.',
         });
         return;
       }
 
       res.setHeader('Content-Type', 'application/octet-stream');
-      res.setHeader('Content-Disposition', 'attachment; filename="Conector-DNIe-Suiza.exe"');
+      res.setHeader('Content-Disposition', 'attachment; filename="Conector-DNIe-Suiza.cmd"');
       res.setHeader('Cache-Control', 'no-store');
       res.sendFile(rutaEjecutable);
     } catch (error) {

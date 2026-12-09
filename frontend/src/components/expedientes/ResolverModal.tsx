@@ -351,7 +351,7 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
                   </p>
                   <a
                     href="/api/v1/firma/dnie/conector-windows"
-                    download="Conector-DNIe-Suiza.exe"
+                    download="Conector-DNIe-Suiza.cmd"
                     className="shrink-0 inline-flex items-center justify-center rounded border border-slate-300 bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 transition"
                   >
                     Descargar Conector DNIe (Windows)
