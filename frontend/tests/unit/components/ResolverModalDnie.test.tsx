@@ -28,7 +28,8 @@ describe('ResolverModal con DNIe (Fase 5I)', () => {
     establecerAdaptadorDnie(null);
   });
 
-  it('PM-5I-UI-01: Muestra "Lector No Detectado" cuando no hay hardware conectado', async () => {
+  it('PM-5I-UI-01: Muestra "Lector No Detectado" en la pestaña DNIe Físico (USB) cuando no hay hardware conectado', async () => {
+    const user = userEvent.setup();
     const mockAdapter: DniHardwareAdapter = {
       detectarDispositivo: vi.fn().mockResolvedValue({
         tarjetaDetectada: false,
@@ -40,6 +41,18 @@ describe('ResolverModal con DNIe (Fase 5I)', () => {
       firmarHash: vi.fn(),
     };
     establecerAdaptadorDnie(mockAdapter);
+
+    vi.spyOn(apiClient, 'post').mockResolvedValue({
+      data: {
+        preparacionId: 'prep-5i-no-usb',
+        expedienteId: expediente.id,
+        cut: 'CUT-PRUEBA-001',
+        documentoId: 'doc-adj-001',
+        documentoNombre: 'Resolucion_Directoral_045.pdf',
+        hashSha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        algoritmoRecomendado: 'SHA256withRSA',
+      },
+    } as any);
 
     const ejecutar = vi.fn(async () => true);
     const cerrar = vi.fn();
@@ -53,16 +66,18 @@ describe('ResolverModal con DNIe (Fase 5I)', () => {
       />
     );
 
+    await user.click(screen.getByRole('button', { name: /DNIe Físico \(USB\)/i }));
+
     await waitFor(() => {
       expect(screen.getByText('Lector No Detectado')).toBeInTheDocument();
     });
     expect(screen.getByText(/No se detectó ningún lector/)).toBeInTheDocument();
-    // Botón de emitir resolución debe estar deshabilitado
     const btnResolver = screen.getByRole('button', { name: /Emitir Resolución Formal/i });
     expect(btnResolver).toBeDisabled();
   });
 
-  it('PM-5I-UI-02: Muestra "Inserte Tarjeta DNIe" cuando el lector está presente pero sin tarjeta', async () => {
+  it('PM-5I-UI-02: Muestra "Inserte Tarjeta DNIe" en la pestaña DNIe Físico cuando el lector está presente pero sin tarjeta', async () => {
+    const user = userEvent.setup();
     const mockAdapter: DniHardwareAdapter = {
       detectarDispositivo: vi.fn().mockResolvedValue({
         tarjetaDetectada: false,
@@ -76,6 +91,18 @@ describe('ResolverModal con DNIe (Fase 5I)', () => {
     };
     establecerAdaptadorDnie(mockAdapter);
 
+    vi.spyOn(apiClient, 'post').mockResolvedValue({
+      data: {
+        preparacionId: 'prep-5i-sin-tarjeta',
+        expedienteId: expediente.id,
+        cut: 'CUT-PRUEBA-001',
+        documentoId: 'doc-adj-001',
+        documentoNombre: 'Resolucion_Directoral_045.pdf',
+        hashSha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        algoritmoRecomendado: 'SHA256withRSA',
+      },
+    } as any);
+
     render(
       <ResolverModal
         open
@@ -84,6 +111,8 @@ describe('ResolverModal con DNIe (Fase 5I)', () => {
         accion={crearAccionPrueba<SolicitudResolver, ResultadoResolver>()}
       />
     );
+
+    await user.click(screen.getByRole('button', { name: /DNIe Físico \(USB\)/i }));
 
     await waitFor(() => {
       expect(screen.getByText('Inserte Tarjeta DNIe')).toBeInTheDocument();
@@ -296,7 +325,8 @@ describe('ResolverModal con DNIe (Fase 5I)', () => {
     });
   });
 
-  it('PM-5I-UI-05: Muestra "Bridge No Configurado" cuando el bridge local no está disponible', async () => {
+  it('PM-5I-UI-05: Muestra "Bridge No Configurado" en pestaña DNIe cuando el bridge local no está disponible', async () => {
+    const user = userEvent.setup();
     const mockAdapter: DniHardwareAdapter = {
       detectarDispositivo: vi.fn().mockResolvedValue({
         tarjetaDetectada: false,
@@ -309,6 +339,18 @@ describe('ResolverModal con DNIe (Fase 5I)', () => {
     };
     establecerAdaptadorDnie(mockAdapter);
 
+    vi.spyOn(apiClient, 'post').mockResolvedValue({
+      data: {
+        preparacionId: 'prep-5i-bridge',
+        expedienteId: expediente.id,
+        cut: 'CUT-PRUEBA-001',
+        documentoId: 'doc-adj-001',
+        documentoNombre: 'Resolucion_Directoral_045.pdf',
+        hashSha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        algoritmoRecomendado: 'SHA256withRSA',
+      },
+    } as any);
+
     render(
       <ResolverModal
         open
@@ -318,9 +360,95 @@ describe('ResolverModal con DNIe (Fase 5I)', () => {
       />
     );
 
+    await user.click(screen.getByRole('button', { name: /DNIe Físico \(USB\)/i }));
+
     await waitFor(() => {
       expect(screen.getByText('Bridge No Configurado')).toBeInTheDocument();
     });
     expect(screen.getByText(/El servicio de integración con puente DNIe local no se encuentra configurado/)).toBeInTheDocument();
+  });
+
+  it('PM-5I-UI-06: Sin lector USB permite firmar directamente en la nube con Certificado Institucional y contraseña', async () => {
+    const user = userEvent.setup();
+    const mockAdapter: DniHardwareAdapter = {
+      detectarDispositivo: vi.fn().mockResolvedValue({
+        tarjetaDetectada: false,
+        estado: 'LECTOR_NO_PRESENTE',
+        mensaje: 'Failed to fetch',
+        certificados: [],
+      } satisfies EstadoDispositivoDnie),
+      listarCertificados: vi.fn().mockResolvedValue([]),
+      firmarHash: vi.fn(),
+    };
+    establecerAdaptadorDnie(mockAdapter);
+
+    const postSpy = vi.spyOn(apiClient, 'post').mockImplementation((url) => {
+      if (url === '/api/v1/firma/dnie/preparar') {
+        return Promise.resolve({
+          data: {
+            preparacionId: 'prep-inst-001',
+            expedienteId: expediente.id,
+            cut: 'CUT-PRUEBA-001',
+            documentoId: 'doc-inst-001',
+            documentoNombre: 'Resolucion_RD-2026-000010.pdf',
+            hashSha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+            algoritmoRecomendado: 'SHA256withRSA',
+          },
+        }) as any;
+      }
+      if (url === '/api/v1/firma/dnie/firmar-institucional') {
+        return Promise.resolve({
+          data: {
+            ok: true,
+            modalidad: 'INSTITUCIONAL_SERVIDOR',
+            documentoId: 'doc-inst-001',
+            cvd: 'CVD-2026-INST001',
+            estado: 'FIRMADO_DIGITALMENTE',
+            verificacion: {
+              firmaValida: true,
+              certificadoVigente: true,
+              cadenaConfiable: true,
+              revocacion: 'REVOCACION_NO_VERIFICABLE',
+              titular: {
+                dni: '99000005',
+                nombre: 'Dr. Roberto Mendoza Quispe (Certificado Institucional)',
+              },
+            },
+          },
+        }) as any;
+      }
+      return Promise.reject(new Error(`URL no manejada: ${url}`));
+    });
+
+    const ejecutar = vi.fn(async () => true);
+
+    render(
+      <ResolverModal
+        open
+        onClose={vi.fn()}
+        expediente={expediente}
+        accion={crearAccionPrueba<SolicitudResolver, ResultadoResolver>({ ejecutar })}
+      />
+    );
+
+    const inputPassword = await screen.findByPlaceholderText(/Ingresa tu contraseña de SIGD/i);
+    await user.type(inputPassword, 'MiClaveSegura#2026');
+
+    const btnFirmarInst = screen.getByRole('button', { name: /Firmar con Certificado Institucional/i });
+    expect(btnFirmarInst).toBeEnabled();
+    await user.click(btnFirmarInst);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Documento firmado digitalmente/i)).toBeInTheDocument();
+    });
+    expect(postSpy).toHaveBeenCalledWith('/api/v1/firma/dnie/firmar-institucional', {
+      preparacionId: 'prep-inst-001',
+      expedienteId: expediente.id,
+      documentoId: 'doc-inst-001',
+      password: 'MiClaveSegura#2026',
+    });
+    expect(screen.getByText(/CVD-2026-INST001/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Ver documento firmado \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Emitir Resolución Formal/i })).toBeEnabled();
   });
 });

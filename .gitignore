@@ -38,6 +38,8 @@ venv/
 *.pem
 *.key
 *.cert
+*.crt
+certs/
 !.env.example
 !.env.oracle.example
 !.env.oracle-micro.example

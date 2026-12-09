@@ -51,12 +51,16 @@ services:
       REFIRMA_EXIGIR_HTTPS: "true"
       DNIE_ROOT_CA_FILE: /app/backend/src/assets/certs/reniec-iofe-ca.pem
       DNIE_ALLOW_ANY_VALID_RENIEC: "${DNIE_ALLOW_ANY_VALID_RENIEC:-false}"
+      INSTITUTIONAL_SIGN_CERT_FILE: "${INSTITUTIONAL_SIGN_CERT_FILE:-/app/certs/institucional-suiza.crt}"
+      INSTITUTIONAL_SIGN_KEY_FILE: "${INSTITUTIONAL_SIGN_KEY_FILE:-/app/certs/institucional-suiza.key}"
       SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
       SMTP_PORT: ${SMTP_PORT:-465}
       SMTP_SECURE: ${SMTP_SECURE:-true}
       SMTP_USER: ${SMTP_USER:?Defina SMTP_USER en .env.oracle-micro}
       SMTP_PASSWORD: ${SMTP_PASSWORD:?Defina SMTP_PASSWORD en .env.oracle-micro}
       SMTP_FROM: ${SMTP_FROM:-SIGD IESTP Suiza <no-reply@iestp-suiza.edu.pe>}
+    volumes:
+      - ./certs:/app/certs:ro
     healthcheck:
       test:
         - CMD

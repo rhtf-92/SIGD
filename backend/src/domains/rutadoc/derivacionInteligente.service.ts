@@ -1504,9 +1504,11 @@ export async function construirPdfAcuseRecepcionInterna(
     rec_area_id: string | null;
     rec_area_codigo: string | null;
     rec_area_nombre: string | null;
+    rec_usuario_nombre: string | null;
     deriv_mov_id: string | null;
     deriv_fecha: Date | string | null;
     deriv_datos: Record<string, unknown> | null;
+    deriv_usuario_nombre: string | null;
     ao_codigo: string | null;
     ao_nombre: string | null;
     doc_id: string | null;
@@ -1537,9 +1539,11 @@ export async function construirPdfAcuseRecepcionInterna(
             a_rec.area_id::text AS rec_area_id,
             a_rec.codigo AS rec_area_codigo,
             a_rec.nombre AS rec_area_nombre,
+            NULLIF(TRIM(COALESCE(pn_rec.nombre_completo, CONCAT_WS(' ', pn_rec.nombres, pn_rec.apellidos), cu_rec.usuario)), '') AS rec_usuario_nombre,
             deriv.id_movimiento::text AS deriv_mov_id,
             deriv.fecha_hora AS deriv_fecha,
             deriv.datos AS deriv_datos,
+            NULLIF(TRIM(COALESCE(pn_der.nombre_completo, CONCAT_WS(' ', pn_der.nombres, pn_der.apellidos), cu_der.usuario)), '') AS deriv_usuario_nombre,
             ao.codigo AS ao_codigo,
             ao.nombre AS ao_nombre,
             di.documento_interno_id::text AS doc_id,
@@ -1549,6 +1553,8 @@ export async function construirPdfAcuseRecepcionInterna(
        FROM sigd_tra.expediente e
        JOIN rec ON TRUE
   LEFT JOIN sigd_org.area a_rec ON a_rec.area_id::text = COALESCE(rec.datos->>'area_recepcion_id', rec.datos->>'areaId')
+  LEFT JOIN sigd_auth.cuenta_usuario cu_rec ON cu_rec.id_usuario = rec.usuario_operador_id
+  LEFT JOIN sigd_auth.persona_natural pn_rec ON pn_rec.id_persona = cu_rec.id_persona
   LEFT JOIN LATERAL (
     SELECT m2.*
       FROM sigd_rut.movimiento_tramite m2
@@ -1562,6 +1568,8 @@ export async function construirPdfAcuseRecepcionInterna(
               m2.secuencia DESC
      LIMIT 1
   ) deriv ON TRUE
+  LEFT JOIN sigd_auth.cuenta_usuario cu_der ON cu_der.id_usuario = deriv.usuario_operador_id
+  LEFT JOIN sigd_auth.persona_natural pn_der ON pn_der.id_persona = cu_der.id_persona
   LEFT JOIN sigd_org.area ao ON ao.area_id::text = COALESCE(deriv.datos->>'areaOrigenId', rec.datos->>'area_origen_id')
   LEFT JOIN sigd_doc.documento_interno di
          ON di.documento_interno_id::text = COALESCE(rec.datos->>'proveido_documento_id', deriv.datos->>'documento_interno_id', '')
@@ -1617,7 +1625,9 @@ export async function construirPdfAcuseRecepcionInterna(
       r.ao_nombre,
     remitente_nombre:
       (typeof rd.remitente_nombre === 'string' && rd.remitente_nombre) ||
-      (typeof dd.remitente_nombre === 'string' ? dd.remitente_nombre : null),
+      (typeof dd.remitente_nombre === 'string' && dd.remitente_nombre) ||
+      r.deriv_usuario_nombre ||
+      null,
     remitente_rol:
       (typeof rd.remitente_rol === 'string' && rd.remitente_rol) ||
       (typeof dd.remitente_rol === 'string' ? dd.remitente_rol : null),
@@ -1637,9 +1647,10 @@ export async function construirPdfAcuseRecepcionInterna(
     receptor_nombre:
       (typeof rd.receptor_nombre === 'string' && rd.receptor_nombre) ||
       (typeof rd.usuarioNombre === 'string' && rd.usuarioNombre) ||
-      'Personal Institucional',
+      r.rec_usuario_nombre ||
+      'Responsable de unidad receptora',
     receptor_rol: typeof rd.receptor_rol === 'string' ? rd.receptor_rol : 'PERSONAL',
-    receptor_cargo: typeof rd.receptor_cargo === 'string' ? rd.receptor_cargo : 'Personal de recepción',
+    receptor_cargo: typeof rd.receptor_cargo === 'string' ? rd.receptor_cargo : 'Responsable de recepción',
     proveido_documento_id: r.doc_id,
     proveido_numero:
       (typeof rd.proveido_numero === 'string' && rd.proveido_numero) || r.doc_num,

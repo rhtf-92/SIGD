@@ -53,8 +53,10 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
   const [cargandoDispositivo, setCargandoDispositivo] = useState(true);
   const [errorHardware, setErrorHardware] = useState<string | null>(null);
 
-  // Estados del flujo de firma (Preparación -> Firma -> Registro)
-  const [pasoFirma, setPasoFirma] = useState<"DETECTANDO" | "PREPARANDO" | "LISTO_PARA_FIRMAR" | "FIRMANDO" | "FIRMADO" | "ERROR">("DETECTANDO");
+  // Estados del flujo de firma (Preparación -> Modalidad Híbrida -> Registro)
+  const [modalidadFirma, setModalidadFirma] = useState<"INSTITUCIONAL" | "DNIE">("INSTITUCIONAL");
+  const [passwordFirma, setPasswordFirma] = useState("");
+  const [pasoFirma, setPasoFirma] = useState<"DETECTANDO" | "PREPARANDO" | "LISTO_PARA_FIRMAR" | "FIRMANDO" | "FIRMADO" | "ERROR">("PREPARANDO");
   const [preparacion, setPreparacion] = useState<PreparacionFirmaResponse | null>(null);
   const [registroFirma, setRegistroFirma] = useState<RegistroFirmaResponse | null>(null);
   const [errorFirma, setErrorFirma] = useState<string | null>(null);
@@ -89,7 +91,26 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
     }
   }
 
-  async function detectarHardwareYPreparar(cancelCheck?: () => boolean) {
+  async function prepararDocumento(cancelCheck?: () => boolean) {
+    setPasoFirma((prev) => (prev === "FIRMADO" ? prev : "PREPARANDO"));
+    setErrorFirma(null);
+    try {
+      const resp = await apiClient.post<PreparacionFirmaResponse>(
+        "/api/v1/firma/dnie/preparar",
+        { expedienteId: expediente.id }
+      );
+      if (cancelCheck?.()) return;
+      setPreparacion(resp.data);
+      setPasoFirma((prev) => (prev === "FIRMADO" ? prev : "LISTO_PARA_FIRMAR"));
+    } catch (err: any) {
+      if (cancelCheck?.()) return;
+      const msj = err?.response?.data?.message || err?.message || "No se pudo preparar el documento para firma.";
+      setErrorFirma(msj);
+      setPasoFirma("ERROR");
+    }
+  }
+
+  async function detectarHardware(cancelCheck?: () => boolean) {
     setCargandoDispositivo(true);
     setErrorHardware(null);
     try {
@@ -99,43 +120,60 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
       setEstadoDisp(disp);
 
       if (disp.estado === "CERTIFICADO_VALIDO" && disp.certificados.length > 0) {
-        setPasoFirma("PREPARANDO");
-        try {
-          const resp = await apiClient.post<PreparacionFirmaResponse>(
-            "/api/v1/firma/dnie/preparar",
-            { expedienteId: expediente.id }
-          );
-          if (cancelCheck?.()) return;
-          setPreparacion(resp.data);
-          setPasoFirma("LISTO_PARA_FIRMAR");
-        } catch (err: any) {
-          if (cancelCheck?.()) return;
-          const msj = err?.response?.data?.message || err?.message || "No se pudo preparar el documento para firma.";
-          setErrorFirma(msj);
-          setPasoFirma("ERROR");
-        }
-      } else {
-        setPasoFirma("DETECTANDO");
+        setModalidadFirma("DNIE");
       }
-    } catch (err: any) {
+    } catch {
       if (cancelCheck?.()) return;
-      setErrorHardware(err?.message || "Error al comunicarse con el adaptador DNIe.");
-      setPasoFirma("ERROR");
+      setEstadoDisp({
+        tarjetaDetectada: false,
+        estado: "LECTOR_NO_PRESENTE",
+        mensaje: "No se detectó lectora USB de DNIe en este equipo.",
+        certificados: [],
+      });
     } finally {
       if (!cancelCheck?.()) setCargandoDispositivo(false);
     }
   }
 
-  // 1. Detectar hardware DNIe al abrir el modal
+  // 1. Preparar documento inmediatamente (independiente del lector USB) y detectar DNIe en paralelo
   useEffect(() => {
     let cancelado = false;
-    void detectarHardwareYPreparar(() => cancelado);
+    void prepararDocumento(() => cancelado);
+    void detectarHardware(() => cancelado);
     return () => {
       cancelado = true;
     };
   }, [expediente.id]);
 
-  // 2. Ejecutar firma criptográfica con el hardware / adapter
+  // 2A. Ejecutar firma con Certificado Digital Institucional en el servidor (cualquier PC/celular)
+  async function ejecutarFirmaInstitucional() {
+    if (!preparacion || !passwordFirma.trim()) return;
+    setPasoFirma("FIRMANDO");
+    setErrorFirma(null);
+
+    try {
+      const respRegistro = await apiClient.post<RegistroFirmaResponse>(
+        "/api/v1/firma/dnie/firmar-institucional",
+        {
+          preparacionId: preparacion.preparacionId,
+          expedienteId: preparacion.expedienteId,
+          documentoId: preparacion.documentoId,
+          password: passwordFirma,
+        }
+      );
+
+      setPasswordFirma("");
+      setObservacionInterna("Documento firmado con Certificado Digital Institucional.");
+      setRegistroFirma(respRegistro.data);
+      setPasoFirma("FIRMADO");
+    } catch (err: any) {
+      const msj = err?.response?.data?.message || err?.message || "No se pudo completar la firma institucional.";
+      setErrorFirma(msj);
+      setPasoFirma("LISTO_PARA_FIRMAR");
+    }
+  }
+
+  // 2B. Ejecutar firma criptográfica con el hardware / adapter DNIe físico
   async function ejecutarFirmaDnie() {
     if (!preparacion || !estadoDisp || estadoDisp.certificados.length === 0) return;
     setPasoFirma("FIRMANDO");
@@ -145,13 +183,11 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
       const adaptador = obtenerAdaptadorDnie();
       const cert = estadoDisp.certificados[0];
 
-      // Firma criptográfica del hash en el hardware
       const resFirma = await adaptador.firmarHash(
         preparacion.hashSha256,
         cert.id
       );
 
-      // Verificación matemática y registro canónico WORM en el backend
       const respRegistro = await apiClient.post<RegistroFirmaResponse>(
         "/api/v1/firma/dnie/verificar-y-registrar",
         {
@@ -212,135 +248,162 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
 
   return (
     <AccionModal
-      titulo="Resolver Expediente con Firma Digital DNIe"
-      descripcion={`Expediente ${expediente.codigo}. Firma el documento resolutivo con tu DNI electrónico.`}
+      titulo="Resolver Expediente con Firma Digital"
+      descripcion={`Expediente ${expediente.codigo}. Suscribe el documento resolutivo con Certificado Institucional o DNI electrónico.`}
       pending={formulario.pending}
       onClose={cerrar}
     >
       <div className="space-y-4">
-        {/* PANEL DE ESTADO DEL DISPOSITIVO DNIe */}
-        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
-          <div className="flex items-center justify-between mb-2">
-            <span className="font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-              <span>💳</span> DNI Electrónico (DNIe)
-            </span>
-            {cargandoDispositivo ? (
-              <span className="text-slate-500 font-medium animate-pulse">Detectando...</span>
-            ) : estadoDisp?.estado === "CERTIFICADO_VALIDO" ? (
-              <span className="rounded bg-emerald-100 text-emerald-800 px-2 py-0.5 font-bold">
-                ✓ DNIe Conectado y Válido
-              </span>
-            ) : estadoDisp?.estado === "LECTOR_PRESENTE_SIN_TARJETA" ? (
-              <span className="rounded bg-amber-100 text-amber-800 px-2 py-0.5 font-bold">
-                Inserte Tarjeta DNIe
-              </span>
-            ) : estadoDisp?.estado === "BRIDGE_NO_DISPONIBLE" ? (
-              <span className="rounded bg-slate-200 text-slate-800 px-2 py-0.5 font-bold">
-                Bridge No Configurado
-              </span>
-            ) : (
-              <span className="rounded bg-rose-100 text-rose-800 px-2 py-0.5 font-bold">
-                Lector No Detectado
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center justify-between gap-2 mb-2">
-            <div className="text-slate-600 space-y-1">
-              <p>
-                {cargandoDispositivo
-                  ? "Consultando lector y certificados..."
-                  : estadoDisp?.estado === "CERTIFICADO_VALIDO"
-                    ? "DNI electrónico detectado y listo para firmar."
-                    : estadoDisp?.mensaje}
-              </p>
-              {!cargandoDispositivo &&
-                (estadoDisp?.estado === "LECTOR_NO_PRESENTE" ||
-                  estadoDisp?.mensaje === "Failed to fetch") && (
-                  <p className="text-[11px] text-amber-800">
-                    Para conectar tu lectora USB desde Windows, ejecuta el iniciador local y luego presiona{" "}
-                    <strong>Reintentar detección</strong>.
-                  </p>
-                )}
-            </div>
-            {!cargandoDispositivo && (
-              <button
-                type="button"
-                onClick={() => void detectarHardwareYPreparar()}
-                className="shrink-0 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 transition"
-              >
-                Reintentar detección
-              </button>
-            )}
-          </div>
-
-          {/* DETALLES DEL CERTIFICADO ENCONTRADO */}
-          {certActivo && (
-            <div className="rounded bg-white border border-slate-200 p-2.5 space-y-1.5 text-[11px] text-slate-700">
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500">Titular DNIe:</span>
-                <span className="font-bold text-right">{certActivo.nombreCompleto}</span>
-              </div>
-              {usuario && (
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-500">Sesión activa:</span>
-                  <span className="text-slate-700 text-right">{usuario.nombreCompleto}</span>
-                </div>
+        {/* SELECTOR DE MODALIDAD DE FIRMA */}
+        {pasoFirma !== "FIRMADO" && (
+          <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setModalidadFirma("INSTITUCIONAL")}
+              className={`rounded-md px-3 py-2 font-semibold transition ${
+                modalidadFirma === "INSTITUCIONAL"
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Certificado Institucional
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalidadFirma("DNIE")}
+              className={`rounded-md px-3 py-2 font-semibold transition flex items-center justify-center gap-1.5 ${
+                modalidadFirma === "DNIE"
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <span>DNIe Físico (USB)</span>
+              {!cargandoDispositivo && estadoDisp?.estado === "CERTIFICADO_VALIDO" && (
+                <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
               )}
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500">DNI:</span>
-                <span className="font-bold font-mono">{certActivo.dni}</span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500">Vigencia:</span>
-                <span className={certActivo.esVigente ? "text-emerald-700 font-bold" : "text-rose-700 font-bold"}>
-                  {certActivo.esVigente ? "Vigente" : "Expirado"} (hasta {certActivo.validTo.slice(0, 10)})
-                </span>
-              </div>
-              <details className="pt-1 border-t border-slate-100">
-                <summary className="cursor-pointer text-[11px] text-slate-500 hover:text-slate-700 select-none">
-                  Detalles técnicos del certificado
-                </summary>
-                <div className="mt-1.5 space-y-1 font-mono text-[10px] text-slate-600">
-                  {estadoDisp?.lectorNombre && (
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-500 font-sans">Lector:</span>
-                      <span className="text-right">{estadoDisp.lectorNombre}</span>
-                    </div>
-                  )}
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500 font-sans">Emisor:</span>
-                    <span className="text-right break-all">{certActivo.issuer}</span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500 font-sans">Huella (SHA-256):</span>
-                    <span>{certActivo.thumbprint.slice(0, 20)}...</span>
-                  </div>
-                </div>
-              </details>
-            </div>
-          )}
+            </button>
+          </div>
+        )}
 
-          {errorHardware && (
-            <div className="mt-2 text-rose-700 bg-rose-50 border border-rose-200 rounded p-2 text-xs">
-              {errorHardware}
+        {/* PANEL DE ESTADO DEL DISPOSITIVO DNIe (EN MODO DNIE) */}
+        {modalidadFirma === "DNIE" && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+            <div className="flex items-center justify-between mb-2">
+              <span className="font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                <span>💳</span> DNI Electrónico (DNIe)
+              </span>
+              {cargandoDispositivo ? (
+                <span className="text-slate-500 font-medium animate-pulse">Detectando...</span>
+              ) : estadoDisp?.estado === "CERTIFICADO_VALIDO" ? (
+                <span className="rounded bg-emerald-100 text-emerald-800 px-2 py-0.5 font-bold">
+                  ✓ DNIe Conectado y Válido
+                </span>
+              ) : estadoDisp?.estado === "LECTOR_PRESENTE_SIN_TARJETA" ? (
+                <span className="rounded bg-amber-100 text-amber-800 px-2 py-0.5 font-bold">
+                  Inserte Tarjeta DNIe
+                </span>
+              ) : estadoDisp?.estado === "BRIDGE_NO_DISPONIBLE" ? (
+                <span className="rounded bg-slate-200 text-slate-800 px-2 py-0.5 font-bold">
+                  Bridge No Configurado
+                </span>
+              ) : (
+                <span className="rounded bg-rose-100 text-rose-800 px-2 py-0.5 font-bold">
+                  Lector No Detectado
+                </span>
+              )}
             </div>
-          )}
-        </div>
+
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="text-slate-600 space-y-1">
+                <p>
+                  {cargandoDispositivo
+                    ? "Consultando lector y certificados..."
+                    : estadoDisp?.estado === "CERTIFICADO_VALIDO"
+                      ? "DNI electrónico detectado y listo para firmar."
+                      : estadoDisp?.mensaje === "Failed to fetch"
+                        ? "No se detectó una lectora USB conectada en este equipo. Puedes usar Certificado Institucional sin hardware adicional."
+                        : estadoDisp?.mensaje}
+                </p>
+              </div>
+              {!cargandoDispositivo && (
+                <button
+                  type="button"
+                  onClick={() => void detectarHardware()}
+                  className="shrink-0 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 transition"
+                >
+                  Reintentar detección
+                </button>
+              )}
+            </div>
+
+            {/* DETALLES DEL CERTIFICADO ENCONTRADO */}
+            {certActivo && (
+              <div className="rounded bg-white border border-slate-200 p-2.5 space-y-1.5 text-[11px] text-slate-700">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Titular DNIe:</span>
+                  <span className="font-bold text-right">{certActivo.nombreCompleto}</span>
+                </div>
+                {usuario && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Sesión activa:</span>
+                    <span className="text-slate-700 text-right">{usuario.nombreCompleto}</span>
+                  </div>
+                )}
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">DNI:</span>
+                  <span className="font-bold font-mono">{certActivo.dni}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Vigencia:</span>
+                  <span className={certActivo.esVigente ? "text-emerald-700 font-bold" : "text-rose-700 font-bold"}>
+                    {certActivo.esVigente ? "Vigente" : "Expirado"} (hasta {certActivo.validTo.slice(0, 10)})
+                  </span>
+                </div>
+                <details className="pt-1 border-t border-slate-100">
+                  <summary className="cursor-pointer text-[11px] text-slate-500 hover:text-slate-700 select-none">
+                    Detalles técnicos del certificado
+                  </summary>
+                  <div className="mt-1.5 space-y-1 font-mono text-[10px] text-slate-600">
+                    {estadoDisp?.lectorNombre && (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500 font-sans">Lector:</span>
+                        <span className="text-right">{estadoDisp.lectorNombre}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 font-sans">Emisor:</span>
+                      <span className="text-right break-all">{certActivo.issuer}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 font-sans">Huella (SHA-256):</span>
+                      <span>{certActivo.thumbprint.slice(0, 20)}...</span>
+                    </div>
+                  </div>
+                </details>
+              </div>
+            )}
+
+            {errorHardware && (
+              <div className="mt-2 text-rose-700 bg-rose-50 border border-rose-200 rounded p-2 text-xs">
+                {errorHardware}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* PANEL DE PREPARACIÓN Y FIRMA */}
-        {preparacion && (
-          <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 text-xs space-y-2.5">
+        {preparacion ? (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="font-bold text-indigo-950 uppercase tracking-wider">
+              <span className="font-bold text-slate-800 uppercase tracking-wider">
                 Documento a firmar
               </span>
-              <span className="text-indigo-700 font-mono text-[11px] font-semibold">
+              <span className="text-slate-700 font-mono text-[11px] font-semibold">
                 {preparacion.cut}
               </span>
             </div>
 
-            <div className="bg-white rounded border border-indigo-100 p-2.5 text-[11px] space-y-1.5 text-slate-700">
+            <div className="bg-white rounded border border-slate-200 p-2.5 text-[11px] space-y-1.5 text-slate-700">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <span className="text-slate-500 mr-1.5">Archivo:</span>
@@ -351,7 +414,7 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
                     type="button"
                     disabled={abriendoPdf}
                     onClick={() => void handleVerDocumentoPdf(preparacion.documentoId)}
-                    className="shrink-0 rounded border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 transition"
+                    className="shrink-0 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition"
                   >
                     {abriendoPdf ? "Abriendo..." : "Ver documento (PDF)"}
                   </button>
@@ -363,28 +426,62 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
                 </summary>
                 <div className="mt-1 flex justify-between gap-2 font-mono text-[10px] text-slate-600">
                   <span className="text-slate-500 font-sans">Hash SHA-256:</span>
-                  <span className="text-indigo-800">{preparacion.hashSha256.slice(0, 32)}...</span>
+                  <span className="text-slate-700">{preparacion.hashSha256.slice(0, 32)}...</span>
                 </div>
               </details>
             </div>
 
             {/* BOTÓN O ESTADO DE FIRMA */}
             {pasoFirma !== "FIRMADO" ? (
-              <div className="pt-1 flex items-center justify-between gap-2">
-                <span className="text-slate-600">
-                  {pasoFirma === "FIRMANDO"
-                    ? "Ingresa tu PIN en la ventana de Windows para firmar..."
-                    : "Firma el documento con tu DNIe para continuar."}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void ejecutarFirmaDnie()}
-                  disabled={pasoFirma === "FIRMANDO" || !certActivo || !certActivo.esVigente}
-                  className="shrink-0 rounded-md bg-indigo-700 px-3 py-1.5 font-bold text-white hover:bg-indigo-800 disabled:opacity-50 transition shadow-xs text-xs"
-                >
-                  {pasoFirma === "FIRMANDO" ? "Firmando con DNIe..." : "Firmar Documento con DNIe"}
-                </button>
-              </div>
+              modalidadFirma === "INSTITUCIONAL" ? (
+                <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-800">
+                      Firma con Certificado Institucional IESTP Suiza
+                    </span>
+                    <span className="rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                      Disponible en línea
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600">
+                    Confirma tu identidad ({usuario?.nombreCompleto || "Autoridad"}) con tu contraseña de sesión para firmar el documento digitalmente desde cualquier equipo.
+                  </p>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="password"
+                      value={passwordFirma}
+                      onChange={(e) => setPasswordFirma(e.target.value)}
+                      placeholder="Ingresa tu contraseña de SIGD"
+                      autoComplete="current-password"
+                      className="flex-1 rounded-md border border-slate-300 px-3 py-1.5 text-xs text-slate-900 focus:border-slate-700 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void ejecutarFirmaInstitucional()}
+                      disabled={pasoFirma === "FIRMANDO" || !passwordFirma.trim()}
+                      className="shrink-0 rounded-md bg-slate-900 px-3.5 py-1.5 font-bold text-white hover:bg-slate-800 disabled:opacity-50 transition text-xs"
+                    >
+                      {pasoFirma === "FIRMANDO" ? "Firmando..." : "Firmar con Certificado Institucional"}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="pt-1 flex items-center justify-between gap-2">
+                  <span className="text-slate-600">
+                    {pasoFirma === "FIRMANDO"
+                      ? "Ingresa tu PIN en la ventana de Windows para firmar..."
+                      : "Firma el documento con tu DNIe físico para continuar."}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void ejecutarFirmaDnie()}
+                    disabled={pasoFirma === "FIRMANDO" || !certActivo || !certActivo.esVigente}
+                    className="shrink-0 rounded-md bg-indigo-700 px-3 py-1.5 font-bold text-white hover:bg-indigo-800 disabled:opacity-50 transition shadow-xs text-xs"
+                  >
+                    {pasoFirma === "FIRMANDO" ? "Firmando con DNIe..." : "Firmar Documento con DNIe"}
+                  </button>
+                </div>
+              )
             ) : (
               <div className="rounded-lg bg-emerald-50 border border-emerald-300 p-3 text-xs text-emerald-900 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -430,7 +527,11 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
               </div>
             )}
           </div>
-        )}
+        ) : !errorFirma ? (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+            Preparando documento resolutivo para firma...
+          </div>
+        ) : null}
 
         {errorFirma && (
           <div className="rounded bg-rose-50 border border-rose-200 p-2.5 text-rose-700 text-xs font-medium">

@@ -326,17 +326,11 @@ export function dibujarCabeceraSobriaSuizaPdf(params: ParamsCabeceraSobriaFronte
   page.drawLine({
     start: { x: margenX, y },
     end: { x: anchoPage - margenX, y },
-    thickness: 1.4,
-    color: COLOR_NEGRO,
-  });
-  page.drawLine({
-    start: { x: margenX, y: y - 2.8 },
-    end: { x: anchoPage - margenX, y: y - 2.8 },
-    thickness: 0.5,
+    thickness: 0.75,
     color: COLOR_BORDE_SOBRIO,
   });
 
-  return { nextY: y - 3 };
+  return { nextY: y };
 }
 
 export function dibujarPieSobrioSuizaPdf(params: {

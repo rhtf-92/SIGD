@@ -154,13 +154,6 @@ const ETIQUETAS_BLOQUEO_DOCUCORE: Record<string, string> = {
   ACTUACION_ATENCION_RUTADOC_PENDIENTE: "Atención técnica pendiente en RutaDoc",
 };
 
-function humanizarPoliticaModo(modo: string): string {
-  if (modo === "OBLIGATORIO") return "Obligatorio";
-  if (modo === "OPCIONAL") return "Opcional";
-  if (modo === "NO_REQUIERE") return "No requiere";
-  return etiquetaExpediente(modo);
-}
-
 function humanizarClasificacionDocumentoAdjunto(doc: DocumentoAdjuntoDto): string {
   if (doc.categoriaDocumental && doc.tipoDocumental) {
     return doc.tipoDocumental;
@@ -365,10 +358,12 @@ export default function ExpedienteDetallePage() {
   );
   const puedeGestionarDevoluciones = Boolean(
     usuario &&
-    (usuario.rol === "MESA_PARTES" ||
+    (usuario.rol === "TESORERIA" ||
+     usuario.rol === "MESA_PARTES" ||
      usuario.perfiles?.includes("AUTORIZADOR_DEVOLUCION") ||
      usuario.perfiles?.includes("GESTOR_RECEPCION_DOCUMENTAL"))
   );
+  const puedeGestionarPagosExpediente = tieneCapacidadTesoreria || puedeGestionarDevoluciones;
 
   const navigate = useNavigate();
   const [modal, setModal] = useState<"derivacion" | "observacion" | "subsanacion" | "acumulacion" | "atender" | "enviar-a-firma" | "resolver" | "archivar" | "asignacion" | null>(null);
@@ -3092,7 +3087,7 @@ export default function ExpedienteDetallePage() {
                             El monto total pagado (<strong>S/ {saldosQuery.data.totalPagado.toFixed(2)}</strong>) supera el arancel oficial del TUPA (<strong>S/ {saldosQuery.data.costoOficial.toFixed(2)}</strong>) por una diferencia de <strong>S/ {saldosQuery.data.diferencia.toFixed(2)}</strong>. El administrado puede solicitar una devolución formal por el excedente.
                           </p>
                         </div>
-                        {saldosQuery.data?.ordenes?.some((o) => (o.saldoDevolvible ?? 0) > 0) && (
+                        {puedeGestionarDevoluciones && saldosQuery.data?.ordenes?.some((o) => (o.saldoDevolvible ?? 0) > 0) && (
                           <button
                             type="button"
                             onClick={() => handleAbrirSolicitarDevolucion()}
@@ -3139,7 +3134,7 @@ export default function ExpedienteDetallePage() {
                           <h3 className="font-bold text-slate-800 text-xs uppercase tracking-wider">
                             Órdenes de Pago del Expediente
                           </h3>
-                          {pagoConfirmado && (
+                          {pagoConfirmado && puedeGestionarPagosExpediente && (
                             <button
                               type="button"
                               onClick={handleAbrirPagoAdicionalDirecto}
@@ -3235,7 +3230,7 @@ export default function ExpedienteDetallePage() {
                                     Ver Recibo
                                   </button>
                                 )}
-                                {ord.estado === "CONFIRMADO" && ord.saldoDevolvible > 0 && (
+                                {puedeGestionarDevoluciones && ord.estado === "CONFIRMADO" && ord.saldoDevolvible > 0 && (
                                   <button
                                     type="button"
                                     onClick={() => handleAbrirSolicitarDevolucion(ord.ordenPagoId)}
@@ -3282,14 +3277,16 @@ export default function ExpedienteDetallePage() {
                             El administrado debe contar con su código de orden para abonar en caja o Yape.
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          disabled={generandoOrden}
-                          onClick={() => void handleGenerarOrdenPago()}
-                          className="shrink-0 rounded-xl bg-blue-800 px-4 py-2 text-xs font-bold text-white hover:bg-blue-900 transition shadow-xs disabled:opacity-50"
-                        >
-                          {generandoOrden ? "Generando..." : "Generar orden de pago"}
-                        </button>
+                        {puedeGestionarPagosExpediente && (
+                          <button
+                            type="button"
+                            disabled={generandoOrden}
+                            onClick={() => void handleGenerarOrdenPago()}
+                            className="shrink-0 rounded-xl bg-blue-800 px-4 py-2 text-xs font-bold text-white hover:bg-blue-900 transition shadow-xs disabled:opacity-50"
+                          >
+                            {generandoOrden ? "Generando..." : "Generar orden de pago"}
+                          </button>
+                        )}
                       </div>
                     ) : (
                       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-3.5 rounded-xl bg-emerald-50/80 border border-emerald-200">
@@ -3303,7 +3300,7 @@ export default function ExpedienteDetallePage() {
                               ? "Efectivo"
                               : ordenPago.metodoPago === "YAPE"
                                 ? "Yape Asistido"
-                                : "QR Automático (Sandbox)"}
+                                : "Pago Digital QR"}
                             {ordenPago.fechaPago ? ` · Fecha: ${formatearFechaLarga(ordenPago.fechaPago)}` : ""}
                           </p>
                         </div>
@@ -3328,21 +3325,25 @@ export default function ExpedienteDetallePage() {
                           >
                             Ver Recibo Oficial
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleAbrirSolicitarDevolucion(ordenPago.ordenPagoId)}
-                            className="shrink-0 rounded-xl border border-teal-700 bg-teal-50 px-3.5 py-1.5 text-xs font-bold text-teal-900 hover:bg-teal-100 transition shadow-xs"
-                          >
-                            ↩️ Solicitar Devolución
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleAbrirPagoAdicionalDirecto}
-                            className="shrink-0 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 transition shadow-xs"
-                          >
-                            + Registrar Pago Adicional
-                          </button>
-                          {!consultarPagoBajoDemanda && (
+                          {puedeGestionarDevoluciones && (
+                            <button
+                              type="button"
+                              onClick={() => handleAbrirSolicitarDevolucion(ordenPago.ordenPagoId)}
+                              className="shrink-0 rounded-xl border border-teal-700 bg-teal-50 px-3.5 py-1.5 text-xs font-bold text-teal-900 hover:bg-teal-100 transition shadow-xs"
+                            >
+                              ↩️ Solicitar Devolución
+                            </button>
+                          )}
+                          {puedeGestionarPagosExpediente && (
+                            <button
+                              type="button"
+                              onClick={handleAbrirPagoAdicionalDirecto}
+                              className="shrink-0 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 transition shadow-xs"
+                            >
+                              + Registrar Pago Adicional
+                            </button>
+                          )}
+                          {!consultarPagoBajoDemanda && puedeGestionarPagosExpediente && (
                             <button
                               type="button"
                               onClick={() => setConsultarPagoBajoDemanda(true)}
@@ -3567,25 +3568,45 @@ export default function ExpedienteDetallePage() {
                 })()}
 
               {/* 5.5 CONTEXTO DOCUMENTAL Y SUSTENTO DE ACTUACIONES (DOCUCORE) */}
-              {puedeOperar && !esTitular && (
+              {puedeOperar && !esTitular && (() => {
+                const permiteRedactarEnEtapa =
+                  !esEstadoConcluido && detalleData.estadoActual !== "EN_FIRMA";
+                const denomTupa = String(
+                  tupaResumen?.denominacion || tupaLegacy.data?.tupa?.denominacion || ""
+                ).toLowerCase();
+                const esTramiteConstancia = denomTupa.includes("constancia");
+                const tiposPermitidosFiltrados = (
+                  contextoDocumentalQuery.data?.tipos_permitidos_area ?? []
+                ).filter((t) => {
+                  if (t.codigo === "CONST" && !esTramiteConstancia) return false;
+                  if (t.codigo === "RES" && !tieneFacultadFirmaResolucion) return false;
+                  if (t.codigo === "INF" && !requiereAtencionTecnica) return false;
+                  return true;
+                });
+                const docsVinculados = contextoDocumentalQuery.data?.documentos_vinculados ?? [];
+                const mostrarSeccion =
+                  permiteRedactarEnEtapa ||
+                  docsVinculados.length > 0 ||
+                  contextoDocumentalQuery.isLoading;
+
+                if (!mostrarSeccion) return null;
+
+                return (
                 <section aria-label="Documentos institucionales vinculados" className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-4">
                   <div className="flex flex-col gap-3 border-b border-slate-100 pb-3">
                     <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-900">
-                          Gestión documental interna
-                        </span>
-                        <h2 className="text-base font-bold text-slate-900">
-                          Documentos Institucionales y Sustento de Actuaciones
-                        </h2>
-                      </div>
+                      <h2 className="text-base font-bold text-slate-900">
+                        Documentos Institucionales del Expediente
+                      </h2>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Redacte o vincule memorandos, informes o proveídos al expediente sin alterar la custodia hasta ejecutar una actuación formal de RutaDoc.
+                        {permiteRedactarEnEtapa
+                          ? "Redacte o vincule los documentos institucionales que correspondan a esta etapa del trámite."
+                          : "Documentos internos emitidos o vinculados durante la tramitación del expediente."}
                       </p>
                     </div>
-                    {!esEstadoConcluido && (contextoDocumentalQuery.data?.tipos_permitidos_area?.length ?? 0) > 0 && (
+                    {permiteRedactarEnEtapa && tiposPermitidosFiltrados.length > 0 && (
                       <div className="flex flex-wrap items-center gap-2">
-                        {(contextoDocumentalQuery.data?.tipos_permitidos_area ?? []).map((t) => (
+                        {tiposPermitidosFiltrados.map((t) => (
                           <button
                             key={t.codigo}
                             type="button"
@@ -3598,13 +3619,7 @@ export default function ExpedienteDetallePage() {
                               });
                               navigate(`/documentos/institucionales/nuevo?${params.toString()}`);
                             }}
-                            className={`rounded-xl px-3 py-1.5 text-xs font-bold transition shadow-xs ${
-                              t.codigo === "PROV"
-                                ? "bg-emerald-700 text-white hover:bg-emerald-800"
-                                : t.codigo === "INF"
-                                  ? "bg-blue-700 text-white hover:bg-blue-800"
-                                  : "bg-indigo-700 text-white hover:bg-indigo-800"
-                            }`}
+                            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition shadow-2xs"
                           >
                             + Redactar {etiquetaExpediente(t.codigo)}
                           </button>
@@ -3613,95 +3628,28 @@ export default function ExpedienteDetallePage() {
                     )}
                   </div>
 
-                  {contextoDocumentalQuery.data?.diagnostico_actor && (
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold text-slate-700">Diagnóstico de Capacidades en Custodia Actual:</span>
-                        <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
-                          contextoDocumentalQuery.data.diagnostico_actor.custodia_activa
-                            ? "bg-emerald-100 text-emerald-900"
-                            : "bg-amber-100 text-amber-900"
-                        }`}>
-                          {contextoDocumentalQuery.data.diagnostico_actor.custodia_activa ? "Con custodia en el área" : "Sin custodia directa"}
-                        </span>
-                        {contextoDocumentalQuery.data.diagnostico_actor.encargatura_activa && (
-                          <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-100 text-blue-900">
-                            Responsabilidad temporal activa en área
-                          </span>
-                        )}
-                        {!contextoDocumentalQuery.data.expediente.vinculado_tupa && (
-                          <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-200 text-slate-800">
-                            Sin vínculo TUPA registrado
-                          </span>
-                        )}
-                      </div>
-                      {contextoDocumentalQuery.data.reglas_actuacion && (
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] pt-0.5">
-                          <span className="font-semibold text-slate-600">Política de sustento por actuación:</span>
-                          {(["DERIVAR", "ENVIAR_A_FIRMA", "ATENDER", "OBSERVAR"] as const).map((accionKey) => {
-                            const reglasAcc = contextoDocumentalQuery.data?.reglas_actuacion?.[accionKey] ?? [];
-                            const modo = reglasAcc.some((r) => r.modo_sustento === "OBLIGATORIO")
-                              ? "OBLIGATORIO"
-                              : reglasAcc.some((r) => r.modo_sustento === "OPCIONAL")
-                                ? "OPCIONAL"
-                                : "NO_REQUIERE";
-                            return (
-                              <span
-                                key={accionKey}
-                                className={`px-2 py-0.5 rounded border font-medium ${
-                                  modo === "OBLIGATORIO"
-                                    ? "bg-amber-50 border-amber-300 text-amber-950"
-                                    : modo === "OPCIONAL"
-                                      ? "bg-white border-slate-200 text-slate-700"
-                                      : "bg-slate-100 border-slate-200 text-slate-500"
-                                }`}
-                              >
-                                {etiquetaExpediente(accionKey)}: {humanizarPoliticaModo(modo)}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      )}
-                      {(() => {
-                        const bloqueadas = contextoDocumentalQuery.data.diagnostico_actor.motivos_bloqueo_actuacion.filter(
-                          (m) => ["DERIVAR", "ENVIAR_A_FIRMA", "ATENDER"].includes(m.actuacion) && !m.habilitado
-                        );
-                        if (bloqueadas.length === 0) return null;
-                        return (
-                          <ul className="space-y-1 text-[11px] text-slate-600 list-disc pl-4">
-                            {bloqueadas.map((b) => (
-                              <li key={b.actuacion}>
-                                <strong className="text-slate-800">{etiquetaExpediente(b.actuacion)}:</strong> {b.motivo}
-                              </li>
-                            ))}
-                          </ul>
-                        );
-                      })()}
-                    </div>
-                  )}
-
-                  {/* Asociar documento institucional autónomo existente al expediente (carga bajo demanda, sin mover custodia FSM) */}
-                  {!esEstadoConcluido && (
+                  {/* Asociar documento institucional autónomo existente al expediente */}
+                  {permiteRedactarEnEtapa && (
                     <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-3 text-xs space-y-2">
                       {!verAsociarDocAutonomo ? (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-slate-600">
-                            ¿Desea respaldar el trámite con un memorando o informe autónomo ya emitido en su unidad?
+                            ¿Desea respaldar el trámite con un documento ya emitido en su unidad?
                           </span>
                           <button
                             type="button"
                             onClick={() => setVerAsociarDocAutonomo(true)}
                             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
                           >
-                            + Asociar documento autónomo existente
+                            + Asociar documento existente
                           </button>
                         </div>
                       ) : documentosAutonomosQuery.isLoading ? (
-                        <p className="text-xs text-slate-500">Consultando documentos autónomos de la unidad...</p>
+                        <p className="text-xs text-slate-500">Consultando documentos disponibles de la unidad...</p>
                       ) : (documentosAutonomosQuery.data?.registros?.filter((d) => d.estado !== "ANULADO").length ?? 0) === 0 ? (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-slate-500 italic">
-                            No hay documentos autónomos disponibles para asociar en este momento.
+                            No hay documentos disponibles para asociar en este momento.
                           </span>
                           <button
                             type="button"
@@ -3714,7 +3662,7 @@ export default function ExpedienteDetallePage() {
                       ) : (
                         <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                           <label htmlFor="vincular-doc-autonomo" className="font-semibold text-slate-700 shrink-0">
-                            Asociar documento autónomo existente:
+                            Asociar documento existente:
                           </label>
                           <select
                             id="vincular-doc-autonomo"
@@ -3722,7 +3670,7 @@ export default function ExpedienteDetallePage() {
                             onChange={(e) => setDocAutonomoSeleccionado(e.target.value)}
                             className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
                           >
-                            <option value="">-- Seleccione un documento autónomo de su unidad --</option>
+                            <option value="">-- Seleccione un documento de su unidad --</option>
                             {(documentosAutonomosQuery.data?.registros ?? [])
                               .filter((d) => d.estado !== "ANULADO")
                               .map((d) => (
@@ -3745,7 +3693,7 @@ export default function ExpedienteDetallePage() {
                                 setDocAutonomoSeleccionado("");
                                 setAvisoVinculacionDoc({
                                   tipo: "ok",
-                                  texto: "Documento asociado al expediente sin modificar su custodia FSM.",
+                                  texto: "Documento asociado correctamente al expediente.",
                                 });
                               } catch (err: unknown) {
                                 setAvisoVinculacionDoc({
@@ -3754,7 +3702,7 @@ export default function ExpedienteDetallePage() {
                                 });
                               }
                             }}
-                            className="shrink-0 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50 transition"
+                            className="shrink-0 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 transition"
                           >
                             {vincularDocumentoMutation.isPending ? "Asociando..." : "Asociar al expediente"}
                           </button>
@@ -3768,8 +3716,9 @@ export default function ExpedienteDetallePage() {
                     </div>
                   )}
 
-                  {contextoDocumentalQuery.data?.sustento_atencion && (() => {
+                  {permiteRedactarEnEtapa && contextoDocumentalQuery.data?.sustento_atencion && (() => {
                     const sa = contextoDocumentalQuery.data.sustento_atencion;
+                    if (!requiereAtencionTecnica && !sa.informe_principal) return null;
                     const estadoVisualOk = sa.actuacion_atencion_registrada && sa.informe_sustento_valido;
                     return (
                     <div
@@ -3777,7 +3726,7 @@ export default function ExpedienteDetallePage() {
                       className={`rounded-xl border p-3.5 text-xs space-y-2 ${
                         estadoVisualOk
                           ? "border-emerald-200 bg-emerald-50/70"
-                          : "border-amber-200 bg-amber-50/70"
+                          : "border-slate-200 bg-slate-50"
                       }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3788,24 +3737,14 @@ export default function ExpedienteDetallePage() {
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                             estadoVisualOk
                               ? "bg-emerald-100 text-emerald-900"
-                              : sa.puede_registrar_atencion_provisional_lab
-                                ? "bg-sky-100 text-sky-900"
-                                : "bg-amber-100 text-amber-900"
+                              : "bg-slate-200 text-slate-800"
                           }`}
                         >
                           {estadoVisualOk
-                            ? "Sustento provisional completo (emisión oficial pendiente)"
-                            : sa.puede_registrar_atencion_provisional_lab
-                              ? "Listo para atención técnica"
-                              : "Atención técnica pendiente"}
+                            ? "Sustento registrado"
+                            : "Atención técnica en curso"}
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-700 leading-relaxed">
-                        Un borrador o informe sin revisión independiente <strong>no registra atención técnica</strong> ni habilita la elevación a firma.
-                        {sa.actuacion_atencion_registrada
-                          ? " La atención técnica ya se encuentra registrada en trazabilidad (emisión oficial sujeta a firma digital e integración académica)."
-                          : " Todavía no se registra la actuación de atención técnica."}
-                      </p>
                       {sa.informe_principal ? (
                         <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-700 space-y-0.5">
                           <div className="font-semibold text-slate-900">
@@ -3819,18 +3758,12 @@ export default function ExpedienteDetallePage() {
                           </div>
                         </div>
                       ) : (
-                        <p className="text-[11px] text-slate-700">
-                          Sin Informe Técnico de atención vinculado y validado para este expediente.
-                        </p>
-                      )}
-                      {sa.informe_principal?.limitacion_datos_academicos && (
-                        <p className="text-[11px] text-amber-900 bg-amber-100/70 border border-amber-200 rounded-md px-2.5 py-1.5">
-                          <strong>Limitación académica declarada:</strong>{" "}
-                          {sa.informe_principal.limitacion_datos_academicos}
+                        <p className="text-[11px] text-slate-600">
+                          Este procedimiento requiere un Informe Técnico antes de elevarlo a firma.
                         </p>
                       )}
                       {sa.bloqueos.length > 0 && (
-                        <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-amber-900">
+                        <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-700">
                           {sa.bloqueos.map((b) => (
                             <li key={b.codigo}>
                               <strong>{ETIQUETAS_BLOQUEO_DOCUCORE[b.codigo] ?? etiquetaExpediente(b.codigo)}:</strong> {b.detalle}
@@ -3838,31 +3771,19 @@ export default function ExpedienteDetallePage() {
                           ))}
                         </ul>
                       )}
-                      {sa.dependencias_pendientes.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 pt-0.5">
-                          {sa.dependencias_pendientes.map((dep) => (
-                            <span
-                              key={dep}
-                              className="px-2 py-0.5 rounded bg-slate-200/80 text-slate-800 text-[10px] font-semibold"
-                            >
-                              Pendiente: {ETIQUETAS_BLOQUEO_DOCUCORE[dep] ?? etiquetaExpediente(dep)}
-                            </span>
-                          ))}
-                        </div>
-                      )}
                     </div>
                     );
                   })()}
 
                   {contextoDocumentalQuery.isLoading ? (
                     <p className="text-xs text-slate-500">Consultando documentos vinculados...</p>
-                  ) : (contextoDocumentalQuery.data?.documentos_vinculados?.length ?? 0) === 0 ? (
+                  ) : docsVinculados.length === 0 ? (
                     <p className="text-xs text-slate-500 italic">
-                      No existen memorandos, informes o proveídos internos vinculados a este expediente todavía.
+                      No existen documentos internos vinculados a este expediente todavía.
                     </p>
                   ) : (
                     <div className="space-y-2.5">
-                      {contextoDocumentalQuery.data?.documentos_vinculados?.map((doc) => (
+                      {docsVinculados.map((doc) => (
                         <div
                           key={doc.documento_interno_id}
                           className="rounded-xl border border-slate-200 p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white hover:bg-slate-50/70 transition"
@@ -3894,7 +3815,7 @@ export default function ExpedienteDetallePage() {
                                 </span>
                               )}
                               <span className="font-mono text-xs font-semibold text-indigo-900">
-                                {doc.numero_documento || (doc.requiere_numeracion ? "Sin numeración" : "Sin correlativo (por política)")}
+                                {doc.numero_documento || (doc.requiere_numeracion ? "Sin numeración" : "Sin correlativo")}
                               </span>
                             </div>
                             <p className="text-xs font-semibold text-slate-900">{doc.asunto}</p>
@@ -3930,7 +3851,8 @@ export default function ExpedienteDetallePage() {
                     </div>
                   )}
                 </section>
-              )}
+                );
+              })()}
 
               {/* 5.6 OBSERVACIONES Y DEVOLUCIONES INTERNAS ENTRE UNIDADES (CIRCUITO B) */}
               {puedeOperar && !esTitular && (
@@ -4492,10 +4414,10 @@ export default function ExpedienteDetallePage() {
                 <span className="text-xl">⚠️</span>
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
-                    Control Anti-Duplicados (Fase 3)
+                    Verificación de pago
                   </span>
                   <h2 id="advertencia-pago-titulo" className="text-base font-bold text-slate-900">
-                    {pasoAdvertencia === 1 ? "Nivel 1: Pago Ya Confirmado" : "Nivel 2: Confirmación de Pago Adicional"}
+                    {pasoAdvertencia === 1 ? "Pago ya confirmado" : "Confirmación de pago adicional"}
                   </h2>
                 </div>
               </div>

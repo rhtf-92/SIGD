@@ -114,20 +114,15 @@ export default function CentroIdiomasFlujoPanel({
 
   // Paso 5A / 5B: SDA emite certificado o cierra NSP
   const [codigoCert, setCodigoCert] = useState(`CERT-CI-${new Date().getFullYear()}-001`);
-  const [selloSda, setSelloSda] = useState("VISTO-ACADEMICO-SDA-LAB");
-  const [resumenCert, setResumenCert] = useState("Certificado demostrativo emitido por Subdirección Académica");
+  const [selloSda, setSelloSda] = useState("VISTO-ACADEMICO-SDA");
+  const [resumenCert, setResumenCert] = useState("Certificado emitido por Subdirección Académica");
   const [motivoNsp, setMotivoNsp] = useState("Declaratoria de improcedencia por inasistencia injustificada (NSP).");
 
-  // Paso 6: Dirección V/B y Firma demostrativa o contingencia física escaneada
+  // Paso 6: Dirección V/B y Firma Digital con Certificado Institucional
   const [vistoBuenoDir, setVistoBuenoDir] = useState(true);
   const [canalDir, setCanalDir] = useState<"DIGITAL" | "PRESENCIAL" | "">("");
-  const [resumenDir, setResumenDir] = useState("Visto Bueno y emisión demostrativa completada por Dirección General");
-  const [usarEscaneoContingencia, setUsarEscaneoContingencia] = useState(false);
-  const [pdfEscaneadoB64, setPdfEscaneadoB64] = useState<string | null>(null);
-  const [nombreArchivoEscaneado, setNombreArchivoEscaneado] = useState<string | null>(null);
-  const [motivoContingenciaFirma, setMotivoContingenciaFirma] = useState(
-    "Estación sin lector HID 4510 / Bit4id activo; se adjunta certificado escaneado con firma y sello físico real."
-  );
+  const [resumenDir, setResumenDir] = useState("Visto Bueno y emisión del Certificado de Inglés aprobados por Dirección General");
+  const [passwordDir, setPasswordDir] = useState("");
 
   // Paso 7: Entrega / Notificación
   const [dniReceptor, setDniReceptor] = useState("");
@@ -835,7 +830,7 @@ export default function CentroIdiomasFlujoPanel({
                   {
                     codigo_certificado: codigoCert.trim(),
                     sello_firma_sda: selloSda.trim(),
-                    resultado_resumen: resumenCert.trim() || "Certificado demostrativo emitido por SDA",
+                    resultado_resumen: resumenCert.trim() || "Certificado emitido por SDA",
                   },
                   "Certificado emitido por Subdirección Académica y elevado a Dirección General.",
                   "No se pudo emitir el certificado."
@@ -844,7 +839,7 @@ export default function CentroIdiomasFlujoPanel({
               className="rounded-xl border border-slate-200 p-3.5 space-y-2.5 text-xs"
             >
               <h3 className="font-bold text-slate-900 uppercase">
-                Paso 5A — Emitir Certificado Demostrativo y Elevar a Dirección (SDA)
+                Paso 5A — Emitir Certificado y Elevar a Dirección (SDA)
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
@@ -874,7 +869,7 @@ export default function CentroIdiomasFlujoPanel({
                 disabled={enviando}
                 className="rounded-lg bg-emerald-700 px-3.5 py-1.5 font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
               >
-                Emitir Certificado Demostrativo y Elevar a Dirección
+                Emitir Certificado y Elevar a Dirección
               </button>
             </form>
           )}
@@ -915,42 +910,73 @@ export default function CentroIdiomasFlujoPanel({
 
           {puedeVisarDireccion && (
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                if (usarEscaneoContingencia && !pdfEscaneadoB64) {
-                  setErrorAccion("Adjunte el archivo PDF escaneado con firma/sello físico antes de confirmar.");
+                if (!vistoBuenoDir) {
+                  setErrorAccion("Debe marcar el Visto Bueno (V/B) para aprobar la emisión.");
                   return;
                 }
-                void ejecutarAccion(
-                  "direccion/visar-y-firmar",
-                  {
-                    visto_bueno: vistoBuenoDir,
-                    canal_entrega: (canalDir || flujo.canalEntrega || "DIGITAL") as "DIGITAL" | "PRESENCIAL",
-                    resultado_resumen: resumenDir.trim() || "Visto Bueno completado por Dirección General",
-                    ...(usarEscaneoContingencia && pdfEscaneadoB64
-                      ? {
-                          pdf_escaneado_b64: pdfEscaneadoB64,
-                          nombre_archivo: nombreArchivoEscaneado || undefined,
-                          motivo_contingencia_firma: motivoContingenciaFirma.trim() || undefined,
-                        }
-                      : {}),
-                  },
-                  usarEscaneoContingencia
-                    ? "Visto Bueno y certificado físico escaneado registrados por Dirección General."
-                    : "Visto Bueno y documento demostrativo registrados por Dirección General.",
-                  "No se pudo visar y emitir el certificado en Dirección."
-                );
+                if (!flujo.firmaDigitalCvd && !passwordDir.trim()) {
+                  setErrorAccion("Ingresa tu contraseña de sesión para autorizar la firma digital institucional.");
+                  return;
+                }
+                setErrorAccion(null);
+                setMensajeOk(null);
+                setEnviando(true);
+                try {
+                  let docFirmadoId = flujo.firmaDigitalDocumentoId || undefined;
+                  let cvdFirmado = flujo.firmaDigitalCvd || undefined;
+
+                  if (!cvdFirmado) {
+                    const resFirma = await apiClient.post<{
+                      ok: boolean;
+                      documentoId: string;
+                      cvd: string;
+                    }>("/api/v1/firma/dnie/firmar-institucional", {
+                      expedienteId,
+                      password: passwordDir,
+                    });
+                    docFirmadoId = resFirma.data.documentoId;
+                    cvdFirmado = resFirma.data.cvd;
+                    setPasswordDir("");
+                  }
+
+                  await apiClient.post(
+                    `/api/v1/expedientes/${encodeURIComponent(expedienteId)}/flujo-certificado/direccion/visar-y-firmar`,
+                    {
+                      visto_bueno: vistoBuenoDir,
+                      canal_entrega: (canalDir || flujo.canalEntrega || "DIGITAL") as "DIGITAL" | "PRESENCIAL",
+                      resultado_resumen:
+                        resumenDir.trim() || "Visto Bueno y emisión del Certificado de Inglés aprobados por Dirección General",
+                      ...(docFirmadoId ? { documento_firmado_id: docFirmadoId } : {}),
+                      ...(cvdFirmado ? { cvd: cvdFirmado } : {}),
+                    }
+                  );
+
+                  setMensajeOk("Visto Bueno y Certificado firmado digitalmente por Dirección General.");
+                  await queryClient.invalidateQueries({ queryKey: ["rutadoc", expedienteId, "flujo-certificado"] });
+                  await queryClient.invalidateQueries({ queryKey: ["rutadoc", expedienteId, "resumen"] });
+                  await queryClient.invalidateQueries({ queryKey: ["rutadoc", expedienteId] });
+                } catch (err: any) {
+                  setErrorAccion(
+                    err?.response?.data?.message ||
+                      err?.response?.data?.detail ||
+                      "No se pudo firmar y emitir el certificado en Dirección."
+                  );
+                } finally {
+                  setEnviando(false);
+                }
               }}
-              className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3.5 space-y-2.5 text-xs"
+              className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3 text-xs"
             >
-              <h3 className="font-bold text-emerald-950 uppercase">
-                Paso 6 — Visto Bueno (V/B) y Firma / Contingencia Escaneada (Dirección General)
-              </h3>
-              <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-2">
-                {esModoLaboratorio()
-                  ? "Sin lector HID 4510 / Bit4id activo puede activar la contingencia para adjuntar el certificado escaneado con firma y sello real; de lo contrario, el modo laboratorio genera el PDF demostrativo con marca SIN VALIDEZ OFICIAL."
-                  : "Si no dispone de lector de DNIe activo para firma digital directa, puede utilizar la contingencia para adjuntar el certificado escaneado con firma y sello institucional."}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-bold text-slate-900 uppercase">
+                  Paso 6 — Visto Bueno y Firma Digital (Dirección General)
+                </h3>
+                <span className="rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                  Certificado Institucional
+                </span>
+              </div>
               <div className="flex flex-wrap items-center gap-4">
                 <label className="flex items-center gap-2 font-semibold text-slate-800">
                   <input
@@ -970,57 +996,17 @@ export default function CentroIdiomasFlujoPanel({
                   <option value="PRESENCIAL">Canal Presencial</option>
                 </select>
               </div>
-              <label className="flex items-center gap-2 font-semibold text-slate-800">
-                <input
-                  type="checkbox"
-                  checked={usarEscaneoContingencia}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setUsarEscaneoContingencia(checked);
-                    if (!checked) {
-                      setPdfEscaneadoB64(null);
-                      setNombreArchivoEscaneado(null);
-                    }
-                  }}
-                />
-                Contingencia sin lector HID/Bit4id: adjuntar PDF escaneado con firma y sello real
-              </label>
-              {usarEscaneoContingencia && (
-                <div className="rounded-lg border border-emerald-300 bg-white p-2.5 space-y-2">
+              {!flujo.firmaDigitalCvd && (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Contraseña de sesión para autorizar la firma digital
+                  </label>
                   <input
-                    type="file"
-                    accept="application/pdf,.pdf"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) {
-                        setPdfEscaneadoB64(null);
-                        setNombreArchivoEscaneado(null);
-                        return;
-                      }
-                      if (file.size > 15 * 1024 * 1024) {
-                        setErrorAccion("El PDF escaneado supera el límite de 15 MB.");
-                        return;
-                      }
-                      setNombreArchivoEscaneado(file.name);
-                      const reader = new FileReader();
-                      reader.onload = () => {
-                        const result = typeof reader.result === "string" ? reader.result : "";
-                        setPdfEscaneadoB64(result || null);
-                      };
-                      reader.readAsDataURL(file);
-                    }}
-                    className="block w-full text-[11px] text-slate-700"
-                  />
-                  {nombreArchivoEscaneado && (
-                    <p className="text-[11px] text-emerald-800 font-medium">
-                      Archivo seleccionado: {nombreArchivoEscaneado}
-                    </p>
-                  )}
-                  <input
-                    type="text"
-                    value={motivoContingenciaFirma}
-                    onChange={(e) => setMotivoContingenciaFirma(e.target.value)}
-                    placeholder="Motivo de contingencia (mín. 5 caracteres)"
+                    type="password"
+                    value={passwordDir}
+                    onChange={(e) => setPasswordDir(e.target.value)}
+                    placeholder="Ingresa tu contraseña de SIGD"
+                    autoComplete="current-password"
                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
                   />
                 </div>
@@ -1033,12 +1019,10 @@ export default function CentroIdiomasFlujoPanel({
               />
               <button
                 type="submit"
-                disabled={enviando || !vistoBuenoDir || (usarEscaneoContingencia && !pdfEscaneadoB64)}
-                className="rounded-lg bg-emerald-700 px-3.5 py-1.5 font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                disabled={enviando || !vistoBuenoDir || (!flujo.firmaDigitalCvd && !passwordDir.trim())}
+                className="rounded-lg bg-emerald-700 px-4 py-2 font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
               >
-                {usarEscaneoContingencia
-                  ? "Otorgar V/B y Registrar Certificado Escaneado"
-                  : "Otorgar V/B y Generar Certificado"}
+                {enviando ? "Firmando y emitiendo..." : "Otorgar V/B y Firmar Certificado"}
               </button>
             </form>
           )}

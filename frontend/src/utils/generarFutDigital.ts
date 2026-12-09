@@ -329,34 +329,24 @@ function dibujarCabeceraTituloYRecepcion(
       color: COLOR_GRIS_OSCURO,
     });
   } else {
-    // Tarjeta minimalista de Cargo Digital en el FUT
+    // Tarjeta minimalista y plana de Cargo Digital en el FUT
     const navyColor = rgb(0.06, 0.16, 0.31);
-    const acentoAzul = rgb(0.08, 0.28, 0.56);
-    const bordeCard = rgb(0.75, 0.79, 0.85);
     const bordeSuave = rgb(0.82, 0.85, 0.89);
-    const fondoCard = rgb(0.975, 0.982, 0.992);
     const estadoPago = datos.estadoPago ?? (datos.montoPago && datos.montoPago > 0 ? 'PENDIENTE' : 'GRATUITO');
     const payH = 18;
     const cardH = Math.max(boxH, 76);
     const cardYBottom = ctx.y - cardH;
-    const infoX = boxX + 10.5;
-    const infoMaxW = mesaW - 18;
+    const infoX = boxX + 8.5;
+    const infoMaxW = mesaW - 16;
 
     ctx.page.drawRectangle({
       x: boxX,
       y: cardYBottom,
       width: mesaW,
       height: cardH,
-      color: fondoCard,
-      borderColor: bordeCard,
+      color: rgb(1, 1, 1),
+      borderColor: bordeSuave,
       borderWidth: 0.6,
-    });
-    ctx.page.drawRectangle({
-      x: boxX,
-      y: cardYBottom + payH,
-      width: 3.5,
-      height: cardH - payH,
-      color: acentoAzul,
     });
 
     dibujarTextoSeguro(ctx.page, 'CARGO DIGITAL · MESA DE PARTES', {
@@ -390,23 +380,11 @@ function dibujarCabeceraTituloYRecepcion(
     );
 
     const payY = cardYBottom + 0.6;
-    const payX = boxX + 3.5;
-    const payW = mesaW - 4.1;
-    const payColor =
-      estadoPago === 'PAGADO'
-        ? rgb(0.925, 0.992, 0.961)
-        : estadoPago === 'PENDIENTE'
-          ? rgb(1.0, 0.984, 0.922)
-          : rgb(0.945, 0.961, 0.976);
-    const barColor =
-      estadoPago === 'PAGADO'
-        ? rgb(0.02, 0.59, 0.41)
-        : estadoPago === 'PENDIENTE'
-          ? rgb(0.85, 0.47, 0.02)
-          : acentoAzul;
+    const payX = boxX + 0.6;
+    const payW = mesaW - 1.2;
     const payTexto =
       estadoPago === 'PAGADO'
-        ? 'PAGO VERIFICADO · TESORERÍA'
+        ? 'Pago verificado · Tesorería'
         : estadoPago === 'PENDIENTE'
           ? `Pago pendiente en Tesorería${datos.montoPago ? ` · S/ ${Number(datos.montoPago).toFixed(2)}` : ''}`
           : 'Trámite gratuito · Sin derecho de pago';
@@ -415,20 +393,18 @@ function dibujarCabeceraTituloYRecepcion(
         ? rgb(0.02, 0.37, 0.27)
         : estadoPago === 'PENDIENTE'
           ? rgb(0.57, 0.25, 0.05)
-          : COLOR_GRIS_OSCURO;
+          : COLOR_GRIS_MEDIO;
 
-    ctx.page.drawRectangle({ x: payX, y: payY, width: payW, height: payH, color: payColor });
-    ctx.page.drawRectangle({ x: boxX, y: payY - 0.6, width: 3.5, height: payH + 0.6, color: barColor });
     ctx.page.drawLine({
-      start: { x: payX, y: payY + payH },
-      end: { x: payX + payW, y: payY + payH },
-      thickness: 0.5,
+      start: { x: payX + 6, y: payY + payH },
+      end: { x: payX + payW - 6, y: payY + payH },
+      thickness: 0.45,
       color: bordeSuave,
     });
-    dibujarTextoSeguro(ctx.page, ajustarTextoAlAncho(payTexto, ctx.fontBold, 6.1, payW - 14), {
-      x: payX + 6.5,
+    dibujarTextoSeguro(ctx.page, ajustarTextoAlAncho(payTexto, ctx.fontBold, 6.0, payW - 16), {
+      x: payX + 8,
       y: payY + 6.3,
-      size: 6.1,
+      size: 6.0,
       font: ctx.fontBold,
       color: textColor,
     });

@@ -1040,11 +1040,12 @@ export class TupaRequisitosService {
       let estado: EstadoValidacionRequisito = 'PENDIENTE';
       let cumplido = false;
 
-      // Requisito FINANCIERO: derivar autoritativamente si existe pago institucional confirmado/pagado
+      // Requisito FINANCIERO o de emisión de comprobante (B/V): derivar autoritativamente si existe pago institucional confirmado
       const tienePagoEnEvidencias = evids.some(
         (e) => e.ordenPago && (e.ordenPago.estado === 'CONFIRMADO' || e.ordenPago.estado === 'PAGADO'),
       );
-      if (req.tipoRequisito === 'FINANCIERO' && (pagoInstitucionalValido || tienePagoEnEvidencias)) {
+      const esRequisitoEmisionBv = /emisi[oó]n\s+de\s+(la\s+)?b\s*\/?\s*v|boleta\s+de\s+venta/i.test(req.nombre);
+      if ((req.tipoRequisito === 'FINANCIERO' || esRequisitoEmisionBv) && (pagoInstitucionalValido || tienePagoEnEvidencias)) {
         estado = 'VALIDADO';
         cumplido = true;
         satisfechos += 1;

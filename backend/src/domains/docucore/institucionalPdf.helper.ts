@@ -117,17 +117,11 @@ export function dibujarCabeceraSobriaInstitucionalPdf(params: ParamsCabeceraSobr
   page.drawLine({
     start: { x: margenX, y },
     end: { x: anchoPage - margenX, y },
-    thickness: 1.5,
-    color: negro,
-  });
-  page.drawLine({
-    start: { x: margenX, y: y - 3 },
-    end: { x: anchoPage - margenX, y: y - 3 },
-    thickness: 0.5,
+    thickness: 0.75,
     color: bordeSobrio,
   });
 
-  return { nextY: y - 3 };
+  return { nextY: y };
 }
 
 /**

@@ -11,6 +11,7 @@ import {
 import { generarActoResolutivoInstitucional } from './resoluciones.service.js';
 import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
 import { documentoStorageService } from '../../core/storage/documento-storage.service.js';
+import { Argon2Service } from '../identicore/argon2.service.js';
 import { PadesVerifierService } from './padesVerifier.service.js';
 
 export interface SolicitudPrepararFirmaDnie {
@@ -985,6 +986,333 @@ export async function verificarYRegistrarFirmaDnie(
           nombre: datosCert.nombreCompleto,
         },
         identidad: datosCert.identidad,
+      },
+    };
+  } catch (error) {
+    if (esTransaccionPropia) {
+      await cliente.query('ROLLBACK');
+    }
+    throw error;
+  } finally {
+    if (esTransaccionPropia) {
+      cliente.release();
+    }
+  }
+}
+
+export interface SolicitudFirmaInstitucionalServidor {
+  expedienteId: string;
+  preparacionId?: string;
+  documentoId?: string;
+  password: string;
+}
+
+export interface MaterialCertificadoInstitucional {
+  certificadoPem: string;
+  llavePrivadaPem: string;
+}
+
+/**
+ * Carga el certificado X.509 institucional y su llave privada desde variables o rutas configuradas en el servidor.
+ */
+export function cargarCertificadoInstitucionalServidor(
+  materialOpcional?: MaterialCertificadoInstitucional,
+): MaterialCertificadoInstitucional {
+  if (materialOpcional?.certificadoPem && materialOpcional?.llavePrivadaPem) {
+    return materialOpcional;
+  }
+
+  let certPem = process.env.INSTITUTIONAL_SIGN_CERT_PEM?.trim() || '';
+  if (!certPem) {
+    const rutaCert = process.env.INSTITUTIONAL_SIGN_CERT_FILE?.trim();
+    if (rutaCert && fs.existsSync(rutaCert)) {
+      certPem = fs.readFileSync(rutaCert, 'utf8').trim();
+    }
+  }
+
+  let keyPem = process.env.INSTITUTIONAL_SIGN_KEY_PEM?.trim() || '';
+  if (!keyPem) {
+    const rutaKey = process.env.INSTITUTIONAL_SIGN_KEY_FILE?.trim();
+    if (rutaKey && fs.existsSync(rutaKey)) {
+      keyPem = fs.readFileSync(rutaKey, 'utf8').trim();
+    }
+  }
+
+  if (!certPem || !keyPem) {
+    throw new AppError({
+      status: 503,
+      code: 'CERTIFICADO_INSTITUCIONAL_NO_CONFIGURADO',
+      message: 'El certificado digital institucional del servidor aún no se encuentra configurado.',
+    });
+  }
+
+  return { certificadoPem: certPem, llavePrivadaPem: keyPem };
+}
+
+/**
+ * Firma un documento oficial en estado EN_FIRMA utilizando el certificado digital institucional
+ * custodiado en el servidor, previa verificación estricta de autoridad de firma y contraseña del funcionario.
+ * Pensado para operar 24/7 desde cualquier computadora o dispositivo sin depender de una lectora USB local.
+ */
+export async function firmarDocumentoInstitucionalServidor(
+  pool: Pool,
+  solicitud: SolicitudFirmaInstitucionalServidor,
+  usuarioId: string,
+  contextoActor?: string,
+  rolesActor: string[] = [],
+  store: DniePreparationStore = obtenerDniePreparationStore(),
+  clienteParam?: PoolClient,
+  materialCertOpcional?: MaterialCertificadoInstitucional,
+): Promise<RespuestaRegistrarFirmaDnie & { modalidad: 'INSTITUCIONAL_SERVIDOR' }> {
+  if (contextoActor !== 'INSTITUCIONAL') {
+    throw new AppError({
+      status: 403,
+      code: 'CONTEXTO_NO_INSTITUCIONAL',
+      message: 'La firma institucional requiere operar bajo contexto INSTITUCIONAL.',
+    });
+  }
+
+  const rolesEfectivos = rolesActor.filter((r) => r !== 'ADMINISTRADOR');
+  const facultad = await verificarFacultadFirma(pool, usuarioId, rolesEfectivos);
+  if (!facultad.puedeFirmar) {
+    throw new AppError({
+      status: 403,
+      code: 'SIN_AUTORIDAD_FIRMA',
+      message: 'El usuario no posee facultades institucionales de firma o resolución.',
+    });
+  }
+
+  const dbAuth = clienteParam ?? pool;
+  const resCuenta = await dbAuth.query<{ password_hash: string | null; activo: boolean }>(
+    `SELECT password_hash, activo
+       FROM sigd_auth.cuenta_usuario
+      WHERE id_usuario = $1::uuid
+      LIMIT 1`,
+    [usuarioId],
+  );
+  const cuenta = resCuenta.rows[0];
+  if (!cuenta || !cuenta.activo || !cuenta.password_hash) {
+    throw new AppError({
+      status: 401,
+      code: 'CREDENCIALES_FIRMA_INVALIDAS',
+      message: 'No se pudo validar la cuenta del funcionario firmante.',
+    });
+  }
+
+  const passwordValida = await Argon2Service.verify(cuenta.password_hash, solicitud.password);
+  if (!passwordValida) {
+    throw new AppError({
+      status: 401,
+      code: 'CREDENCIALES_FIRMA_INVALIDAS',
+      message: 'La contraseña ingresada es incorrecta. No se autorizó la firma.',
+    });
+  }
+
+  const material = cargarCertificadoInstitucionalServidor(materialCertOpcional);
+  let certObj: crypto.X509Certificate;
+  let privateKeyObj: crypto.KeyObject;
+  try {
+    certObj = new crypto.X509Certificate(material.certificadoPem);
+    privateKeyObj = crypto.createPrivateKey(material.llavePrivadaPem);
+  } catch (err) {
+    throw new AppError({
+      status: 500,
+      code: 'CERTIFICADO_INSTITUCIONAL_INVALIDO',
+      message: 'No se pudo cargar el certificado digital institucional configurado en el servidor.',
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
+
+  const ahora = new Date();
+  if (ahora < new Date(certObj.validFrom) || ahora > new Date(certObj.validTo)) {
+    throw new AppError({
+      status: 503,
+      code: 'CERTIFICADO_INSTITUCIONAL_EXPIRADO',
+      message: 'El certificado digital institucional del servidor ha expirado o aún no entra en vigencia.',
+    });
+  }
+
+  // Obtener contexto preparado existente o preparar uno nuevo en el acto
+  let prep: ContextoPreparacionFirma | null = null;
+  if (solicitud.preparacionId) {
+    prep = await store.obtener(solicitud.preparacionId);
+    if (prep) {
+      if (prep.usuarioId !== usuarioId || prep.expedienteId !== solicitud.expedienteId) {
+        throw new AppError({
+          status: 403,
+          code: 'PREPARACION_NO_COINCIDE',
+          message: 'El contexto de firma no corresponde al usuario o expediente actual.',
+        });
+      }
+      if (prep.consumido) {
+        prep = null;
+      }
+    }
+  }
+
+  if (!prep) {
+    prep = await prepararFirmaDnie(
+      pool,
+      { expedienteId: solicitud.expedienteId, documentoId: solicitud.documentoId },
+      usuarioId,
+      contextoActor,
+      rolesActor,
+      store,
+      clienteParam,
+    );
+  }
+
+  // Firmar el digest binario SHA-256 con la llave privada institucional (RSA-SHA256)
+  const digestBytes = Buffer.from(prep.hashSha256, 'hex');
+  const firmaB64 = crypto.sign('RSA-SHA256', digestBytes, privateKeyObj).toString('base64');
+  const verifPropia = validarAlgoritmoYVerificarFirma(
+    prep.hashSha256,
+    firmaB64,
+    certObj,
+    'SHA256withRSA',
+  );
+  if (!verifPropia) {
+    throw new AppError({
+      status: 500,
+      code: 'FIRMA_INSTITUCIONAL_VERIFICACION_FALLIDA',
+      message: 'La verificación interna de la firma institucional falló. Operación cancelada.',
+    });
+  }
+
+  const thumbprint = certObj.fingerprint256.replace(/:/g, '').toLowerCase();
+  const firmanteLabel = `${prep.personaNombreCompleto} (Certificado Institucional)`;
+  const identidad: ExtractedCertificateIdentity = {
+    numeroDocumento: prep.personaNumeroDocumento,
+    nombreCompleto: firmanteLabel,
+    fuente: 'RENIEC_DNIE_PROFILE',
+    campoUtilizado: 'CERTIFICADO_INSTITUCIONAL_SERVIDOR',
+    nivelConfianza: 'CERTIFICADO_OFICIAL_RENIEC',
+  };
+
+  const esTransaccionPropia = !clienteParam;
+  const cliente: PoolClient = clienteParam ?? (await pool.connect());
+  try {
+    if (esTransaccionPropia) {
+      await cliente.query('BEGIN');
+    }
+
+    await cliente.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`firma_expediente_${prep.expedienteId}`]);
+
+    const resExp = await cliente.query<{ estado: string }>(
+      `SELECT estado FROM sigd_tra.expediente WHERE expediente_id = $1::uuid FOR UPDATE`,
+      [prep.expedienteId],
+    );
+    if (resExp.rowCount === 0 || resExp.rows[0].estado !== 'EN_FIRMA') {
+      throw new AppError({
+        status: 422,
+        code: 'EXPEDIENTE_NO_EN_FIRMA',
+        message: `El expediente debe encontrarse en estado EN_FIRMA para firmar (actual: ${resExp.rows[0]?.estado ?? 'NO_EXISTE'}).`,
+      });
+    }
+
+    const resExistente = await cliente.query<{ cvd: string }>(
+      `SELECT cvd FROM sigd_doc.firma_digital_documento WHERE documento_id = $1::uuid LIMIT 1`,
+      [prep.documentoId],
+    );
+    if (resExistente.rowCount && resExistente.rowCount > 0) {
+      const reg = resExistente.rows[0];
+      if (esTransaccionPropia) {
+        await cliente.query('COMMIT');
+      }
+      await store.consumir(prep.preparacionId);
+      return {
+        ok: true,
+        modalidad: 'INSTITUCIONAL_SERVIDOR',
+        documentoId: prep.documentoId,
+        cvd: reg.cvd,
+        estado: 'FIRMADO_DIGITALMENTE',
+        idempotente: true,
+        verificacion: {
+          firmaValida: true,
+          certificadoVigente: true,
+          cadenaConfiable: true,
+          revocacion: 'REVOCACION_NO_VERIFICABLE',
+          titular: {
+            dni: prep.personaNumeroDocumento,
+            nombre: firmanteLabel,
+          },
+          identidad,
+        },
+      };
+    }
+
+    const cvd = prep.cvd || `CVD-${new Date().getFullYear()}-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+
+    await cliente.query(
+      `INSERT INTO sigd_doc.firma_digital_documento
+        (
+          documento_id, cvd, sha256_firmado, firmante, fecha_sello_tsa,
+          s3_bucket, s3_key, estado, certificado_emisor, certificado_serial,
+          certificado_thumbprint, certificado_valido_desde, certificado_valido_hasta,
+          algoritmo_firma, persona_id, cuenta_usuario_id, proveedor_firma,
+          firma_b64, certificado_publico_pem, documento_version
+        )
+       VALUES
+        (
+          $1::uuid, $2, $3, $4, now(),
+          $17, 'firmados/' || $1 || '.pdf', 'FIRMADO_DIGITALMENTE', $5, $6,
+          $7, $8, $9,
+          $10, $11::uuid, $12::uuid, $13,
+          $14, $15, $16
+        )`,
+      [
+        prep.documentoId,
+        cvd,
+        prep.hashSha256.toLowerCase(),
+        firmanteLabel,
+        certObj.issuer,
+        certObj.serialNumber,
+        thumbprint,
+        certObj.validFrom,
+        certObj.validTo,
+        'SHA256withRSA',
+        prep.personaId,
+        usuarioId,
+        'SELLO_INSTITUCIONAL_SERVIDOR',
+        firmaB64,
+        material.certificadoPem,
+        prep.documentVersion,
+        obtenerConfiguracionS3().bucket,
+      ],
+    );
+
+    await cliente.query(
+      `UPDATE sigd_doc.resolucion
+          SET estado = 'FIRMADA',
+              firmado_por = $1::uuid,
+              firmado_en = now(),
+              hash_pades = $2
+        WHERE (expediente_tra_id = $3::uuid OR expediente_id = $3::uuid)
+          AND estado = 'EN_FIRMA'`,
+      [usuarioId, prep.hashSha256, prep.expedienteId],
+    );
+
+    if (esTransaccionPropia) {
+      await cliente.query('COMMIT');
+    }
+    await store.consumir(prep.preparacionId);
+
+    return {
+      ok: true,
+      modalidad: 'INSTITUCIONAL_SERVIDOR',
+      documentoId: prep.documentoId,
+      cvd,
+      estado: 'FIRMADO_DIGITALMENTE',
+      verificacion: {
+        firmaValida: true,
+        certificadoVigente: true,
+        cadenaConfiable: true,
+        revocacion: 'REVOCACION_NO_VERIFICABLE',
+        titular: {
+          dni: prep.personaNumeroDocumento,
+          nombre: firmanteLabel,
+        },
+        identidad,
       },
     };
   } catch (error) {

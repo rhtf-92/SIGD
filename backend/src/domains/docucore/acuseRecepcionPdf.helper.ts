@@ -84,21 +84,15 @@ export async function renderizarAcuseRecepcionInternaA4(
       value: `${datos.areaReceptoraNombre} (${datos.areaReceptoraCodigo})`,
     },
     {
-      label: 'Receptor Autenticado',
-      value: `${datos.receptorNombre} · Cargo: ${datos.receptorCargo} · Rol: ${datos.receptorRol}`,
+      label: 'Receptor',
+      value:
+        datos.receptorCargo && datos.receptorCargo !== 'Personal de recepción'
+          ? `${datos.receptorNombre} (${datos.receptorCargo})`
+          : datos.receptorNombre,
     },
     {
       label: 'Fecha y Hora de Recepción',
       value: formatearFechaLima(datos.fechaHoraRecepcionIso),
-    },
-    {
-      label: 'Transición de Estado RutaDoc',
-      value: `${datos.estadoAnterior} -> ${datos.estadoNuevo}`,
-    },
-    {
-      label: 'ID Movimiento Recepción',
-      value: datos.movimientoRecepcionId,
-      mono: true,
     },
   ]);
 
@@ -113,8 +107,8 @@ export async function renderizarAcuseRecepcionInternaA4(
     {
       label: 'Remitente de la Derivación',
       value: datos.remitenteNombre
-        ? `${datos.remitenteNombre}${datos.remitenteCargo ? ` · ${datos.remitenteCargo}` : ''}${datos.remitenteRol ? ` · Rol: ${datos.remitenteRol}` : ''}`
-        : 'Operador de unidad remitente',
+        ? `${datos.remitenteNombre}${datos.remitenteCargo && datos.remitenteCargo !== 'Personal Institucional' ? ` (${datos.remitenteCargo})` : ''}`
+        : 'Responsable de unidad remitente',
     },
     {
       label: 'Fecha y Hora de Derivación',
@@ -122,17 +116,12 @@ export async function renderizarAcuseRecepcionInternaA4(
     },
     {
       label: 'Proveído Asociado',
-      value: datos.proveidoNumero || 'Sin documento de proveído emitido',
+      value: datos.proveidoNumero || 'Sin proveído asociado',
       highlight: Boolean(datos.proveidoNumero),
     },
     {
       label: 'Asunto del Proveído',
       value: datos.proveidoAsunto || 'Derivación interna de expediente',
-    },
-    {
-      label: 'SHA-256 del Proveído',
-      value: datos.proveidoSha256 || 'No aplica',
-      mono: true,
     },
     ...(datos.observacionRecepcion
       ? [{ label: 'Observación de Recepción', value: datos.observacionRecepcion }]
@@ -154,10 +143,9 @@ export async function renderizarAcuseRecepcionInternaA4(
   }
 
   builder.drawNoticeBox(
-    'EVIDENCIA INMUTABLE DE RECEPCIÓN INTERNA',
+    'CONSTANCIA DE RECEPCIÓN INTERNA',
     [
-      `El presente acuse acredita que el expediente ${datos.expedienteCut} y su proveído de derivación fueron puestos a disposición y formalmente recepcionados por ${datos.receptorNombre} en ${datos.areaReceptoraNombre}.`,
-      'Registro generado electrónicamente por SIGD (bitácora WORM de entregas internas y movimientos RutaDoc). No constituye firma digital PKI RENIEC.',
+      `El presente acuse acredita que el expediente ${datos.expedienteCut} y su documentación adjunta fueron recepcionados por ${datos.receptorNombre} en ${datos.areaReceptoraNombre}.`,
     ],
     'legal',
   );

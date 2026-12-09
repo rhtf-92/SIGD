@@ -12,6 +12,7 @@ import {
   descargarPdfPreparadoDnie,
   DnieTrustStore,
   esModoLabCualquierDniHabilitado,
+  firmarDocumentoInstitucionalServidor,
   prepararFirmaDnie,
   validarAlgoritmoYVerificarFirma,
   verificarYRegistrarFirmaDnie,
@@ -64,6 +65,13 @@ const esquemaRegistrarPdfExterno = z.object({
   expedienteId: z.string().uuid(),
   documentoId: z.string().uuid(),
   pdfFirmadoB64: z.string().min(50),
+});
+
+const esquemaFirmarInstitucional = z.object({
+  expedienteId: z.string().uuid(),
+  preparacionId: z.string().uuid().optional(),
+  documentoId: z.string().uuid().optional(),
+  password: z.string().min(1, 'Debe ingresar su contraseña para autorizar la firma institucional.'),
 });
 
 function esLaboratorioHardwareLocal(): boolean {
@@ -169,6 +177,35 @@ export function crearRouterDnieFirma(pool: Pool, prepStore?: DniePreparationStor
         datos,
         actor.idUsuario,
         actor.contexto,
+        prepStore,
+      );
+
+      res.status(201).json(resultado);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /**
+   * POST /api/v1/firma/dnie/firmar-institucional
+   * Firma digital en el servidor con certificado institucional (previa verificación de contraseña y facultad).
+   */
+  router.post('/firmar-institucional', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const actor = await autenticarActorDocuCore(pool, req, { requiereFacultadFirma: true });
+      setUsuarioId(actor.idUsuario);
+
+      const datos = esquemaFirmarInstitucional.parse(req.body);
+      await validarCustodiaYEstadoExpediente(pool, actor, datos.expedienteId, {
+        exigirEstadoEnFirma: true,
+      });
+
+      const resultado = await firmarDocumentoInstitucionalServidor(
+        pool,
+        datos,
+        actor.idUsuario,
+        actor.contexto,
+        actor.roles,
         prepStore,
       );
 

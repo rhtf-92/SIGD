@@ -145,9 +145,9 @@ describe('SIGD 2026 — FASE 3: Devoluciones, Sobrepagos y Prevención de Pagos 
     fireEvent.click(btnPagoAdic);
 
     // El flujo directo también debe comenzar por la primera advertencia.
-    expect(await screen.findByText(/Nivel 1: Pago Ya Confirmado/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Pago ya confirmado/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Deseo solicitar un Pago Adicional/i }));
-    expect(await screen.findByText(/Nivel 2: Confirmación de Pago Adicional/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Confirmación de pago adicional/i)).toBeInTheDocument();
     expect(screen.getByText(/Está a punto de emitir una orden de PAGO ADICIONAL/i)).toBeInTheDocument();
 
     const textarea = screen.getByPlaceholderText(/Ingrese la causal formal de la orden de pago adicional/i);

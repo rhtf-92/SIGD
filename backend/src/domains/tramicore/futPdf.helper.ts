@@ -261,77 +261,53 @@ function dibujarFranjaEstadoPagoSelloFut(opts: {
 }): void {
   const { page, x, y, width, height, fontRegular, fontBold, estadoPago, montoPago, codigoRecibo, fechaPago } = opts;
 
+  page.drawRectangle({
+    x,
+    y,
+    width,
+    height,
+    color: COLOR_BLANCO,
+  });
+  page.drawLine({
+    start: { x: x + 6, y: y + height },
+    end: { x: x + width - 6, y: y + height },
+    thickness: 0.45,
+    color: COLOR_BORDE_SUAVE,
+  });
+
+  const maxW = width - 16;
+
   if (estadoPago === 'PAGADO') {
-    page.drawRectangle({
-      x,
-      y,
-      width,
-      height,
-      color: COLOR_PAGO_OK_FONDO,
-    });
-    page.drawRectangle({
-      x: x - 3.5,
-      y: y - 0.6,
-      width: 3.5,
-      height: height + 0.6,
-      color: COLOR_PAGO_OK_BORDE,
-    });
-    page.drawLine({
-      start: { x, y: y + height },
-      end: { x: x + width, y: y + height },
-      thickness: 0.5,
-      color: COLOR_BORDE_SUAVE,
-    });
-    const maxW = width - 14;
-    dibujarTextoPdf(page, ajustarTextoAlAncho('PAGO VERIFICADO · TESORERÍA', fontBold, 6.1, maxW), {
-      x: x + 6.5,
-      y: y + 11.4,
-      size: 6.1,
-      font: fontBold,
-      color: COLOR_PAGO_OK_TEXTO,
-    });
     const montoTxt = typeof montoPago === 'number' && montoPago > 0 ? ` · S/ ${montoPago.toFixed(2)}` : '';
     const fechaTxt = formatearFechaHoraLimaFut(fechaPago);
-    const detalle = `Boleta ${codigoRecibo || '-'}${montoTxt}${fechaTxt ? ` · ${fechaTxt}` : ''}`;
-    dibujarTextoPdf(page, ajustarTextoAlAncho(detalle, fontRegular, 5.7, maxW), {
-      x: x + 6.5,
-      y: y + 3.8,
-      size: 5.7,
-      font: fontRegular,
+    dibujarTextoPdf(page, ajustarTextoAlAncho(`Pago verificado · ${codigoRecibo || '-'}${montoTxt}`, fontBold, 6.0, maxW), {
+      x: x + 8,
+      y: y + 10.6,
+      size: 6.0,
+      font: fontBold,
       color: COLOR_VERDE_SOBRIO,
     });
+    if (fechaTxt) {
+      dibujarTextoPdf(page, ajustarTextoAlAncho(`Tesorería · ${fechaTxt}`, fontRegular, 5.5, maxW), {
+        x: x + 8,
+        y: y + 3.6,
+        size: 5.5,
+        font: fontRegular,
+        color: COLOR_GRIS_MEDIO,
+      });
+    }
     return;
   }
 
   if (estadoPago === 'PENDIENTE') {
-    page.drawRectangle({
-      x,
-      y,
-      width,
-      height,
-      color: COLOR_PAGO_PEND_FONDO,
-    });
-    page.drawRectangle({
-      x: x - 3.5,
-      y: y - 0.6,
-      width: 3.5,
-      height: height + 0.6,
-      color: COLOR_PAGO_PEND_BARRA,
-    });
-    page.drawLine({
-      start: { x, y: y + height },
-      end: { x: x + width, y: y + height },
-      thickness: 0.5,
-      color: COLOR_BORDE_SUAVE,
-    });
     const montoTxt = typeof montoPago === 'number' && montoPago > 0 ? ` · S/ ${montoPago.toFixed(2)}` : '';
     dibujarTextoPdf(
       page,
-      ajustarTextoAlAncho(`Pago pendiente en Tesorería${montoTxt}`, fontBold, 6.1, width - 14),
+      ajustarTextoAlAncho(`Pago pendiente en Tesorería${montoTxt}`, fontBold, 6.0, maxW),
       {
-        x: x + 6.5,
-        y: y + 7.2,
-        size: 6.1,
+        x: x + 8,
+        y: y + 6.8,
+        size: 6.0,
         font: fontBold,
         color: COLOR_PAGO_PEND_TEXTO,
       },
@@ -339,35 +315,15 @@ function dibujarFranjaEstadoPagoSelloFut(opts: {
     return;
   }
 
-  page.drawRectangle({
-    x,
-    y,
-    width,
-    height,
-    color: COLOR_GRATIS_FONDO,
-  });
-  page.drawRectangle({
-    x: x - 3.5,
-    y: y - 0.6,
-    width: 3.5,
-    height: height + 0.6,
-    color: COLOR_ACENTO_AZUL,
-  });
-  page.drawLine({
-    start: { x, y: y + height },
-    end: { x: x + width, y: y + height },
-    thickness: 0.5,
-    color: COLOR_BORDE_SUAVE,
-  });
   dibujarTextoPdf(
     page,
-    ajustarTextoAlAncho('Trámite gratuito · Sin derecho de pago', fontBold, 6.1, width - 14),
+    ajustarTextoAlAncho('Trámite gratuito · Sin derecho de pago', fontRegular, 6.0, maxW),
     {
-      x: x + 6.5,
-      y: y + 7.2,
-      size: 6.1,
-      font: fontBold,
-      color: COLOR_GRIS_OSCURO,
+      x: x + 8,
+      y: y + 6.8,
+      size: 6.0,
+      font: fontRegular,
+      color: COLOR_GRIS_MEDIO,
     },
   );
 }
@@ -497,30 +453,22 @@ export async function generarFutOficialPdf(datos: DatosFutBackend): Promise<Buff
     color: COLOR_GRIS_MEDIO,
   });
 
-  // Tarjeta minimalista de Cargo Digital
+  // Tarjeta minimalista y plana de Cargo Digital (fondo blanco con borde fino gris)
   ctx.page.drawRectangle({
     x: boxX,
     y: yBottomBox,
     width: mesaW,
     height: boxH,
-    color: COLOR_SUPERFICIE_SUAVE,
-    borderColor: COLOR_BORDE_SOBRIO,
+    color: COLOR_BLANCO,
+    borderColor: COLOR_BORDE_SUAVE,
     borderWidth: 0.6,
   });
-  // Barra vertical acento en la zona superior de la tarjeta
-  const payH = 20;
-  ctx.page.drawRectangle({
-    x: boxX,
-    y: yBottomBox + payH,
-    width: 3.5,
-    height: boxH - payH,
-    color: COLOR_ACENTO_AZUL,
-  });
+  const payH = 19;
 
   const qrBoxSize = 48;
   const qrX = boxX + mesaW - qrBoxSize - 6;
   const qrY = yBottomBox + payH + (boxH - payH - qrBoxSize) / 2;
-  const infoX = boxX + 10.5;
+  const infoX = boxX + 8.5;
   const infoMaxW = (qrImg ? qrX - infoX - 7 : boxX + mesaW - infoX - 8);
 
   dibujarTextoPdf(ctx.page, 'CARGO DIGITAL · MESA DE PARTES', {
@@ -580,10 +528,10 @@ export async function generarFutOficialPdf(datos: DatosFutBackend): Promise<Buff
     });
   }
 
-  // Franja inferior reservada para estado de pago / Sello Digital de Tesorería
-  const payX = boxX + 3.5;
+  // Franja inferior reservada para estado de pago de Tesorería
+  const payX = boxX + 0.6;
   const payY = yBottomBox + 0.6;
-  const payW = mesaW - 4.1;
+  const payW = mesaW - 1.2;
   const estadoPago: EstadoPagoFut =
     datos.estadoPago ??
     (datos.codigoReciboPago
