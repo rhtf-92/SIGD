@@ -8,7 +8,11 @@ import { headObject, validarMagicBytes } from '../../core/storage/s3-storage.ser
 import { documentoStorageService } from '../../core/storage/documento-storage.service.js';
 import { a4GeneratorService, type OpcionesGeneracion } from './a4Generator.service.js';
 import { CvdStampService } from './cvdStamp.service.js';
-import { cargarLogoInstitucionalPng } from './institucionalPdf.helper.js';
+import {
+  cargarLogoInstitucionalPng,
+  envolverLineasPdf,
+  sanitizarTextoWinAnsi,
+} from './institucionalPdf.helper.js';
 import { obtenerLogoSuizaPngBuffer } from '../../shared/logoInstitucional.js';
 import { dibujarSelloFirmaDigitalReniecPdf } from '../../shared/escudoPeruSelloReniec.js';
 import { normalizarEnlaceParaMovil } from '../../core/email/notificador-institucional.service.js';
@@ -101,6 +105,24 @@ const ANSI_NOMBRE_INSTITUCION =
 
 function formatearNumeroResolucion(anio: number, secuencia: number): string {
   return `RD-${anio}-${String(secuencia).padStart(6, '0')}`;
+}
+
+export function normalizarEtiquetaTipoDoc(tipoRaw?: string | null, numDoc?: string | null): string {
+  const raw = (tipoRaw ?? '').trim().toUpperCase();
+  const num = (numDoc ?? '').trim();
+  if (raw === 'DNI' || raw === 'RUC' || raw === 'CE' || raw === 'PASAPORTE') {
+    return raw;
+  }
+  if (raw === 'CARNET_EXTRANJERIA' || raw === 'CARNÉ DE EXTRANJERÍA') {
+    return 'CE';
+  }
+  if (raw === 'JURIDICA' || /^\d{11}$/.test(num)) {
+    return 'RUC';
+  }
+  if (raw === 'NATURAL' || /^\d{8}$/.test(num)) {
+    return 'DNI';
+  }
+  return 'Doc. de Identidad';
 }
 
 export function crearRepositorioResoluciones(pool: Pool): RepositorioProyectoResolucion {
@@ -654,97 +676,123 @@ export async function generarActoResolutivoInstitucional(
     'Evaluación técnica y académica conforme con dictamen favorable emitido por el área competente';
 
   // 8. Construir contenido de la resolución A4
-  const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'setiembre', 'octubre', 'noviembre', 'diciembre'];
+  const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
   const hoy = new Date();
   const fechaTexto = `${hoy.getDate()} de ${meses[hoy.getMonth()]} de ${hoy.getFullYear()}`;
+  const tipoDocCiudadano = normalizarEtiquetaTipoDoc(ciudadano.tipo_documento, ciudadano.numero_documento);
 
   const contenido: ContenidoResolucion = {
-    titulo: 'RESOLUCIÓN DIRECTORAL INSTITUCIONAL',
-    subtitulo: `N° ${numeroResolucion}`,
+    titulo: '',
+    subtitulo: '',
     bloques: [
       {
         tipo: 'parrafo',
         texto: `Pucallpa, ${fechaTexto}`,
         alineacion: 'derecha',
-        espacioAntes: 4,
-        espacioDespues: 12,
+        cuerpo: 9.5,
+        espacioAntes: 0,
+        espacioDespues: 8,
       },
       {
         tipo: 'encabezado',
         texto: 'VISTO:',
         nivel: 2,
-        espacioAntes: 10,
-        espacioDespues: 4,
+        espacioAntes: 4,
+        espacioDespues: 3,
       },
       {
         tipo: 'parrafo',
-        texto: `El Expediente Administrativo N° ${exp.codigo_expediente}, formulado por don/doña ${ciudadano.nombre_completo}, identificado(a) con ${ciudadano.tipo_documento ?? 'DNI'} N° ${ciudadano.numero_documento ?? ''}, sobre atención del procedimiento institucional "${nombreProcedimiento}"; y el dictamen técnico emitido en sede técnica (${dictamenTexto}); y,`,
+        texto: `El Expediente Administrativo N° ${exp.codigo_expediente}, formulado por don/doña ${ciudadano.nombre_completo}, identificado(a) con ${tipoDocCiudadano} N° ${ciudadano.numero_documento ?? '--------'}, sobre atención del procedimiento institucional "${nombreProcedimiento}"; y el dictamen técnico emitido en sede técnica (${dictamenTexto}); y,`,
         alineacion: 'justificado',
-        interlineado: 1.35,
-        espacioDespues: 10,
+        cuerpo: 10,
+        interlineado: 1.32,
+        espacioDespues: 7,
       },
       {
         tipo: 'encabezado',
         texto: 'CONSIDERANDO:',
         nivel: 2,
-        espacioAntes: 10,
-        espacioDespues: 4,
+        espacioAntes: 4,
+        espacioDespues: 3,
       },
       {
         tipo: 'parrafo',
         texto: `Que, de conformidad con el Texto Único de Procedimientos Administrativos (TUPA) institucional vigente, don/doña ${ciudadano.nombre_completo} presentó formalmente su solicitud en el Sistema Integral de Gestión Documentaria (SIGD), cumpliendo con presentar los requisitos reglamentarios exigidos;`,
         alineacion: 'justificado',
-        interlineado: 1.35,
-        espacioDespues: 8,
+        cuerpo: 10,
+        interlineado: 1.32,
+        espacioDespues: 5,
       },
       {
         tipo: 'parrafo',
         texto: `Que, habiéndose efectuado la revisión y verificación técnica correspondiente, la unidad técnica y académica competente determinó la procedencia de lo solicitado conforme al mérito de los actuados;`,
         alineacion: 'justificado',
-        interlineado: 1.35,
-        espacioDespues: 8,
+        cuerpo: 10,
+        interlineado: 1.32,
+        espacioDespues: 5,
       },
       {
         tipo: 'parrafo',
         texto: `Que, de conformidad con la Ley General de Educación N° 28044, la Ley de Institutos y Escuelas de Educación Superior N° 30512, su Reglamento aprobado mediante D.S. N° 010-2017-MINEDU, y el Reglamento Institucional del IESTP "Suiza";`,
         alineacion: 'justificado',
-        interlineado: 1.35,
-        espacioDespues: 8,
+        cuerpo: 10,
+        interlineado: 1.32,
+        espacioDespues: 5,
       },
       {
         tipo: 'parrafo',
         texto: `Estando a las atribuciones conferidas al Despacho de la Dirección General del Instituto de Educación Superior Tecnológico Público "Suiza";`,
         alineacion: 'justificado',
-        interlineado: 1.35,
-        espacioDespues: 10,
+        cuerpo: 10,
+        interlineado: 1.32,
+        espacioDespues: 7,
       },
       {
         tipo: 'encabezado',
         texto: 'SE RESUELVE:',
         nivel: 2,
-        espacioAntes: 10,
-        espacioDespues: 6,
+        espacioAntes: 4,
+        espacioDespues: 4,
       },
       {
         tipo: 'articulo',
         numero: 'Artículo 1.-',
         texto: `DECLARAR PROCEDENTE la solicitud formulada por don/doña ${ciudadano.nombre_completo}, recaída en el Expediente Administrativo N° ${exp.codigo_expediente}, respecto al procedimiento "${nombreProcedimiento}".`,
         alineacion: 'justificado',
-        espacioDespues: 8,
+        cuerpo: 10,
+        interlineado: 1.32,
+        espacioAntes: 2,
+        espacioDespues: 6,
       },
       {
         tipo: 'articulo',
         numero: 'Artículo 2.-',
         texto: `NOTIFICAR la presente Resolución Directoral a la Casilla Electrónica institucional del administrado, conforme a lo establecido en el Texto Único Ordenado de la Ley N° 27444, Ley del Procedimiento Administrativo General.`,
         alineacion: 'justificado',
-        espacioDespues: 8,
+        cuerpo: 10,
+        interlineado: 1.32,
+        espacioAntes: 2,
+        espacioDespues: 6,
       },
       {
         tipo: 'articulo',
         numero: 'Artículo 3.-',
         texto: `DISPONER el cumplimiento de las acciones administrativas y académicas derivadas del presente acto resolutivo a las unidades orgánicas competentes del IESTP "Suiza".`,
         alineacion: 'justificado',
-        espacioDespues: 16,
+        cuerpo: 10,
+        interlineado: 1.32,
+        espacioAntes: 2,
+        espacioDespues: 8,
+      },
+      {
+        tipo: 'parrafo',
+        texto: 'Regístrese, comuníquese y archívese.',
+        estilo: 'negrita',
+        cuerpo: 10,
+        alineacion: 'izquierda',
+        espacioAntes: 6,
+        espacioDespues: 8,
+        mantenerConSiguiente: true,
       },
       {
         tipo: 'firma',
@@ -752,7 +800,8 @@ export async function generarActoResolutivoInstitucional(
         nombre: autoridad.nombre_completo,
         documento: autoridad.numero_documento ? `DNI: ${autoridad.numero_documento}` : undefined,
         alineacion: 'centro',
-        espacioAntes: 20,
+        espacioAntes: 4,
+        reservarSelloDigital: true,
       },
     ],
   };
@@ -763,9 +812,9 @@ export async function generarActoResolutivoInstitucional(
       unidad: 'DIRECCIÓN GENERAL',
       direccion: 'Av. Túpac Amaru s/n, Pucallpa – Ucayali',
       tipoDocumento: 'RESOLUCIÓN DIRECTORAL',
-      numeroDocumento: numeroResolucion,
+      numeroDocumento: `N° ${numeroResolucion}`,
       correlativo: `EXP: ${exp.codigo_expediente}`,
-      sigla: 'IESTP SUIZA - DG',
+      sigla: 'IESTP "SUIZA" — Dirección General',
       logoPng: cargarLogoInstitucionalPng(),
     },
   };
@@ -898,6 +947,222 @@ export async function generarActoResolutivoInstitucional(
   };
 }
 
+export interface OpcionesSelloFirmaDigitalModerno {
+  firmanteNombre: string;
+  firmanteDni?: string | null;
+  cargoAutoridad?: string;
+  autoridadNombre?: string | null;
+  cvd: string;
+  modalidad: 'DNIE_RENIEC' | 'INSTITUCIONAL_SERVIDOR';
+  fechaFirma?: Date;
+  portalPublico?: string;
+}
+
+/**
+ * Estampa una tarjeta minimalista moderna de 2 columnas (Firma Digital + QR CVD)
+ * sobre la zona reservada de la última página de `pdfBuffer` para la copia visual `firmados/`.
+ */
+export async function estamparSelloFirmaDigitalModernoPdf(
+  pdfBuffer: Buffer,
+  opts: OpcionesSelloFirmaDigitalModerno,
+): Promise<Buffer> {
+  const doc = await PDFDocument.load(pdfBuffer, { ignoreEncryption: true });
+  const paginas = doc.getPages();
+  if (paginas.length === 0) return pdfBuffer;
+
+  const ultima = paginas[paginas.length - 1];
+  const { width, height } = ultima.getSize();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
+
+  const keywordsRaw = doc.getKeywords() ?? '';
+  const matchSignY = keywordsRaw.match(/SIGD_SIGN_Y:(-?\d+)/);
+  const signY = matchSignY ? Number(matchSignY[1]) : 110;
+
+  const margenX = 70.87;
+  const cardX = margenX;
+  const cardW = Math.max(260, width - margenX * 2);
+  const cardH = 74;
+  const cardY = Math.max(108, Math.min(signY + 2, height - 180));
+  const dividerX = cardX + Math.round(cardW * 0.657);
+
+  const colorFondo = rgb(0.975, 0.985, 0.996);
+  const colorBorde = rgb(0.79, 0.84, 0.90);
+  const colorNavy = rgb(0.08, 0.22, 0.39);
+  const colorEsmeralda = rgb(0.04, 0.45, 0.28);
+  const colorOscuro = rgb(0.07, 0.11, 0.17);
+  const colorSlate = rgb(0.24, 0.29, 0.37);
+  const colorMuted = rgb(0.36, 0.42, 0.50);
+  const colorDivider = rgb(0.82, 0.86, 0.91);
+
+  // Tarjeta opaca para cubrir cualquier placeholder pre-firma limpiamente
+  ultima.drawRectangle({
+    x: cardX,
+    y: cardY,
+    width: cardW,
+    height: cardH,
+    color: colorFondo,
+    borderColor: colorBorde,
+    borderWidth: 0.7,
+  });
+  ultima.drawRectangle({
+    x: cardX,
+    y: cardY,
+    width: 3,
+    height: cardH,
+    color: colorNavy,
+  });
+  ultima.drawLine({
+    start: { x: dividerX, y: cardY + 8 },
+    end: { x: dividerX, y: cardY + cardH - 8 },
+    thickness: 0.6,
+    color: colorDivider,
+  });
+
+  // Columna izquierda: datos reales de firma digital
+  const leftX = cardX + 12;
+  const maxLeftW = Math.max(120, dividerX - leftX - 10);
+
+  ultima.drawText('FIRMADO DIGITALMENTE', {
+    x: leftX,
+    y: cardY + 58,
+    size: 7,
+    font: fontBold,
+    color: colorNavy,
+  });
+
+  const etiquetaModalidad =
+    opts.modalidad === 'DNIE_RENIEC' ? 'DNIe · RENIEC' : 'CERTIFICADO INSTITUCIONAL';
+  const wBadge = fontBold.widthOfTextAtSize(etiquetaModalidad, 6.4);
+  ultima.drawText(etiquetaModalidad, {
+    x: dividerX - 10 - wBadge,
+    y: cardY + 58,
+    size: 6.4,
+    font: fontBold,
+    color: colorEsmeralda,
+  });
+
+  const nombreSan = sanitizarTextoWinAnsi((opts.firmanteNombre || 'FUNCIONARIO AUTORIZADO').toUpperCase());
+  const lineasNombre = envolverLineasPdf(nombreSan, fontBold, 8.4, maxLeftW);
+  ultima.drawText(lineasNombre[0] ?? nombreSan, {
+    x: leftX,
+    y: cardY + 45,
+    size: 8.4,
+    font: fontBold,
+    color: colorOscuro,
+  });
+
+  const dniTexto = opts.firmanteDni?.trim() || '—';
+  const cargoTexto = opts.cargoAutoridad?.trim() || 'DIRECTOR GENERAL';
+  const lineaDniCargo = sanitizarTextoWinAnsi(`DNI: ${dniTexto}  ·  Cargo: ${cargoTexto}`);
+  ultima.drawText(envolverLineasPdf(lineaDniCargo, font, 7.1, maxLeftW)[0] ?? lineaDniCargo, {
+    x: leftX,
+    y: cardY + 34,
+    size: 7.1,
+    font,
+    color: colorSlate,
+  });
+
+  const nomNorm = (opts.firmanteNombre ?? '').trim().toUpperCase();
+  const autNorm = (opts.autoridadNombre ?? '').trim().toUpperCase();
+  const lineaDetalle =
+    autNorm && autNorm !== nomNorm
+      ? sanitizarTextoWinAnsi(`Autoridad de despacho: ${opts.autoridadNombre!.trim()}`)
+      : 'Motivo: Soy el autor del documento';
+  ultima.drawText(envolverLineasPdf(lineaDetalle, font, 6.8, maxLeftW)[0] ?? lineaDetalle, {
+    x: leftX,
+    y: cardY + 23,
+    size: 6.8,
+    font,
+    color: colorMuted,
+  });
+
+  const fechaObj = opts.fechaFirma ?? new Date();
+  const fechaLima = fechaObj.toLocaleString('es-PE', {
+    timeZone: 'America/Lima',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+  const lineaFecha = sanitizarTextoWinAnsi(`Fecha: ${fechaLima} (-05:00)  ·  IESTP "Suiza"`);
+  ultima.drawText(envolverLineasPdf(lineaFecha, font, 6.8, maxLeftW)[0] ?? lineaFecha, {
+    x: leftX,
+    y: cardY + 11,
+    size: 6.8,
+    font,
+    color: colorMuted,
+  });
+
+  // Columna derecha: QR nítido + Validación CVD
+  const qrSize = 50;
+  const qrX = dividerX + 10;
+  const qrY = cardY + 12;
+  const urlBase = (opts.portalPublico || obtenerUrlBasePublica('https://sigd-suiza.duckdns.org')).replace(/\/$/, '');
+  const urlValidacion = `${urlBase}/validador-cvd/${encodeURIComponent(opts.cvd)}`;
+
+  try {
+    const qrDataUrl = await QRCode.toDataURL(urlValidacion, {
+      errorCorrectionLevel: 'H',
+      width: 400,
+      margin: 1,
+    });
+    const qrBase64 = qrDataUrl.split(',')[1];
+    if (qrBase64) {
+      const qrImg = await doc.embedPng(Buffer.from(qrBase64, 'base64'));
+      ultima.drawImage(qrImg, {
+        x: qrX,
+        y: qrY,
+        width: qrSize,
+        height: qrSize,
+      });
+    }
+  } catch {
+    // Continuar si fallara renderizado auxiliar de QR
+  }
+
+  const txX = qrX + qrSize + 8;
+  const maxRightW = Math.max(40, cardX + cardW - txX - 8);
+  ultima.drawText('VALIDACIÓN CVD', {
+    x: txX,
+    y: cardY + 56,
+    size: 6.3,
+    font: fontBold,
+    color: colorNavy,
+  });
+  const lineasCvd = envolverLineasPdf(opts.cvd, fontBold, 6.0, maxRightW);
+  let yCvd = cardY + 45;
+  for (const lineaCvd of lineasCvd.slice(0, 2)) {
+    ultima.drawText(lineaCvd, {
+      x: txX,
+      y: yCvd,
+      size: 6.0,
+      font: fontBold,
+      color: colorOscuro,
+    });
+    yCvd -= 8;
+  }
+  ultima.drawText('Escanea para verificar', {
+    x: txX,
+    y: cardY + 22,
+    size: 5.8,
+    font,
+    color: colorMuted,
+  });
+  ultima.drawText('autenticidad en línea', {
+    x: txX,
+    y: cardY + 14,
+    size: 5.8,
+    font,
+    color: colorMuted,
+  });
+
+  return Buffer.from(await doc.save());
+}
+
 /**
  * Estampa en la última página de una Resolución Directoral el sello gráfico oficial
  * FIRMA DIGITAL con el Escudo Nacional del Perú (estándar RENIEC / ReFirma PDF).
@@ -1014,7 +1279,7 @@ export async function actualizarActoResolutivoConFirmaRealDnie(
     cvd: params.cvd,
     nombreProcedimiento,
     solicitanteNombre: ciudadano.nombre_completo,
-    solicitanteTipoDoc: ciudadano.tipo_documento ?? 'DNI',
+    solicitanteTipoDoc: normalizarEtiquetaTipoDoc(ciudadano.tipo_documento, ciudadano.numero_documento),
     solicitanteNumDoc: ciudadano.numero_documento ?? '--------',
     autoridadNombre: params.firmanteNombre,
     autoridadDni: params.firmanteDni,
@@ -1692,6 +1957,8 @@ export async function generarMemorandumInasistenciaInstitucional(
   const hoy = new Date();
   const fechaTexto = `${hoy.getDate()} de ${meses[hoy.getMonth()]} de ${hoy.getFullYear()}`;
 
+  const tipoDocNsp = normalizarEtiquetaTipoDoc(ciudadano.tipo_documento, ciudadano.numero_documento);
+
   const contenido: ContenidoResolucion = {
     titulo: '',
     subtitulo: '',
@@ -1704,7 +1971,7 @@ export async function generarMemorandumInasistenciaInstitucional(
         espacioAntes: 4,
         espacioDespues: 10,
         filas: [
-          ['A (SOLICITANTE):', `${ciudadano.nombre_completo} (${ciudadano.tipo_documento ?? 'DNI'} N° ${ciudadano.numero_documento ?? '--------'})`],
+          ['A (SOLICITANTE):', `${ciudadano.nombre_completo} (${tipoDocNsp} N° ${ciudadano.numero_documento ?? '--------'})`],
           ['DE (ÓRGANO EVALUADOR):', `${autoridad.nombre_completo} · Centro de Idiomas / Subdirección Académica IESTP "Suiza"`],
           ['ASUNTO:', 'Declaración de Improcedencia y Cierre de Trámite por Inasistencia a Evaluación Técnica (NSP)'],
           ['REFERENCIA:', `Expediente Administrativo CUT N° ${exp.codigo_expediente} — "${nombreProcedimiento}"`],
@@ -1722,7 +1989,7 @@ export async function generarMemorandumInasistenciaInstitucional(
         tipo: 'parrafo',
         cuerpo: 10,
         interlineado: 1.3,
-        texto: `Mediante el Expediente Administrativo CUT N° ${exp.codigo_expediente}, don/doña ${ciudadano.nombre_completo}, identificado(a) con ${ciudadano.tipo_documento ?? 'DNI'} N° ${ciudadano.numero_documento ?? ''}, solicitó ante el Instituto de Educación Superior Tecnológico Público "Suiza" de Pucallpa la atención del procedimiento "${nombreProcedimiento}", siendo derivado a la Subdirección Académica y al Centro de Idiomas para la evaluación técnica presencial/sincrónica obligatoria.`,
+        texto: `Mediante el Expediente Administrativo CUT N° ${exp.codigo_expediente}, don/doña ${ciudadano.nombre_completo}, identificado(a) con ${tipoDocNsp} N° ${ciudadano.numero_documento ?? '--------'}, solicitó ante el Instituto de Educación Superior Tecnológico Público "Suiza" de Pucallpa la atención del procedimiento "${nombreProcedimiento}", siendo derivado a la Subdirección Académica y al Centro de Idiomas para la evaluación técnica presencial/sincrónica obligatoria.`,
         alineacion: 'justificado',
         espacioDespues: 7,
       },

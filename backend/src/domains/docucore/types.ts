@@ -38,6 +38,8 @@ export interface OpcionesTipograficas {
 export interface BloqueParrafo extends OpcionesTipograficas {
   tipo: "parrafo";
   texto: string;
+  /** Conserva este parrafo en la misma hoja que el bloque siguiente (ej. cierre con firma). */
+  mantenerConSiguiente?: boolean;
 }
 
 export interface BloqueEncabezado {
@@ -98,6 +100,8 @@ export interface BloqueFirma {
   documento?: string;
   espacioAntes?: number;
   alineacion?: Alineacion;
+  /** Reserva una zona atomica limpia para estampar la tarjeta moderna de firma digital + QR. */
+  reservarSelloDigital?: boolean;
 }
 
 export type BloqueResolucion =

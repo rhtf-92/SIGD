@@ -8,7 +8,11 @@ import {
   type DniePreparationStore,
   TTL_PREPARACION_DNIE_SEGUNDOS,
 } from './dniePreparation.store.js';
-import { generarActoResolutivoInstitucional } from './resoluciones.service.js';
+import {
+  estamparSelloFirmaDigitalModernoPdf,
+  generarActoResolutivoInstitucional,
+  subirDocumentoAMinio,
+} from './resoluciones.service.js';
 import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
 import { documentoStorageService } from '../../core/storage/documento-storage.service.js';
 import { Argon2Service } from '../identicore/argon2.service.js';
@@ -971,6 +975,16 @@ export async function verificarYRegistrarFirmaDnie(
     }
     await store.consumir(solicitud.preparacionId);
 
+    await estamparYSubirPdfFirmadoVisual(pool, {
+      documentoId: prep.documentoId,
+      cvd,
+      firmanteNombre: datosCert.nombreCompleto,
+      firmanteDni: datosCert.dni,
+      autoridadNombre: prep.personaNombreCompleto,
+      modalidad: 'DNIE_RENIEC',
+      fechaFirma: new Date(),
+    });
+
     return {
       ok: true,
       documentoId: prep.documentoId,
@@ -1297,6 +1311,16 @@ export async function firmarDocumentoInstitucionalServidor(
     }
     await store.consumir(prep.preparacionId);
 
+    await estamparYSubirPdfFirmadoVisual(pool, {
+      documentoId: prep.documentoId,
+      cvd,
+      firmanteNombre: prep.personaNombreCompleto,
+      firmanteDni: prep.personaNumeroDocumento,
+      autoridadNombre: prep.personaNombreCompleto,
+      modalidad: 'INSTITUCIONAL_SERVIDOR',
+      fechaFirma: new Date(),
+    });
+
     return {
       ok: true,
       modalidad: 'INSTITUCIONAL_SERVIDOR',
@@ -1324,6 +1348,58 @@ export async function firmarDocumentoInstitucionalServidor(
     if (esTransaccionPropia) {
       cliente.release();
     }
+  }
+}
+
+async function estamparYSubirPdfFirmadoVisual(
+  pool: Pool,
+  params: {
+    documentoId: string;
+    cvd: string;
+    firmanteNombre: string;
+    firmanteDni?: string | null;
+    autoridadNombre?: string | null;
+    modalidad: 'DNIE_RENIEC' | 'INSTITUCIONAL_SERVIDOR';
+    fechaFirma?: Date;
+  },
+): Promise<void> {
+  try {
+    const resDoc = await pool.query<{
+      s3_key: string | null;
+      s3_bucket: string | null;
+    }>(
+      `SELECT s3_key, s3_bucket
+         FROM sigd_doc.documento_adjunto
+        WHERE documento_adjunto_id = $1::uuid
+        LIMIT 1`,
+      [params.documentoId],
+    );
+    const doc = resDoc.rows[0];
+    if (!doc?.s3_key) return;
+
+    const pdfBase = await documentoStorageService.obtenerObjetoS3(
+      doc.s3_key,
+      doc.s3_bucket || undefined,
+    );
+    if (!pdfBase || pdfBase.length === 0) return;
+
+    const pdfEstampado = await estamparSelloFirmaDigitalModernoPdf(pdfBase, {
+      firmanteNombre: params.firmanteNombre,
+      firmanteDni: params.firmanteDni,
+      cargoAutoridad: 'DIRECTOR GENERAL',
+      autoridadNombre: params.autoridadNombre,
+      cvd: params.cvd,
+      modalidad: params.modalidad,
+      fechaFirma: params.fechaFirma,
+    });
+
+    await subirDocumentoAMinio(
+      `firmados/${params.documentoId}.pdf`,
+      pdfEstampado,
+      'application/pdf',
+    );
+  } catch (err) {
+    console.warn('[dnieFirma] No se pudo estampar sello visual en PDF firmado:', err);
   }
 }
 

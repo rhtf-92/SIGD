@@ -193,6 +193,8 @@ interface UnidadAtomica {
   espacioAntes: number;
   espacioDespues: number;
   conservaConSiguiente: boolean;
+  /** Alto fijo reservado cuando el bloque no dibuja lineas (ej. zona de firma digital). */
+  altoReservado?: number;
 }
 
 /** Bloque de texto corrido: puede partirse entre hojas con control de viudas. */
@@ -464,6 +466,11 @@ class Compositor {
     return this.y;
   }
 
+  /** Cursor vertical disponible al terminar la ultima hoja compuesta. */
+  cursorFinalY(): number {
+    return this.y;
+  }
+
   /** Desplaza el cursor sin escribir contenido. */
   consumir(alto: number): void {
     this.y -= alto;
@@ -529,6 +536,8 @@ export interface DocumentoGenerado {
   tamanoBytes: number;
   anchoHoja: number;
   altoHoja: number;
+  /** Coordenada Y sugerida en la ultima pagina para estampar la tarjeta de firma digital. */
+  ultimaPaginaCursorY?: number;
 }
 
 export class A4GeneratorService {
@@ -582,6 +591,9 @@ export class A4GeneratorService {
       this.pintarPie(hoja, fuentes, membrete, indice + 1, paginas.length);
     }
 
+    const ultimaPaginaCursorY = Math.round(compositor.cursorFinalY());
+    documento.setKeywords([`SIGD_SIGN_Y:${ultimaPaginaCursorY}`]);
+
     const bytes = await documento.save();
 
     return {
@@ -591,6 +603,7 @@ export class A4GeneratorService {
       tamanoBytes: bytes.byteLength,
       anchoHoja: A4_PUNTOS.ancho,
       altoHoja: A4_PUNTOS.alto,
+      ultimaPaginaCursorY,
     };
   }
 
@@ -690,20 +703,33 @@ export class A4GeneratorService {
         if (bloque.texto.trim().length === 0) {
           return [];
         }
+        const lineas = this.lineasDeTexto(
+          [{ texto: bloque.texto, estilo: bloque.estilo ?? "normal" }],
+          {
+            cuerpo: bloque.cuerpo,
+            interlineado: bloque.interlineado,
+            alineacion: bloque.alineacion,
+            sangria: bloque.sangria,
+            sangriaIzquierda: bloque.sangriaIzquierda,
+          },
+          medir,
+        );
+        if (bloque.mantenerConSiguiente === true) {
+          return [
+            {
+              clase: "atomica",
+              lineas,
+              reglasInternas: [],
+              espacioAntes: bloque.espacioAntes ?? 0,
+              espacioDespues: bloque.espacioDespues ?? 8,
+              conservaConSiguiente: true,
+            },
+          ];
+        }
         return [
           {
             clase: "secuencia",
-            lineas: this.lineasDeTexto(
-              [{ texto: bloque.texto, estilo: bloque.estilo ?? "normal" }],
-              {
-                cuerpo: bloque.cuerpo,
-                interlineado: bloque.interlineado,
-                alineacion: bloque.alineacion,
-                sangria: bloque.sangria,
-                sangriaIzquierda: bloque.sangriaIzquierda,
-              },
-              medir,
-            ),
+            lineas,
             espacioAntes: bloque.espacioAntes ?? 0,
             espacioDespues: bloque.espacioDespues ?? 8,
           },
@@ -711,22 +737,35 @@ export class A4GeneratorService {
       }
 
       case "articulo": {
+        const lineasArticulo = this.lineasDeTexto(
+          [
+            { texto: `${bloque.numero} `, estilo: "negrita" },
+            { texto: bloque.texto, estilo: "normal" },
+          ],
+          {
+            cuerpo: bloque.cuerpo,
+            interlineado: bloque.interlineado,
+            alineacion: bloque.alineacion,
+            sangria: bloque.sangria,
+          },
+          medir,
+        );
+        if (lineasArticulo.length <= 5) {
+          return [
+            {
+              clase: "atomica",
+              lineas: lineasArticulo,
+              reglasInternas: [],
+              espacioAntes: bloque.espacioAntes ?? 8,
+              espacioDespues: bloque.espacioDespues ?? 8,
+              conservaConSiguiente: false,
+            },
+          ];
+        }
         return [
           {
             clase: "secuencia",
-            lineas: this.lineasDeTexto(
-              [
-                { texto: `${bloque.numero} `, estilo: "negrita" },
-                { texto: bloque.texto, estilo: "normal" },
-              ],
-              {
-                cuerpo: bloque.cuerpo,
-                interlineado: bloque.interlineado,
-                alineacion: bloque.alineacion,
-                sangria: bloque.sangria,
-              },
-              medir,
-            ),
+            lineas: lineasArticulo,
             espacioAntes: bloque.espacioAntes ?? 8,
             espacioDespues: bloque.espacioDespues ?? 8,
           },
@@ -832,6 +871,20 @@ export class A4GeneratorService {
         return [this.compilarTabla(bloque, medir)];
 
       case "firma": {
+        if (bloque.reservarSelloDigital === true) {
+          return [
+            {
+              clase: "atomica",
+              lineas: [],
+              reglasInternas: [],
+              espacioAntes: bloque.espacioAntes ?? 12,
+              espacioDespues: 0,
+              conservaConSiguiente: false,
+              altoReservado: 78,
+            },
+          ];
+        }
+
         const ancho = 200;
         const x = (A4_PUNTOS.ancho - ancho) / 2;
         const lineasCargo = this.lineasDeTexto(
@@ -989,7 +1042,10 @@ export class A4GeneratorService {
 
     const texto = unidad.lineas.reduce((total, linea) => total + linea.alto, 0);
     const reglas = unidad.clase === "atomica"
-      ? Math.max(0, ...unidad.reglasInternas.map((r) => r.desplazamientoY + r.grosor / 2))
+      ? Math.max(
+          unidad.altoReservado ?? 0,
+          ...unidad.reglasInternas.map((r) => r.desplazamientoY + r.grosor / 2),
+        )
       : 0;
 
     return Math.max(texto, reglas);
@@ -1052,6 +1108,10 @@ export class A4GeneratorService {
 
     for (const linea of unidad.lineas) {
       compositor.colocarLinea(linea);
+    }
+
+    if (unidad.lineas.length === 0 && unidad.altoReservado && unidad.altoReservado > 0) {
+      compositor.consumir(unidad.altoReservado);
     }
 
     compositor.consumir(unidad.espacioDespues);
@@ -1205,12 +1265,15 @@ export class A4GeneratorService {
   // -------------------------------------------------------------------------
 
   private altoMembrete(membrete: MembreteInstitucional): number {
-    let alto = 3 * 12 + 22;
+    let alto = 36;
     if (membrete.direccion !== undefined) {
-      alto += 10;
+      alto += 11;
     }
     if (membrete.tipoDocumento !== undefined) {
-      alto += 2 * 16;
+      alto += 34;
+    }
+    if (membrete.numeroDocumento !== undefined) {
+      alto += 15;
     }
     return alto;
   }
@@ -1254,7 +1317,7 @@ export class A4GeneratorService {
         font: fuentes[estilo],
         color,
       });
-      y -= cuerpo * 1.35;
+      y -= cuerpo * 1.32;
     };
 
     const centrar = (texto: string, estilo: EstiloFuente, cuerpo: number, color: RGB): void => {
@@ -1271,25 +1334,31 @@ export class A4GeneratorService {
 
     centrarCabecera(membrete.institucion, "negrita", 10.5, COLOR_TEXTO);
     if (membrete.unidad !== undefined) {
-      centrarCabecera(membrete.unidad, "normal", 9.5, COLOR_TEXTO);
+      centrarCabecera(membrete.unidad, "normal", 9.0, COLOR_TEXTO);
     }
     if (membrete.direccion !== undefined) {
-      centrarCabecera(membrete.direccion, "normal", 8.5, COLOR_SECUNDARIO);
+      centrarCabecera(membrete.direccion, "normal", 8.0, COLOR_SECUNDARIO);
     }
 
     if (logoImagen) {
       y = Math.min(y, ySuperior - altoLogo + 6);
     }
-    y -= 6;
-    this.regla(hoja, MARGEN_PUNTOS, A4_PUNTOS.ancho - MARGEN_PUNTOS, y, 1.4, COLOR_REGLA);
-    this.regla(hoja, MARGEN_PUNTOS, A4_PUNTOS.ancho - MARGEN_PUNTOS, y - 3, 0.5, COLOR_REGLA);
+    y -= 5;
+    this.regla(
+      hoja,
+      MARGEN_PUNTOS,
+      A4_PUNTOS.ancho - MARGEN_PUNTOS,
+      y,
+      0.85,
+      rgb(0.16, 0.24, 0.36),
+    );
 
     y -= 18;
     if (membrete.tipoDocumento !== undefined) {
-      centrar(membrete.tipoDocumento, "negrita", 12, COLOR_TEXTO);
+      centrar(membrete.tipoDocumento, "negrita", 11.5, COLOR_TEXTO);
     }
     if (membrete.numeroDocumento !== undefined) {
-      centrar(membrete.numeroDocumento, "negrita", 12, COLOR_TEXTO);
+      centrar(membrete.numeroDocumento, "negrita", 10.5, rgb(0.14, 0.22, 0.34));
     }
   }
 
@@ -1298,24 +1367,35 @@ export class A4GeneratorService {
     fuentes: Record<EstiloFuente, PDFFont>,
     membrete: MembreteInstitucional,
   ): void {
-    const texto = membrete.sigla ?? membrete.institucion;
-    const ancho = fuentes["normal"].widthOfTextAtSize(texto, 8.5);
+    const izquierda = membrete.sigla ?? membrete.institucion;
     const y = A4_PUNTOS.alto - MARGEN_PUNTOS - 10;
 
-    hoja.drawText(texto, {
-      x: (A4_PUNTOS.ancho - ancho) / 2,
+    hoja.drawText(izquierda, {
+      x: MARGEN_PUNTOS,
       y,
-      size: 8.5,
+      size: 8,
       font: fuentes["normal"],
       color: COLOR_SECUNDARIO,
     });
+
+    if (membrete.numeroDocumento !== undefined && membrete.numeroDocumento.trim().length > 0) {
+      const derecha = membrete.numeroDocumento.trim();
+      const anchoDer = fuentes["negrita"].widthOfTextAtSize(derecha, 8);
+      hoja.drawText(derecha, {
+        x: A4_PUNTOS.ancho - MARGEN_PUNTOS - anchoDer,
+        y,
+        size: 8,
+        font: fuentes["negrita"],
+        color: COLOR_SECUNDARIO,
+      });
+    }
 
     this.regla(
       hoja,
       MARGEN_PUNTOS,
       A4_PUNTOS.ancho - MARGEN_PUNTOS,
-      y - 8,
-      0.4,
+      y - 7,
+      0.45,
       COLOR_REGLA_SUAVE,
     );
   }

@@ -634,11 +634,25 @@ export function crearControladorRutaDoc(
         mime_type: string;
         sha256: string;
         tamano_bytes: string;
+        firma_s3_key: string | null;
+        firma_s3_bucket: string | null;
       }>(
-        `SELECT documento_adjunto_id::text, nombre_archivo, s3_bucket, s3_key, mime_type, sha256, tamano_bytes
-           FROM sigd_doc.documento_adjunto
-          WHERE documento_adjunto_id = $1::uuid
-            AND (expediente_tra_id = $2::uuid OR expediente_id = $2::uuid)`,
+        `SELECT da.documento_adjunto_id::text,
+                da.nombre_archivo,
+                da.s3_bucket,
+                da.s3_key,
+                da.mime_type,
+                da.sha256,
+                da.tamano_bytes,
+                f.s3_key AS firma_s3_key,
+                f.s3_bucket AS firma_s3_bucket
+           FROM sigd_doc.documento_adjunto da
+      LEFT JOIN sigd_doc.firma_digital_documento f
+             ON f.documento_id = da.documento_adjunto_id
+            AND f.estado = 'FIRMADO_DIGITALMENTE'
+          WHERE da.documento_adjunto_id = $1::uuid
+            AND (da.expediente_tra_id = $2::uuid OR da.expediente_id = $2::uuid)
+          LIMIT 1`,
         [documentoId, id],
       );
 
@@ -651,21 +665,43 @@ export function crearControladorRutaDoc(
       const doc = resDoc.rows[0];
 
       // 3. Verificación criptográfica y existencia real en MinIO (SEC-02: sin placeholders)
+      // Si el documento ya está firmado digitalmente y tiene copia visual en firmados/, priorizarla.
       const configS3 = obtenerConfiguracionS3();
-      const configParaArchivo = {
+      let s3KeyObjetivo = doc.s3_key;
+      let configParaArchivo = {
         ...configS3,
         bucket: doc.s3_bucket || configS3.bucket,
       };
 
-      const info = await headObject(doc.s3_key, configParaArchivo);
-      if (!info.existe) {
-        throw new NotFoundError({
-          detail: 'El archivo físico no se encuentra disponible en el almacenamiento MinIO.',
-        });
+      let encontradoFirmado = false;
+      if (doc.firma_s3_key) {
+        const configFirma = {
+          ...configS3,
+          bucket: doc.firma_s3_bucket || doc.s3_bucket || configS3.bucket,
+        };
+        try {
+          const infoFirma = await headObject(doc.firma_s3_key, configFirma);
+          if (infoFirma.existe) {
+            s3KeyObjetivo = doc.firma_s3_key;
+            configParaArchivo = configFirma;
+            encontradoFirmado = true;
+          }
+        } catch {
+          encontradoFirmado = false;
+        }
+      }
+
+      if (!encontradoFirmado) {
+        const info = await headObject(s3KeyObjetivo, configParaArchivo);
+        if (!info.existe) {
+          throw new NotFoundError({
+            detail: 'El archivo físico no se encuentra disponible en el almacenamiento MinIO.',
+          });
+        }
       }
 
       // 4. URL prefirmada temporal GET (15 minutos = 900 s)
-      const url = generarUrlPresigned(doc.s3_key, configParaArchivo, {
+      const url = generarUrlPresigned(s3KeyObjetivo, configParaArchivo, {
         metodo: 'GET',
         expiraSegundos: 900,
       });
@@ -704,11 +740,22 @@ export function crearControladorRutaDoc(
         s3_bucket: string;
         s3_key: string;
         mime_type: string;
+        firma_s3_key: string | null;
+        firma_s3_bucket: string | null;
       }>(
-        `SELECT nombre_archivo, s3_bucket, s3_key, mime_type
-           FROM sigd_doc.documento_adjunto
-          WHERE documento_adjunto_id = $1::uuid
-            AND (expediente_tra_id = $2::uuid OR expediente_id = $2::uuid)`,
+        `SELECT da.nombre_archivo,
+                da.s3_bucket,
+                da.s3_key,
+                da.mime_type,
+                f.s3_key AS firma_s3_key,
+                f.s3_bucket AS firma_s3_bucket
+           FROM sigd_doc.documento_adjunto da
+      LEFT JOIN sigd_doc.firma_digital_documento f
+             ON f.documento_id = da.documento_adjunto_id
+            AND f.estado = 'FIRMADO_DIGITALMENTE'
+          WHERE da.documento_adjunto_id = $1::uuid
+            AND (da.expediente_tra_id = $2::uuid OR da.expediente_id = $2::uuid)
+          LIMIT 1`,
         [documentoId, id],
       );
 
@@ -719,6 +766,17 @@ export function crearControladorRutaDoc(
       const doc = resDoc.rows[0];
       const storage = new DocumentoStorageService();
       let buffer: Buffer | null = null;
+
+      if (doc.firma_s3_key) {
+        try {
+          buffer = await storage.obtenerObjetoS3(
+            doc.firma_s3_key,
+            doc.firma_s3_bucket || doc.s3_bucket,
+          );
+        } catch {
+          buffer = null;
+        }
+      }
 
       if (doc.s3_key.startsWith('certificados/')) {
         const rutaCertLocal = path.resolve(
