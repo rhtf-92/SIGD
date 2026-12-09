@@ -9,11 +9,13 @@ import {
   validarCustodiaYEstadoExpediente,
 } from './docucore.auth.js';
 import {
+  descargarPdfPreparadoDnie,
   DnieTrustStore,
   esModoLabCualquierDniHabilitado,
   prepararFirmaDnie,
   validarAlgoritmoYVerificarFirma,
   verificarYRegistrarFirmaDnie,
+  verificarYRegistrarPdfFirmadoExterno,
 } from './dnieFirma.service.js';
 import {
   consultarEstadoLectorWindows,
@@ -55,6 +57,13 @@ const esquemaBridgeFirmar = z.object({
     .trim()
     .regex(/^[0-9a-fA-F]{40,64}$/, 'Thumbprint inválido.')
     .optional(),
+});
+
+const esquemaRegistrarPdfExterno = z.object({
+  preparacionId: z.string().uuid(),
+  expedienteId: z.string().uuid(),
+  documentoId: z.string().uuid(),
+  pdfFirmadoB64: z.string().min(50),
 });
 
 function esLaboratorioHardwareLocal(): boolean {
@@ -116,6 +125,57 @@ export function crearRouterDnieFirma(pool: Pool, prepStore?: DniePreparationStor
     );
 
     res.status(201).json(resultado);
+  });
+
+  /**
+   * GET /api/v1/firma/dnie/preparaciones/:preparacionId/descargar-pdf
+   * Descarga el PDF oficial preparado para firmarlo con ReFirma PDF / Firma Perú sin puente local.
+   */
+  router.get('/preparaciones/:preparacionId/descargar-pdf', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const actor = await autenticarActorDocuCore(pool, req, { requiereFacultadFirma: true });
+      setUsuarioId(actor.idUsuario);
+
+      const preparacionId = z.string().uuid().parse(req.params.preparacionId);
+      const pdf = await descargarPdfPreparadoDnie(pool, preparacionId, actor.idUsuario, prepStore);
+
+      const nombreLimpio = pdf.nombreArchivo.replace(/[^a-zA-Z0-9._-]/g, '_');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${nombreLimpio}"`);
+      res.setHeader('Content-Length', pdf.buffer.length);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.status(200).send(pdf.buffer);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /**
+   * POST /api/v1/firma/dnie/registrar-pdf-firmado
+   * Verifica PAdES/PKCS#7 real contra el PDF preparado original y registra evidencia WORM.
+   */
+  router.post('/registrar-pdf-firmado', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const actor = await autenticarActorDocuCore(pool, req, { requiereFacultadFirma: true });
+      setUsuarioId(actor.idUsuario);
+
+      const datos = esquemaRegistrarPdfExterno.parse(req.body);
+      await validarCustodiaYEstadoExpediente(pool, actor, datos.expedienteId, {
+        exigirEstadoEnFirma: true,
+      });
+
+      const resultado = await verificarYRegistrarPdfFirmadoExterno(
+        pool,
+        datos,
+        actor.idUsuario,
+        actor.contexto,
+        prepStore,
+      );
+
+      res.status(201).json(resultado);
+    } catch (error) {
+      next(error);
+    }
   });
 
   /**

@@ -2170,8 +2170,8 @@ export async function firmarBytesConWindowsKsp(params: {
       status: 409,
       code: 'BACKEND_EN_ESCRITORIO_AISLADO',
       message:
-        `El servidor SIGD se ejecutó dentro del escritorio aislado '${estado.escritorioWindows ?? 'no-interactivo'}' y Windows bloquea mostrar el diálogo PIN en tu escritorio visible (WinSta0\\Default). ` +
-        `Detén esta instancia e inicia SIGD desde tu propia terminal PowerShell con "npm --prefix backend run lab:start".`,
+        `El puente local DNIe se ejecutó dentro del escritorio aislado '${estado.escritorioWindows ?? 'no-interactivo'}' y Windows bloquea mostrar el diálogo PIN en tu escritorio visible (WinSta0\\Default). ` +
+        `Cierra esa instancia e inicia el puente desde tu propia ventana de Windows ejecutando Iniciar-Puente-DNIe-SIGD.bat (o "npm --prefix backend run dnie:bridge"), o utiliza la pestaña "Firma Externa (ReFirma PDF / Firma Perú)".`,
     });
   }
 

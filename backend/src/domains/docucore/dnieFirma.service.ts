@@ -10,6 +10,8 @@ import {
 } from './dniePreparation.store.js';
 import { generarActoResolutivoInstitucional } from './resoluciones.service.js';
 import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
+import { documentoStorageService } from '../../core/storage/documento-storage.service.js';
+import { PadesVerifierService } from './padesVerifier.service.js';
 
 export interface SolicitudPrepararFirmaDnie {
   expedienteId: string;
@@ -983,6 +985,365 @@ export async function verificarYRegistrarFirmaDnie(
           nombre: datosCert.nombreCompleto,
         },
         identidad: datosCert.identidad,
+      },
+    };
+  } catch (error) {
+    if (esTransaccionPropia) {
+      await cliente.query('ROLLBACK');
+    }
+    throw error;
+  } finally {
+    if (esTransaccionPropia) {
+      cliente.release();
+    }
+  }
+}
+
+export interface SolicitudPdfFirmadoExterno {
+  preparacionId: string;
+  expedienteId: string;
+  documentoId: string;
+  pdfFirmadoB64: string;
+}
+
+const MAX_BYTES_PDF_FIRMADO_EXTERNO = 15 * 1024 * 1024;
+
+/**
+ * Descarga los bytes del PDF oficial preparado para que el funcionario pueda firmarlo externamente
+ * (p. ej. ReFirma PDF / Firma Perú) sin depender del puente USB local.
+ */
+export async function descargarPdfPreparadoDnie(
+  pool: Pool,
+  preparacionId: string,
+  usuarioId: string,
+  store: DniePreparationStore = obtenerDniePreparationStore(),
+): Promise<{ buffer: Buffer; nombreArchivo: string; documentoId: string; hashSha256: string }> {
+  const prep = await store.obtener(preparacionId);
+  if (!prep) {
+    throw new AppError({
+      status: 422,
+      code: 'CONTEXTO_PREPARACION_EXPIRADO',
+      message: 'El contexto de preparación de firma ha expirado o no existe. Vuelva a preparar la firma.',
+    });
+  }
+  if (prep.usuarioId !== usuarioId) {
+    throw new AppError({
+      status: 403,
+      code: 'PREPARACION_NO_PERTENECE_AL_USUARIO',
+      message: 'El contexto de preparación pertenece a otro usuario.',
+    });
+  }
+
+  const resDoc = await pool.query<{
+    s3_key: string;
+    s3_bucket: string | null;
+    nombre_archivo: string | null;
+  }>(
+    `SELECT s3_key, s3_bucket, nombre_archivo
+       FROM sigd_doc.documento_adjunto
+      WHERE documento_adjunto_id = $1::uuid`,
+    [prep.documentoId],
+  );
+  if (resDoc.rowCount === 0 || !resDoc.rows[0]?.s3_key) {
+    throw new AppError({
+      status: 404,
+      code: 'DOCUMENTO_NO_ENCONTRADO',
+      message: 'No se encontró el archivo preparado del documento para descarga.',
+    });
+  }
+
+  const doc = resDoc.rows[0];
+  const buffer = await documentoStorageService.obtenerObjetoS3(
+    doc.s3_key,
+    doc.s3_bucket || undefined,
+  );
+
+  return {
+    buffer,
+    nombreArchivo: doc.nombre_archivo || prep.documentoNombre || 'Resolucion_SIGD.pdf',
+    documentoId: prep.documentoId,
+    hashSha256: prep.hashSha256,
+  };
+}
+
+/**
+ * Verifica criptográficamente un PDF firmado externamente con PAdES (ReFirma PDF / Firma Perú)
+ * contra el PDF preparado original y registra la evidencia WORM en sigd_doc.firma_digital_documento.
+ */
+export async function verificarYRegistrarPdfFirmadoExterno(
+  pool: Pool,
+  solicitud: SolicitudPdfFirmadoExterno,
+  usuarioId: string,
+  contextoActor?: string,
+  store: DniePreparationStore = obtenerDniePreparationStore(),
+  clienteParam?: PoolClient,
+): Promise<RespuestaRegistrarFirmaDnie> {
+  if (contextoActor !== 'INSTITUCIONAL') {
+    throw new AppError({
+      status: 403,
+      code: 'CONTEXTO_NO_INSTITUCIONAL',
+      message: 'El registro de firma digital requiere operar bajo contexto INSTITUCIONAL.',
+    });
+  }
+
+  const limpioB64 = solicitud.pdfFirmadoB64
+    .replace(/^data:application\/pdf(?:;[^,]*)?,/i, '')
+    .replace(/\s+/g, '');
+  const pdfFirmadoBuf = Buffer.from(limpioB64, 'base64');
+
+  if (pdfFirmadoBuf.length > MAX_BYTES_PDF_FIRMADO_EXTERNO) {
+    throw new AppError({
+      status: 422,
+      code: 'PDF_EXCEDE_LIMITE',
+      message: 'El PDF firmado excede el tamaño máximo permitido (15 MB).',
+    });
+  }
+  if (pdfFirmadoBuf.length < 5 || !pdfFirmadoBuf.subarray(0, 5).equals(Buffer.from('%PDF-'))) {
+    throw new AppError({
+      status: 422,
+      code: 'PDF_INVALIDO',
+      message: 'El archivo cargado no corresponde a un documento PDF válido (%PDF- requerido).',
+    });
+  }
+
+  const prep = await store.obtener(solicitud.preparacionId);
+  if (!prep) {
+    throw new AppError({
+      status: 422,
+      code: 'CONTEXTO_PREPARACION_EXPIRADO',
+      message: 'El contexto de preparación de firma ha expirado o no existe. Vuelva a preparar la firma.',
+    });
+  }
+  if (prep.usuarioId !== usuarioId) {
+    throw new AppError({
+      status: 403,
+      code: 'PREPARACION_NO_PERTENECE_AL_USUARIO',
+      message: 'El contexto de preparación pertenece a otro usuario.',
+    });
+  }
+  if (solicitud.documentoId !== prep.documentoId || solicitud.expedienteId !== prep.expedienteId) {
+    throw new AppError({
+      status: 422,
+      code: 'DOCUMENTO_CAMBIO_DURANTE_FIRMA',
+      message: 'El documento o expediente recibido no coincide con la preparación activa.',
+    });
+  }
+
+  const dbDoc = clienteParam ?? pool;
+  const resDoc = await dbDoc.query<{ s3_key: string; s3_bucket: string | null }>(
+    `SELECT s3_key, s3_bucket
+       FROM sigd_doc.documento_adjunto
+      WHERE documento_adjunto_id = $1::uuid`,
+    [prep.documentoId],
+  );
+  if (resDoc.rowCount === 0 || !resDoc.rows[0]?.s3_key) {
+    throw new AppError({
+      status: 404,
+      code: 'DOCUMENTO_NO_ENCONTRADO',
+      message: 'No se encontró el documento preparado original para validar la firma PAdES.',
+    });
+  }
+
+  const pdfPreparadoOriginal = await documentoStorageService.obtenerObjetoS3(
+    resDoc.rows[0].s3_key,
+    resDoc.rows[0].s3_bucket || undefined,
+  );
+
+  const padesVerifier = new PadesVerifierService();
+  const verif = padesVerifier.verificarPdfFirmado({
+    pdfFirmado: pdfFirmadoBuf,
+    pdfPreparadoOriginal,
+    dniFirmanteEsperado: prep.personaNumeroDocumento,
+    omitirCoincidenciaDni:
+      esModoLabCualquierDniHabilitado() || esModoCualquierDnieReniecValidoHabilitado(),
+  });
+
+  await documentoStorageService.subirDocumentoPdf({
+    s3Key: `firmados/${prep.documentoId}.pdf`,
+    buffer: pdfFirmadoBuf,
+  });
+
+  const esTransaccionPropia = !clienteParam;
+  const cliente: PoolClient = clienteParam ?? (await pool.connect());
+  try {
+    if (esTransaccionPropia) {
+      await cliente.query('BEGIN');
+    }
+
+    await cliente.query(
+      `SELECT pg_advisory_xact_lock(hashtext($1))`,
+      [`firma_expediente_${prep.expedienteId}`],
+    );
+
+    const resExp = await cliente.query<{ estado: string }>(
+      `SELECT estado FROM sigd_tra.expediente WHERE expediente_id = $1::uuid FOR UPDATE`,
+      [prep.expedienteId],
+    );
+    if (resExp.rowCount === 0 || resExp.rows[0].estado !== 'EN_FIRMA') {
+      throw new AppError({
+        status: 422,
+        code: 'EXPEDIENTE_NO_EN_FIRMA',
+        message: `El expediente no se encuentra en estado EN_FIRMA (estado actual: ${resExp.rows[0]?.estado ?? 'NO_EXISTE'}).`,
+      });
+    }
+
+    const resExistente = await cliente.query<{
+      cvd: string;
+      sha256_firmado: string;
+      firma_b64: string | null;
+    }>(
+      `SELECT cvd, sha256_firmado, firma_b64
+         FROM sigd_doc.firma_digital_documento
+        WHERE documento_id = $1::uuid`,
+      [prep.documentoId],
+    );
+
+    if (resExistente.rowCount && resExistente.rowCount > 0) {
+      const reg = resExistente.rows[0];
+      if (
+        reg.sha256_firmado.toLowerCase() === verif.sha256Firmado.toLowerCase() &&
+        reg.firma_b64 === verif.firmaB64
+      ) {
+        if (esTransaccionPropia) {
+          await cliente.query('COMMIT');
+        }
+        await store.consumir(solicitud.preparacionId);
+        return {
+          ok: true,
+          documentoId: prep.documentoId,
+          cvd: reg.cvd,
+          estado: 'FIRMADO_DIGITALMENTE',
+          idempotente: true,
+          verificacion: {
+            firmaValida: true,
+            certificadoVigente: true,
+            cadenaConfiable: true,
+            revocacion: 'REVOCACION_NO_VERIFICABLE',
+            titular: {
+              dni: verif.dniTitularCertificado,
+              nombre: verif.nombreTitularCertificado,
+            },
+            identidad: verif.identidad,
+          },
+        };
+      }
+
+      throw new AppError({
+        status: 409,
+        code: 'EVIDENCIA_FIRMA_CONFLICTO',
+        message: 'El documento ya cuenta con una firma digital registrada con evidencia diferente. Modificación prohibida (WORM).',
+      });
+    }
+
+    if (prep.consumido) {
+      throw new AppError({
+        status: 409,
+        code: 'PREPARACION_YA_CONSUMIDA',
+        message: 'El contexto de preparación ya fue utilizado para una firma anterior.',
+      });
+    }
+
+    const cvd = prep.cvd || `CVD-${new Date().getFullYear()}-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+
+    await cliente.query(
+      `INSERT INTO sigd_doc.firma_digital_documento
+        (
+          documento_id,
+          cvd,
+          sha256_firmado,
+          firmante,
+          fecha_sello_tsa,
+          s3_bucket,
+          s3_key,
+          estado,
+          certificado_emisor,
+          certificado_serial,
+          certificado_thumbprint,
+          certificado_valido_desde,
+          certificado_valido_hasta,
+          algoritmo_firma,
+          persona_id,
+          cuenta_usuario_id,
+          proveedor_firma,
+          firma_b64,
+          certificado_publico_pem,
+          documento_version
+        )
+       VALUES
+        (
+          $1::uuid,
+          $2,
+          $3,
+          $4,
+          now(),
+          $17,
+          'firmados/' || $1 || '.pdf',
+          'FIRMADO_DIGITALMENTE',
+          $5,
+          $6,
+          $7,
+          $8,
+          $9,
+          $10,
+          $11::uuid,
+          $12::uuid,
+          $13,
+          $14,
+          $15,
+          $16
+        )`,
+      [
+        prep.documentoId,
+        cvd,
+        verif.sha256Firmado.toLowerCase(),
+        verif.nombreTitularCertificado,
+        verif.certificadoEmisor,
+        verif.certificadoSerial,
+        verif.certificadoThumbprint,
+        verif.certificadoValidoDesde,
+        verif.certificadoValidoHasta,
+        verif.algoritmoFirma,
+        prep.personaId,
+        usuarioId,
+        'PADES_EXTERNO_REFIRMA',
+        verif.firmaB64,
+        verif.certificadoPem,
+        prep.documentVersion,
+        obtenerConfiguracionS3().bucket,
+      ],
+    );
+
+    await cliente.query(
+      `UPDATE sigd_doc.resolucion
+          SET estado = 'FIRMADA',
+              firmado_por = $1::uuid,
+              firmado_en = now(),
+              hash_pades = $2
+        WHERE (expediente_tra_id = $3::uuid OR expediente_id = $3::uuid)
+          AND estado = 'EN_FIRMA'`,
+      [usuarioId, verif.sha256Firmado.toLowerCase(), prep.expedienteId],
+    );
+
+    if (esTransaccionPropia) {
+      await cliente.query('COMMIT');
+    }
+    await store.consumir(solicitud.preparacionId);
+
+    return {
+      ok: true,
+      documentoId: prep.documentoId,
+      cvd,
+      estado: 'FIRMADO_DIGITALMENTE',
+      verificacion: {
+        firmaValida: true,
+        certificadoVigente: true,
+        cadenaConfiable: true,
+        revocacion: 'REVOCACION_NO_VERIFICABLE',
+        titular: {
+          dni: verif.dniTitularCertificado,
+          nombre: verif.nombreTitularCertificado,
+        },
+        identidad: verif.identidad,
       },
     };
   } catch (error) {

@@ -7,6 +7,7 @@ import {
   DnieTrustStore,
   esModoCualquierDnieReniecValidoHabilitado,
   obtenerRootCaReniecPem,
+  verificarYRegistrarPdfFirmadoExterno,
 } from '../../../../src/domains/docucore/dnieFirma.service.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -93,6 +94,30 @@ describe('DNIE RENIEC Trust Store & Extractor en Producción', () => {
 
     delete process.env.DNIE_ALLOW_ANY_VALID_RENIEC;
     expect(esModoCualquierDnieReniecValidoHabilitado()).toBe(false);
+  });
+
+  it('verificarYRegistrarPdfFirmadoExterno rechaza contexto no institucional y archivos sin cabecera %PDF-', async () => {
+    const mockPool = {} as any;
+    const baseReq = {
+      preparacionId: '11111111-1111-4111-8111-111111111111',
+      expedienteId: '22222222-2222-4222-8222-222222222222',
+      documentoId: '33333333-3333-4333-8333-333333333333',
+      pdfFirmadoB64: Buffer.from('NO_ES_PDF_VALIDO').toString('base64'),
+    };
+
+    await expect(
+      verificarYRegistrarPdfFirmadoExterno(mockPool, baseReq, 'usr-1', 'EXTERNO'),
+    ).rejects.toMatchObject({
+      status: 403,
+      code: 'CONTEXTO_NO_INSTITUCIONAL',
+    });
+
+    await expect(
+      verificarYRegistrarPdfFirmadoExterno(mockPool, baseReq, 'usr-1', 'INSTITUCIONAL'),
+    ).rejects.toMatchObject({
+      status: 422,
+      code: 'PDF_INVALIDO',
+    });
   });
 });
 
