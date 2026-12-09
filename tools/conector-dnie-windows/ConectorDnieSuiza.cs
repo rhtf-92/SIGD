@@ -44,7 +44,10 @@ namespace SigdConectorDnie
                 }
 
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-                Application.ThreadException += delegate { };
+                Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e)
+                {
+                    ConectorLog.Write("ui_thread_ex=" + e.Exception);
+                };
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 using (var app = new TrayBridgeContext(hostScriptPath))
@@ -96,7 +99,10 @@ namespace SigdConectorDnie
 
             _server = new BridgeHttpServer(4789);
             _server.Start();
-            ConectorLog.Write("bridge_started port=4789");
+            ConectorLog.Write(
+                "bridge_started port=4789 pid=" + Process.GetCurrentProcess().Id +
+                " desktop=" + SigdNative.GetCurrentDesktopName()
+            );
 
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -301,6 +307,7 @@ namespace SigdConectorDnie
         private TcpListener _listener;
         private volatile bool _running;
         private Thread _acceptThread;
+        private int _signingInProgress;
 
         public BridgeHttpServer(int port)
         {
@@ -408,42 +415,59 @@ namespace SigdConectorDnie
                             if (string.Equals(req.Method, "POST", StringComparison.OrdinalIgnoreCase) &&
                                 string.Equals(pathOnly, "/firmar", StringComparison.OrdinalIgnoreCase))
                             {
-                                Dictionary<string, object> body = ParseJsonBody(req.Body);
-
-                                string hashRaw = (GetStr(body, "hashSha256") ?? GetStr(body, "hashHex") ?? "").Trim();
-                                if (!Regex.IsMatch(hashRaw, "^[0-9a-fA-F]{64}$"))
+                                if (Interlocked.CompareExchange(ref _signingInProgress, 1, 0) != 0)
                                 {
-                                    WriteJsonResponse(stream, 400, "Bad Request", origin, new Dictionary<string, object>
+                                    WriteJsonResponse(stream, 409, "Conflict", origin, new Dictionary<string, object>
                                     {
-                                        { "code", "HASH_INVALIDO" },
-                                        { "message", "Se requiere hashSha256 hexadecimal válido de 64 caracteres." }
+                                        { "code", "FIRMA_EN_PROGRESO" },
+                                        { "message", "Ya hay una ventana de PIN DNIe abierta. Complétala o cancélala antes de volver a intentar." }
                                     });
                                     return;
                                 }
 
-                                string thumbRaw = (GetStr(body, "thumbprint") ?? GetStr(body, "certificadoId") ?? "").Trim();
-                                string thumbObjetivo = Regex.IsMatch(thumbRaw, "^[0-9a-fA-F]{40,64}$")
-                                    ? thumbRaw.ToLowerInvariant()
-                                    : null;
-
-                                ResultadoFirmaPayload firmado = EjecutarFirmaEnHiloSta(hashRaw, thumbObjetivo);
-
-                                using (var certObj = new X509Certificate2(PcScBridgeService.PemToDer(firmado.certificadoPem)))
+                                try
                                 {
-                                    bool firmaValida = VerificarFirmaRsaSha256(hashRaw, firmado.firmaB64, certObj);
-                                    if (!firmaValida)
+                                    Dictionary<string, object> body = ParseJsonBody(req.Body);
+
+                                    string hashRaw = (GetStr(body, "hashSha256") ?? GetStr(body, "hashHex") ?? "").Trim();
+                                    if (!Regex.IsMatch(hashRaw, "^[0-9a-fA-F]{64}$"))
                                     {
-                                        WriteJsonResponse(stream, 422, "Unprocessable Entity", origin, new Dictionary<string, object>
+                                        WriteJsonResponse(stream, 400, "Bad Request", origin, new Dictionary<string, object>
                                         {
-                                            { "code", "FIRMA_HARDWARE_NO_VERIFICABLE" },
-                                            { "message", "La firma devuelta por el chip no superó la verificación criptográfica RSA-SHA256." }
+                                            { "code", "HASH_INVALIDO" },
+                                            { "message", "Se requiere hashSha256 hexadecimal válido de 64 caracteres." }
                                         });
                                         return;
                                     }
-                                }
 
-                                WriteJsonResponse(stream, 200, "OK", origin, firmado);
-                                return;
+                                    string thumbRaw = (GetStr(body, "thumbprint") ?? GetStr(body, "certificadoId") ?? "").Trim();
+                                    string thumbObjetivo = Regex.IsMatch(thumbRaw, "^[0-9a-fA-F]{40,64}$")
+                                        ? thumbRaw.ToLowerInvariant()
+                                        : null;
+
+                                    ResultadoFirmaPayload firmado = EjecutarFirmaEnHiloSta(hashRaw, thumbObjetivo);
+
+                                    using (var certObj = new X509Certificate2(PcScBridgeService.PemToDer(firmado.certificadoPem)))
+                                    {
+                                        bool firmaValida = VerificarFirmaRsaSha256(hashRaw, firmado.firmaB64, certObj);
+                                        if (!firmaValida)
+                                        {
+                                            WriteJsonResponse(stream, 422, "Unprocessable Entity", origin, new Dictionary<string, object>
+                                            {
+                                                { "code", "FIRMA_HARDWARE_NO_VERIFICABLE" },
+                                                { "message", "La firma devuelta por el chip no superó la verificación criptográfica RSA-SHA256." }
+                                            });
+                                            return;
+                                        }
+                                    }
+
+                                    WriteJsonResponse(stream, 200, "OK", origin, firmado);
+                                    return;
+                                }
+                                finally
+                                {
+                                    Interlocked.Exchange(ref _signingInProgress, 0);
+                                }
                             }
 
                             WriteJsonResponse(stream, 404, "Not Found", origin, new Dictionary<string, object>
@@ -464,6 +488,7 @@ namespace SigdConectorDnie
                         }
                         catch (AppBridgeException ex)
                         {
+                            ConectorLog.Write("http_err status=" + ex.StatusCode + " code=" + ex.Code);
                             WriteJsonResponse(stream, ex.StatusCode, "Error", allowedOriginForError, new Dictionary<string, object>
                             {
                                 { "code", ex.Code },
@@ -472,6 +497,7 @@ namespace SigdConectorDnie
                         }
                         catch (Exception ex)
                         {
+                            ConectorLog.Write("http_500 ex=" + ex.GetType().Name + " msg=" + ex.Message);
                             WriteJsonResponse(stream, 500, "Internal Server Error", allowedOriginForError, new Dictionary<string, object>
                             {
                                 { "code", "ERROR_PUENTE_LOCAL" },
@@ -1842,6 +1868,7 @@ namespace SigdConectorDnie
         private sealed class PinFirmaDialog : Form
         {
             private readonly TextBox _txtPin;
+            private readonly System.Windows.Forms.Timer _timeoutTimer;
 
             public string PinTexto
             {
@@ -1932,6 +1959,22 @@ namespace SigdConectorDnie
                 AcceptButton = btnFirmar;
                 CancelButton = btnCancelar;
 
+                _timeoutTimer = new System.Windows.Forms.Timer();
+                _timeoutTimer.Interval = 115000;
+                _timeoutTimer.Tick += delegate
+                {
+                    _timeoutTimer.Stop();
+                    DialogResult = DialogResult.Cancel;
+                    Close();
+                };
+                _timeoutTimer.Start();
+
+                FormClosed += delegate
+                {
+                    _timeoutTimer.Stop();
+                    _timeoutTimer.Dispose();
+                };
+
                 Shown += delegate
                 {
                     uint fgTid = 0;
@@ -1951,6 +1994,7 @@ namespace SigdConectorDnie
                             attached = SigdNative.AttachThreadInput(fgTid, myTid, true);
                         }
                         SigdNative.AllowSetForegroundWindow(-1);
+                        SigdNative.ShowWindow(Handle, 5);
                         SigdNative.ShowWindow(Handle, 9);
                         SigdNative.SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);
                         SigdNative.BringWindowToTop(Handle);
@@ -1968,6 +2012,7 @@ namespace SigdConectorDnie
                     BringToFront();
                     Activate();
                     _txtPin.Focus();
+                    ConectorLog.Write("pin_dialog_shown vis=" + Visible + " fg=" + (SigdNative.GetForegroundWindow() == Handle));
                 };
             }
 
@@ -2077,6 +2122,8 @@ namespace SigdConectorDnie
         [DllImport("winscard.dll")] public static extern uint SCardReleaseContext(IntPtr hContext);
 
         [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+        [DllImport("user32.dll")] public static extern IntPtr GetThreadDesktop(uint dwThreadId);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool GetUserObjectInformationW(IntPtr hObj, int nIndex, StringBuilder pvInfo, uint nLength, out uint lpnLengthNeeded);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
         [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
@@ -2085,6 +2132,23 @@ namespace SigdConectorDnie
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int dwProcessId);
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        public static string GetCurrentDesktopName()
+        {
+            try
+            {
+                IntPtr hDesk = GetThreadDesktop(GetCurrentThreadId());
+                if (hDesk == IntPtr.Zero) return "desconocido";
+                var sb = new StringBuilder(256);
+                uint needed;
+                if (GetUserObjectInformationW(hDesk, 2, sb, 256, out needed) && sb.Length > 0)
+                {
+                    return sb.ToString();
+                }
+            }
+            catch { }
+            return "desconocido";
+        }
 
         [DllImport("credui.dll", CharSet = CharSet.Unicode)]
         public static extern uint CredUIPromptForWindowsCredentials(
