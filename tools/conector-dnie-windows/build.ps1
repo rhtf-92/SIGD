@@ -18,7 +18,7 @@ $launcherLines = @(
   '@echo off',
   'setlocal',
   'set "SIGD_SCRIPT=%~f0"',
-  'start "" /min powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -STA -Command "$p=$env:SIGD_SCRIPT; $raw=[System.IO.File]::ReadAllText($p,[System.Text.Encoding]::UTF8); $m=''###SIGD_''+''CSHARP_START###''; $i=$raw.LastIndexOf($m); $src=$raw.Substring($i+$m.Length).Trim(); Add-Type -TypeDefinition $src -ReferencedAssemblies @(''System.dll'',''System.Core.dll'',''System.Drawing.dll'',''System.Windows.Forms.dll'',''System.Security.dll'',''System.Web.Extensions.dll''); [SigdConectorDnie.Program]::RunFromHost($p)"',
+  'start "" powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -STA -Command "$p=$env:SIGD_SCRIPT; $raw=[System.IO.File]::ReadAllText($p,[System.Text.Encoding]::UTF8); $m=''###SIGD_''+''CSHARP_START###''; $i=$raw.LastIndexOf($m); $src=$raw.Substring($i+$m.Length).Trim(); Add-Type -TypeDefinition $src -ReferencedAssemblies @(''System.dll'',''System.Core.dll'',''System.Drawing.dll'',''System.Windows.Forms.dll'',''System.Security.dll'',''System.Web.Extensions.dll''); [SigdConectorDnie.Program]::RunFromHost($p)"',
   'exit /b 0',
   '###SIGD_CSHARP_START###'
 ) -join "`r`n"

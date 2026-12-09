@@ -3,7 +3,7 @@ import type { RedisOptions } from 'ioredis';
 import type { ContextoPreparacionFirma } from './dnieFirma.service.js';
 import { AppError } from '../../shared/domain/errors/index.js';
 
-export const TTL_PREPARACION_DNIE_SEGUNDOS = 300; // 5 minutos
+export const TTL_PREPARACION_DNIE_SEGUNDOS = 1800; // 30 minutos
 export const PREFIJO_PREPARACION_DNIE = 'sigd:docucore:dnie:prep';
 
 export interface DniePreparationStore {

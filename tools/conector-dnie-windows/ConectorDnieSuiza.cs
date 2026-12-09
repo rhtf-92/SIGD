@@ -55,11 +55,33 @@ namespace SigdConectorDnie
         }
     }
 
+    internal static class ConectorLog
+    {
+        private static readonly object LogLock = new object();
+
+        public static void Write(string msg)
+        {
+            try
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SIGD");
+                Directory.CreateDirectory(dir);
+                string logPath = Path.Combine(dir, "conector.log");
+                string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + msg + Environment.NewLine;
+                lock (LogLock)
+                {
+                    File.AppendAllText(logPath, line, new UTF8Encoding(false));
+                }
+            }
+            catch { }
+        }
+    }
+
     internal sealed class TrayBridgeContext : ApplicationContext
     {
         private const string StartupRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string StartupValueName = "SIGDConectorDNIe";
 
+        private static Control _uiHost;
         private readonly string _hostScriptPath;
         private readonly NotifyIcon _trayIcon;
         private readonly ToolStripMenuItem _startupItem;
@@ -68,8 +90,24 @@ namespace SigdConectorDnie
         public TrayBridgeContext(string hostScriptPath)
         {
             _hostScriptPath = hostScriptPath;
+            _uiHost = new Control();
+            _uiHost.CreateControl();
+            IntPtr _ = _uiHost.Handle;
+
             _server = new BridgeHttpServer(4789);
             _server.Start();
+            ConectorLog.Write("bridge_started port=4789");
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    var sw = Stopwatch.StartNew();
+                    EstadoLectorPayload st = PcScBridgeService.ObtenerEstadoCacheado(false);
+                    ConectorLog.Write("warmup_estado=" + st.estado + " ms=" + sw.ElapsedMilliseconds);
+                }
+                catch { }
+            });
 
             var menu = new ContextMenuStrip();
 
@@ -208,11 +246,26 @@ namespace SigdConectorDnie
             }
         }
 
+        public static T InvokeOnUiThread<T>(Func<T> fn)
+        {
+            Control host = _uiHost;
+            if (host != null && !host.IsDisposed && host.InvokeRequired)
+            {
+                return (T)host.Invoke(fn);
+            }
+            return fn();
+        }
+
         private void Salir()
         {
             _server.Stop();
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
+            if (_uiHost != null)
+            {
+                _uiHost.Dispose();
+                _uiHost = null;
+            }
             ExitThread();
         }
 
@@ -1239,6 +1292,7 @@ namespace SigdConectorDnie
 
         public static ResultadoFirmaPayload FirmarHashConWindowsKsp(string hashHex, string thumbObjetivo)
         {
+            var swTotal = Stopwatch.StartNew();
             byte[] bytesParaFirmar = HexToBytes(hashHex);
             DateTime ahora = DateTime.Now;
             var aidPathSeleccionado = new byte[][] { new byte[] { 0xE8, 0x28, 0xBD, 0x08, 0x0F, 0xD2, 0x50, 0x47, 0x65, 0x6E, 0x65, 0x72, 0x69, 0x63 } };
@@ -1252,7 +1306,9 @@ namespace SigdConectorDnie
 
             try
             {
+                var swStep = Stopwatch.StartNew();
                 FastReaderProbe probe = ProbeCurrentReadersFast(ctx);
+                long probeMs = swStep.ElapsedMilliseconds;
                 if (probe.LectoresDetectados.Count == 0)
                 {
                     throw new AppBridgeException(422, "LECTOR_NO_PRESENTE", "No se detectó ninguna lectora DNIe conectada.");
@@ -1304,6 +1360,8 @@ namespace SigdConectorDnie
                         }
                     }
                 }
+
+                ConectorLog.Write(string.Format("sign_begin probe_ms={0} cache_hit={1}", probeMs, usoCacheSlots));
 
                 if (!usoCacheSlots)
                 {
@@ -1449,7 +1507,9 @@ namespace SigdConectorDnie
                 }
                 else if (iasDetectado && slotSeleccionado != null && certSeleccionado != null)
                 {
+                    var swPinDlg = Stopwatch.StartNew();
                     byte[] pinAscii = SolicitarPinEnDialogoWindows(certSeleccionado, intentosRestantes);
+                    long pinDialogMs = swPinDlg.ElapsedMilliseconds;
 
                     FastReaderProbe probePost = ProbeCurrentReadersFast(ctx);
                     if (!probePost.TarjetaPresente || string.IsNullOrEmpty(probePost.LectorConTarjeta) ||
@@ -1514,6 +1574,7 @@ namespace SigdConectorDnie
                             Array.Copy(pinAscii, 0, verifyApdu, 5, pinAscii.Length);
 
                             ushort swPin = 0;
+                            var swVerify = Stopwatch.StartNew();
                             SigdNative.TransmitWithSw(hSign, protoSign, verifyApdu, out swPin);
 
                             if (swPin == 0x6700 && pinAscii.Length < 12)
@@ -1535,6 +1596,7 @@ namespace SigdConectorDnie
                                 }
                             }
 
+                            long verifyPinMs = swVerify.ElapsedMilliseconds;
                             Array.Clear(pinAscii, 0, pinAscii.Length);
 
                             if (swPin == 0x6983 || swPin == 0x63C0)
@@ -1550,6 +1612,8 @@ namespace SigdConectorDnie
                             {
                                 throw new AppBridgeException(422, "VERIFY_PIN_ERROR", string.Format("El chip rechazó el PIN (0x{0:X4}).", swPin));
                             }
+
+                            var swPso = Stopwatch.StartNew();
 
                             byte[] sha256Hash;
                             using (var sha = SHA256.Create())
@@ -1662,6 +1726,14 @@ namespace SigdConectorDnie
                                 {
                                     pcscErrorDetail = "El chip no generó una firma verificable (" + string.Join(";", trazas.ToArray()) + ")";
                                 }
+                                ConectorLog.Write(string.Format(
+                                    "sign_pcsc pin_dialog_ms={0} verify_pin_ms={1} pso_cds_ms={2} total_ms={3} ok={4}",
+                                    pinDialogMs,
+                                    verifyPinMs,
+                                    swPso.ElapsedMilliseconds,
+                                    swTotal.ElapsedMilliseconds,
+                                    firmaBytes != null
+                                ));
                             }
                         }
                         finally
@@ -1781,6 +1853,7 @@ namespace SigdConectorDnie
                 Text = "Firma Digital DNIe — IESTP \"Suiza\"";
                 FormBorderStyle = FormBorderStyle.FixedDialog;
                 StartPosition = FormStartPosition.CenterScreen;
+                WindowState = FormWindowState.Normal;
                 MaximizeBox = false;
                 MinimizeBox = false;
                 ShowInTaskbar = true;
@@ -1861,13 +1934,37 @@ namespace SigdConectorDnie
 
                 Shown += delegate
                 {
+                    uint fgTid = 0;
+                    uint myTid = 0;
+                    bool attached = false;
                     try
                     {
+                        IntPtr fg = SigdNative.GetForegroundWindow();
+                        if (fg != IntPtr.Zero)
+                        {
+                            uint dummyPid;
+                            fgTid = SigdNative.GetWindowThreadProcessId(fg, out dummyPid);
+                        }
+                        myTid = SigdNative.GetCurrentThreadId();
+                        if (fgTid != 0 && fgTid != myTid)
+                        {
+                            attached = SigdNative.AttachThreadInput(fgTid, myTid, true);
+                        }
                         SigdNative.AllowSetForegroundWindow(-1);
+                        SigdNative.ShowWindow(Handle, 9);
                         SigdNative.SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);
+                        SigdNative.BringWindowToTop(Handle);
                         SigdNative.SetForegroundWindow(Handle);
                     }
                     catch { }
+                    finally
+                    {
+                        if (attached)
+                        {
+                            try { SigdNative.AttachThreadInput(fgTid, myTid, false); } catch { }
+                        }
+                    }
+                    WindowState = FormWindowState.Normal;
                     BringToFront();
                     Activate();
                     _txtPin.Focus();
@@ -1886,46 +1983,55 @@ namespace SigdConectorDnie
             ExtraerDniYNombre(cert.Subject, out dni, out titularUi);
             if (string.IsNullOrEmpty(titularUi)) titularUi = "Titular DNIe";
 
-            using (var dlg = new PinFirmaDialog(titularUi, dni, intentosRestantes))
-            {
-                DialogResult result = dlg.ShowDialog();
-                try
-                {
-                    if (result != DialogResult.OK)
-                    {
-                        throw new AppBridgeException(400, "FIRMA_CANCELADA_USUARIO", "Firma cancelada por el usuario.");
-                    }
+            ConectorLog.Write("pin_dialog_open dni=" + (dni ?? ""));
+            var swDlg = Stopwatch.StartNew();
 
-                    char[] chars = (dlg.PinTexto ?? "").ToCharArray();
+            byte[] pinResult = TrayBridgeContext.InvokeOnUiThread(delegate
+            {
+                using (var dlg = new PinFirmaDialog(titularUi, dni, intentosRestantes))
+                {
+                    DialogResult result = dlg.ShowDialog();
+                    ConectorLog.Write("pin_dialog_done ms=" + swDlg.ElapsedMilliseconds + " result=" + result);
                     try
                     {
-                        if (chars.Length == 0)
+                        if (result != DialogResult.OK)
                         {
                             throw new AppBridgeException(400, "FIRMA_CANCELADA_USUARIO", "Firma cancelada por el usuario.");
                         }
-                        if (chars.Length < 4 || chars.Length > 12)
+
+                        char[] chars = (dlg.PinTexto ?? "").ToCharArray();
+                        try
                         {
-                            throw new AppBridgeException(400, "PIN_LONGITUD_INVALIDA", "El PIN debe tener entre 4 y 12 caracteres.");
-                        }
-                        for (int k = 0; k < chars.Length; k++)
-                        {
-                            if (chars[k] < 0x20 || chars[k] > 0x7E)
+                            if (chars.Length == 0)
                             {
-                                throw new AppBridgeException(400, "PIN_CARACTERES_INVALIDOS", "El PIN contiene caracteres no permitidos.");
+                                throw new AppBridgeException(400, "FIRMA_CANCELADA_USUARIO", "Firma cancelada por el usuario.");
                             }
+                            if (chars.Length < 4 || chars.Length > 12)
+                            {
+                                throw new AppBridgeException(400, "PIN_LONGITUD_INVALIDA", "El PIN debe tener entre 4 y 12 caracteres.");
+                            }
+                            for (int k = 0; k < chars.Length; k++)
+                            {
+                                if (chars[k] < 0x20 || chars[k] > 0x7E)
+                                {
+                                    throw new AppBridgeException(400, "PIN_CARACTERES_INVALIDOS", "El PIN contiene caracteres no permitidos.");
+                                }
+                            }
+                            return Encoding.ASCII.GetBytes(chars);
                         }
-                        return Encoding.ASCII.GetBytes(chars);
+                        finally
+                        {
+                            Array.Clear(chars, 0, chars.Length);
+                        }
                     }
                     finally
                     {
-                        Array.Clear(chars, 0, chars.Length);
+                        dlg.ClearPin();
                     }
                 }
-                finally
-                {
-                    dlg.ClearPin();
-                }
-            }
+            });
+
+            return pinResult;
         }
     }
 
@@ -1970,6 +2076,12 @@ namespace SigdConectorDnie
         [DllImport("winscard.dll")] public static extern uint SCardTransmit(IntPtr hCard, ref SCARD_IO_REQUEST pioSendPci, byte[] pbSendBuffer, int cbSendLength, IntPtr pioRecvPci, byte[] pbRecvBuffer, ref int pcbRecvLength);
         [DllImport("winscard.dll")] public static extern uint SCardReleaseContext(IntPtr hContext);
 
+        [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+        [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+        [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int dwProcessId);
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);

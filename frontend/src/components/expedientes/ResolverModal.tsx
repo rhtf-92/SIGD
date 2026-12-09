@@ -65,6 +65,7 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
   const [urlPdfFallback, setUrlPdfFallback] = useState<string | null>(null);
 
   const resumenRef = useRef<HTMLTextAreaElement>(null);
+  const preparacionCreadaEnRef = useRef<number>(0);
   const formulario = useFormularioExpediente(accion);
   const resumenValido = resumen.trim().length >= 10;
 
@@ -91,7 +92,7 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
     }
   }
 
-  async function prepararDocumento(cancelCheck?: () => boolean) {
+  async function prepararDocumento(cancelCheck?: () => boolean): Promise<PreparacionFirmaResponse | null> {
     setPasoFirma((prev) => (prev === "FIRMADO" ? prev : "PREPARANDO"));
     setErrorFirma(null);
     try {
@@ -99,14 +100,17 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
         "/api/v1/firma/dnie/preparar",
         { expedienteId: expediente.id }
       );
-      if (cancelCheck?.()) return;
+      if (cancelCheck?.()) return null;
+      preparacionCreadaEnRef.current = Date.now();
       setPreparacion(resp.data);
       setPasoFirma((prev) => (prev === "FIRMADO" ? prev : "LISTO_PARA_FIRMAR"));
+      return resp.data;
     } catch (err: any) {
-      if (cancelCheck?.()) return;
+      if (cancelCheck?.()) return null;
       const msj = err?.response?.data?.message || err?.message || "No se pudo preparar el documento para firma.";
       setErrorFirma(msj);
       setPasoFirma("ERROR");
+      return null;
     }
   }
 
@@ -180,21 +184,32 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
     setErrorFirma(null);
 
     try {
+      let prepActiva = preparacion;
+      if (Date.now() - preparacionCreadaEnRef.current > 15 * 60 * 1000) {
+        const respPrep = await apiClient.post<PreparacionFirmaResponse>(
+          "/api/v1/firma/dnie/preparar",
+          { expedienteId: expediente.id }
+        );
+        preparacionCreadaEnRef.current = Date.now();
+        prepActiva = respPrep.data;
+        setPreparacion(prepActiva);
+      }
+
       const adaptador = obtenerAdaptadorDnie();
       const cert = estadoDisp.certificados[0];
 
       const resFirma = await adaptador.firmarHash(
-        preparacion.hashSha256,
+        prepActiva.hashSha256,
         cert.id
       );
 
       const respRegistro = await apiClient.post<RegistroFirmaResponse>(
         "/api/v1/firma/dnie/verificar-y-registrar",
         {
-          preparacionId: preparacion.preparacionId,
-          expedienteId: preparacion.expedienteId,
-          documentoId: preparacion.documentoId,
-          hashSha256: preparacion.hashSha256,
+          preparacionId: prepActiva.preparacionId,
+          expedienteId: prepActiva.expedienteId,
+          documentoId: prepActiva.documentoId,
+          hashSha256: prepActiva.hashSha256,
           firmaB64: resFirma.firmaB64,
           certificadoPem: resFirma.certificadoPem,
           algoritmo: resFirma.algoritmo,
