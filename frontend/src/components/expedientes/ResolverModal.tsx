@@ -205,9 +205,14 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
       setRegistroFirma(respRegistro.data);
       setPasoFirma("FIRMADO");
     } catch (err: any) {
-      const msj = err?.response?.data?.message || err?.message || "Error durante la verificación de la firma digital.";
-      setErrorFirma(msj);
-      setPasoFirma("ERROR");
+      const rawMsj = String(err?.response?.data?.message || err?.message || "");
+      const esTimeout = /timed\s*out|aborted|TimeoutError|AbortError/i.test(rawMsj);
+      setErrorFirma(
+        esTimeout
+          ? "Se agotó el tiempo de espera para ingresar el PIN del DNIe. Intente nuevamente."
+          : rawMsj || "Error durante la verificación de la firma digital."
+      );
+      setPasoFirma(esTimeout ? "LISTO_PARA_FIRMAR" : "ERROR");
     }
   }
 

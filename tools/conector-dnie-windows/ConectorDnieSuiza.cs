@@ -314,7 +314,6 @@ namespace SigdConectorDnie
                         if (string.Equals(req.Method, "POST", StringComparison.OrdinalIgnoreCase) &&
                             string.Equals(pathOnly, "/firmar", StringComparison.OrdinalIgnoreCase))
                         {
-                            PcScBridgeService.InvalidarCache();
                             Dictionary<string, object> body = ParseJsonBody(req.Body);
 
                             string hashRaw = (GetStr(body, "hashSha256") ?? GetStr(body, "hashHex") ?? "").Trim();
@@ -628,30 +627,127 @@ namespace SigdConectorDnie
     {
         private static readonly object CacheLock = new object();
         private static EstadoLectorPayload _cachePayload;
-        private static long _cacheExpiresTicks;
+        private static string _cacheReaderName;
+        private static string _cacheAtrHex;
+        private static List<CachedSlotInfo> _cacheSlots;
+        private static readonly Dictionary<string, string> WinningComboByAtr = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        private sealed class CachedSlotInfo
+        {
+            public SigdNative.SigdCardSlot Slot;
+            public byte[] Der;
+            public string Thumbprint;
+            public bool IsSigning;
+            public bool Vigente;
+        }
+
+        private sealed class FastReaderProbe
+        {
+            public List<string> LectoresDetectados = new List<string>();
+            public string LectorConTarjeta;
+            public string AtrHex;
+            public bool TarjetaPresente;
+            public bool TarjetaMute;
+        }
 
         public static void InvalidarCache()
         {
             lock (CacheLock)
             {
                 _cachePayload = null;
-                _cacheExpiresTicks = 0;
+                _cacheReaderName = null;
+                _cacheAtrHex = null;
+                _cacheSlots = null;
             }
+        }
+
+        private static FastReaderProbe ProbeCurrentReadersFast(IntPtr ctx)
+        {
+            var probe = new FastReaderProbe();
+            uint listLen = 0;
+            uint rcList = SigdNative.SCardListReadersW(ctx, null, null, ref listLen);
+            if (rcList != 0 || listLen == 0) return probe;
+
+            var buf = new char[listLen];
+            rcList = SigdNative.SCardListReadersW(ctx, null, buf, ref listLen);
+            if (rcList != 0) return probe;
+
+            string[] names = new string(buf).Split(new[] { '\0' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (string rawName in names)
+            {
+                string name = rawName.Trim();
+                if (string.IsNullOrEmpty(name)) continue;
+                probe.LectoresDetectados.Add(name);
+
+                IntPtr ptr = Marshal.StringToHGlobalUni(name);
+                try
+                {
+                    var st = new SigdNative.SCARD_READERSTATE
+                    {
+                        szReader = ptr,
+                        dwCurrentState = 0,
+                        rgbAtr = new byte[36]
+                    };
+                    uint rcS = SigdNative.SCardGetStatusChangeW(ctx, 0, ref st, 1);
+                    bool present = rcS == 0 && (st.dwEventState & 0x20) != 0;
+                    bool mute = rcS == 0 && (st.dwEventState & 0x200) != 0;
+                    if (present)
+                    {
+                        probe.TarjetaPresente = true;
+                        if (probe.LectorConTarjeta == null)
+                        {
+                            probe.LectorConTarjeta = name;
+                            if (st.cbAtr > 0 && st.cbAtr <= 36)
+                            {
+                                probe.AtrHex = BitConverter.ToString(st.rgbAtr, 0, (int)st.cbAtr);
+                            }
+                        }
+                    }
+                    if (mute) probe.TarjetaMute = true;
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(ptr);
+                }
+            }
+            return probe;
         }
 
         public static EstadoLectorPayload ObtenerEstadoCacheado(bool forceRefresh)
         {
             lock (CacheLock)
             {
-                long nowTicks = DateTime.UtcNow.Ticks;
-                if (!forceRefresh && _cachePayload != null && _cacheExpiresTicks > nowTicks)
+                if (!forceRefresh && _cachePayload != null && _cachePayload.estado == "CERTIFICADO_VALIDO" &&
+                    !string.IsNullOrEmpty(_cacheReaderName) && !string.IsNullOrEmpty(_cacheAtrHex))
                 {
-                    return _cachePayload;
+                    IntPtr ctxFast = IntPtr.Zero;
+                    uint rcFast = SigdNative.SCardEstablishContext(2, IntPtr.Zero, IntPtr.Zero, out ctxFast);
+                    try
+                    {
+                        if (rcFast == 0 && ctxFast != IntPtr.Zero)
+                        {
+                            FastReaderProbe probe = ProbeCurrentReadersFast(ctxFast);
+                            if (probe.TarjetaPresente && !probe.TarjetaMute &&
+                                string.Equals(probe.LectorConTarjeta, _cacheReaderName, StringComparison.Ordinal) &&
+                                string.Equals(probe.AtrHex, _cacheAtrHex, StringComparison.OrdinalIgnoreCase))
+                            {
+                                return _cachePayload;
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        if (ctxFast != IntPtr.Zero) SigdNative.SCardReleaseContext(ctxFast);
+                    }
                 }
 
-                EstadoLectorPayload nuevo = ConsultarEstadoPcSc();
+                string readerOut, atrOut;
+                List<CachedSlotInfo> slotsOut;
+                EstadoLectorPayload nuevo = ConsultarEstadoPcSc(out readerOut, out atrOut, out slotsOut);
                 _cachePayload = nuevo;
-                _cacheExpiresTicks = DateTime.UtcNow.AddSeconds(4).Ticks;
+                _cacheReaderName = readerOut;
+                _cacheAtrHex = atrOut;
+                _cacheSlots = slotsOut;
                 return nuevo;
             }
         }
@@ -881,15 +977,17 @@ namespace SigdConectorDnie
             return items;
         }
 
-        private static EstadoLectorPayload ConsultarEstadoPcSc()
+        private static EstadoLectorPayload ConsultarEstadoPcSc(out string readerOut, out string atrOut, out List<CachedSlotInfo> slotsOut)
         {
             DateTime ahora = DateTime.Now;
             var lectoresDetectados = new List<string>();
             string lectorConTarjeta = null;
+            string atrDetectado = null;
             bool tarjetaPresente = false;
             bool tarjetaMute = false;
             var certsDto = new List<CertificadoBridgeDto>();
             var thumbsSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var discoveredSlotsCache = new List<CachedSlotInfo>();
 
             IntPtr ctx = IntPtr.Zero;
             uint rcCtx = SigdNative.SCardEstablishContext(2, IntPtr.Zero, IntPtr.Zero, out ctx);
@@ -897,47 +995,12 @@ namespace SigdConectorDnie
             {
                 if (rcCtx == 0 && ctx != IntPtr.Zero)
                 {
-                    uint listLen = 0;
-                    uint rcList = SigdNative.SCardListReadersW(ctx, null, null, ref listLen);
-                    if (rcList == 0 && listLen > 0)
-                    {
-                        var buf = new char[listLen];
-                        rcList = SigdNative.SCardListReadersW(ctx, null, buf, ref listLen);
-                        if (rcList == 0)
-                        {
-                            string[] names = new string(buf).Split(new[] { '\0' }, StringSplitOptions.RemoveEmptyEntries);
-                            foreach (string rawName in names)
-                            {
-                                string name = rawName.Trim();
-                                if (string.IsNullOrEmpty(name)) continue;
-                                lectoresDetectados.Add(name);
-
-                                IntPtr ptr = Marshal.StringToHGlobalUni(name);
-                                try
-                                {
-                                    var st = new SigdNative.SCARD_READERSTATE
-                                    {
-                                        szReader = ptr,
-                                        dwCurrentState = 0,
-                                        rgbAtr = new byte[36]
-                                    };
-                                    uint rcS = SigdNative.SCardGetStatusChangeW(ctx, 0, ref st, 1);
-                                    bool present = rcS == 0 && (st.dwEventState & 0x20) != 0;
-                                    bool mute = rcS == 0 && (st.dwEventState & 0x200) != 0;
-                                    if (present)
-                                    {
-                                        tarjetaPresente = true;
-                                        if (lectorConTarjeta == null) lectorConTarjeta = name;
-                                    }
-                                    if (mute) tarjetaMute = true;
-                                }
-                                finally
-                                {
-                                    Marshal.FreeHGlobal(ptr);
-                                }
-                            }
-                        }
-                    }
+                    FastReaderProbe probe = ProbeCurrentReadersFast(ctx);
+                    lectoresDetectados = probe.LectoresDetectados;
+                    lectorConTarjeta = probe.LectorConTarjeta;
+                    atrDetectado = probe.AtrHex;
+                    tarjetaPresente = probe.TarjetaPresente;
+                    tarjetaMute = probe.TarjetaMute;
 
                     if (!string.IsNullOrEmpty(lectorConTarjeta))
                     {
@@ -968,6 +1031,15 @@ namespace SigdConectorDnie
                                             string tp = (item.Cert.Thumbprint ?? "").ToUpperInvariant();
                                             if (thumbsSeen.Add(tp))
                                             {
+                                                discoveredSlotsCache.Add(new CachedSlotInfo
+                                                {
+                                                    Slot = item.Slot,
+                                                    Der = item.Der,
+                                                    Thumbprint = tp,
+                                                    IsSigning = item.IsSigning,
+                                                    Vigente = item.Vigente
+                                                });
+
                                                 string dni, nombre;
                                                 ExtraerDniYNombre(item.Cert.Subject, out dni, out nombre);
                                                 certsDto.Add(new CertificadoBridgeDto
@@ -1050,6 +1122,10 @@ namespace SigdConectorDnie
                 if (ctx != IntPtr.Zero) SigdNative.SCardReleaseContext(ctx);
             }
 
+            readerOut = lectorConTarjeta;
+            atrOut = atrDetectado;
+            slotsOut = discoveredSlotsCache;
+
             string lectorNombre = lectorConTarjeta ?? (lectoresDetectados.Count > 0 ? lectoresDetectados[0] : null);
             var payload = new EstadoLectorPayload
             {
@@ -1108,121 +1184,128 @@ namespace SigdConectorDnie
 
             try
             {
-                uint listLen = 0;
-                uint rcL = SigdNative.SCardListReadersW(ctx, null, null, ref listLen);
-                if (rcL != 0 || listLen == 0)
+                FastReaderProbe probe = ProbeCurrentReadersFast(ctx);
+                if (probe.LectoresDetectados.Count == 0)
                 {
                     throw new AppBridgeException(422, "LECTOR_NO_PRESENTE", "No se detectó ninguna lectora DNIe conectada.");
                 }
-                var charsReaders = new char[listLen];
-                SigdNative.SCardListReadersW(ctx, null, charsReaders, ref listLen);
-                string[] readerNames = new string(charsReaders).Split(new[] { '\0' }, StringSplitOptions.RemoveEmptyEntries);
 
-                string lectorObjetivo = null;
-                foreach (string rn in readerNames)
-                {
-                    IntPtr ptr = Marshal.StringToHGlobalUni(rn);
-                    try
-                    {
-                        var st = new SigdNative.SCARD_READERSTATE
-                        {
-                            szReader = ptr,
-                            dwCurrentState = 0,
-                            rgbAtr = new byte[36]
-                        };
-                        uint rcS = SigdNative.SCardGetStatusChangeW(ctx, 0, ref st, 1);
-                        if (rcS == 0 && (st.dwEventState & 0x20) != 0)
-                        {
-                            lectorObjetivo = rn;
-                            break;
-                        }
-                    }
-                    finally
-                    {
-                        Marshal.FreeHGlobal(ptr);
-                    }
-                }
-
+                string lectorObjetivo = probe.LectorConTarjeta;
+                string atrActual = probe.AtrHex;
                 if (string.IsNullOrEmpty(lectorObjetivo))
                 {
                     throw new AppBridgeException(422, "SIN_TARJETA_DNIE", "Inserte su DNI electrónico en la lectora USB antes de firmar.");
                 }
 
                 bool iasDetectado = false;
-                DiscoveredCertItem slotElegido = null;
+                bool usoCacheSlots = false;
+                SigdNative.SigdCardSlot slotSeleccionado = null;
                 X509Certificate2 certSeleccionado = null;
                 int? intentosRestantes = null;
 
-                IntPtr hPre = IntPtr.Zero;
-                uint protoPre = 0;
-                uint rcPre = SigdNative.ConnectSharedWithRetry(ctx, lectorObjetivo, out hPre, out protoPre);
-                if (rcPre != 0 || hPre == IntPtr.Zero)
+                List<CachedSlotInfo> slotsCacheHit = null;
+                lock (CacheLock)
                 {
-                    throw new AppBridgeException(422, "SCARD_CONNECT_ERROR", string.Format("No se pudo conectar con la tarjeta (0x{0:X8}).", rcPre));
+                    if (_cacheSlots != null && _cacheSlots.Count > 0 &&
+                        string.Equals(_cacheReaderName, lectorObjetivo, StringComparison.Ordinal) &&
+                        !string.IsNullOrEmpty(atrActual) &&
+                        string.Equals(_cacheAtrHex, atrActual, StringComparison.OrdinalIgnoreCase))
+                    {
+                        slotsCacheHit = new List<CachedSlotInfo>(_cacheSlots);
+                    }
                 }
 
-                try
+                if (slotsCacheHit != null)
                 {
-                    uint rcTxPre = SigdNative.SCardBeginTransaction(hPre);
-                    if (rcTxPre != 0)
+                    CachedSlotInfo hit = !string.IsNullOrEmpty(thumbObjetivo)
+                        ? slotsCacheHit.Find(delegate(CachedSlotInfo s) { return string.Equals(s.Thumbprint, thumbObjetivo, StringComparison.OrdinalIgnoreCase); })
+                        : (slotsCacheHit.Find(delegate(CachedSlotInfo s) { return s.IsSigning && s.Vigente; })
+                           ?? slotsCacheHit.Find(delegate(CachedSlotInfo s) { return s.Vigente; })
+                           ?? slotsCacheHit[0]);
+
+                    if (hit != null)
                     {
-                        throw new AppBridgeException(422, "SCARD_TX_ERROR", string.Format("No se pudo iniciar transacción PC/SC (0x{0:X8}).", rcTxPre));
+                        usoCacheSlots = true;
+                        iasDetectado = true;
+                        slotSeleccionado = hit.Slot;
+                        aidPathSeleccionado = hit.Slot.AidPath;
+                        certSeleccionado = new X509Certificate2(hit.Der);
+                        if (certSeleccionado.NotBefore > ahora || certSeleccionado.NotAfter < ahora)
+                        {
+                            throw new AppBridgeException(422, "TARJETA_CERTIFICADO_VENCIDO", "El certificado del DNIe insertado se encuentra vencido.");
+                        }
+                    }
+                }
+
+                if (!usoCacheSlots)
+                {
+                    IntPtr hPre = IntPtr.Zero;
+                    uint protoPre = 0;
+                    uint rcPre = SigdNative.ConnectSharedWithRetry(ctx, lectorObjetivo, out hPre, out protoPre);
+                    if (rcPre != 0 || hPre == IntPtr.Zero)
+                    {
+                        throw new AppBridgeException(422, "SCARD_CONNECT_ERROR", string.Format("No se pudo conectar con la tarjeta (0x{0:X8}).", rcPre));
                     }
 
                     try
                     {
-                        List<byte[]> aidList = SigdNative.GetSigdAidList(SigdNative.DiscoverEfDirAids(hPre, protoPre));
-                        SigdNative.SigdCardDiscovery discoveryPre = SigdNative.DiscoverCardCertificates(hPre, protoPre, aidList);
-                        List<DiscoveredCertItem> leidos = ConvertDiscoveryToItems(discoveryPre, ahora);
-                        if (leidos.Count > 0)
+                        uint rcTxPre = SigdNative.SCardBeginTransaction(hPre);
+                        if (rcTxPre != 0)
                         {
-                            iasDetectado = true;
-                            if (!string.IsNullOrEmpty(thumbObjetivo))
-                            {
-                                slotElegido = leidos.Find(delegate(DiscoveredCertItem it) { return string.Equals(it.Cert.Thumbprint, thumbObjetivo, StringComparison.OrdinalIgnoreCase); });
-                            }
-                            else
-                            {
-                                slotElegido = leidos.Find(delegate(DiscoveredCertItem it) { return it.IsSigning && it.Vigente; })
-                                    ?? leidos.Find(delegate(DiscoveredCertItem it) { return it.Vigente; })
-                                    ?? leidos[0];
-                            }
+                            throw new AppBridgeException(422, "SCARD_TX_ERROR", string.Format("No se pudo iniciar transacción PC/SC (0x{0:X8}).", rcTxPre));
+                        }
 
-                            if (slotElegido == null)
+                        try
+                        {
+                            List<byte[]> aidList = SigdNative.GetSigdAidList(SigdNative.DiscoverEfDirAids(hPre, protoPre));
+                            SigdNative.SigdCardDiscovery discoveryPre = SigdNative.DiscoverCardCertificates(hPre, protoPre, aidList);
+                            List<DiscoveredCertItem> leidos = ConvertDiscoveryToItems(discoveryPre, ahora);
+                            if (leidos.Count > 0)
                             {
-                                throw new AppBridgeException(422, "NO_CERTIFICADO_SMARTCARD_VALIDO", "No se encontró el certificado DNIe solicitado en la tarjeta.");
-                            }
+                                iasDetectado = true;
+                                DiscoveredCertItem chosen = !string.IsNullOrEmpty(thumbObjetivo)
+                                    ? leidos.Find(delegate(DiscoveredCertItem it) { return string.Equals(it.Cert.Thumbprint, thumbObjetivo, StringComparison.OrdinalIgnoreCase); })
+                                    : (leidos.Find(delegate(DiscoveredCertItem it) { return it.IsSigning && it.Vigente; })
+                                       ?? leidos.Find(delegate(DiscoveredCertItem it) { return it.Vigente; })
+                                       ?? leidos[0]);
 
-                            aidPathSeleccionado = slotElegido.Slot.AidPath;
-                            certSeleccionado = new X509Certificate2(slotElegido.Der);
-                            foreach (DiscoveredCertItem it in leidos) it.Cert.Dispose();
+                                if (chosen == null)
+                                {
+                                    throw new AppBridgeException(422, "NO_CERTIFICADO_SMARTCARD_VALIDO", "No se encontró el certificado DNIe solicitado en la tarjeta.");
+                                }
 
-                            if (certSeleccionado.NotBefore > ahora || certSeleccionado.NotAfter < ahora)
-                            {
-                                throw new AppBridgeException(422, "TARJETA_CERTIFICADO_VENCIDO", "El certificado del DNIe insertado se encuentra vencido.");
-                            }
+                                slotSeleccionado = chosen.Slot;
+                                aidPathSeleccionado = chosen.Slot.AidPath;
+                                certSeleccionado = new X509Certificate2(chosen.Der);
+                                foreach (DiscoveredCertItem it in leidos) it.Cert.Dispose();
 
-                            SigdNative.SelectAidPath(hPre, protoPre, aidPathSeleccionado);
-                            ushort swCtr = 0;
-                            SigdNative.TransmitWithSwQuiet(hPre, protoPre, new byte[] { 0x00, 0x20, 0x00, slotElegido.Slot.PinRef }, out swCtr);
-                            if (swCtr == 0x6983 || swCtr == 0x63C0)
-                            {
-                                throw new AppBridgeException(422, "TARJETA_PIN_BLOQUEADO", "El PIN del DNI electrónico está bloqueado.");
+                                if (certSeleccionado.NotBefore > ahora || certSeleccionado.NotAfter < ahora)
+                                {
+                                    throw new AppBridgeException(422, "TARJETA_CERTIFICADO_VENCIDO", "El certificado del DNIe insertado se encuentra vencido.");
+                                }
+
+                                SigdNative.SelectAidPath(hPre, protoPre, aidPathSeleccionado);
+                                ushort swCtr = 0;
+                                SigdNative.TransmitWithSwQuiet(hPre, protoPre, new byte[] { 0x00, 0x20, 0x00, slotSeleccionado.PinRef }, out swCtr);
+                                if (swCtr == 0x6983 || swCtr == 0x63C0)
+                                {
+                                    throw new AppBridgeException(422, "TARJETA_PIN_BLOQUEADO", "El PIN del DNI electrónico está bloqueado.");
+                                }
+                                if ((swCtr & 0xFFF0) == 0x63C0)
+                                {
+                                    intentosRestantes = swCtr & 0x000F;
+                                }
                             }
-                            if ((swCtr & 0xFFF0) == 0x63C0)
-                            {
-                                intentosRestantes = swCtr & 0x000F;
-                            }
+                        }
+                        finally
+                        {
+                            SigdNative.SCardEndTransaction(hPre, 0);
                         }
                     }
                     finally
                     {
-                        SigdNative.SCardEndTransaction(hPre, 0);
+                        SigdNative.SCardDisconnect(hPre, 0);
                     }
-                }
-                finally
-                {
-                    SigdNative.SCardDisconnect(hPre, 0);
                 }
 
                 byte[] firmaBytes = null;
@@ -1233,43 +1316,36 @@ namespace SigdConectorDnie
                     ? thumbObjetivo
                     : (certSeleccionado != null ? certSeleccionado.Thumbprint : "");
 
-                int maxStoreTries = iasDetectado && !string.IsNullOrEmpty(thumbBusca) ? 3 : 1;
-                for (int intentoStore = 0; intentoStore < maxStoreTries; intentoStore++)
+                using (var storeKsp = new X509Store("My", StoreLocation.CurrentUser))
                 {
-                    using (var storeKsp = new X509Store("My", StoreLocation.CurrentUser))
+                    storeKsp.Open(OpenFlags.ReadOnly);
+                    var candidatos = new List<X509Certificate2>();
+                    foreach (X509Certificate2 c in storeKsp.Certificates)
                     {
-                        storeKsp.Open(OpenFlags.ReadOnly);
-                        var candidatos = new List<X509Certificate2>();
-                        foreach (X509Certificate2 c in storeKsp.Certificates)
+                        if (c.NotBefore <= ahora && c.NotAfter >= ahora)
                         {
-                            if (c.NotBefore <= ahora && c.NotAfter >= ahora)
+                            bool checkSilent = !(iasDetectado && !string.IsNullOrEmpty(thumbBusca) && string.Equals(c.Thumbprint, thumbBusca, StringComparison.OrdinalIgnoreCase));
+                            CertKeyMeta meta = GetCertKeyInfo(c, checkSilent);
+                            if (meta.IsEncOnly) continue;
+                            bool esSmart = !string.IsNullOrWhiteSpace(meta.Provider) &&
+                                (Regex.IsMatch(meta.Provider, "Smart Card|Athena|RENIEC|Bit4id|Gemalto|Oberthur|IDEMIA|DNIe", RegexOptions.IgnoreCase) ||
+                                 Regex.IsMatch(c.Issuer ?? "", "RENIEC|ECEP|Bit4id", RegexOptions.IgnoreCase));
+                            if (esSmart)
                             {
-                                bool checkSilent = !(iasDetectado && !string.IsNullOrEmpty(thumbBusca) && string.Equals(c.Thumbprint, thumbBusca, StringComparison.OrdinalIgnoreCase));
-                                CertKeyMeta meta = GetCertKeyInfo(c, checkSilent);
-                                if (meta.IsEncOnly) continue;
-                                bool esSmart = !string.IsNullOrWhiteSpace(meta.Provider) &&
-                                    (Regex.IsMatch(meta.Provider, "Smart Card|Athena|RENIEC|Bit4id|Gemalto|Oberthur|IDEMIA|DNIe", RegexOptions.IgnoreCase) ||
-                                     Regex.IsMatch(c.Issuer ?? "", "RENIEC|ECEP|Bit4id", RegexOptions.IgnoreCase));
-                                if (esSmart)
+                                if (!string.IsNullOrEmpty(thumbBusca) && string.Equals(c.Thumbprint, thumbBusca, StringComparison.OrdinalIgnoreCase))
                                 {
-                                    if (!string.IsNullOrEmpty(thumbBusca) && string.Equals(c.Thumbprint, thumbBusca, StringComparison.OrdinalIgnoreCase))
-                                    {
-                                        certKsp = new X509Certificate2(c);
-                                        break;
-                                    }
-                                    if (meta.SilentOk) candidatos.Add(c);
+                                    certKsp = new X509Certificate2(c);
+                                    break;
                                 }
+                                if (meta.SilentOk) candidatos.Add(c);
                             }
-                        }
-
-                        if (certKsp == null && !iasDetectado && candidatos.Count > 0)
-                        {
-                            certKsp = new X509Certificate2(candidatos[0]);
                         }
                     }
 
-                    if (certKsp != null) break;
-                    if (intentoStore + 1 < maxStoreTries) Thread.Sleep(350);
+                    if (certKsp == null && !iasDetectado && candidatos.Count > 0)
+                    {
+                        certKsp = new X509Certificate2(candidatos[0]);
+                    }
                 }
 
                 if (certKsp != null)
@@ -1303,9 +1379,18 @@ namespace SigdConectorDnie
                         }
                     }
                 }
-                else if (iasDetectado && slotElegido != null && certSeleccionado != null)
+                else if (iasDetectado && slotSeleccionado != null && certSeleccionado != null)
                 {
                     byte[] pinAscii = SolicitarPinEnDialogoWindows(certSeleccionado, intentosRestantes);
+
+                    FastReaderProbe probePost = ProbeCurrentReadersFast(ctx);
+                    if (!probePost.TarjetaPresente || string.IsNullOrEmpty(probePost.LectorConTarjeta) ||
+                        (!string.IsNullOrEmpty(atrActual) && !string.Equals(probePost.AtrHex, atrActual, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Array.Clear(pinAscii, 0, pinAscii.Length);
+                        throw new AppBridgeException(422, "TARJETA_CAMBIADA_DURANTE_FIRMA", "Se retiró o cambió el DNIe durante el ingreso del PIN.");
+                    }
+
                     IntPtr hSign = IntPtr.Zero;
                     uint protoSign = 0;
                     uint rcSignConn = SigdNative.ConnectSharedWithRetry(ctx, lectorObjetivo, out hSign, out protoSign);
@@ -1331,30 +1416,33 @@ namespace SigdConectorDnie
                                 throw new AppBridgeException(422, "IAS_AID_SW_6A82", "No se pudo seleccionar la aplicación PKI del DNIe.");
                             }
 
-                            byte[] derCheck = SigdNative.ReadDerFile(hSign, protoSign, slotElegido.Slot.EfHi, slotElegido.Slot.EfLo);
-                            if (derCheck == null) throw new AppBridgeException(422, "TARJETA_CAMBIADA_DURANTE_FIRMA", "No se pudo leer el certificado del chip.");
-                            using (var certCheck = new X509Certificate2(derCheck))
+                            if (!usoCacheSlots)
                             {
-                                if (!string.Equals(certCheck.Thumbprint, certSeleccionado.Thumbprint, StringComparison.OrdinalIgnoreCase))
+                                byte[] derCheck = SigdNative.ReadDerFile(hSign, protoSign, slotSeleccionado.EfHi, slotSeleccionado.EfLo);
+                                if (derCheck == null) throw new AppBridgeException(422, "TARJETA_CAMBIADA_DURANTE_FIRMA", "No se pudo leer el certificado del chip.");
+                                using (var certCheck = new X509Certificate2(derCheck))
                                 {
-                                    throw new AppBridgeException(422, "TARJETA_CAMBIADA_DURANTE_FIRMA", "La tarjeta fue cambiada durante el proceso de firma.");
+                                    if (!string.Equals(certCheck.Thumbprint, certSeleccionado.Thumbprint, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        throw new AppBridgeException(422, "TARJETA_CAMBIADA_DURANTE_FIRMA", "La tarjeta fue cambiada durante el proceso de firma.");
+                                    }
+                                }
+
+                                if (!SigdNative.SelectAidPath(hSign, protoSign, aidPathSeleccionado))
+                                {
+                                    throw new AppBridgeException(422, "IAS_AID_SW_6A82", "No se pudo reseleccionar la aplicación PKI del DNIe.");
                                 }
                             }
 
-                            if (!SigdNative.SelectAidPath(hSign, protoSign, aidPathSeleccionado))
-                            {
-                                throw new AppBridgeException(422, "IAS_AID_SW_6A82", "No se pudo reseleccionar la aplicación PKI del DNIe.");
-                            }
-
-                            byte initAlg = slotElegido.Slot.AlgRef;
-                            byte kPrimary = slotElegido.Slot.KeyRef;
-                            byte kLocal = slotElegido.Slot.LocalKeyRef;
+                            byte initAlg = slotSeleccionado.AlgRef;
+                            byte kPrimary = slotSeleccionado.KeyRef;
+                            byte kLocal = slotSeleccionado.LocalKeyRef;
 
                             ushort swMseInit = 0;
                             SigdNative.TransmitWithSw(hSign, protoSign, new byte[] { 0x00, 0x22, 0x41, 0xB6, 0x06, 0x80, 0x01, initAlg, 0x84, 0x01, kPrimary }, out swMseInit);
 
                             verifyApdu = new byte[5 + pinAscii.Length];
-                            verifyApdu[0] = 0x00; verifyApdu[1] = 0x20; verifyApdu[2] = 0x00; verifyApdu[3] = slotElegido.Slot.PinRef; verifyApdu[4] = (byte)pinAscii.Length;
+                            verifyApdu[0] = 0x00; verifyApdu[1] = 0x20; verifyApdu[2] = 0x00; verifyApdu[3] = slotSeleccionado.PinRef; verifyApdu[4] = (byte)pinAscii.Length;
                             Array.Copy(pinAscii, 0, verifyApdu, 5, pinAscii.Length);
 
                             ushort swPin = 0;
@@ -1369,7 +1457,7 @@ namespace SigdConectorDnie
                                     {
                                         Array.Clear(verifyApdu, 0, verifyApdu.Length);
                                         verifyApdu = new byte[5 + padLen];
-                                        verifyApdu[0] = 0x00; verifyApdu[1] = 0x20; verifyApdu[2] = 0x00; verifyApdu[3] = slotElegido.Slot.PinRef; verifyApdu[4] = (byte)padLen;
+                                        verifyApdu[0] = 0x00; verifyApdu[1] = 0x20; verifyApdu[2] = 0x00; verifyApdu[3] = slotSeleccionado.PinRef; verifyApdu[4] = (byte)padLen;
                                         for (int i = 0; i < padLen; i++) verifyApdu[5 + i] = padB;
                                         Array.Copy(pinAscii, 0, verifyApdu, 5, pinAscii.Length);
                                         SigdNative.TransmitWithSw(hSign, protoSign, verifyApdu, out swPin);
@@ -1416,13 +1504,18 @@ namespace SigdConectorDnie
                                 paddedBlock[2 + psLen] = 0x00;
                                 Array.Copy(digestInfo, 0, paddedBlock, 3 + psLen, digestInfo.Length);
 
-                                var combos = BuildSignCombinations(initAlg, kPrimary, kLocal);
+                                string preferredKey = null;
+                                lock (CacheLock)
+                                {
+                                    if (!string.IsNullOrEmpty(atrActual)) WinningComboByAtr.TryGetValue(atrActual, out preferredKey);
+                                }
+                                var combos = BuildSignCombinations(initAlg, kPrimary, kLocal, preferredKey);
                                 var trazas = new List<string>();
                                 bool first = true;
 
                                 foreach (SignCombo comb in combos)
                                 {
-                                    if (!first)
+                                    if (!first || comb.Alg != initAlg || comb.Key != kPrimary)
                                     {
                                         ushort swMse = 0;
                                         SigdNative.TransmitWithSw(hSign, protoSign, new byte[] { 0x00, 0x22, 0x41, 0xB6, 0x06, 0x80, 0x01, comb.Alg, 0x84, 0x01, comb.Key }, out swMse);
@@ -1485,6 +1578,13 @@ namespace SigdConectorDnie
                                     if (swOp == 0x9000 && sigCand != null && sigCand.Length == modBytes &&
                                         rsaPub.VerifyHash(sha256Hash, sigCand, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
                                     {
+                                        if (!string.IsNullOrEmpty(atrActual))
+                                        {
+                                            lock (CacheLock)
+                                            {
+                                                WinningComboByAtr[atrActual] = string.Format("{0:X2}:{1:X2}:{2}", comb.Alg, comb.Key, comb.Mode);
+                                            }
+                                        }
                                         firmaBytes = sigCand;
                                         break;
                                     }
@@ -1543,7 +1643,7 @@ namespace SigdConectorDnie
             public string Mode;
         }
 
-        private static List<SignCombo> BuildSignCombinations(byte initAlg, byte kPrimary, byte kLocal)
+        private static List<SignCombo> BuildSignCombinations(byte initAlg, byte kPrimary, byte kLocal, string preferredKey)
         {
             var raw = new List<SignCombo>
             {
@@ -1566,6 +1666,17 @@ namespace SigdConectorDnie
 
             var dedup = new List<SignCombo>();
             var seen = new HashSet<string>();
+            if (!string.IsNullOrEmpty(preferredKey))
+            {
+                SignCombo pref = raw.Find(delegate(SignCombo c)
+                {
+                    return string.Equals(string.Format("{0:X2}:{1:X2}:{2}", c.Alg, c.Key, c.Mode), preferredKey, StringComparison.OrdinalIgnoreCase);
+                });
+                if (pref != null && seen.Add(preferredKey))
+                {
+                    dedup.Add(pref);
+                }
+            }
             foreach (SignCombo c in raw)
             {
                 string key = string.Format("{0:X2}:{1:X2}:{2}", c.Alg, c.Key, c.Mode);
@@ -1588,104 +1699,163 @@ namespace SigdConectorDnie
             return ownerForm;
         }
 
-        private static byte[] SolicitarPinEnDialogoWindows(X509Certificate2 cert, int? intentosRestantes)
+        private sealed class PinFirmaDialog : Form
         {
-            using (Form ownerForm = CrearOwnerFormTopMost())
+            private readonly TextBox _txtPin;
+
+            public string PinTexto
             {
-                ownerForm.Show();
-                ownerForm.Activate();
-                SigdNative.AllowSetForegroundWindow(-1);
-                SigdNative.SetForegroundWindow(ownerForm.Handle);
-                Application.DoEvents();
+                get { return _txtPin.Text; }
+            }
 
-                Match cnMatch = Regex.Match(cert.Subject, @"(?:^|,\s*)CN=([^,]+)");
-                string titularUi = cnMatch.Success
-                    ? Regex.Replace(Regex.Replace(cnMatch.Groups[1].Value, @"\b(FIR|AUT|CIF)\b|\bhard\b", ""), @"\s+", " ").Trim()
-                    : "Titular DNIe";
-                string infoIntentos = intentosRestantes.HasValue ? "Intentos disponibles en el chip: " + intentosRestantes.Value + "." : "";
+            public PinFirmaDialog(string titular, string dni, int? intentosRestantes)
+            {
+                Text = "Firma Digital DNIe — IESTP \"Suiza\"";
+                FormBorderStyle = FormBorderStyle.FixedDialog;
+                StartPosition = FormStartPosition.CenterScreen;
+                MaximizeBox = false;
+                MinimizeBox = false;
+                ShowInTaskbar = true;
+                TopMost = true;
+                Width = 420;
+                Height = intentosRestantes.HasValue ? 235 : 215;
+                Font = new Font("Segoe UI", 9.5F);
+                BackColor = Color.White;
 
-                var ui = new SigdNative.CREDUI_INFO
+                var lblTitulo = new Label
                 {
-                    hwndParent = ownerForm.Handle,
-                    pszCaptionText = "Seguridad de Windows - Firma Digital DNIe",
-                    pszMessageText = "Ingrese el PIN de Firma de su DNIe (" + titularUi + "). " + infoIntentos,
-                    hbmBanner = IntPtr.Zero
+                    Left = 20,
+                    Top = 18,
+                    Width = 365,
+                    Height = 22,
+                    Text = "Ingrese el PIN de Firma de su DNIe",
+                    Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
+                    ForeColor = Color.FromArgb(15, 23, 42)
                 };
-                ui.cbSize = Marshal.SizeOf(ui);
 
-                uint cbPack = 0;
-                SigdNative.CredPackAuthenticationBuffer(0, titularUi, "", IntPtr.Zero, ref cbPack);
-                IntPtr inBuf = IntPtr.Zero;
-                if (cbPack > 0)
+                string sub = titular + (!string.IsNullOrEmpty(dni) ? " · DNI " + dni : "");
+                if (intentosRestantes.HasValue)
                 {
-                    inBuf = Marshal.AllocHGlobal((int)cbPack);
-                    SigdNative.CredPackAuthenticationBuffer(0, titularUi, "", inBuf, ref cbPack);
+                    sub += "\r\nIntentos disponibles en el chip: " + intentosRestantes.Value;
                 }
 
-                IntPtr outBuf = IntPtr.Zero;
-                uint outSize = 0;
-                uint authPkg = 0;
-                bool pfSave = false;
-
-                try
+                var lblInfo = new Label
                 {
-                    uint rcUi = SigdNative.CredUIPromptForWindowsCredentials(ref ui, 0, ref authPkg, inBuf, cbPack, out outBuf, out outSize, ref pfSave, 0x21);
-                    if (rcUi != 0 && rcUi != 1223)
-                    {
-                        authPkg = 0;
-                        pfSave = false;
-                        outBuf = IntPtr.Zero;
-                        outSize = 0;
-                        rcUi = SigdNative.CredUIPromptForWindowsCredentials(ref ui, 0, ref authPkg, inBuf, cbPack, out outBuf, out outSize, ref pfSave, 0x01);
-                    }
+                    Left = 20,
+                    Top = 44,
+                    Width = 365,
+                    Height = intentosRestantes.HasValue ? 38 : 22,
+                    Text = sub,
+                    ForeColor = Color.FromArgb(71, 85, 105)
+                };
 
-                    if (rcUi == 1223) throw new AppBridgeException(400, "FIRMA_CANCELADA_USUARIO", "Firma cancelada por el usuario.");
-                    if (rcUi != 0) throw new AppBridgeException(500, "CREDUIPROMPT_ERROR", string.Format("No se pudo mostrar el diálogo de PIN (0x{0:X8}).", rcUi));
+                _txtPin = new TextBox
+                {
+                    Left = 20,
+                    Top = intentosRestantes.HasValue ? 90 : 74,
+                    Width = 365,
+                    UseSystemPasswordChar = true,
+                    MaxLength = 12,
+                    Font = new Font("Segoe UI", 11F)
+                };
 
-                    var uBuf = new char[256]; uint uMax = 256;
-                    var dBuf = new char[256]; uint dMax = 256;
-                    var pBuf = new char[256]; uint pMax = 256;
+                int yBtn = intentosRestantes.HasValue ? 136 : 120;
+                var btnCancelar = new Button
+                {
+                    Text = "Cancelar",
+                    Left = 205,
+                    Top = yBtn,
+                    Width = 85,
+                    Height = 32,
+                    DialogResult = DialogResult.Cancel
+                };
 
+                var btnFirmar = new Button
+                {
+                    Text = "Firmar",
+                    Left = 298,
+                    Top = yBtn,
+                    Width = 87,
+                    Height = 32,
+                    DialogResult = DialogResult.OK,
+                    BackColor = Color.FromArgb(15, 23, 42),
+                    ForeColor = Color.White,
+                    FlatStyle = FlatStyle.Flat
+                };
+
+                Controls.Add(lblTitulo);
+                Controls.Add(lblInfo);
+                Controls.Add(_txtPin);
+                Controls.Add(btnCancelar);
+                Controls.Add(btnFirmar);
+                AcceptButton = btnFirmar;
+                CancelButton = btnCancelar;
+
+                Shown += delegate
+                {
                     try
                     {
-                        if (!SigdNative.CredUnPackAuthenticationBuffer(0, outBuf, outSize, uBuf, ref uMax, dBuf, ref dMax, pBuf, ref pMax))
+                        SigdNative.AllowSetForegroundWindow(-1);
+                        SigdNative.SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);
+                        SigdNative.SetForegroundWindow(Handle);
+                    }
+                    catch { }
+                    BringToFront();
+                    Activate();
+                    _txtPin.Focus();
+                };
+            }
+
+            public void ClearPin()
+            {
+                _txtPin.Text = string.Empty;
+            }
+        }
+
+        private static byte[] SolicitarPinEnDialogoWindows(X509Certificate2 cert, int? intentosRestantes)
+        {
+            string dni, titularUi;
+            ExtraerDniYNombre(cert.Subject, out dni, out titularUi);
+            if (string.IsNullOrEmpty(titularUi)) titularUi = "Titular DNIe";
+
+            using (var dlg = new PinFirmaDialog(titularUi, dni, intentosRestantes))
+            {
+                DialogResult result = dlg.ShowDialog();
+                try
+                {
+                    if (result != DialogResult.OK)
+                    {
+                        throw new AppBridgeException(400, "FIRMA_CANCELADA_USUARIO", "Firma cancelada por el usuario.");
+                    }
+
+                    char[] chars = (dlg.PinTexto ?? "").ToCharArray();
+                    try
+                    {
+                        if (chars.Length == 0)
                         {
-                            throw new AppBridgeException(500, "CREDUIPROMPT_UNPACK_ERROR", "No se pudo leer el PIN ingresado.");
+                            throw new AppBridgeException(400, "FIRMA_CANCELADA_USUARIO", "Firma cancelada por el usuario.");
                         }
-
-                        int zeroIdx = Array.IndexOf(pBuf, '\0');
-                        int pinLen = zeroIdx >= 0 ? zeroIdx : pBuf.Length;
-                        if (pinLen == 0) throw new AppBridgeException(400, "FIRMA_CANCELADA_USUARIO", "Firma cancelada por el usuario.");
-                        if (pinLen < 4 || pinLen > 12) throw new AppBridgeException(400, "PIN_LONGITUD_INVALIDA", "El PIN debe tener entre 4 y 12 caracteres.");
-
-                        for (int k = 0; k < pinLen; k++)
+                        if (chars.Length < 4 || chars.Length > 12)
                         {
-                            int ch = pBuf[k];
-                            if (ch < 0x20 || ch > 0x7E) throw new AppBridgeException(400, "PIN_CARACTERES_INVALIDOS", "El PIN contiene caracteres no permitidos.");
+                            throw new AppBridgeException(400, "PIN_LONGITUD_INVALIDA", "El PIN debe tener entre 4 y 12 caracteres.");
                         }
-
-                        return Encoding.ASCII.GetBytes(pBuf, 0, pinLen);
+                        for (int k = 0; k < chars.Length; k++)
+                        {
+                            if (chars[k] < 0x20 || chars[k] > 0x7E)
+                            {
+                                throw new AppBridgeException(400, "PIN_CARACTERES_INVALIDOS", "El PIN contiene caracteres no permitidos.");
+                            }
+                        }
+                        return Encoding.ASCII.GetBytes(chars);
                     }
                     finally
                     {
-                        Array.Clear(uBuf, 0, uBuf.Length);
-                        Array.Clear(dBuf, 0, dBuf.Length);
-                        Array.Clear(pBuf, 0, pBuf.Length);
+                        Array.Clear(chars, 0, chars.Length);
                     }
                 }
                 finally
                 {
-                    if (inBuf != IntPtr.Zero)
-                    {
-                        SigdNative.ZeroNativeBuffer(inBuf, cbPack);
-                        Marshal.FreeHGlobal(inBuf);
-                    }
-                    if (outBuf != IntPtr.Zero)
-                    {
-                        SigdNative.ZeroNativeBuffer(outBuf, outSize);
-                        SigdNative.CoTaskMemFree(outBuf);
-                    }
-                    ownerForm.Close();
+                    dlg.ClearPin();
                 }
             }
         }
@@ -1734,6 +1904,7 @@ namespace SigdConectorDnie
 
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int dwProcessId);
+        [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         [DllImport("credui.dll", CharSet = CharSet.Unicode)]
         public static extern uint CredUIPromptForWindowsCredentials(
