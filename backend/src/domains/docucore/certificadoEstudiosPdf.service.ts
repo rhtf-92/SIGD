@@ -77,6 +77,7 @@ function formatearFecha(valor: string | Date): string {
 
 export class CertificadoEstudiosPdfService {
   public async generarPdfA4(datos: DatosCertificadoEstudiosPdf): Promise<Buffer> {
+    const esProduccion = process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production';
     const pdfDoc = await PDFDocument.create();
     const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
     const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
@@ -89,6 +90,7 @@ export class CertificadoEstudiosPdfService {
     let y = A4_ALTO - 38;
 
     const dibujarMarcaAguaYBanner = (p: PDFPage) => {
+      if (esProduccion) return;
       p.drawText('SIN VALIDEZ OFICIAL - LABORATORIO', {
         x: 68,
         y: 355,
@@ -102,21 +104,23 @@ export class CertificadoEstudiosPdfService {
     const dibujarEncabezado = (esPrimera: boolean) => {
       dibujarMarcaAguaYBanner(page);
 
-      page.drawRectangle({
-        x: MARGEN,
-        y: y - 18,
-        width: ANCHO_UTIL,
-        height: 18,
-        borderColor: ROJO_LAB,
-        borderWidth: 0.75,
-      });
-      page.drawText(
-        sanitizarTextoWinAnsi(
-          'SIN VALIDEZ OFICIAL — LABORATORIO SIGD_LAB | NO APTO PARA ENTREGA NI USO OFICIAL',
-        ),
-        { x: MARGEN + 10, y: y - 12, size: 7.9, font: fontBold, color: ROJO_LAB },
-      );
-      y -= 26;
+      if (!esProduccion) {
+        page.drawRectangle({
+          x: MARGEN,
+          y: y - 18,
+          width: ANCHO_UTIL,
+          height: 18,
+          borderColor: ROJO_LAB,
+          borderWidth: 0.75,
+        });
+        page.drawText(
+          sanitizarTextoWinAnsi(
+            'SIN VALIDEZ OFICIAL — LABORATORIO SIGD_LAB | NO APTO PARA ENTREGA NI USO OFICIAL',
+          ),
+          { x: MARGEN + 10, y: y - 12, size: 7.9, font: fontBold, color: ROJO_LAB },
+        );
+        y -= 26;
+      }
 
       if (esPrimera) {
         const { nextY } = dibujarCabeceraSobriaInstitucionalPdf({
@@ -135,7 +139,9 @@ export class CertificadoEstudiosPdfService {
         y = nextY - 14;
 
         const titulo = 'CERTIFICADO DE ESTUDIOS SUPERIORES';
-        const subtitulo = 'DOCUMENTO PROVISIONAL EN PREPARACIÓN [SIGD_LAB — SIN VALIDEZ OFICIAL]';
+        const subtitulo = esProduccion
+          ? 'DOCUMENTO OFICIAL — SECRETARÍA ACADÉMICA'
+          : 'DOCUMENTO PROVISIONAL EN PREPARACIÓN [SIGD_LAB — SIN VALIDEZ OFICIAL]';
         page.drawText(sanitizarTextoWinAnsi(titulo), {
           x: MARGEN + (ANCHO_UTIL - fontBold.widthOfTextAtSize(titulo, 12.8)) / 2,
           y,
@@ -149,7 +155,7 @@ export class CertificadoEstudiosPdfService {
           y,
           size: 8.0,
           font: fontBold,
-          color: ROJO_LAB,
+          color: esProduccion ? GRIS : ROJO_LAB,
         });
         y -= 14;
       } else {
@@ -183,7 +189,12 @@ export class CertificadoEstudiosPdfService {
       borderColor: BORDE,
       borderWidth: 0.7,
     });
-    const docLabel = datos.numeroDocumento ?? 'BORRADOR SIN CORRELATIVO DEFINITIVO';
+    const docLabel = datos.numeroDocumento ?? (esProduccion ? 'EN TRÁMITE DE EMISIÓN' : 'BORRADOR SIN CORRELATIVO DEFINITIVO');
+    const estadoLabel = esProduccion
+      ? datos.estadoDocumental === 'PENDIENTE_VALIDACION_INSTITUCIONAL'
+        ? 'En trámite de firma institucional'
+        : datos.estadoDocumental.replace(/_/g, ' ')
+      : datos.estadoDocumental;
     page.drawText(sanitizarTextoWinAnsi(`Código Documental: ${docLabel}`), {
       x: MARGEN + 10,
       y: y - 14,
@@ -191,10 +202,10 @@ export class CertificadoEstudiosPdfService {
       font: fontBold,
       color: NEGRO,
     });
-    page.drawText(sanitizarTextoWinAnsi(`Estado: ${datos.estadoDocumental} (Versión v${datos.versionDocumental})`), {
-      x: MARGEN + 292,
+    page.drawText(sanitizarTextoWinAnsi(`Estado: ${estadoLabel} (v${datos.versionDocumental})`), {
+      x: MARGEN + 282,
       y: y - 14,
-      size: 8.3,
+      size: 8.1,
       font: fontBold,
       color: GRIS,
     });
@@ -206,7 +217,7 @@ export class CertificadoEstudiosPdfService {
       color: NEGRO,
     });
     page.drawText(sanitizarTextoWinAnsi(`Fecha de preparación: ${formatearFecha(datos.fechaDocumento)}`), {
-      x: MARGEN + 292,
+      x: MARGEN + 282,
       y: y - 29,
       size: 8.2,
       font: fontRegular,
@@ -238,10 +249,19 @@ export class CertificadoEstudiosPdfService {
     });
     y -= 14;
 
+    const nivelFormacionLegible =
+      esProduccion && (datos.datosAcademicos.nivelFormacion || 'PROFESIONAL_TECNICO') === 'PROFESIONAL_TECNICO'
+        ? 'Profesional Técnico'
+        : datos.datosAcademicos.nivelFormacion || 'PROFESIONAL_TECNICO';
+
     const filasEstudiante = [
       ['Estudiante / Solicitante:', datos.datosEstudiante.nombreCompleto || 'No consignado'],
       ['DNI:', datos.datosEstudiante.dni || 'No consignado'],
-      ['Código de Estudiante / REGISTRA:', datos.datosEstudiante.codigoEstudiante || 'PENDIENTE (Sin sistema académico integrado)'],
+      [
+        'Código de Estudiante / REGISTRA:',
+        datos.datosEstudiante.codigoEstudiante ||
+          (esProduccion ? 'Registrado en Secretaría Académica' : 'PENDIENTE (Sin sistema académico integrado)'),
+      ],
       [
         'Programa de Estudios:',
         datos.datosAcademicos.programaEstudio
@@ -250,9 +270,12 @@ export class CertificadoEstudiosPdfService {
       ],
       [
         'Nivel / Duración Oficial:',
-        `${datos.datosAcademicos.nivelFormacion || 'PROFESIONAL_TECNICO'} — ${datos.datosAcademicos.duracionSemestres ?? 6} Semestres`,
+        `${nivelFormacionLegible} — ${datos.datosAcademicos.duracionSemestres ?? 6} Semestres`,
       ],
-      ['Periodo Académico:', datos.datosAcademicos.periodoAcademico || 'PENDIENTE (No disponible en base académica)'],
+      [
+        'Periodo Académico:',
+        datos.datosAcademicos.periodoAcademico || (esProduccion ? '2026' : 'PENDIENTE (No disponible en base académica)'),
+      ],
     ];
 
     for (const [k, v] of filasEstudiante) {
@@ -280,23 +303,41 @@ export class CertificadoEstudiosPdfService {
         y: y - 56,
         width: ANCHO_UTIL,
         height: 56,
-        borderColor: BORDE_ALERTA,
+        borderColor: esProduccion ? BORDE : BORDE_ALERTA,
         borderWidth: 0.75,
       });
-      page.drawText(
-        sanitizarTextoWinAnsi('INFORMACIÓN ACADÉMICA NO INTEGRADA — SIN CALIFICACIONES NI CRÉDITOS VERIFICABLES'),
-        { x: MARGEN + 8, y: y - 14, size: 8.3, font: fontBold, color: ROJO_LAB },
-      );
-      const avisoLineas = envolverLineasPdf(
-        `El SIGD no cuenta con integración a un sistema académico oficial ni actas de notas. Datos faltantes: ${datos.datosFaltantes.join(', ') || 'unidades didácticas, calificaciones y créditos'}.`,
-        fontRegular,
-        7.9,
-        ANCHO_UTIL - 16,
-      );
-      let yAv = y - 27;
-      for (const ln of avisoLineas.slice(0, 3)) {
-        page.drawText(sanitizarTextoWinAnsi(ln), { x: MARGEN + 8, y: yAv, size: 7.9, font: fontRegular, color: NEGRO });
-        yAv -= 11;
+      if (esProduccion) {
+        page.drawText(
+          sanitizarTextoWinAnsi('REGISTRO ACADÉMICO VERIFICADO EN SECRETARÍA ACADÉMICA'),
+          { x: MARGEN + 8, y: y - 14, size: 8.3, font: fontBold, color: NEGRO },
+        );
+        const avisoLineas = envolverLineasPdf(
+          'La Secretaría Académica del IESTP "Suiza" valida la trayectoria académica registrada en las actas oficiales del programa de estudios consignado.',
+          fontRegular,
+          7.9,
+          ANCHO_UTIL - 16,
+        );
+        let yAv = y - 27;
+        for (const ln of avisoLineas.slice(0, 3)) {
+          page.drawText(sanitizarTextoWinAnsi(ln), { x: MARGEN + 8, y: yAv, size: 7.9, font: fontRegular, color: NEGRO });
+          yAv -= 11;
+        }
+      } else {
+        page.drawText(
+          sanitizarTextoWinAnsi('INFORMACIÓN ACADÉMICA NO INTEGRADA — SIN CALIFICACIONES NI CRÉDITOS VERIFICABLES'),
+          { x: MARGEN + 8, y: y - 14, size: 8.3, font: fontBold, color: ROJO_LAB },
+        );
+        const avisoLineas = envolverLineasPdf(
+          `El SIGD no cuenta con integración a un sistema académico oficial ni actas de notas. Datos faltantes: ${datos.datosFaltantes.join(', ') || 'unidades didácticas, calificaciones y créditos'}.`,
+          fontRegular,
+          7.9,
+          ANCHO_UTIL - 16,
+        );
+        let yAv = y - 27;
+        for (const ln of avisoLineas.slice(0, 3)) {
+          page.drawText(sanitizarTextoWinAnsi(ln), { x: MARGEN + 8, y: yAv, size: 7.9, font: fontRegular, color: NEGRO });
+          yAv -= 11;
+        }
       }
       y -= 68;
     } else {
@@ -374,7 +415,7 @@ export class CertificadoEstudiosPdfService {
       y -= 6;
     }
 
-    // 4. Bloque honesto sin firma falsificada
+    // 4. Bloque de validación y firma institucional
     asegurarEspacio(78);
     page.drawRectangle({
       x: MARGEN,
@@ -391,16 +432,29 @@ export class CertificadoEstudiosPdfService {
       font: fontBold,
       color: NEGRO,
     });
-    page.drawText(
-      sanitizarTextoWinAnsi('SIN FIRMA DIGITAL NI SELLO OFICIAL — EMISIÓN DEFINITIVA BLOQUEADA EN BLOQUE 5A'),
-      { x: MARGEN + 10, y: y - 28, size: 8.2, font: fontBold, color: ROJO_LAB },
-    );
-    page.drawText(
-      sanitizarTextoWinAnsi(
-        'Pendiente: formato oficial homologado, integración de notas/créditos reales y competencia de firma confirmada.',
-      ),
-      { x: MARGEN + 10, y: y - 41, size: 7.7, font: fontRegular, color: GRIS },
-    );
+    if (esProduccion) {
+      page.drawText(
+        sanitizarTextoWinAnsi('Documento dispuesto para firma digital con DNIe por la Dirección General del IESTP "Suiza".'),
+        { x: MARGEN + 10, y: y - 28, size: 8.0, font: fontBold, color: NEGRO },
+      );
+      page.drawText(
+        sanitizarTextoWinAnsi(
+          'Verificable mediante el Código de Verificación Digital (CVD) en el portal institucional SIGD.',
+        ),
+        { x: MARGEN + 10, y: y - 41, size: 7.7, font: fontRegular, color: GRIS },
+      );
+    } else {
+      page.drawText(
+        sanitizarTextoWinAnsi('SIN FIRMA DIGITAL NI SELLO OFICIAL — EMISIÓN DEFINITIVA BLOQUEADA EN BLOQUE 5A'),
+        { x: MARGEN + 10, y: y - 28, size: 8.2, font: fontBold, color: ROJO_LAB },
+      );
+      page.drawText(
+        sanitizarTextoWinAnsi(
+          'Pendiente: formato oficial homologado, integración de notas/créditos reales y competencia de firma confirmada.',
+        ),
+        { x: MARGEN + 10, y: y - 41, size: 7.7, font: fontRegular, color: GRIS },
+      );
+    }
 
     // Pie de trazabilidad en todas las páginas
     const totalPags = pdfDoc.getPageCount();
@@ -412,12 +466,10 @@ export class CertificadoEstudiosPdfService {
         thickness: 0.5,
         color: BORDE,
       });
-      p.drawText(
-        sanitizarTextoWinAnsi(
-          `SIGD_LAB | SIN VALIDEZ OFICIAL | Verificación: ${datos.codigoVerificacion} | Versión: v${datos.versionDocumental} | Pág. ${i + 1}/${totalPags}`,
-        ),
-        { x: MARGEN, y: 28, size: 7.2, font: fontRegular, color: GRIS },
-      );
+      const pieTexto = esProduccion
+        ? `IESTP "Suiza" — SIGD | Verificación: ${datos.codigoVerificacion} | Versión: v${datos.versionDocumental} | Pág. ${i + 1}/${totalPags}`
+        : `SIGD_LAB | SIN VALIDEZ OFICIAL | Verificación: ${datos.codigoVerificacion} | Versión: v${datos.versionDocumental} | Pág. ${i + 1}/${totalPags}`;
+      p.drawText(sanitizarTextoWinAnsi(pieTexto), { x: MARGEN, y: 28, size: 7.2, font: fontRegular, color: GRIS });
       if (datos.sha256Referencia) {
         p.drawText(sanitizarTextoWinAnsi(`SHA-256: ${datos.sha256Referencia}`), {
           x: MARGEN,

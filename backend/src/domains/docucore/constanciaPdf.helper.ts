@@ -122,9 +122,15 @@ export async function renderizarConstanciaInstitucionalA4(
     'Dirección General (pendiente confirmación oficial)';
   const fechaStr = formatearFechaConstancia(det?.fecha_documento ?? dc?.fecha_documento ?? datos.fecha_documento);
 
-  doc.setTitle(sanitizarTextoWinAnsi(`${tituloSubtipo} - ${codigoTraz} [LABORATORIO]`));
+  const esProduccion = process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production';
+
+  doc.setTitle(sanitizarTextoWinAnsi(esProduccion ? `${tituloSubtipo} - ${codigoTraz}` : `${tituloSubtipo} - ${codigoTraz} [LABORATORIO]`));
   doc.setSubject(sanitizarTextoWinAnsi(datos.asunto || tituloSubtipo));
-  doc.setCreator('SIGD IESTP Suiza - DocuCore Bloque 5B-2 (Provisional Laboratorio)');
+  doc.setCreator(
+    esProduccion
+      ? 'SIGD IESTP Suiza — Documento Institucional'
+      : 'SIGD IESTP Suiza - DocuCore Bloque 5B-2 (Provisional Laboratorio)',
+  );
 
   const paginas: PDFPage[] = [];
   let page = doc.addPage([A4_ANCHO, A4_ALTO]);
@@ -132,6 +138,7 @@ export async function renderizarConstanciaInstitucionalA4(
   let y = A4_ALTO - MARGEN_SUP;
 
   const pintarMarcaAgua = (p: PDFPage) => {
+    if (esProduccion) return;
     p.drawText('SIN VALIDEZ OFICIAL — LABORATORIO', {
       x: 82,
       y: 250,
@@ -170,25 +177,27 @@ export async function renderizarConstanciaInstitucionalA4(
     }
   };
 
-  // Banda superior explícita de laboratorio (línea sobria sin relleno gris pesado)
-  page.drawRectangle({
-    x: MARGEN_X,
-    y: y - 20,
-    width: ANCHO_UTIL,
-    height: 20,
-    borderColor: BORDE_SOBRIO,
-    borderWidth: 0.7,
-  });
-  const avisoBanner = 'SIN VALIDEZ OFICIAL — LABORATORIO (DOCUMENTO PROVISIONAL SIN FIRMA NI SELLO)';
-  const wAviso = fontBold.widthOfTextAtSize(avisoBanner, 7.9);
-  page.drawText(avisoBanner, {
-    x: MARGEN_X + Math.max(8, (ANCHO_UTIL - wAviso) / 2),
-    y: y - 13,
-    size: 7.9,
-    font: fontBold,
-    color: NEGRO,
-  });
-  y -= 28;
+  if (!esProduccion) {
+    // Banda superior explícita de laboratorio (línea sobria sin relleno gris pesado)
+    page.drawRectangle({
+      x: MARGEN_X,
+      y: y - 20,
+      width: ANCHO_UTIL,
+      height: 20,
+      borderColor: BORDE_SOBRIO,
+      borderWidth: 0.7,
+    });
+    const avisoBanner = 'SIN VALIDEZ OFICIAL — LABORATORIO (DOCUMENTO PROVISIONAL SIN FIRMA NI SELLO)';
+    const wAviso = fontBold.widthOfTextAtSize(avisoBanner, 7.9);
+    page.drawText(avisoBanner, {
+      x: MARGEN_X + Math.max(8, (ANCHO_UTIL - wAviso) / 2),
+      y: y - 13,
+      size: 7.9,
+      font: fontBold,
+      color: NEGRO,
+    });
+    y -= 28;
+  }
 
   // Cabecera sobria institucional unificada
   const { nextY } = dibujarCabeceraSobriaInstitucionalPdf({
@@ -407,8 +416,9 @@ export async function renderizarConstanciaInstitucionalA4(
       thickness: 0.5,
       color: BORDE_SOBRIO,
     });
+    const pieSufijo = esProduccion ? 'IESTP "Suiza" — SIGD' : 'SIN VALIDEZ OFICIAL — LABORATORIO';
     const pieIzq = sanitizarTextoWinAnsi(
-      `${codigoTraz} · v${versionDoc} · SIN VALIDEZ OFICIAL — LABORATORIO${
+      `${codigoTraz} · v${versionDoc} · ${pieSufijo}${
         datos.sha256_referencia ? ` · SHA256:${datos.sha256_referencia.slice(0, 12)}` : ''
       }`,
     );

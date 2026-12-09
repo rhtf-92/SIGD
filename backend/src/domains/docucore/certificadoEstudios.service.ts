@@ -715,6 +715,8 @@ export class CertificadoEstudiosService {
         docInternoId = docIns.rows[0].documento_interno_id;
 
         // Asociación documental limpia al expediente en DocuCore (VINCULACION_BORRADOR, sin mover custodia FSM)
+        const esProduccionCert =
+          process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production';
         await cliente.query(
           `INSERT INTO sigd_doc.documento_interno_actuacion_vinculo (
              documento_interno_id, expediente_id, accion_rutadoc, estado_documento_al_vincular,
@@ -723,12 +725,15 @@ export class CertificadoEstudiosService {
           [
             docInternoId,
             expedienteId,
-            'Asociación inicial de borrador provisional de Certificado de Estudios (Bloque 5A sigd_lab).',
+            esProduccionCert
+              ? 'Asociación inicial de Certificado de Estudios en Secretaría Académica.'
+              : 'Asociación inicial de borrador provisional de Certificado de Estudios (Bloque 5A sigd_lab).',
             actor.idUsuario,
           ],
         );
 
-        codigoVerificacion = `CERT-LAB-${row.codigo_expediente}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        const prefijoCert = esProduccionCert ? 'CERT' : 'CERT-LAB';
+        codigoVerificacion = `${prefijoCert}-${row.codigo_expediente}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
         const certIns = await cliente.query<{ certificado_id: string }>(
           `INSERT INTO sigd_doc.certificado_estudios_borrador (

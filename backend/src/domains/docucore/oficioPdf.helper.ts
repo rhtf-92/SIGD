@@ -136,8 +136,13 @@ export async function renderizarOficioInstitucionalA4(
       ? `VISTA PREVIA OFICIO (${datos.modo}) — ${sanitizarTextoWinAnsi((datos.asunto || 'SIN ASUNTO').slice(0, 48))}`
       : `${sanitizarTextoWinAnsi(datos.numero_documento ?? idTrazabilidad)} — ${sanitizarTextoWinAnsi((datos.asunto || 'OFICIO').slice(0, 48))}`,
   );
+  const esProduccion = process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production';
   doc.setAuthor(INSTITUCION_SIGLA);
-  doc.setCreator(`${INSTITUCION_SISTEMA} · DocuCore · OFICIO_A4_V1 [SIGD_LAB]`);
+  doc.setCreator(
+    esProduccion
+      ? `${INSTITUCION_SISTEMA} · DocuCore · OFICIO_A4_V1`
+      : `${INSTITUCION_SISTEMA} · DocuCore · OFICIO_A4_V1 [SIGD_LAB]`,
+  );
 
   const [fontNormal, fontBold, fontItalic, fontBoldItalic] = await Promise.all([
     doc.embedFont(StandardFonts.Helvetica),
@@ -610,22 +615,24 @@ export async function renderizarOficioInstitucionalA4(
   // 7. Marca Discreta de Borrador/Laboratorio y Pie Sobrio Unificado
   // ---------------------------------------------------------------------------
   const totalPaginas = paginas.length;
-  const textoMarca = esSinNumerar ? 'BORRADOR' : 'SIN VALIDEZ OFICIAL';
+  const textoMarca = esSinNumerar ? 'BORRADOR' : esProduccion ? '' : 'SIN VALIDEZ OFICIAL';
   for (let i = 0; i < totalPaginas; i += 1) {
     const p = paginas[i];
 
-    const wmSize = esSinNumerar ? 68 : 34;
-    const wmW = fontBold.widthOfTextAtSize(textoMarca, wmSize);
-    const rad = (34 * Math.PI) / 180;
-    p.drawText(textoMarca, {
-      x: A4_ANCHO / 2 - (wmW / 2) * Math.cos(rad),
-      y: A4_ALTO / 2 - (wmW / 2) * Math.sin(rad) - 20,
-      size: wmSize,
-      font: fontBold,
-      color: rgb(0.72, 0.72, 0.72),
-      opacity: 0.13,
-      rotate: degrees(34),
-    });
+    if (textoMarca) {
+      const wmSize = esSinNumerar ? 68 : 34;
+      const wmW = fontBold.widthOfTextAtSize(textoMarca, wmSize);
+      const rad = (34 * Math.PI) / 180;
+      p.drawText(textoMarca, {
+        x: A4_ANCHO / 2 - (wmW / 2) * Math.cos(rad),
+        y: A4_ALTO / 2 - (wmW / 2) * Math.sin(rad) - 20,
+        size: wmSize,
+        font: fontBold,
+        color: rgb(0.72, 0.72, 0.72),
+        opacity: 0.13,
+        rotate: degrees(34),
+      });
+    }
 
     const hashShort = datos.sha256_referencia ? ` · ${datos.sha256_referencia.slice(0, 10)}` : '';
     dibujarPieSobrioInstitucionalPdf({

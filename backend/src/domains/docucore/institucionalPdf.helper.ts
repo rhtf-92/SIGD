@@ -212,6 +212,11 @@ export function cargarLogoInstitucionalPng(): Uint8Array | undefined {
   }
   const actualDir = path.dirname(fileURLToPath(import.meta.url));
   const candidatos = [
+    path.resolve(process.cwd(), 'src/assets/logo-suiza.png'),
+    path.resolve(process.cwd(), 'backend/src/assets/logo-suiza.png'),
+    '/app/backend/src/assets/logo-suiza.png',
+    '/app/frontend/dist/Logo-final-Suiza-2048x2048.png',
+    path.resolve(actualDir, '../../../../src/assets/logo-suiza.png'),
     path.resolve(actualDir, '../../../assets/logo-suiza.png'),
     path.resolve(actualDir, '../../../../assets/logo-suiza.png'),
     path.resolve(process.cwd(), 'assets/logo-suiza.png'),

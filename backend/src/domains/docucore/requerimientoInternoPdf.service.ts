@@ -119,22 +119,26 @@ export class RequerimientoInternoPdfService {
         });
         y = nextY - 10;
 
-        // Banda provisional de laboratorio sobria (borde delgado, cero relleno amarillo pesado)
-        page.drawRectangle({
-          x: MARGEN,
-          y: y - 18,
-          width: ANCHO_UTIL,
-          height: 18,
-          borderColor: BORDE_PROVISIONAL,
-          borderWidth: 0.75,
-        });
-        page.drawText(
-          sanitizarTextoWinAnsi(
-            `FORMATO PROVISIONAL SIGD_LAB (${datos.plantillaCodigo} v${datos.plantillaVersion}) - PENDIENTE DE APROBACION OFICIAL`,
-          ),
-          { x: MARGEN + 8, y: y - 12, size: 7.5, font: fontBold, color: rgb(0.48, 0.30, 0.04) },
-        );
-        y -= 32;
+        if (process.env.NODE_ENV !== 'production' && process.env.APP_ENV !== 'production') {
+          // Banda provisional de laboratorio sobria (borde delgado, cero relleno amarillo pesado)
+          page.drawRectangle({
+            x: MARGEN,
+            y: y - 18,
+            width: ANCHO_UTIL,
+            height: 18,
+            borderColor: BORDE_PROVISIONAL,
+            borderWidth: 0.75,
+          });
+          page.drawText(
+            sanitizarTextoWinAnsi(
+              `FORMATO PROVISIONAL SIGD_LAB (${datos.plantillaCodigo} v${datos.plantillaVersion}) - PENDIENTE DE APROBACION OFICIAL`,
+            ),
+            { x: MARGEN + 8, y: y - 12, size: 7.5, font: fontBold, color: rgb(0.48, 0.30, 0.04) },
+          );
+          y -= 32;
+        } else {
+          y -= 8;
+        }
 
         page.drawText('REQUERIMIENTO INTERNO DE BIENES Y SERVICIOS', {
           x: MARGEN,

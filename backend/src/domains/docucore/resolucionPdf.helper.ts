@@ -278,7 +278,10 @@ export async function renderizarResolucionProvisionalA4(
       tipoDocumento: 'RESOLUCIÓN INSTITUCIONAL · BORRADOR',
       numeroDocumento: 'SIN CORRELATIVO OFICIAL',
       correlativo: `${codigoTrazabilidad} · v${version}`,
-      sigla: `${INSTITUCION_SIGLA} · LAB`,
+      sigla:
+        process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production'
+          ? INSTITUCION_SIGLA
+          : `${INSTITUCION_SIGLA} · LAB`,
       logoPng: cargarLogoInstitucionalPng(),
     },
   };
@@ -288,9 +291,12 @@ export async function renderizarResolucionProvisionalA4(
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
 
+  const esProduccionRes = process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production';
   const marcaLab = sanitizarTextoWinAnsi('SIN VALIDEZ OFICIAL — LABORATORIO');
   const cintaPie = sanitizarTextoWinAnsi(
-    `SIN VALIDEZ OFICIAL — LABORATORIO · ${codigoTrazabilidad} · v${version} · SIN FIRMA NI CORRELATIVO`,
+    esProduccionRes
+      ? `${INSTITUCION_SIGLA} · ${codigoTrazabilidad} · v${version}`
+      : `SIN VALIDEZ OFICIAL — LABORATORIO · ${codigoTrazabilidad} · v${version} · SIN FIRMA NI CORRELATIVO`,
   );
 
   const paginas = pdfDoc.getPages();
@@ -298,34 +304,36 @@ export async function renderizarResolucionProvisionalA4(
     const page = paginas[i];
     const { width, height } = page.getSize();
 
-    // Cintillo superior visible de advertencia en todas las páginas
-    page.drawRectangle({
-      x: 42,
-      y: height - 24,
-      width: width - 84,
-      height: 15,
-      color: rgb(0.99, 0.94, 0.86),
-      borderColor: rgb(0.76, 0.45, 0.12),
-      borderWidth: 0.6,
-    });
-    page.drawText(marcaLab, {
-      x: width / 2 - fontBold.widthOfTextAtSize(marcaLab, 8) / 2,
-      y: height - 19,
-      size: 8,
-      font: fontBold,
-      color: rgb(0.62, 0.25, 0.05),
-    });
+    if (!esProduccionRes) {
+      // Cintillo superior visible de advertencia en todas las páginas
+      page.drawRectangle({
+        x: 42,
+        y: height - 24,
+        width: width - 84,
+        height: 15,
+        color: rgb(0.99, 0.94, 0.86),
+        borderColor: rgb(0.76, 0.45, 0.12),
+        borderWidth: 0.6,
+      });
+      page.drawText(marcaLab, {
+        x: width / 2 - fontBold.widthOfTextAtSize(marcaLab, 8) / 2,
+        y: height - 19,
+        size: 8,
+        font: fontBold,
+        color: rgb(0.62, 0.25, 0.05),
+      });
 
-    // Marca de agua diagonal en todas las páginas
-    page.drawText(marcaLab, {
-      x: width * 0.16,
-      y: height * 0.42,
-      size: 24,
-      font: fontBold,
-      color: rgb(0.72, 0.28, 0.12),
-      opacity: 0.14,
-      rotate: degrees(34),
-    });
+      // Marca de agua diagonal en todas las páginas
+      page.drawText(marcaLab, {
+        x: width * 0.16,
+        y: height * 0.42,
+        size: 24,
+        font: fontBold,
+        color: rgb(0.72, 0.28, 0.12),
+        opacity: 0.14,
+        rotate: degrees(34),
+      });
+    }
 
     // Cintillo inferior con trazabilidad y versión sin invadir paginación legal
     page.drawText(cintaPie, {

@@ -1,8 +1,10 @@
+import zlib from 'node:zlib';
 import { describe, it, expect, vi } from 'vitest';
 import type { Pool } from 'pg';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
 import { CertificadoEstudiosPdfService } from '../../../../src/domains/docucore/certificadoEstudiosPdf.service.js';
 import { CertificadoEstudiosService } from '../../../../src/domains/docucore/certificadoEstudios.service.js';
+import { cargarLogoInstitucionalPng } from '../../../../src/domains/docucore/institucionalPdf.helper.js';
 import type { ActorDocuCore } from '../../../../src/domains/docucore/docucore.auth.js';
 
 function crearActorSecAcadMock(overrides: Partial<ActorDocuCore> = {}): ActorDocuCore {
@@ -189,6 +191,76 @@ describe('Bloque 5A Unit — Certificado de Estudios PDF y Reglas de Bloqueo', (
     } finally {
       if (prevStrict === undefined) delete process.env.RBAC_STRICT_MODE;
       else process.env.RBAC_STRICT_MODE = prevStrict;
+    }
+  });
+
+  it('en producción embebe logo oficial IESTP Suiza y omite textos/marcas SIGD_LAB, LABORATORIO y BLOQUE 5A', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const logoBytes = cargarLogoInstitucionalPng();
+      expect(logoBytes).toBeDefined();
+      expect(logoBytes!.length).toBeGreaterThan(1000);
+
+      const pdfSvc = new CertificadoEstudiosPdfService();
+      const buf = await pdfSvc.generarPdfA4({
+        certificadoId: '22222222-2222-4222-8222-222222222222',
+        documentoInternoId: '33333333-3333-4333-8333-333333333333',
+        cutExpediente: 'EXP-2026-000003',
+        numeroDocumento: null,
+        codigoVerificacion: 'CERT-EXP-2026-000003-ABC123',
+        estadoDocumental: 'PENDIENTE_VALIDACION_INSTITUCIONAL',
+        fuenteDatosAcademicos: 'NO_INTEGRADO',
+        esDemoSintetica: false,
+        areaEmisoraCodigo: 'SEC_ACAD',
+        areaEmisoraNombre: 'Secretaría Académica',
+        fechaDocumento: new Date('2026-12-08T12:00:00Z'),
+        versionDocumental: 1,
+        datosEstudiante: {
+          nombreCompleto: 'Andrea Milagros Torres Pezo',
+          dni: '72458913',
+          codigoEstudiante: null,
+        },
+        datosAcademicos: {
+          programaEstudio: 'Desarrollo de Sistemas de Información',
+          codigoPrograma: 'DSI',
+          nivelFormacion: 'PROFESIONAL_TECNICO',
+          duracionSemestres: 6,
+          periodoAcademico: null,
+          semestresCursados: null,
+          unidadesDidacticas: [],
+          observaciones: null,
+        },
+        datosFaltantes: [],
+      });
+
+      const parsed = await PDFDocument.load(buf);
+      let tieneImagen = false;
+      let textoTotal = '';
+      for (const [, obj] of parsed.context.enumerateIndirectObjects()) {
+        if (obj instanceof PDFRawStream) {
+          const subtype = obj.dict.get(PDFName.of('Subtype'));
+          if (subtype && subtype.toString() === '/Image') {
+            tieneImagen = true;
+            continue;
+          }
+          const raw = Buffer.from(obj.contents);
+          try {
+            textoTotal += zlib.inflateSync(raw).toString('latin1') + '\n';
+          } catch {
+            textoTotal += raw.toString('latin1') + '\n';
+          }
+        }
+      }
+
+      expect(tieneImagen).toBe(true);
+      expect(textoTotal).not.toContain('SIGD_LAB');
+      expect(textoTotal).not.toContain('LABORATORIO');
+      expect(textoTotal).not.toContain('BLOQUE 5A');
+      expect(textoTotal).not.toContain('SIN VALIDEZ OFICIAL');
+      expect(textoTotal).not.toContain('NO INTEGRADA');
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
     }
   });
 });
