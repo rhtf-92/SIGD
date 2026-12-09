@@ -216,6 +216,16 @@ export function esModoLabCualquierDniHabilitado(entorno = process.env.NODE_ENV):
 }
 
 /**
+ * Política explícita para demos o recepción multi-firmante con DNIe físico oficial RENIEC:
+ * permite que cualquier DNIe válido emitido por RENIEC/ECEP (verificado contra el Trust Store
+ * oficial y firma RSA-SHA256) pueda firmar sin bloquear por DNI distinto en la sesión.
+ * Fail-closed si no existe Trust Store RENIEC configurado.
+ */
+export function esModoCualquierDnieReniecValidoHabilitado(): boolean {
+  return process.env.DNIE_ALLOW_ANY_VALID_RENIEC === 'true' && Boolean(obtenerRootCaReniecPem());
+}
+
+/**
  * =============================================================================
  * 2. ALMACÉN Y VALIDACIÓN DE CONFIANZA X.509 (DnieTrustStore)
  * =============================================================================
@@ -742,8 +752,12 @@ export async function verificarYRegistrarFirmaDnie(
   }
 
   // 6. Validar coincidencia de identidad: DNI en certificado == DNI de la persona en sesión (PM-5I-06)
-  //    En laboratorio local con LAB_ALLOW_ANY_DNIE=true se permite probar con cualquier DNIe físico conectado.
-  if (!esModoLabCualquierDniHabilitado() && datosCert.dni !== prep.personaNumeroDocumento) {
+  //    Se permite cualquier DNIe oficial RENIEC solo si DNIE_ALLOW_ANY_VALID_RENIEC=true (con Trust Store activo)
+  //    o en laboratorio local con LAB_ALLOW_ANY_DNIE=true.
+  const permitirCualquierDniReniec =
+    esModoCualquierDnieReniecValidoHabilitado() &&
+    datosCert.identidad.nivelConfianza === 'CERTIFICADO_OFICIAL_RENIEC';
+  if (!esModoLabCualquierDniHabilitado() && !permitirCualquierDniReniec && datosCert.dni !== prep.personaNumeroDocumento) {
     throw new AppError({
       status: 403,
       code: 'IDENTIDAD_NO_COINCIDE',

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   CertificateIdentityExtractor,
   DnieTrustStore,
+  esModoCualquierDnieReniecValidoHabilitado,
   obtenerRootCaReniecPem,
 } from '../../../../src/domains/docucore/dnieFirma.service.js';
 
@@ -20,6 +21,7 @@ const ORIG_ENV = {
   APP_ENV: process.env.APP_ENV,
   DNIE_ROOT_CA_PEM: process.env.DNIE_ROOT_CA_PEM,
   DNIE_ROOT_CA_FILE: process.env.DNIE_ROOT_CA_FILE,
+  DNIE_ALLOW_ANY_VALID_RENIEC: process.env.DNIE_ALLOW_ANY_VALID_RENIEC,
 };
 
 describe('DNIE RENIEC Trust Store & Extractor en Producción', () => {
@@ -28,6 +30,7 @@ describe('DNIE RENIEC Trust Store & Extractor en Producción', () => {
     delete process.env.DNIE_ROOT_CA_PEM;
     delete process.env.DNIE_ROOT_CA_FILE;
     delete process.env.APP_ENV;
+    delete process.env.DNIE_ALLOW_ANY_VALID_RENIEC;
   });
 
   afterEach(() => {
@@ -39,6 +42,8 @@ describe('DNIE RENIEC Trust Store & Extractor en Producción', () => {
     else process.env.DNIE_ROOT_CA_PEM = ORIG_ENV.DNIE_ROOT_CA_PEM;
     if (ORIG_ENV.DNIE_ROOT_CA_FILE === undefined) delete process.env.DNIE_ROOT_CA_FILE;
     else process.env.DNIE_ROOT_CA_FILE = ORIG_ENV.DNIE_ROOT_CA_FILE;
+    if (ORIG_ENV.DNIE_ALLOW_ANY_VALID_RENIEC === undefined) delete process.env.DNIE_ALLOW_ANY_VALID_RENIEC;
+    else process.env.DNIE_ALLOW_ANY_VALID_RENIEC = ORIG_ENV.DNIE_ALLOW_ANY_VALID_RENIEC;
   });
 
   it('falla cerrado en producción si no existe DNIE_ROOT_CA_PEM ni DNIE_ROOT_CA_FILE', () => {
@@ -53,23 +58,41 @@ describe('DNIE RENIEC Trust Store & Extractor en Producción', () => {
     );
   });
 
-  it('carga los 3 certificados CA RENIEC/ECERNEP desde DNIE_ROOT_CA_FILE en DnieTrustStore', () => {
+  it('carga los 4 certificados CA RENIEC/ECERNEP desde DNIE_ROOT_CA_FILE en DnieTrustStore', () => {
     process.env.NODE_ENV = 'production';
     process.env.DNIE_ROOT_CA_FILE = RUTA_PEM_RENIEC;
 
     const pem = obtenerRootCaReniecPem();
     expect(pem).toBeTruthy();
     const bloques = pem!.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? [];
-    expect(bloques).toHaveLength(3);
+    expect(bloques).toHaveLength(4);
 
     const primerCert = new crypto.X509Certificate(bloques[0]!);
     const segundoCert = new crypto.X509Certificate(bloques[1]!);
+    const cuartoCert = new crypto.X509Certificate(bloques[3]!);
 
     // Verificar carga en DnieTrustStore y validación de cadena real ECERNEP -> ECEP-RENIEC
     const res = DnieTrustStore.validarCadena(segundoCert, 'production');
+    const resClass2 = DnieTrustStore.validarCadena(cuartoCert, 'production');
     expect(primerCert.subject).toContain('ECERNEP');
     expect(segundoCert.subject).toContain('ECEP-RENIEC');
+    expect(cuartoCert.subject).toContain('ECEP-RENIEC CA Class 2');
     expect(res.esConfiable).toBe(true);
+    expect(resClass2.esConfiable).toBe(true);
+  });
+
+  it('habilita cualquier DNIe oficial RENIEC solo cuando DNIE_ALLOW_ANY_VALID_RENIEC=true y hay Trust Store', () => {
+    process.env.NODE_ENV = 'production';
+    expect(esModoCualquierDnieReniecValidoHabilitado()).toBe(false);
+
+    process.env.DNIE_ALLOW_ANY_VALID_RENIEC = 'true';
+    expect(esModoCualquierDnieReniecValidoHabilitado()).toBe(false);
+
+    process.env.DNIE_ROOT_CA_FILE = RUTA_PEM_RENIEC;
+    expect(esModoCualquierDnieReniecValidoHabilitado()).toBe(true);
+
+    delete process.env.DNIE_ALLOW_ANY_VALID_RENIEC;
+    expect(esModoCualquierDnieReniecValidoHabilitado()).toBe(false);
   });
 });
 

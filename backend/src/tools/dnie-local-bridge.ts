@@ -8,6 +8,94 @@ import { validarAlgoritmoYVerificarFirma } from '../domains/docucore/dnieFirma.s
 
 const PUERTO = Number(process.env.DNIE_BRIDGE_PORT ?? 4789);
 const HOST = '127.0.0.1';
+const CACHE_ESTADO_TTL_MS = 4000;
+
+type EstadoLectorBridgePayload = {
+  estado:
+    | 'LECTOR_NO_PRESENTE'
+    | 'LECTOR_PRESENTE_SIN_TARJETA'
+    | 'TARJETA_PRESENTE'
+    | 'CERTIFICADO_VALIDO'
+    | 'BRIDGE_NO_DISPONIBLE';
+  mensaje: string;
+  lectorNombre?: string;
+  tarjetaDetectada: boolean;
+  certificados: Array<{
+    id: string;
+    subject: string;
+    issuer: string;
+    serialNumber: string;
+    thumbprint: string;
+    validFrom: string;
+    validTo: string;
+    dni: string | null;
+    nombreCompleto: string;
+    algoritmo: string;
+    esVigente: boolean;
+    pem: string;
+  }>;
+};
+
+let estadoCache: { payload: EstadoLectorBridgePayload; expiraEn: number } | null = null;
+let estadoEnVuelo: Promise<EstadoLectorBridgePayload> | null = null;
+
+async function obtenerEstadoLectorCacheado(): Promise<EstadoLectorBridgePayload> {
+  const ahora = Date.now();
+  if (estadoCache && estadoCache.expiraEn > ahora) {
+    return estadoCache.payload;
+  }
+  if (estadoEnVuelo) {
+    return estadoEnVuelo;
+  }
+
+  estadoEnVuelo = (async () => {
+    const estado = await consultarEstadoLectorWindows();
+    let estadoBridge: EstadoLectorBridgePayload['estado'] = 'LECTOR_NO_PRESENTE';
+
+    if (estado.estado === 'ENTORNO_SIN_PCSC_WINDOWS') {
+      estadoBridge = 'BRIDGE_NO_DISPONIBLE';
+    } else if (estado.estado === 'CERTIFICADO_VALIDO') {
+      estadoBridge = 'CERTIFICADO_VALIDO';
+    } else if (estado.estado === 'TARJETA_PRESENTE') {
+      estadoBridge = 'TARJETA_PRESENTE';
+    } else if (estado.estado === 'LECTOR_PRESENTE_SIN_TARJETA') {
+      estadoBridge = 'LECTOR_PRESENTE_SIN_TARJETA';
+    }
+
+    const payload: EstadoLectorBridgePayload = {
+      estado: estadoBridge,
+      mensaje: estado.mensaje,
+      lectorNombre: estado.lectorNombre ?? undefined,
+      tarjetaDetectada: estado.tarjetaDetectada,
+      certificados: estado.certificados.map((c) => ({
+        id: c.id,
+        subject: c.subject,
+        issuer: c.issuer,
+        serialNumber: c.serialNumber,
+        thumbprint: c.thumbprint,
+        validFrom: c.validFrom,
+        validTo: c.validTo,
+        dni: c.dni,
+        nombreCompleto: c.nombreCompleto,
+        algoritmo: c.algoritmo,
+        esVigente: c.esVigente,
+        pem: c.pem,
+      })),
+    };
+
+    estadoCache = {
+      payload,
+      expiraEn: Date.now() + CACHE_ESTADO_TTL_MS,
+    };
+    return payload;
+  })();
+
+  try {
+    return await estadoEnVuelo;
+  } finally {
+    estadoEnVuelo = null;
+  }
+}
 
 const ORIGENES_PERMITIDOS_BASE = [
   'https://sigd-suiza.duckdns.org',
@@ -82,48 +170,13 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === 'GET' && (url.pathname === '/estado' || url.pathname === '/health')) {
-      const estado = await consultarEstadoLectorWindows();
-      let estadoBridge:
-        | 'LECTOR_NO_PRESENTE'
-        | 'LECTOR_PRESENTE_SIN_TARJETA'
-        | 'TARJETA_PRESENTE'
-        | 'CERTIFICADO_VALIDO'
-        | 'BRIDGE_NO_DISPONIBLE' = 'LECTOR_NO_PRESENTE';
-
-      if (estado.estado === 'ENTORNO_SIN_PCSC_WINDOWS') {
-        estadoBridge = 'BRIDGE_NO_DISPONIBLE';
-      } else if (estado.estado === 'CERTIFICADO_VALIDO') {
-        estadoBridge = 'CERTIFICADO_VALIDO';
-      } else if (estado.estado === 'TARJETA_PRESENTE') {
-        estadoBridge = 'TARJETA_PRESENTE';
-      } else if (estado.estado === 'LECTOR_PRESENTE_SIN_TARJETA') {
-        estadoBridge = 'LECTOR_PRESENTE_SIN_TARJETA';
-      }
-
-      responderJson(res, 200, {
-        estado: estadoBridge,
-        mensaje: estado.mensaje,
-        lectorNombre: estado.lectorNombre ?? undefined,
-        tarjetaDetectada: estado.tarjetaDetectada,
-        certificados: estado.certificados.map((c) => ({
-          id: c.id,
-          subject: c.subject,
-          issuer: c.issuer,
-          serialNumber: c.serialNumber,
-          thumbprint: c.thumbprint,
-          validFrom: c.validFrom,
-          validTo: c.validTo,
-          dni: c.dni,
-          nombreCompleto: c.nombreCompleto,
-          algoritmo: c.algoritmo,
-          esVigente: c.esVigente,
-          pem: c.pem,
-        })),
-      });
+      const payload = await obtenerEstadoLectorCacheado();
+      responderJson(res, 200, payload);
       return;
     }
 
     if (req.method === 'POST' && url.pathname === '/firmar') {
+      estadoCache = null;
       const body = await leerJsonBody(req);
       const hashRaw = String(body.hashSha256 ?? body.hashHex ?? '').trim();
       if (!/^[0-9a-fA-F]{64}$/.test(hashRaw)) {

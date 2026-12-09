@@ -3,6 +3,7 @@ import { AppError } from '../../shared/domain/errors/index.js';
 import {
   CertificateIdentityExtractor,
   DnieTrustStore,
+  esModoCualquierDnieReniecValidoHabilitado,
   esModoLabCualquierDniHabilitado,
   type ExtractedCertificateIdentity,
 } from './dnieFirma.service.js';
@@ -514,7 +515,11 @@ export class PadesVerifierService {
 
     // 8. Extraer identidad del certificado y validar correspondencia con el funcionario autenticado
     const identidad = CertificateIdentityExtractor.extraer(certFirmante, entorno);
-    const omitirMatchDni = Boolean(params.omitirCoincidenciaDni) && esModoLabCualquierDniHabilitado(entorno);
+    const omitirMatchDni =
+      Boolean(params.omitirCoincidenciaDni) &&
+      (esModoLabCualquierDniHabilitado(entorno) ||
+        (esModoCualquierDnieReniecValidoHabilitado() &&
+          identidad.nivelConfianza === 'CERTIFICADO_OFICIAL_RENIEC'));
     if (!omitirMatchDni && identidad.numeroDocumento !== dniFirmanteEsperado.trim()) {
       throw new AppError({
         status: 403,

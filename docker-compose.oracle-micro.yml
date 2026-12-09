@@ -50,6 +50,7 @@ services:
       REFIRMA_HOSTS_PERMITIDOS: ${PUBLIC_DOMAIN:?}
       REFIRMA_EXIGIR_HTTPS: "true"
       DNIE_ROOT_CA_FILE: /app/backend/src/assets/certs/reniec-iofe-ca.pem
+      DNIE_ALLOW_ANY_VALID_RENIEC: "${DNIE_ALLOW_ANY_VALID_RENIEC:-false}"
       SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
       SMTP_PORT: ${SMTP_PORT:-465}
       SMTP_SECURE: ${SMTP_SECURE:-true}

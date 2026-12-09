@@ -29,6 +29,7 @@ import {
 } from './dniePreparation.store.js';
 import {
   DnieTrustStore,
+  esModoCualquierDnieReniecValidoHabilitado,
   esModoLabCualquierDniHabilitado,
   type ContextoPreparacionFirma,
 } from './dnieFirma.service.js';
@@ -460,8 +461,10 @@ export class MemorandosFirmaService {
       estadoLector.certificados.find((c) => c.esFirmaDnie) ??
       estadoLector.certificados[0];
 
-    const permitirCualquierDniLab = esModoLabCualquierDniHabilitado();
-    if (!permitirCualquierDniLab && certSeleccionado?.dni && certSeleccionado.dni !== prep.firmante_autorizado.dni) {
+    const permitirCualquierDni =
+      esModoLabCualquierDniHabilitado() ||
+      (esModoCualquierDnieReniecValidoHabilitado() && /RENIEC|ECEP/i.test(certSeleccionado?.issuer ?? ''));
+    if (!permitirCualquierDni && certSeleccionado?.dni && certSeleccionado.dni !== prep.firmante_autorizado.dni) {
       const detalle = `La tarjeta DNIe insertada pertenece al DNI ${certSeleccionado.dni}, pero el firmante autorizado en sesión es ${prep.firmante_autorizado.nombre_completo} (DNI ${prep.firmante_autorizado.dni}).`;
       await this.registrarIncidenciaCancelacionFirma(pool, actor, documentoInternoId, {
         preparacion_id: prep.preparacion_id,
@@ -762,11 +765,12 @@ export class MemorandosFirmaService {
 
       // Verificación criptográfica PAdES real
       const permitirCualquierDniLab = esModoLabCualquierDniHabilitado();
+      const permitirCualquierDniReniec = esModoCualquierDnieReniecValidoHabilitado();
       const verif = this.padesVerifier.verificarPdfFirmado({
         pdfFirmado: pdfFirmadoBuf,
         pdfPreparadoOriginal: pdfFirmableOriginal,
         dniFirmanteEsperado: prep.personaNumeroDocumento,
-        omitirCoincidenciaDni: permitirCualquierDniLab,
+        omitirCoincidenciaDni: permitirCualquierDniLab || permitirCualquierDniReniec,
       });
 
       const cvdFinal = doc.cvd ?? prep.cvd;
@@ -894,6 +898,7 @@ export class MemorandosFirmaService {
             firmante_dni_certificado: verif.dniTitularCertificado,
             usuario_sesion_dni: prep.personaNumeroDocumento,
             modo_lab_cualquier_dnie: permitirCualquierDniLab,
+            modo_reniec_cualquier_dnie: permitirCualquierDniReniec,
           }),
         ],
       );

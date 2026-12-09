@@ -46,7 +46,7 @@ export class LocalBridgeDniProvider implements DniHardwareAdapter {
       : process.env.VITE_DNIE_BRIDGE_URL;
 
     this.bridgeUrl = config.bridgeUrl ?? envUrl ?? '';
-    this.timeoutMs = config.timeoutMs ?? 2500;
+    this.timeoutMs = config.timeoutMs ?? 15000;
   }
 
   async detectarDispositivo(): Promise<EstadoDispositivoDnie> {
