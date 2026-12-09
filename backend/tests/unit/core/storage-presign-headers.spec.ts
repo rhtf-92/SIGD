@@ -39,4 +39,22 @@ describe('URLs prefirmadas compatibles con clientes HTTP y MinIO', () => {
     expect(inmutable.searchParams.get('X-Amz-SignedHeaders')).toBe('content-type;host;if-none-match');
     expect(inmutable.searchParams.get('X-Amz-Signature')).not.toBe(simple.searchParams.get('X-Amz-Signature'));
   });
+
+  it('incluye prefijo de ruta de endpoint (ej. Supabase /storage/v1/s3) en CanonicalURI SigV4', () => {
+    const ahora = new Date('2026-10-23T12:00:00.000Z');
+    const cfgSinPrefijo: ConfiguracionS3 = {
+      ...config,
+      endpoint: 'https://demo.storage.supabase.co',
+    };
+    const cfgConPrefijo: ConfiguracionS3 = {
+      ...config,
+      endpoint: 'https://demo.storage.supabase.co/storage/v1/s3',
+    };
+
+    const sinPrefijo = new URL(generarUrlPresigned('expedientes/prueba.pdf', cfgSinPrefijo, { metodo: 'HEAD', ahora }));
+    const conPrefijo = new URL(generarUrlPresigned('expedientes/prueba.pdf', cfgConPrefijo, { metodo: 'HEAD', ahora }));
+
+    expect(conPrefijo.pathname).toBe('/storage/v1/s3/sigd-expedientes/expedientes/prueba.pdf');
+    expect(conPrefijo.searchParams.get('X-Amz-Signature')).not.toBe(sinPrefijo.searchParams.get('X-Amz-Signature'));
+  });
 });

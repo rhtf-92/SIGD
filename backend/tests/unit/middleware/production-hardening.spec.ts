@@ -59,6 +59,22 @@ describe('Hardening de Producción (CORS, CSP y Rutas Demo)', () => {
     expect(cspSpa).toContain("frame-ancestors 'none'");
   });
 
+  it('securityHeadersMiddleware autoriza origen HTTPS de S3_ENDPOINT externo en connect-src/frame-src/object-src', async () => {
+    vi.stubEnv('SERVE_STATIC_FRONTEND', 'true');
+    vi.stubEnv('S3_ENDPOINT', 'https://demo.storage.supabase.co/storage/v1/s3');
+
+    const app = express();
+    app.use(securityHeadersMiddleware);
+    app.get('/', (_req, res) => res.send('<html></html>'));
+
+    const resSpa = await request(app).get('/');
+    const cspSpa = String(resSpa.headers['content-security-policy'] ?? '');
+    expect(cspSpa).toContain('https://demo.storage.supabase.co');
+    expect(cspSpa).toMatch(/connect-src [^;]*https:\/\/demo\.storage\.supabase\.co/);
+    expect(cspSpa).toMatch(/frame-src [^;]*https:\/\/demo\.storage\.supabase\.co/);
+    expect(cspSpa).toMatch(/object-src [^;]*https:\/\/demo\.storage\.supabase\.co/);
+  });
+
   it('construirApp omite /demo-pay/:token cuando DEMO_QR_ENABLED no está activo o en producción', async () => {
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('DEMO_QR_ENABLED', 'false');

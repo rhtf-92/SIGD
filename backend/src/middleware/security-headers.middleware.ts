@@ -10,8 +10,30 @@ import type { Request, Response, NextFunction } from 'express';
  * - Permissions-Policy: restringe APIs de hardware innecesarias
  */
 const CSP_ESTRICTO_API = "default-src 'self'; frame-ancestors 'none';";
-const CSP_SPA_INTEGRADA =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:*; frame-src 'self' blob:; object-src 'self' blob:; base-uri 'self'; frame-ancestors 'none';";
+
+function obtenerOrigenS3Externo(): string {
+  const crudo = process.env.S3_ENDPOINT?.trim();
+  if (!crudo) return '';
+  try {
+    const u = new URL(crudo);
+    if (
+      u.protocol === 'https:' &&
+      u.hostname !== 'localhost' &&
+      u.hostname !== '127.0.0.1'
+    ) {
+      return u.origin;
+    }
+  } catch {
+    // Ignorar URL malformada
+  }
+  return '';
+}
+
+function construirCspSpaIntegrada(): string {
+  const origenS3 = obtenerOrigenS3Externo();
+  const extraS3 = origenS3 ? ` ${origenS3}` : '';
+  return `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:*${extraS3}; frame-src 'self' blob:${extraS3}; object-src 'self' blob:${extraS3}; base-uri 'self'; frame-ancestors 'none';`;
+}
 
 function esRutaTecnicaApi(ruta: string): boolean {
   return (
@@ -29,7 +51,7 @@ export function securityHeadersMiddleware(req: Request, res: Response, next: Nex
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
 
   const servirSpa = process.env.SERVE_STATIC_FRONTEND === 'true' && !esRutaTecnicaApi(req.path ?? '');
-  res.setHeader('Content-Security-Policy', servirSpa ? CSP_SPA_INTEGRADA : CSP_ESTRICTO_API);
+  res.setHeader('Content-Security-Policy', servirSpa ? construirCspSpaIntegrada() : CSP_ESTRICTO_API);
 
   if (process.env.NODE_ENV === 'production' || req.secure) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');

@@ -64,8 +64,10 @@ export function generarUrlPresigned(
 
   const url = new URL(config.endpoint);
   const host = url.host;
+  const basePath = url.pathname.replace(/\/+$/, '');
   const ruta = `/${codificarSegmentoRuta(config.bucket)}/${codificarSegmentoRuta(clave)}`;
-  const uri = config.forcePathStyle ? ruta : `/${codificarSegmentoRuta(clave)}`;
+  const uriRelativa = config.forcePathStyle ? ruta : `/${codificarSegmentoRuta(clave)}`;
+  const canonicalUri = `${basePath}${uriRelativa}`;
 
   const cabecerasFirmadas: Record<string, string> = {
     host,
@@ -91,7 +93,7 @@ export function generarUrlPresigned(
 
   const peticionCanonical = [
     metodo,
-    uri,
+    canonicalUri,
     canonicalizarQuery(consulta),
     canonicalCabeceras,
     cabecerasSigned,
@@ -103,7 +105,7 @@ export function generarUrlPresigned(
   const firma = hmac(claveDeFirma(config.secretKey, amzFecha, config.region, 's3'), cadenaASignar).toString('hex');
 
   const separador = url.search ? '&' : '?';
-  return `${config.endpoint}${uri}${separador}${canonicalizarQuery(consulta)}&X-Amz-Signature=${firma}`;
+  return `${url.origin}${canonicalUri}${separador}${canonicalizarQuery(consulta)}&X-Amz-Signature=${firma}`;
 }
 
 export interface ResultadoHeadObject {
