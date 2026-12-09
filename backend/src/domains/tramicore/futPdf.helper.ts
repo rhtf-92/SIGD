@@ -69,20 +69,40 @@ export interface DatosFutBackend {
 const A4_ANCHO = 595.28;
 const A4_ALTO = 841.89;
 const COLOR_BLANCO = rgb(1, 1, 1);
-const COLOR_NEGRO = rgb(0, 0, 0);
-const COLOR_GRIS_OSCURO = rgb(0.2, 0.22, 0.26);
-const COLOR_GRIS_MEDIO = rgb(0.38, 0.42, 0.48);
-const COLOR_BORDE_SOBRIO = rgb(0.28, 0.28, 0.28);
-const COLOR_BORDE_SUAVE = rgb(0.75, 0.78, 0.83);
-const COLOR_VERDE_SOBRIO = rgb(0.08, 0.42, 0.24);
-const COLOR_SELLO_AZUL = rgb(0.08, 0.24, 0.48);
-const COLOR_SELLO_AZUL_SUAVE = rgb(0.93, 0.96, 0.99);
-const COLOR_PAGO_OK_FONDO = rgb(0.91, 0.98, 0.94);
-const COLOR_PAGO_OK_BORDE = rgb(0.06, 0.45, 0.24);
-const COLOR_PAGO_PEND_FONDO = rgb(0.99, 0.97, 0.92);
-const COLOR_PAGO_PEND_TEXTO = rgb(0.45, 0.28, 0.04);
-const COLOR_GRATIS_FONDO = rgb(0.96, 0.97, 0.98);
+const COLOR_NEGRO = rgb(0.08, 0.1, 0.14);
+const COLOR_NAVY = rgb(0.06, 0.16, 0.31);
+const COLOR_ACENTO_AZUL = rgb(0.08, 0.28, 0.56);
+const COLOR_GRIS_OSCURO = rgb(0.22, 0.26, 0.32);
+const COLOR_GRIS_MEDIO = rgb(0.42, 0.47, 0.54);
+const COLOR_BORDE_SOBRIO = rgb(0.75, 0.79, 0.85);
+const COLOR_BORDE_SUAVE = rgb(0.82, 0.85, 0.89);
+const COLOR_SUPERFICIE_SUAVE = rgb(0.975, 0.982, 0.992);
+const COLOR_VERDE_SOBRIO = rgb(0.02, 0.47, 0.34);
+const COLOR_PAGO_OK_FONDO = rgb(0.925, 0.992, 0.961);
+const COLOR_PAGO_OK_BORDE = rgb(0.02, 0.59, 0.41);
+const COLOR_PAGO_OK_TEXTO = rgb(0.02, 0.37, 0.27);
+const COLOR_PAGO_PEND_FONDO = rgb(1.0, 0.984, 0.922);
+const COLOR_PAGO_PEND_BARRA = rgb(0.85, 0.47, 0.02);
+const COLOR_PAGO_PEND_TEXTO = rgb(0.57, 0.25, 0.05);
+const COLOR_GRATIS_FONDO = rgb(0.945, 0.961, 0.976);
 const PREFIJO_META_PAGO_FUT = 'SIGD_FUT_PAY_STAMP:';
+
+function ajustarTextoAlAncho(
+  texto: string,
+  font: PDFFont,
+  size: number,
+  maxWidth: number,
+): string {
+  const limpio = sanitizarTextoWinAnsi(texto).replace(/\s+/g, ' ').trim();
+  if (!limpio) return '-';
+  if (font.widthOfTextAtSize(limpio, size) <= maxWidth) return limpio;
+  const sufijo = '...';
+  let recorte = limpio;
+  while (recorte.length > 1 && font.widthOfTextAtSize(`${recorte}${sufijo}`, size) > maxWidth) {
+    recorte = recorte.slice(0, -1).trimEnd();
+  }
+  return `${recorte}${sufijo}`;
+}
 
 interface CtxFut {
   pdfDoc: PDFDocument;
@@ -113,22 +133,6 @@ function dibujarTextoPdf(
   page.drawText(sanitizarTextoWinAnsi(texto), opts);
 }
 
-function dibujarTextoCentrado(
-  page: PDFPage,
-  texto: string,
-  opts: { boxX: number; boxW: number; y: number; size: number; font: PDFFont; color: ReturnType<typeof rgb> },
-): void {
-  const limpio = sanitizarTextoWinAnsi(texto);
-  const ancho = opts.font.widthOfTextAtSize(limpio, opts.size);
-  page.drawText(limpio, {
-    x: opts.boxX + Math.max(0, (opts.boxW - ancho) / 2),
-    y: opts.y,
-    size: opts.size,
-    font: opts.font,
-    color: opts.color,
-  });
-}
-
 function asegurarEspacioFut(ctx: CtxFut, altoNecesario: number): void {
   if (ctx.y - altoNecesario >= ctx.margenInf + 18) return;
   const nueva = ctx.pdfDoc.addPage([A4_ANCHO, A4_ALTO]);
@@ -150,32 +154,38 @@ function asegurarEspacioFut(ctx: CtxFut, altoNecesario: number): void {
 }
 
 function dibujarTituloSeccion(ctx: CtxFut, titulo: string): void {
-  asegurarEspacioFut(ctx, 26);
-  ctx.y -= 3;
+  asegurarEspacioFut(ctx, 28);
+  ctx.y -= 10.5;
   dibujarTextoPdf(ctx.page, titulo.toUpperCase(), {
     x: ctx.margenX,
     y: ctx.y,
-    size: 8.1,
+    size: 7.7,
     font: ctx.fontBold,
-    color: COLOR_NEGRO,
+    color: COLOR_NAVY,
   });
   ctx.y -= 3.5;
   ctx.page.drawLine({
     start: { x: ctx.margenX, y: ctx.y },
     end: { x: ctx.margenX + ctx.anchoUtil, y: ctx.y },
-    thickness: 0.85,
-    color: COLOR_NEGRO,
+    thickness: 0.55,
+    color: COLOR_BORDE_SUAVE,
+  });
+  ctx.page.drawLine({
+    start: { x: ctx.margenX, y: ctx.y },
+    end: { x: ctx.margenX + 28, y: ctx.y },
+    thickness: 1.4,
+    color: COLOR_ACENTO_AZUL,
   });
   ctx.y -= 6.5;
 }
 
-function dibujarFilaCeldas(ctx: CtxFut, celdas: CeldaFut[], minAlto = 23): void {
+function dibujarFilaCeldas(ctx: CtxFut, celdas: CeldaFut[], minAlto = 24): void {
   const pesoTotal = celdas.reduce((acc, c) => acc + c.peso, 0) || 1;
   const calculadas = celdas.map((celda) => {
     const ancho = (ctx.anchoUtil * celda.peso) / pesoTotal;
     const fontVal = celda.destacarValor ? ctx.fontBold : ctx.fontRegular;
-    const lineas = envolverLineasPdf(celda.valor || '-', fontVal, 8.0, ancho - 10);
-    const altoContenido = 11 + Math.max(1, lineas.length) * 10 + 3;
+    const lineas = envolverLineasPdf(celda.valor || '-', fontVal, 7.9, ancho - 12);
+    const altoContenido = 11.5 + Math.max(1, lineas.length) * 10 + 4.0;
     return { ...celda, ancho, fontVal, lineas, altoContenido };
   });
 
@@ -191,23 +201,24 @@ function dibujarFilaCeldas(ctx: CtxFut, celdas: CeldaFut[], minAlto = 23): void 
       y: yBottom,
       width: celda.ancho,
       height: altoFila,
+      color: COLOR_BLANCO,
       borderColor: COLOR_BORDE_SUAVE,
-      borderWidth: 0.55,
+      borderWidth: 0.5,
     });
     dibujarTextoPdf(ctx.page, celda.etiqueta.toUpperCase(), {
-      x: xActual + 5,
+      x: xActual + 6,
       y: ctx.y - 8.5,
-      size: 6.0,
+      size: 5.7,
       font: ctx.fontBold,
       color: COLOR_GRIS_MEDIO,
     });
 
-    let yLinea = ctx.y - 17.5;
+    let yLinea = ctx.y - 18.0;
     for (const linea of celda.lineas) {
       dibujarTextoPdf(ctx.page, linea, {
-        x: xActual + 5,
+        x: xActual + 6,
         y: yLinea,
-        size: 8.0,
+        size: 7.9,
         font: celda.fontVal,
         color: COLOR_NEGRO,
       });
@@ -231,6 +242,7 @@ function formatearFechaHoraLimaFut(valor?: Date | string | null): string {
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
+    hour12: false,
   });
 }
 
@@ -256,25 +268,35 @@ function dibujarFranjaEstadoPagoSelloFut(opts: {
       width,
       height,
       color: COLOR_PAGO_OK_FONDO,
-      borderColor: COLOR_PAGO_OK_BORDE,
-      borderWidth: 0.9,
     });
-    dibujarTextoCentrado(page, 'SELLO DIGITAL TESORERÍA · PAGO VERIFICADO', {
-      boxX: x,
-      boxW: width,
-      y: y + 10.6,
-      size: 5.7,
-      font: fontBold,
+    page.drawRectangle({
+      x: x - 3.5,
+      y: y - 0.6,
+      width: 3.5,
+      height: height + 0.6,
       color: COLOR_PAGO_OK_BORDE,
+    });
+    page.drawLine({
+      start: { x, y: y + height },
+      end: { x: x + width, y: y + height },
+      thickness: 0.5,
+      color: COLOR_BORDE_SUAVE,
+    });
+    const maxW = width - 14;
+    dibujarTextoPdf(page, ajustarTextoAlAncho('PAGO VERIFICADO · TESORERÍA', fontBold, 6.1, maxW), {
+      x: x + 6.5,
+      y: y + 11.4,
+      size: 6.1,
+      font: fontBold,
+      color: COLOR_PAGO_OK_TEXTO,
     });
     const montoTxt = typeof montoPago === 'number' && montoPago > 0 ? ` · S/ ${montoPago.toFixed(2)}` : '';
     const fechaTxt = formatearFechaHoraLimaFut(fechaPago);
     const detalle = `Boleta ${codigoRecibo || '-'}${montoTxt}${fechaTxt ? ` · ${fechaTxt}` : ''}`;
-    dibujarTextoCentrado(page, detalle, {
-      boxX: x,
-      boxW: width,
-      y: y + 3.6,
-      size: 5.5,
+    dibujarTextoPdf(page, ajustarTextoAlAncho(detalle, fontRegular, 5.7, maxW), {
+      x: x + 6.5,
+      y: y + 3.8,
+      size: 5.7,
       font: fontRegular,
       color: COLOR_VERDE_SOBRIO,
     });
@@ -288,18 +310,32 @@ function dibujarFranjaEstadoPagoSelloFut(opts: {
       width,
       height,
       color: COLOR_PAGO_PEND_FONDO,
-      borderColor: COLOR_SELLO_AZUL,
-      borderWidth: 0.45,
     });
-    const montoTxt = typeof montoPago === 'number' && montoPago > 0 ? ` (S/ ${montoPago.toFixed(2)})` : '';
-    dibujarTextoCentrado(page, `PAGO: Pendiente en Tesorería${montoTxt}`, {
-      boxX: x,
-      boxW: width,
-      y: y + 6.5,
-      size: 5.9,
-      font: fontBold,
-      color: COLOR_PAGO_PEND_TEXTO,
+    page.drawRectangle({
+      x: x - 3.5,
+      y: y - 0.6,
+      width: 3.5,
+      height: height + 0.6,
+      color: COLOR_PAGO_PEND_BARRA,
     });
+    page.drawLine({
+      start: { x, y: y + height },
+      end: { x: x + width, y: y + height },
+      thickness: 0.5,
+      color: COLOR_BORDE_SUAVE,
+    });
+    const montoTxt = typeof montoPago === 'number' && montoPago > 0 ? ` · S/ ${montoPago.toFixed(2)}` : '';
+    dibujarTextoPdf(
+      page,
+      ajustarTextoAlAncho(`Pago pendiente en Tesorería${montoTxt}`, fontBold, 6.1, width - 14),
+      {
+        x: x + 6.5,
+        y: y + 7.2,
+        size: 6.1,
+        font: fontBold,
+        color: COLOR_PAGO_PEND_TEXTO,
+      },
+    );
     return;
   }
 
@@ -309,43 +345,31 @@ function dibujarFranjaEstadoPagoSelloFut(opts: {
     width,
     height,
     color: COLOR_GRATIS_FONDO,
-    borderColor: COLOR_SELLO_AZUL,
-    borderWidth: 0.45,
   });
-  dibujarTextoCentrado(page, 'DERECHO DE TRÁMITE: Gratuito (Sin tasa)', {
-    boxX: x,
-    boxW: width,
-    y: y + 6.5,
-    size: 5.9,
-    font: fontBold,
-    color: COLOR_GRIS_OSCURO,
+  page.drawRectangle({
+    x: x - 3.5,
+    y: y - 0.6,
+    width: 3.5,
+    height: height + 0.6,
+    color: COLOR_ACENTO_AZUL,
   });
-}
-
-function dibujarLineaClaveValorSello(
-  page: PDFPage,
-  xLabel: number,
-  xValue: number,
-  y: number,
-  label: string,
-  value: string,
-  opts: { fontRegular: PDFFont; fontBold: PDFFont; size?: number; boldValue?: boolean },
-): void {
-  const size = opts.size ?? 6.2;
-  dibujarTextoPdf(page, label, {
-    x: xLabel,
-    y,
-    size,
-    font: opts.fontBold,
-    color: COLOR_SELLO_AZUL,
+  page.drawLine({
+    start: { x, y: y + height },
+    end: { x: x + width, y: y + height },
+    thickness: 0.5,
+    color: COLOR_BORDE_SUAVE,
   });
-  dibujarTextoPdf(page, value, {
-    x: xValue,
-    y,
-    size: opts.boldValue ? Math.max(size, 6.8) : size,
-    font: opts.boldValue ? opts.fontBold : opts.fontRegular,
-    color: COLOR_NEGRO,
-  });
+  dibujarTextoPdf(
+    page,
+    ajustarTextoAlAncho('Trámite gratuito · Sin derecho de pago', fontBold, 6.1, width - 14),
+    {
+      x: x + 6.5,
+      y: y + 7.2,
+      size: 6.1,
+      font: fontBold,
+      color: COLOR_GRIS_OSCURO,
+    },
+  );
 }
 
 /**
@@ -416,6 +440,7 @@ export async function generarFutOficialPdf(datos: DatosFutBackend): Promise<Buff
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
+    hour12: false,
   });
   const fechaLargaStr = datos.fechaRecepcion.toLocaleDateString('es-PE', {
     timeZone: 'America/Lima',
@@ -424,23 +449,23 @@ export async function generarFutOficialPdf(datos: DatosFutBackend): Promise<Buff
     year: 'numeric',
   });
 
-  // Título izquierdo + Sello Digital de Cargo exclusivo en la parte superior derecha
-  const mesaW = 242;
-  const boxH = 74;
+  // Título izquierdo + Tarjeta moderna minimalista de Cargo Digital a la derecha
+  const mesaW = 248;
+  const boxH = 82;
   const boxX = ctx.margenX + ctx.anchoUtil - mesaW;
   const yBottomBox = ctx.y - boxH;
-  const tituloMaxW = boxX - ctx.margenX - 10;
+  const tituloMaxW = boxX - ctx.margenX - 12;
 
   dibujarTextoPdf(ctx.page, 'FORMULARIO ÚNICO DE TRÁMITE (FUT)', {
     x: ctx.margenX,
-    y: ctx.y - 14,
+    y: ctx.y - 16,
     size: 11.4,
     font: ctx.fontBold,
-    color: COLOR_NEGRO,
+    color: COLOR_NAVY,
   });
   dibujarTextoPdf(ctx.page, 'Solicitud Formal · Educación Superior Tecnológica Pública', {
     x: ctx.margenX,
-    y: ctx.y - 27,
+    y: ctx.y - 30,
     size: 7.7,
     font: ctx.fontRegular,
     color: COLOR_GRIS_OSCURO,
@@ -453,7 +478,7 @@ export async function generarFutOficialPdf(datos: DatosFutBackend): Promise<Buff
     6.8,
     tituloMaxW,
   );
-  let yLegal = ctx.y - 40;
+  let yLegal = ctx.y - 44;
   for (const l of lineasBaseLegal.slice(0, 2)) {
     dibujarTextoPdf(ctx.page, l, {
       x: ctx.margenX,
@@ -472,97 +497,93 @@ export async function generarFutOficialPdf(datos: DatosFutBackend): Promise<Buff
     color: COLOR_GRIS_MEDIO,
   });
 
-  // Marco doble del Sello Digital de Cargo
+  // Tarjeta minimalista de Cargo Digital
   ctx.page.drawRectangle({
     x: boxX,
     y: yBottomBox,
     width: mesaW,
     height: boxH,
-    color: COLOR_BLANCO,
-    borderColor: COLOR_SELLO_AZUL,
-    borderWidth: 1.1,
+    color: COLOR_SUPERFICIE_SUAVE,
+    borderColor: COLOR_BORDE_SOBRIO,
+    borderWidth: 0.6,
   });
+  // Barra vertical acento en la zona superior de la tarjeta
+  const payH = 20;
   ctx.page.drawRectangle({
-    x: boxX + 2.5,
-    y: yBottomBox + 2.5,
-    width: mesaW - 5,
-    height: boxH - 5,
-    borderColor: COLOR_SELLO_AZUL,
-    borderWidth: 0.45,
+    x: boxX,
+    y: yBottomBox + payH,
+    width: 3.5,
+    height: boxH - payH,
+    color: COLOR_ACENTO_AZUL,
   });
 
-  // Banda superior del sello
-  const stripY = ctx.y - 15.5;
-  ctx.page.drawRectangle({
-    x: boxX + 2.5,
-    y: stripY,
-    width: mesaW - 5,
-    height: 13,
-    color: COLOR_SELLO_AZUL_SUAVE,
-  });
-  ctx.page.drawLine({
-    start: { x: boxX + 2.5, y: stripY },
-    end: { x: boxX + mesaW - 2.5, y: stripY },
-    thickness: 0.55,
-    color: COLOR_SELLO_AZUL,
-  });
-  dibujarTextoCentrado(ctx.page, 'CARGO DE RECEPCIÓN · MESA DE PARTES', {
-    boxX: boxX + 2.5,
-    boxW: mesaW - 5,
-    y: stripY + 4,
-    size: 6.1,
+  const qrBoxSize = 48;
+  const qrX = boxX + mesaW - qrBoxSize - 6;
+  const qrY = yBottomBox + payH + (boxH - payH - qrBoxSize) / 2;
+  const infoX = boxX + 10.5;
+  const infoMaxW = (qrImg ? qrX - infoX - 7 : boxX + mesaW - infoX - 8);
+
+  dibujarTextoPdf(ctx.page, 'CARGO DIGITAL · MESA DE PARTES', {
+    x: infoX,
+    y: ctx.y - 11.5,
+    size: 5.5,
     font: ctx.fontBold,
-    color: COLOR_SELLO_AZUL,
+    color: COLOR_GRIS_MEDIO,
+  });
+  dibujarTextoPdf(ctx.page, ajustarTextoAlAncho(datos.cut, ctx.fontBold, 10.0, infoMaxW), {
+    x: infoX,
+    y: ctx.y - 23.5,
+    size: 10.0,
+    font: ctx.fontBold,
+    color: COLOR_NAVY,
   });
 
-  // Cuerpo medio del sello: metadatos + QR de seguimiento
-  const areaCorta = (datos.areaResponsable || datos.unidadReceptora || 'Mesa de Partes').slice(
-    0,
-    qrImg ? 23 : 30,
-  );
-  dibujarLineaClaveValorSello(ctx.page, boxX + 7, boxX + 41, ctx.y - 24.5, 'CUT:', datos.cut, {
-    fontRegular: ctx.fontRegular,
-    fontBold: ctx.fontBold,
-    boldValue: true,
+  const cargoLinea = `Cargo: ${datos.codigoOrdenCargo || 'Mesa Digital'} · Folio 0001`;
+  dibujarTextoPdf(ctx.page, ajustarTextoAlAncho(cargoLinea, ctx.fontRegular, 6.4, infoMaxW), {
+    x: infoX,
+    y: ctx.y - 34.5,
+    size: 6.4,
+    font: ctx.fontRegular,
+    color: COLOR_GRIS_OSCURO,
   });
-  dibujarLineaClaveValorSello(
-    ctx.page,
-    boxX + 7,
-    boxX + 41,
-    ctx.y - 33.5,
-    'CARGO:',
-    `${(datos.codigoOrdenCargo || 'Mesa Digital').slice(0, 14)} · F.0001`,
-    { fontRegular: ctx.fontRegular, fontBold: ctx.fontBold },
-  );
-  dibujarLineaClaveValorSello(
-    ctx.page,
-    boxX + 7,
-    boxX + 41,
-    ctx.y - 42.5,
-    'FECHA:',
-    fechaHoraStr.slice(0, 22),
-    { fontRegular: ctx.fontRegular, fontBold: ctx.fontBold },
-  );
-  dibujarLineaClaveValorSello(ctx.page, boxX + 7, boxX + 41, ctx.y - 51.0, 'ÁREA:', areaCorta, {
-    fontRegular: ctx.fontRegular,
-    fontBold: ctx.fontBold,
-    size: 5.8,
+  dibujarTextoPdf(ctx.page, ajustarTextoAlAncho(`Fecha: ${fechaHoraStr}`, ctx.fontRegular, 6.4, infoMaxW), {
+    x: infoX,
+    y: ctx.y - 44.0,
+    size: 6.4,
+    font: ctx.fontRegular,
+    color: COLOR_GRIS_OSCURO,
+  });
+  const areaEtiqueta = datos.areaResponsable || datos.unidadReceptora || 'Mesa de Partes';
+  dibujarTextoPdf(ctx.page, ajustarTextoAlAncho(`Área: ${areaEtiqueta}`, ctx.fontRegular, 6.2, infoMaxW), {
+    x: infoX,
+    y: ctx.y - 53.5,
+    size: 6.2,
+    font: ctx.fontRegular,
+    color: COLOR_GRIS_MEDIO,
   });
 
   if (qrImg) {
+    ctx.page.drawRectangle({
+      x: qrX,
+      y: qrY,
+      width: qrBoxSize,
+      height: qrBoxSize,
+      color: COLOR_BLANCO,
+      borderColor: COLOR_BORDE_SUAVE,
+      borderWidth: 0.45,
+    });
     ctx.page.drawImage(qrImg, {
-      x: boxX + mesaW - 44,
-      y: yBottomBox + 21.5,
-      width: 37,
-      height: 37,
+      x: qrX + 2.5,
+      y: qrY + 2.5,
+      width: qrBoxSize - 5,
+      height: qrBoxSize - 5,
     });
   }
 
   // Franja inferior reservada para estado de pago / Sello Digital de Tesorería
-  const payX = boxX + 2.5;
-  const payY = yBottomBox + 2.5;
-  const payW = mesaW - 5;
-  const payH = 18;
+  const payX = boxX + 3.5;
+  const payY = yBottomBox + 0.6;
+  const payW = mesaW - 4.1;
   const estadoPago: EstadoPagoFut =
     datos.estadoPago ??
     (datos.codigoReciboPago
@@ -589,7 +610,7 @@ export async function generarFutOficialPdf(datos: DatosFutBackend): Promise<Buff
     `${PREFIJO_META_PAGO_FUT}${payX.toFixed(2)},${payY.toFixed(2)},${payW.toFixed(2)},${payH.toFixed(2)}`,
   ]);
 
-  ctx.y = yBottomBox - 10;
+  ctx.y = yBottomBox - 6;
 
   // I. Resumen del pedido
   dibujarTituloSeccion(ctx, 'I. RESUMEN DEL PEDIDO (SUMILLA)');
@@ -609,20 +630,20 @@ export async function generarFutOficialPdf(datos: DatosFutBackend): Promise<Buff
   dibujarTituloSeccion(ctx, 'II. AUTORIDAD O DEPENDENCIA A QUIEN SE DIRIGE');
   const valorDependencia = datos.areaResponsable
     ? datos.responsableTramite
-      ? `${datos.areaResponsable} (${datos.responsableTramite})`
+      ? `${datos.areaResponsable} — ${datos.responsableTramite}`
       : datos.areaResponsable
     : datos.unidadReceptora || 'Mesa de Partes y Secretaría Académica';
   dibujarFilaCeldas(ctx, [
     {
       etiqueta: 'Autoridad competente',
       valor: 'DIRECCIÓN GENERAL DEL IESTP "SUIZA" DE PUCALLPA',
-      peso: 0.52,
+      peso: 0.48,
       destacarValor: true,
     },
     {
       etiqueta: 'Unidad responsable y encargado del trámite',
       valor: valorDependencia,
-      peso: 0.48,
+      peso: 0.52,
     },
   ]);
 
@@ -785,16 +806,16 @@ export async function generarFutOficialPdf(datos: DatosFutBackend): Promise<Buff
 
   // VII. Declaración jurada, lugar, fecha y acreditación electrónica
   dibujarTituloSeccion(ctx, 'VII. DECLARACIÓN JURADA, LUGAR, FECHA Y ACREDITACIÓN ELECTRÓNICA');
-  asegurarEspacioFut(ctx, 118);
+  asegurarEspacioFut(ctx, 130);
 
-  ctx.y -= 4;
+  ctx.y -= 3;
   const decl =
     'Declaro bajo juramento que los datos consignados y la documentación presentada en el presente Formulario Único de Trámite son veraces y auténticos, sujetándome a las acciones previstas en el TUO de la Ley N.° 27444.';
-  for (const linea of envolverLineasPdf(decl, ctx.fontRegular, 7.4, ctx.anchoUtil)) {
+  for (const linea of envolverLineasPdf(decl, ctx.fontRegular, 7.3, ctx.anchoUtil)) {
     dibujarTextoPdf(ctx.page, linea, {
       x: ctx.margenX,
       y: ctx.y,
-      size: 7.4,
+      size: 7.3,
       font: ctx.fontRegular,
       color: COLOR_GRIS_OSCURO,
     });
@@ -805,104 +826,138 @@ export async function generarFutOficialPdf(datos: DatosFutBackend): Promise<Buff
   dibujarTextoPdf(ctx.page, `Lugar y fecha: Pucallpa, ${fechaLargaStr}`, {
     x: ctx.margenX,
     y: ctx.y,
-    size: 8.0,
+    size: 7.9,
     font: ctx.fontBold,
-    color: COLOR_NEGRO,
+    color: COLOR_NAVY,
   });
-  ctx.y -= 9;
+  ctx.y -= 8;
 
-  const blockH = 60;
-  const blockY = ctx.y - blockH;
-  const colIzqW = Math.round(ctx.anchoUtil * 0.53);
+  const colIzqW = Math.round(ctx.anchoUtil * 0.5);
+  const colDerW = ctx.anchoUtil - colIzqW;
   const colDerX = ctx.margenX + colIzqW;
+  const responsableTexto = datos.responsableTramite || datos.areaResponsable || 'Mesa de Partes';
+
+  const lineasTitular = envolverLineasPdf(
+    `Titular: ${datos.nombreCompleto.toUpperCase()}`,
+    ctx.fontBold,
+    7.0,
+    colIzqW - 16,
+  );
+  const lineasResp = envolverLineasPdf(
+    `Responsable: ${responsableTexto}`,
+    ctx.fontRegular,
+    6.8,
+    colDerW - 16,
+  );
+
+  const altoIzq = 14 + lineasTitular.length * 9.5 + 32;
+  const altoDer = 14 + 19.5 + lineasResp.length * 9.5 + 14;
+  const blockH = Math.max(66, altoIzq, altoDer);
+  const blockY = ctx.y - blockH;
 
   ctx.page.drawRectangle({
     x: ctx.margenX,
     y: blockY,
     width: ctx.anchoUtil,
     height: blockH,
+    color: COLOR_SUPERFICIE_SUAVE,
     borderColor: COLOR_BORDE_SOBRIO,
-    borderWidth: 0.7,
+    borderWidth: 0.6,
   });
   ctx.page.drawLine({
     start: { x: colDerX, y: blockY },
     end: { x: colDerX, y: blockY + blockH },
-    thickness: 0.55,
+    thickness: 0.5,
     color: COLOR_BORDE_SUAVE,
   });
 
+  // Columna izquierda: Acreditación del solicitante
+  let yIzq = blockY + blockH - 12;
   dibujarTextoPdf(ctx.page, 'ACREDITACIÓN ELECTRÓNICA DEL SOLICITANTE', {
     x: ctx.margenX + 8,
-    y: blockY + 48,
-    size: 7.1,
+    y: yIzq,
+    size: 6.7,
     font: ctx.fontBold,
-    color: COLOR_NEGRO,
+    color: COLOR_NAVY,
   });
-  dibujarTextoPdf(ctx.page, `Titular: ${datos.nombreCompleto.slice(0, 40).toUpperCase()}`, {
-    x: ctx.margenX + 8,
-    y: blockY + 37,
-    size: 7.1,
-    font: ctx.fontBold,
-    color: COLOR_GRIS_OSCURO,
-  });
+  yIzq -= 11;
+  for (const lt of lineasTitular) {
+    dibujarTextoPdf(ctx.page, lt, {
+      x: ctx.margenX + 8,
+      y: yIzq,
+      size: 7.0,
+      font: ctx.fontBold,
+      color: COLOR_NEGRO,
+    });
+    yIzq -= 9.5;
+  }
   dibujarTextoPdf(ctx.page, `Identidad: ${datos.tipoDocumento} ${datos.numeroDocumento}`, {
     x: ctx.margenX + 8,
-    y: blockY + 27,
-    size: 6.9,
+    y: yIzq,
+    size: 6.8,
     font: ctx.fontRegular,
     color: COLOR_GRIS_OSCURO,
   });
+  yIzq -= 10;
   dibujarTextoPdf(ctx.page, 'Aceptado con Declaración Jurada Electrónica', {
     x: ctx.margenX + 8,
-    y: blockY + 17,
-    size: 7.1,
+    y: yIzq,
+    size: 6.9,
     font: ctx.fontBold,
     color: COLOR_VERDE_SOBRIO,
   });
   dibujarTextoPdf(ctx.page, `Canal: Mesa de Partes Digital · ${fechaHoraStr}`, {
     x: ctx.margenX + 8,
-    y: blockY + 7,
-    size: 6.5,
+    y: blockY + 6.5,
+    size: 6.3,
     font: ctx.fontRegular,
     color: COLOR_GRIS_MEDIO,
   });
 
+  // Columna derecha: Constancia de recepción SIGD
+  let yDer = blockY + blockH - 12;
   dibujarTextoPdf(ctx.page, 'CONSTANCIA DE RECEPCIÓN SIGD', {
     x: colDerX + 8,
-    y: blockY + 48,
-    size: 7.1,
+    y: yDer,
+    size: 6.7,
     font: ctx.fontBold,
-    color: COLOR_NEGRO,
+    color: COLOR_NAVY,
   });
+  yDer -= 11;
   dibujarTextoPdf(ctx.page, `Expediente / CUT: ${datos.cut}`, {
     x: colDerX + 8,
-    y: blockY + 37,
+    y: yDer,
     size: 7.1,
     font: ctx.fontBold,
     color: COLOR_NEGRO,
   });
-  dibujarTextoPdf(ctx.page, `Orden de Cargo: ${datos.codigoOrdenCargo || '-'}`, {
-    x: colDerX + 8,
-    y: blockY + 27,
-    size: 6.9,
-    font: ctx.fontRegular,
-    color: COLOR_GRIS_OSCURO,
-  });
+  yDer -= 9.5;
   dibujarTextoPdf(
     ctx.page,
-    `Responsable: ${(datos.responsableTramite || datos.areaResponsable || 'Mesa de Partes').slice(0, 34)}`,
+    ajustarTextoAlAncho(`Orden de Cargo: ${datos.codigoOrdenCargo || '-'}`, ctx.fontRegular, 6.8, colDerW - 16),
     {
       x: colDerX + 8,
-      y: blockY + 17,
+      y: yDer,
       size: 6.8,
       font: ctx.fontRegular,
       color: COLOR_GRIS_OSCURO,
     },
   );
+  yDer -= 9.5;
+  for (const lr of lineasResp) {
+    dibujarTextoPdf(ctx.page, lr, {
+      x: colDerX + 8,
+      y: yDer,
+      size: 6.8,
+      font: ctx.fontRegular,
+      color: COLOR_GRIS_OSCURO,
+    });
+    yDer -= 9.5;
+  }
   dibujarTextoPdf(ctx.page, 'IESTP "Suiza" · RUC 20496155601 · Folio 0001', {
     x: colDerX + 8,
-    y: blockY + 7,
-    size: 6.5,
+    y: blockY + 6.5,
+    size: 6.3,
     font: ctx.fontRegular,
     color: COLOR_GRIS_MEDIO,
   });

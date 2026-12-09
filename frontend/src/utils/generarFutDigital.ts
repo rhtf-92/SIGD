@@ -114,24 +114,47 @@ function asegurarEspacioFut(ctx: CtxFutPdf, altoNecesario: number): void {
   ctx.y = nextY - 14;
 }
 
+function ajustarTextoAlAncho(
+  texto: string,
+  font: PDFFont,
+  size: number,
+  maxWidth: number,
+): string {
+  const limpio = sanitizarWinAnsi(texto).replace(/\s+/g, ' ').trim();
+  if (!limpio) return '-';
+  if (font.widthOfTextAtSize(limpio, size) <= maxWidth) return limpio;
+  const sufijo = '...';
+  let recorte = limpio;
+  while (recorte.length > 1 && font.widthOfTextAtSize(`${recorte}${sufijo}`, size) > maxWidth) {
+    recorte = recorte.slice(0, -1).trimEnd();
+  }
+  return `${recorte}${sufijo}`;
+}
+
 function dibujarTituloSeccion(ctx: CtxFutPdf, titulo: string): void {
   asegurarEspacioFut(ctx, 28);
-  ctx.y -= 3;
+  ctx.y -= 10.5;
   dibujarTextoSeguro(ctx.page, titulo.toUpperCase(), {
     x: ctx.margenX,
     y: ctx.y,
-    size: 8.2,
+    size: 7.7,
     font: ctx.fontBold,
-    color: COLOR_NEGRO,
+    color: rgb(0.06, 0.16, 0.31),
   });
   ctx.y -= 3.5;
   ctx.page.drawLine({
     start: { x: ctx.margenX, y: ctx.y },
     end: { x: ctx.margenX + ctx.anchoUtil, y: ctx.y },
-    thickness: 0.85,
-    color: COLOR_NEGRO,
+    thickness: 0.55,
+    color: rgb(0.82, 0.85, 0.89),
   });
-  ctx.y -= 7;
+  ctx.page.drawLine({
+    start: { x: ctx.margenX, y: ctx.y },
+    end: { x: ctx.margenX + 28, y: ctx.y },
+    thickness: 1.4,
+    color: rgb(0.08, 0.28, 0.56),
+  });
+  ctx.y -= 6.5;
 }
 
 function dibujarFilaCeldas(ctx: CtxFutPdf, celdas: CeldaTablaFut[], minAlto = 24): void {
@@ -139,8 +162,8 @@ function dibujarFilaCeldas(ctx: CtxFutPdf, celdas: CeldaTablaFut[], minAlto = 24
   const calculadas = celdas.map((celda) => {
     const ancho = (ctx.anchoUtil * celda.peso) / pesoTotal;
     const fontVal = celda.destacarValor ? ctx.fontBold : ctx.fontRegular;
-    const lineas = envolverLineasPdf(celda.valor || '-', fontVal, 8.1, ancho - 10);
-    const altoContenido = 11 + Math.max(1, lineas.length) * 10 + 4;
+    const lineas = envolverLineasPdf(celda.valor || '-', fontVal, 7.9, ancho - 12);
+    const altoContenido = 11.5 + Math.max(1, lineas.length) * 10 + 4.0;
     return { ...celda, ancho, fontVal, lineas, altoContenido };
   });
 
@@ -156,23 +179,24 @@ function dibujarFilaCeldas(ctx: CtxFutPdf, celdas: CeldaTablaFut[], minAlto = 24
       y: yBottom,
       width: celda.ancho,
       height: altoFila,
-      borderColor: COLOR_BORDE_SUAVE,
-      borderWidth: 0.55,
+      color: rgb(1, 1, 1),
+      borderColor: rgb(0.82, 0.85, 0.89),
+      borderWidth: 0.5,
     });
     dibujarTextoSeguro(ctx.page, celda.etiqueta.toUpperCase(), {
-      x: xActual + 5,
+      x: xActual + 6,
       y: ctx.y - 8.5,
-      size: 6.1,
+      size: 5.7,
       font: ctx.fontBold,
       color: COLOR_GRIS_MEDIO,
     });
 
-    let yLinea = ctx.y - 18;
+    let yLinea = ctx.y - 18.0;
     for (const linea of celda.lineas) {
       dibujarTextoSeguro(ctx.page, linea, {
-        x: xActual + 5,
+        x: xActual + 6,
         y: yLinea,
-        size: 8.1,
+        size: 7.9,
         font: celda.fontVal,
         color: COLOR_NEGRO,
       });
@@ -182,7 +206,7 @@ function dibujarFilaCeldas(ctx: CtxFutPdf, celdas: CeldaTablaFut[], minAlto = 24
     xActual += celda.ancho;
   }
 
-  ctx.y = yBottom - 4;
+  ctx.y = yBottom - 3.5;
 }
 
 function dibujarCabeceraTituloYRecepcion(
@@ -305,109 +329,111 @@ function dibujarCabeceraTituloYRecepcion(
       color: COLOR_GRIS_OSCURO,
     });
   } else {
-    // Sello Digital de Cargo unificado en el FUT (Línea Sobria Digital)
-    const azulSello = rgb(0.08, 0.24, 0.48);
-    const fondoHeaderSello = rgb(0.93, 0.96, 0.99);
+    // Tarjeta minimalista de Cargo Digital en el FUT
+    const navyColor = rgb(0.06, 0.16, 0.31);
+    const acentoAzul = rgb(0.08, 0.28, 0.56);
+    const bordeCard = rgb(0.75, 0.79, 0.85);
+    const bordeSuave = rgb(0.82, 0.85, 0.89);
+    const fondoCard = rgb(0.975, 0.982, 0.992);
     const estadoPago = datos.estadoPago ?? (datos.montoPago && datos.montoPago > 0 ? 'PENDIENTE' : 'GRATUITO');
+    const payH = 18;
+    const cardH = Math.max(boxH, 76);
+    const cardYBottom = ctx.y - cardH;
+    const infoX = boxX + 10.5;
+    const infoMaxW = mesaW - 18;
 
     ctx.page.drawRectangle({
       x: boxX,
-      y: yBottom,
+      y: cardYBottom,
       width: mesaW,
-      height: boxH,
-      color: rgb(1, 1, 1),
-      borderColor: azulSello,
-      borderWidth: 1.05,
+      height: cardH,
+      color: fondoCard,
+      borderColor: bordeCard,
+      borderWidth: 0.6,
     });
     ctx.page.drawRectangle({
-      x: boxX + 2.5,
-      y: yBottom + 2.5,
-      width: mesaW - 5,
-      height: boxH - 5,
-      borderColor: azulSello,
-      borderWidth: 0.45,
-    });
-    const stripY = ctx.y - 15.5;
-    ctx.page.drawRectangle({
-      x: boxX + 2.5,
-      y: stripY,
-      width: mesaW - 5,
-      height: 13,
-      color: fondoHeaderSello,
-    });
-    ctx.page.drawLine({
-      start: { x: boxX + 2.5, y: stripY },
-      end: { x: boxX + mesaW - 2.5, y: stripY },
-      thickness: 0.55,
-      color: azulSello,
-    });
-    dibujarTextoCentrado(ctx.page, 'CARGO DE RECEPCIÓN · MESA DE PARTES', {
-      boxX: boxX + 2.5,
-      boxW: mesaW - 5,
-      y: stripY + 4,
-      size: 6.0,
-      font: ctx.fontBold,
-      color: azulSello,
+      x: boxX,
+      y: cardYBottom + payH,
+      width: 3.5,
+      height: cardH - payH,
+      color: acentoAzul,
     });
 
-    dibujarTextoSeguro(ctx.page, 'CUT:', { x: boxX + 7, y: ctx.y - 24, size: 6.3, font: ctx.fontBold, color: azulSello });
-    dibujarTextoSeguro(ctx.page, datos.cut || 'EXP-PENDIENTE', {
-      x: boxX + 42,
-      y: ctx.y - 24,
-      size: 6.9,
+    dibujarTextoSeguro(ctx.page, 'CARGO DIGITAL · MESA DE PARTES', {
+      x: infoX,
+      y: ctx.y - 11.5,
+      size: 5.5,
       font: ctx.fontBold,
-      color: COLOR_NEGRO,
+      color: COLOR_GRIS_MEDIO,
     });
-    dibujarTextoSeguro(ctx.page, 'CARGO:', { x: boxX + 7, y: ctx.y - 32.5, size: 6.2, font: ctx.fontBold, color: azulSello });
-    dibujarTextoSeguro(ctx.page, `${(datos.codigoOrdenCargo || 'Mesa Digital').slice(0, 18)} · F.0001`, {
-      x: boxX + 42,
-      y: ctx.y - 32.5,
-      size: 6.2,
-      font: ctx.fontRegular,
-      color: COLOR_NEGRO,
+    dibujarTextoSeguro(ctx.page, ajustarTextoAlAncho(datos.cut || 'EXP-PENDIENTE', ctx.fontBold, 9.8, infoMaxW), {
+      x: infoX,
+      y: ctx.y - 23.0,
+      size: 9.8,
+      font: ctx.fontBold,
+      color: navyColor,
     });
-    dibujarTextoSeguro(ctx.page, 'FECHA:', { x: boxX + 7, y: ctx.y - 41, size: 6.2, font: ctx.fontBold, color: azulSello });
-    dibujarTextoSeguro(ctx.page, fechaHoraStr.slice(0, 24), {
-      x: boxX + 42,
-      y: ctx.y - 41,
-      size: 6.1,
-      font: ctx.fontRegular,
-      color: COLOR_NEGRO,
-    });
-    dibujarTextoSeguro(ctx.page, 'ÁREA:', { x: boxX + 7, y: ctx.y - 49, size: 5.9, font: ctx.fontBold, color: azulSello });
-    dibujarTextoSeguro(ctx.page, (datos.areaResponsable || datos.unidadReceptora || 'Mesa de Partes').slice(0, 32), {
-      x: boxX + 42,
-      y: ctx.y - 49,
-      size: 5.9,
-      font: ctx.fontRegular,
-      color: COLOR_GRIS_OSCURO,
-    });
+    dibujarTextoSeguro(
+      ctx.page,
+      ajustarTextoAlAncho(`Cargo: ${datos.codigoOrdenCargo || 'Mesa Digital'} · Folio 0001`, ctx.fontRegular, 6.3, infoMaxW),
+      { x: infoX, y: ctx.y - 33.5, size: 6.3, font: ctx.fontRegular, color: COLOR_GRIS_OSCURO },
+    );
+    dibujarTextoSeguro(
+      ctx.page,
+      ajustarTextoAlAncho(`Fecha: ${fechaHoraStr}`, ctx.fontRegular, 6.3, infoMaxW),
+      { x: infoX, y: ctx.y - 42.5, size: 6.3, font: ctx.fontRegular, color: COLOR_GRIS_OSCURO },
+    );
+    dibujarTextoSeguro(
+      ctx.page,
+      ajustarTextoAlAncho(`Área: ${datos.areaResponsable || datos.unidadReceptora || 'Mesa de Partes'}`, ctx.fontRegular, 6.1, infoMaxW),
+      { x: infoX, y: ctx.y - 51.5, size: 6.1, font: ctx.fontRegular, color: COLOR_GRIS_MEDIO },
+    );
 
-    const payY = yBottom + 2.5;
-    const payH = 14.5;
+    const payY = cardYBottom + 0.6;
+    const payX = boxX + 3.5;
+    const payW = mesaW - 4.1;
+    const payColor =
+      estadoPago === 'PAGADO'
+        ? rgb(0.925, 0.992, 0.961)
+        : estadoPago === 'PENDIENTE'
+          ? rgb(1.0, 0.984, 0.922)
+          : rgb(0.945, 0.961, 0.976);
+    const barColor =
+      estadoPago === 'PAGADO'
+        ? rgb(0.02, 0.59, 0.41)
+        : estadoPago === 'PENDIENTE'
+          ? rgb(0.85, 0.47, 0.02)
+          : acentoAzul;
     const payTexto =
       estadoPago === 'PAGADO'
-        ? 'SELLO TESORERÍA: PAGO VERIFICADO'
+        ? 'PAGO VERIFICADO · TESORERÍA'
         : estadoPago === 'PENDIENTE'
-          ? `PAGO: Pendiente en Tesorería${datos.montoPago ? ` (S/ ${Number(datos.montoPago).toFixed(2)})` : ''}`
-          : 'DERECHO DE TRÁMITE: Gratuito (Sin tasa)';
-    ctx.page.drawRectangle({
-      x: boxX + 2.5,
-      y: payY,
-      width: mesaW - 5,
-      height: payH,
-      color: estadoPago === 'PAGADO' ? rgb(0.91, 0.98, 0.94) : estadoPago === 'PENDIENTE' ? rgb(0.99, 0.97, 0.92) : rgb(0.96, 0.97, 0.98),
-      borderColor: azulSello,
-      borderWidth: 0.45,
+          ? `Pago pendiente en Tesorería${datos.montoPago ? ` · S/ ${Number(datos.montoPago).toFixed(2)}` : ''}`
+          : 'Trámite gratuito · Sin derecho de pago';
+    const textColor =
+      estadoPago === 'PAGADO'
+        ? rgb(0.02, 0.37, 0.27)
+        : estadoPago === 'PENDIENTE'
+          ? rgb(0.57, 0.25, 0.05)
+          : COLOR_GRIS_OSCURO;
+
+    ctx.page.drawRectangle({ x: payX, y: payY, width: payW, height: payH, color: payColor });
+    ctx.page.drawRectangle({ x: boxX, y: payY - 0.6, width: 3.5, height: payH + 0.6, color: barColor });
+    ctx.page.drawLine({
+      start: { x: payX, y: payY + payH },
+      end: { x: payX + payW, y: payY + payH },
+      thickness: 0.5,
+      color: bordeSuave,
     });
-    dibujarTextoCentrado(ctx.page, payTexto, {
-      boxX: boxX + 2.5,
-      boxW: mesaW - 5,
-      y: payY + 4.8,
-      size: 5.8,
+    dibujarTextoSeguro(ctx.page, ajustarTextoAlAncho(payTexto, ctx.fontBold, 6.1, payW - 14), {
+      x: payX + 6.5,
+      y: payY + 6.3,
+      size: 6.1,
       font: ctx.fontBold,
-      color: estadoPago === 'PAGADO' ? rgb(0.06, 0.45, 0.24) : COLOR_GRIS_OSCURO,
+      color: textColor,
     });
+    ctx.y = cardYBottom - 6;
+    return;
   }
 
   ctx.y = yBottom - 10;
@@ -535,100 +561,128 @@ function dibujarSeccionCierreYFirma(
   }
 
   // Modo VIRTUAL: sin trazos manuscritos simulados, con acreditación electrónica explícita
-  const boxH = 62;
-  const boxY = ctx.y - boxH;
-  const colIzqW = Math.round(ctx.anchoUtil * 0.53);
+  const colIzqW = Math.round(ctx.anchoUtil * 0.5);
   const colDerX = ctx.margenX + colIzqW;
   const colDerW = ctx.anchoUtil - colIzqW;
+  const lineasTitular = envolverLineasPdf(
+    `Titular: ${datos.nombreCompleto.toUpperCase()}`,
+    ctx.fontBold,
+    7.0,
+    colIzqW - 16,
+  );
+  const boxH = Math.max(66, 14 + lineasTitular.length * 9.5 + 32);
+  const boxY = ctx.y - boxH;
 
   ctx.page.drawRectangle({
     x: ctx.margenX,
     y: boxY,
     width: ctx.anchoUtil,
     height: boxH,
-    borderColor: COLOR_BORDE_SOBRIO,
-    borderWidth: 0.7,
+    color: rgb(0.975, 0.982, 0.992),
+    borderColor: rgb(0.75, 0.79, 0.85),
+    borderWidth: 0.6,
   });
   ctx.page.drawLine({
     start: { x: colDerX, y: boxY },
     end: { x: colDerX, y: boxY + boxH },
-    thickness: 0.55,
-    color: COLOR_BORDE_SUAVE,
+    thickness: 0.5,
+    color: rgb(0.82, 0.85, 0.89),
   });
 
+  let yIzq = boxY + boxH - 12;
   dibujarTextoSeguro(ctx.page, 'ACREDITACIÓN ELECTRÓNICA DEL SOLICITANTE', {
     x: ctx.margenX + 8,
-    y: boxY + 50,
-    size: 7.2,
+    y: yIzq,
+    size: 6.7,
     font: ctx.fontBold,
-    color: COLOR_NEGRO,
+    color: rgb(0.06, 0.16, 0.31),
   });
-  dibujarTextoSeguro(ctx.page, `Titular: ${datos.nombreCompleto.slice(0, 40).toUpperCase()}`, {
-    x: ctx.margenX + 8,
-    y: boxY + 39,
-    size: 7.2,
-    font: ctx.fontBold,
-    color: COLOR_GRIS_OSCURO,
-  });
+  yIzq -= 11;
+  for (const lt of lineasTitular) {
+    dibujarTextoSeguro(ctx.page, lt, {
+      x: ctx.margenX + 8,
+      y: yIzq,
+      size: 7.0,
+      font: ctx.fontBold,
+      color: COLOR_NEGRO,
+    });
+    yIzq -= 9.5;
+  }
   dibujarTextoSeguro(ctx.page, `Identidad: ${datos.tipoDocumento} ${datos.numeroDocumento}`, {
     x: ctx.margenX + 8,
-    y: boxY + 29,
-    size: 7.0,
-    font: ctx.fontRegular,
-    color: COLOR_GRIS_OSCURO,
-  });
-  dibujarTextoSeguro(ctx.page, 'Aceptado con Declaración Jurada Electrónica', {
-    x: ctx.margenX + 8,
-    y: boxY + 18,
-    size: 7.2,
-    font: ctx.fontBold,
-    color: COLOR_VERDE_SOBRIO,
-  });
-  dibujarTextoSeguro(ctx.page, `Canal: Mesa de Partes Digital · ${fechaHoraStr}`, {
-    x: ctx.margenX + 8,
-    y: boxY + 8,
-    size: 6.6,
-    font: ctx.fontRegular,
-    color: COLOR_GRIS_MEDIO,
-  });
-
-  dibujarTextoSeguro(ctx.page, 'CONSTANCIA DE RECEPCIÓN SIGD', {
-    x: colDerX + 8,
-    y: boxY + 50,
-    size: 7.2,
-    font: ctx.fontBold,
-    color: COLOR_NEGRO,
-  });
-  dibujarTextoSeguro(ctx.page, `Expediente / CUT: ${datos.cut || 'POR ASIGNAR'}`, {
-    x: colDerX + 8,
-    y: boxY + 39,
-    size: 7.2,
-    font: ctx.fontBold,
-    color: COLOR_NEGRO,
-  });
-  dibujarTextoSeguro(ctx.page, `Orden de Cargo: ${datos.codigoOrdenCargo || '-'}`, {
-    x: colDerX + 8,
-    y: boxY + 29,
-    size: 7.0,
-    font: ctx.fontRegular,
-    color: COLOR_GRIS_OSCURO,
-  });
-  dibujarTextoSeguro(ctx.page, `Entrega: ${(datos.modalidadEntrega || 'Casilla / Correo verificado').slice(0, 34)}`, {
-    x: colDerX + 8,
-    y: boxY + 18,
+    y: yIzq,
     size: 6.8,
     font: ctx.fontRegular,
     color: COLOR_GRIS_OSCURO,
   });
-  dibujarTextoSeguro(ctx.page, `IESTP "Suiza" · RUC 20496155601 · Folio 0001`, {
+  yIzq -= 10;
+  dibujarTextoSeguro(ctx.page, 'Aceptado con Declaración Jurada Electrónica', {
+    x: ctx.margenX + 8,
+    y: yIzq,
+    size: 6.9,
+    font: ctx.fontBold,
+    color: COLOR_VERDE_SOBRIO,
+  });
+  dibujarTextoSeguro(
+    ctx.page,
+    ajustarTextoAlAncho(`Canal: Mesa de Partes Digital · ${fechaHoraStr}`, ctx.fontRegular, 6.3, colIzqW - 16),
+    {
+      x: ctx.margenX + 8,
+      y: boxY + 6.5,
+      size: 6.3,
+      font: ctx.fontRegular,
+      color: COLOR_GRIS_MEDIO,
+    },
+  );
+
+  let yDer = boxY + boxH - 12;
+  dibujarTextoSeguro(ctx.page, 'CONSTANCIA DE RECEPCIÓN SIGD', {
     x: colDerX + 8,
-    y: boxY + 8,
-    size: 6.5,
+    y: yDer,
+    size: 6.7,
+    font: ctx.fontBold,
+    color: rgb(0.06, 0.16, 0.31),
+  });
+  yDer -= 11;
+  dibujarTextoSeguro(ctx.page, `Expediente / CUT: ${datos.cut || 'POR ASIGNAR'}`, {
+    x: colDerX + 8,
+    y: yDer,
+    size: 7.1,
+    font: ctx.fontBold,
+    color: COLOR_NEGRO,
+  });
+  yDer -= 9.5;
+  dibujarTextoSeguro(
+    ctx.page,
+    ajustarTextoAlAncho(`Orden de Cargo: ${datos.codigoOrdenCargo || '-'}`, ctx.fontRegular, 6.8, colDerW - 16),
+    {
+      x: colDerX + 8,
+      y: yDer,
+      size: 6.8,
+      font: ctx.fontRegular,
+      color: COLOR_GRIS_OSCURO,
+    },
+  );
+  yDer -= 9.5;
+  dibujarTextoSeguro(
+    ctx.page,
+    ajustarTextoAlAncho(`Entrega: ${datos.modalidadEntrega || 'Casilla / Correo verificado'}`, ctx.fontRegular, 6.8, colDerW - 16),
+    {
+      x: colDerX + 8,
+      y: yDer,
+      size: 6.8,
+      font: ctx.fontRegular,
+      color: COLOR_GRIS_OSCURO,
+    },
+  );
+  dibujarTextoSeguro(ctx.page, 'IESTP "Suiza" · RUC 20496155601 · Folio 0001', {
+    x: colDerX + 8,
+    y: boxY + 6.5,
+    size: 6.3,
     font: ctx.fontRegular,
     color: COLOR_GRIS_MEDIO,
   });
 
-  void colDerW;
   ctx.y = boxY - 8;
 }
 
