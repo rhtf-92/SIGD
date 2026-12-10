@@ -102,9 +102,9 @@ export async function construirScratchPdfEstampaFirma(opts: OpcionesEstampaVisua
   const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
 
   const blanco = rgb(1, 1, 1);
-  const textoOscuro = rgb(0.07, 0.09, 0.13);
-  const textoSecundario = rgb(0.26, 0.30, 0.36);
-  const azulSuiza = rgb(0.05, 0.39, 0.68);
+  const textoOscuro = rgb(0.06, 0.06, 0.06);
+  const textoSecundario = rgb(0.28, 0.28, 0.28);
+  const azulSuiza = rgb(0.08, 0.08, 0.08);
 
   // 1. Fondo blanco puro de papel A4 (sin bordes ni color de fondo, cubre opaco el recuadro reservado previo)
   page.drawRectangle({
@@ -249,8 +249,8 @@ export function dibujarRecuadroReservaFirmaDigitalPdf(
     y: boxBottomY + 1,
     width: ANCHO_ESTAMPA_FIRMA - 2,
     height: ALTO_ESTAMPA_FIRMA - 2,
-    color: rgb(0.992, 0.994, 0.998),
-    borderColor: rgb(0.62, 0.65, 0.70),
+    color: rgb(0.98, 0.98, 0.98),
+    borderColor: rgb(0.64, 0.64, 0.64),
     borderWidth: 0.6,
     borderDashArray: [3, 2],
   });
@@ -279,21 +279,21 @@ export function dibujarRecuadroReservaFirmaDigitalPdf(
     22,
     8.2,
     fontBold,
-    rgb(0.32, 0.36, 0.42),
+    rgb(0.34, 0.34, 0.34),
   );
   drawCentrado(
     (opts.firmanteNombre || 'AUTORIDAD FIRMANTE').toUpperCase(),
     44,
     9.6,
     fontBold,
-    rgb(0.10, 0.12, 0.16),
+    rgb(0.08, 0.08, 0.08),
   );
   drawCentrado(
     opts.subtituloEstado ?? '(Suscripción digital con DNIe pendiente)',
     64,
     8.0,
     fontItalic ?? fontNormal,
-    rgb(0.42, 0.45, 0.52),
+    rgb(0.42, 0.42, 0.42),
   );
 
   let curY = boxBottomY - 13;
@@ -307,7 +307,7 @@ export function dibujarRecuadroReservaFirmaDigitalPdf(
         y: curY,
         size: 9.2,
         font: fontNormal,
-        color: rgb(0.12, 0.14, 0.18),
+        color: rgb(0.12, 0.12, 0.12),
       });
       curY -= 12;
     }

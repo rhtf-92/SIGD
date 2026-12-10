@@ -9,10 +9,10 @@ export const INSTITUCION_DIRECCION = 'Av. Túpac Amaru Km. 4.200, Callería - Pu
 export const LEMA_OFICIAL_2026 = '"Año de la Esperanza y el Fortalecimiento de la Democracia"';
 
 export const COLOR_NEGRO = rgb(0, 0, 0);
-export const COLOR_GRIS_OSCURO = rgb(0.18, 0.21, 0.25);
-export const COLOR_GRIS_MEDIO = rgb(0.38, 0.42, 0.48);
-export const COLOR_BORDE_SOBRIO = rgb(0.32, 0.35, 0.40);
-export const COLOR_BORDE_SUAVE = rgb(0.75, 0.78, 0.82);
+export const COLOR_GRIS_OSCURO = rgb(0.20, 0.20, 0.20);
+export const COLOR_GRIS_MEDIO = rgb(0.40, 0.40, 0.40);
+export const COLOR_BORDE_SOBRIO = rgb(0.35, 0.35, 0.35);
+export const COLOR_BORDE_SUAVE = rgb(0.76, 0.76, 0.76);
 export const COLOR_VERDE_SOBRIO = rgb(0.06, 0.36, 0.22);
 
 let cacheLogoPngBytes: Uint8Array | null = null;

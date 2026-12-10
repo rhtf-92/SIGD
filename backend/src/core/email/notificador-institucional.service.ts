@@ -470,18 +470,18 @@ Av. Túpac Amaru s/n, Pucallpa - Ucayali
 <head>
   <meta charset="utf-8">
   <style>
-    body { font-family: Arial, sans-serif; background-color: #f8fafc; color: #1e293b; margin: 0; padding: 20px; }
-    .card { max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
-    .header { background: #1e3a8a; color: #ffffff; padding: 24px; text-align: center; }
+    body { font-family: Arial, sans-serif; background-color: #f5f5f5; color: #111111; margin: 0; padding: 20px; }
+    .card { max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #d4d4d4; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.08); }
+    .header { background: #18181b; color: #ffffff; padding: 24px; text-align: center; }
     .header h1 { margin: 0; font-size: 20px; text-transform: uppercase; letter-spacing: 0.5px; }
     .header p { margin: 6px 0 0; font-size: 13px; opacity: 0.9; }
     .body { padding: 24px; }
-    .badge { display: inline-block; background: #eff6ff; color: #1d4ed8; padding: 6px 14px; border-radius: 20px; font-weight: bold; font-size: 15px; border: 1px solid #bfdbfe; }
+    .badge { display: inline-block; background: #f5f5f5; color: #111111; padding: 6px 14px; border-radius: 20px; font-weight: bold; font-size: 15px; border: 1px solid #d4d4d4; }
     .info-table { width: 100%; border-collapse: collapse; margin: 20px 0; }
-    .info-table td { padding: 10px 12px; border-bottom: 1px solid #f1f5f9; font-size: 13px; }
-    .info-table td.label { font-weight: bold; color: #64748b; width: 35%; }
-    .btn { display: inline-block; background: #059669; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: bold; font-size: 14px; text-align: center; }
-    .footer { background: #f8fafc; padding: 16px; text-align: center; font-size: 11px; color: #94a3b8; border-top: 1px solid #e2e8f0; }
+    .info-table td { padding: 10px 12px; border-bottom: 1px solid #e5e5e5; font-size: 13px; }
+    .info-table td.label { font-weight: bold; color: #525252; width: 35%; }
+    .btn { display: inline-block; background: #18181b; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: bold; font-size: 14px; text-align: center; }
+    .footer { background: #f5f5f5; padding: 16px; text-align: center; font-size: 11px; color: #737373; border-top: 1px solid #d4d4d4; }
   </style>
 </head>
 <body>
@@ -491,9 +491,9 @@ Av. Túpac Amaru s/n, Pucallpa - Ucayali
       <p>Sistema Integral de Gestión Documentaria (SIGD)</p>
     </div>
     <div class="body">
-      <h2 style="font-size: 16px; color: #0f172a; margin-top: 0;">Confirmación de Radicación Digital</h2>
+      <h2 style="font-size: 16px; color: #111111; margin-top: 0;">Confirmación de Radicación Digital</h2>
       <p style="font-size: 14px; line-height: 1.5;">Estimado(a) <strong>${datos.nombreSolicitante}</strong>,</p>
-      <p style="font-size: 13px; color: #475569;">Su trámite ha sido formalmente radicado y cuenta con asignación oficial de CUT según la Ley N° 27444:</p>
+      <p style="font-size: 13px; color: #404040;">Su trámite ha sido formalmente radicado y cuenta con asignación oficial de CUT según la Ley N° 27444:</p>
       
       <div style="text-align: center; margin: 15px 0;">
         <span class="badge">CUT: ${datos.cut}</span>
@@ -503,13 +503,13 @@ Av. Túpac Amaru s/n, Pucallpa - Ucayali
         <tr><td class="label">Trámite:</td><td><strong>${datos.denominacionTupa}</strong></td></tr>
         <tr><td class="label">Fecha y Hora Legal:</td><td>${fechaLima}</td></tr>
         <tr><td class="label">Folios Registrados:</td><td>${datos.totalFolios} folios</td></tr>
-        ${datos.montoPago && datos.montoPago > 0 ? `<tr><td class="label">Tasa TUPA:</td><td><strong style="color: #047857;">S/. ${datos.montoPago.toFixed(2)}</strong> (Pendiente en Tesorería)</td></tr>` : ''}
+        ${datos.montoPago && datos.montoPago > 0 ? `<tr><td class="label">Tasa TUPA:</td><td><strong style="color: #111111;">S/. ${datos.montoPago.toFixed(2)}</strong> (Pendiente en Tesorería)</td></tr>` : ''}
       </table>
 
       <div style="text-align: center; margin: 24px 0;">
         <a href="${datos.trackingUrl}" class="btn">🔍 Consultar Estado de Mi Expediente</a>
       </div>
-      <p style="font-size: 12px; color: #64748b; text-align: center;">También puede ingresar a la sede digital con su CUT: <code>${datos.cut}</code></p>
+      <p style="font-size: 12px; color: #525252; text-align: center;">También puede ingresar a la sede digital con su CUT: <code>${datos.cut}</code></p>
     </div>
     <div class="footer">
       Sede Central: Av. Túpac Amaru s/n, Pucallpa · Ucayali · Perú<br>
@@ -578,14 +578,14 @@ Av. Túpac Amaru Km. 4.200, Callería, Pucallpa - Ucayali
 <head>
   <meta charset="utf-8">
   <style>
-    body { font-family: Arial, sans-serif; background-color: #f8fafc; color: #1e293b; margin: 0; padding: 20px; }
-    .card { max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #bbf7d0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
-    .header { background: #052c65; color: #ffffff; padding: 24px; text-align: center; border-bottom: 4px solid #eab308; }
+    body { font-family: Arial, sans-serif; background-color: #f5f5f5; color: #111111; margin: 0; padding: 20px; }
+    .card { max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #d4d4d4; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.08); }
+    .header { background: #18181b; color: #ffffff; padding: 24px; text-align: center; border-bottom: 2px solid #404040; }
     .header h1 { margin: 0; font-size: 20px; text-transform: uppercase; }
     .body { padding: 24px; }
-    .success-box { background: #f0fdf4; border: 1px solid #86efac; border-radius: 8px; padding: 14px; margin: 16px 0; color: #166534; font-size: 13px; }
-    .btn { display: inline-block; background: #059669; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: bold; font-size: 14px; }
-    .footer { background: #f8fafc; padding: 16px; text-align: center; font-size: 11px; color: #94a3b8; border-top: 1px solid #e2e8f0; }
+    .success-box { background: #f5f5f5; border: 1px solid #d4d4d4; border-radius: 8px; padding: 14px; margin: 16px 0; color: #111111; font-size: 13px; }
+    .btn { display: inline-block; background: #18181b; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: bold; font-size: 14px; }
+    .footer { background: #f5f5f5; padding: 16px; text-align: center; font-size: 11px; color: #737373; border-top: 1px solid #d4d4d4; }
   </style>
 </head>
 <body>
@@ -595,7 +595,7 @@ Av. Túpac Amaru Km. 4.200, Callería, Pucallpa - Ucayali
       <p>Emisión de Certificado Oficial y Resolución Directoral con Firma Digital DNIe</p>
     </div>
     <div class="body">
-      <h2 style="font-size: 16px; color: #052c65; margin-top: 0;">¡Su Certificado Oficial ha sido Emitido y Firmado Digitalmente!</h2>
+      <h2 style="font-size: 16px; color: #111111; margin-top: 0;">¡Su Certificado Oficial ha sido Emitido y Firmado Digitalmente!</h2>
       <p style="font-size: 14px;">Estimado(a) <strong>${datos.nombreSolicitante}</strong>,</p>
       
       <div class="success-box">
@@ -604,16 +604,16 @@ Av. Túpac Amaru Km. 4.200, Callería, Pucallpa - Ucayali
       </div>
 
       <table style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 13px;">
-        <tr><td style="padding: 6px 0; color: #64748b; font-weight: bold;">Código CUT:</td><td><strong>${datos.cut}</strong></td></tr>
-        <tr><td style="padding: 6px 0; color: #64748b; font-weight: bold;">Documento Emitido:</td><td><strong>Certificado Oficial — ${datos.denominacionTupa}</strong></td></tr>
-        ${datos.cvd ? `<tr><td style="padding: 6px 0; color: #64748b; font-weight: bold;">CVD Digital:</td><td><code>${datos.cvd}</code></td></tr>` : ''}
-        <tr><td style="padding: 6px 0; color: #64748b; font-weight: bold;">Estado:</td><td><strong style="color: #059669;">ATENDIDO, FIRMADO Y NOTIFICADO</strong></td></tr>
+        <tr><td style="padding: 6px 0; color: #525252; font-weight: bold;">Código CUT:</td><td><strong>${datos.cut}</strong></td></tr>
+        <tr><td style="padding: 6px 0; color: #525252; font-weight: bold;">Documento Emitido:</td><td><strong>Certificado Oficial — ${datos.denominacionTupa}</strong></td></tr>
+        ${datos.cvd ? `<tr><td style="padding: 6px 0; color: #525252; font-weight: bold;">CVD Digital:</td><td><code>${datos.cvd}</code></td></tr>` : ''}
+        <tr><td style="padding: 6px 0; color: #525252; font-weight: bold;">Estado:</td><td><strong style="color: #111111;">ATENDIDO, FIRMADO Y NOTIFICADO</strong></td></tr>
       </table>
 
       <div style="text-align: center; margin: 24px 0;">
         <a href="${datos.documentoUrl || datos.trackingUrl}" class="btn">📥 Descargar Certificado Oficial IESTP "Suiza" (PDF)</a>
       </div>
-      <p style="font-size: 12px; color: #64748b; text-align: center;">También puede abrir el archivo PDF adjunto en este correo o verificar su validez con el código QR.</p>
+      <p style="font-size: 12px; color: #525252; text-align: center;">También puede abrir el archivo PDF adjunto en este correo o verificar su validez con el código QR.</p>
     </div>
     <div class="footer">
       Dirección General y Mesa de Partes · IESTP "Suiza" de Pucallpa (RUC 20496155601) · Av. Túpac Amaru Km. 4.200, Pucallpa - Ucayali
@@ -677,15 +677,15 @@ IESTP "Suiza" - Pucallpa
 <head>
   <meta charset="utf-8">
   <style>
-    body { font-family: Arial, sans-serif; background-color: #f8fafc; color: #1e293b; margin: 0; padding: 20px; }
+    body { font-family: Arial, sans-serif; background-color: #f5f5f5; color: #111111; margin: 0; padding: 20px; }
     .card { max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #fee2e2; border-radius: 12px; overflow: hidden; }
     .header { background: #991b1b; color: #ffffff; padding: 24px; text-align: center; }
     .header h1 { margin: 0; font-size: 20px; }
     .body { padding: 24px; }
     .alert-box { background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 14px; margin: 16px 0; color: #991b1b; font-size: 13px; }
     .btn-pdf { display: inline-block; background: #b91c1c; color: #ffffff; text-decoration: none; padding: 12px 22px; border-radius: 8px; font-weight: bold; font-size: 14px; margin-bottom: 10px; }
-    .btn { display: inline-block; background: #1e3a8a; color: #ffffff; text-decoration: none; padding: 10px 20px; border-radius: 6px; font-weight: bold; font-size: 13px; }
-    .footer { background: #f8fafc; padding: 14px; text-align: center; font-size: 11px; color: #94a3b8; }
+    .btn { display: inline-block; background: #18181b; color: #ffffff; text-decoration: none; padding: 10px 20px; border-radius: 6px; font-weight: bold; font-size: 13px; }
+    .footer { background: #f5f5f5; padding: 14px; text-align: center; font-size: 11px; color: #737373; }
   </style>
 </head>
 <body>
@@ -701,7 +701,7 @@ IESTP "Suiza" - Pucallpa
         <strong>Resultado: NO SE PRESENTÓ (NSP) — TRÁMITE IMPROCEDENTE</strong><br>
         ${datos.motivo}
       </div>
-      <p style="font-size: 13px; color: #475569;">
+      <p style="font-size: 13px; color: #404040;">
         Expediente: <strong>${datos.cut}</strong><br>
         ${datos.cvd ? `CVD del Memorándum: <code>${datos.cvd}</code><br>` : ''}
         En virtud del informe técnico emitido, su solicitud concluye como improcedente por inasistencia. Si desea solicitar una nueva programación, deberá presentar una nueva solicitud conforme al TUPA.

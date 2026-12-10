@@ -41,13 +41,13 @@ export function buildGenuineSpreadsheetXml(
   <Style ss:ID="HeaderStyle">
    <Alignment ss:Horizontal="Center" ss:Vertical="Center"/>
    <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1" ss:Color="#FFFFFF"/>
-   <Interior ss:Color="#1D4ED8" ss:Pattern="Solid"/>
+   <Interior ss:Color="#262626" ss:Pattern="Solid"/>
   </Style>
   <Style ss:ID="TitleStyle">
-   <Font ss:FontName="Calibri" ss:Size="14" ss:Bold="1" ss:Color="#0F172A"/>
+   <Font ss:FontName="Calibri" ss:Size="14" ss:Bold="1" ss:Color="#111111"/>
   </Style>
   <Style ss:ID="MetaStyle">
-   <Font ss:FontName="Calibri" ss:Size="10" ss:Italic="1" ss:Color="#64748B"/>
+   <Font ss:FontName="Calibri" ss:Size="10" ss:Italic="1" ss:Color="#525252"/>
   </Style>
  </Styles>
  <Worksheet ss:Name="${escapeXml(reportName.slice(0, 31) || "Reporte")}">

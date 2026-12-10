@@ -137,18 +137,18 @@ function dibujarSelloFirmaFormal(
   motivo: string,
   fechaStr: string,
 ) {
-  const azul = rgb(0.02, 0.17, 0.38);
+  const azul = rgb(0.08, 0.08, 0.08);
   const verde = rgb(0.04, 0.38, 0.24);
-  const gris = rgb(0.32, 0.38, 0.46);
-  const textoCol = rgb(0.08, 0.12, 0.18);
+  const gris = rgb(0.35, 0.35, 0.35);
+  const textoCol = rgb(0.08, 0.08, 0.08);
 
   page.drawRectangle({
     x,
     y,
     width: w,
     height: h,
-    color: rgb(0.98, 0.99, 1),
-    borderColor: rgb(0.72, 0.78, 0.86),
+    color: rgb(0.98, 0.98, 0.98),
+    borderColor: rgb(0.75, 0.75, 0.75),
     borderWidth: 0.7,
   });
 
@@ -158,7 +158,7 @@ function dibujarSelloFirmaFormal(
     y: y + h - 34,
     width: w - 8,
     height: 30,
-    color: rgb(0.94, 0.97, 1),
+    color: rgb(0.95, 0.95, 0.95),
     borderColor: azul,
     borderWidth: 0.5,
   });
@@ -238,11 +238,11 @@ async function dibujarMembreteInstitucionalA4(
 ): Promise<number> {
   const width = 595.28;
   const height = 841.89;
-  const azul = rgb(0.02, 0.17, 0.38);
+  const azul = rgb(0.08, 0.08, 0.08);
   const guinda = rgb(0.84, 0.05, 0.44);
   const dorado = rgb(0.84, 0.63, 0.10);
   const verde = rgb(0.04, 0.38, 0.24);
-  const borde = rgb(0.72, 0.78, 0.86);
+  const borde = rgb(0.75, 0.75, 0.75);
 
   // Marco doble institucional
   page.drawRectangle({ x: 24, y: 24, width: width - 48, height: height - 48, borderColor: azul, borderWidth: 1.3 });
@@ -295,7 +295,7 @@ async function dibujarMembreteInstitucionalA4(
     y: headY + 44,
     size: 7.5,
     font: fontBold,
-    color: rgb(0.35, 0.41, 0.49),
+    color: rgb(0.38, 0.38, 0.38),
   });
   page.drawText('INSTITUTO DE EDUCACION SUPERIOR TECNOLOGICO PUBLICO "SUIZA"', {
     x: mx + 64,
@@ -316,7 +316,7 @@ async function dibujarMembreteInstitucionalA4(
     y: headY + 8,
     size: 6.6,
     font,
-    color: rgb(0.35, 0.41, 0.49),
+    color: rgb(0.38, 0.38, 0.38),
   });
 
   // Recuadro derecho de identificación del documento
@@ -326,7 +326,7 @@ async function dibujarMembreteInstitucionalA4(
     y: headY,
     width: 150,
     height: 58,
-    color: rgb(0.95, 0.97, 1),
+    color: rgb(0.96, 0.96, 0.96),
     borderColor: azul,
     borderWidth: 1.1,
   });
@@ -354,7 +354,7 @@ async function dibujarMembreteInstitucionalA4(
     y: headY + 7,
     size: 7.8,
     font: fontBold,
-    color: rgb(0.08, 0.12, 0.18),
+    color: rgb(0.08, 0.08, 0.08),
   });
 
   return headY - 14;
@@ -1734,8 +1734,8 @@ export class FlujosOperativosSuizaService {
     const page = pdfDoc.addPage([595.28, 841.89]);
     const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
     const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-    const azul = rgb(0.02, 0.17, 0.38);
-    const borde = rgb(0.72, 0.78, 0.86);
+    const azul = rgb(0.08, 0.08, 0.08);
+    const borde = rgb(0.75, 0.75, 0.75);
 
     let y = await dibujarMembreteInstitucionalA4(
       pdfDoc,
@@ -1772,7 +1772,7 @@ export class FlujosOperativosSuizaService {
     for (const [k, v] of filas) {
       page.drawRectangle({ x: mx, y: y - 22, width: utilW, height: 22, borderColor: borde, borderWidth: 0.5 });
       page.drawText(sanitizarWinAnsi(k), { x: mx + 8, y: y - 14, size: 7.5, font: fontBold, color: azul });
-      page.drawText(sanitizarWinAnsi(v).slice(0, 78), { x: mx + 150, y: y - 14, size: 8, font, color: rgb(0.1, 0.14, 0.2) });
+      page.drawText(sanitizarWinAnsi(v).slice(0, 78), { x: mx + 150, y: y - 14, size: 8, font, color: rgb(0.10, 0.10, 0.10) });
       y -= 22;
     }
 
@@ -1798,7 +1798,7 @@ export class FlujosOperativosSuizaService {
           ];
 
     for (const p of pasos) {
-      page.drawText(sanitizarWinAnsi(p), { x: mx + 8, y, size: 7.5, font, color: rgb(0.2, 0.25, 0.32) });
+      page.drawText(sanitizarWinAnsi(p), { x: mx + 8, y, size: 7.5, font, color: rgb(0.24, 0.24, 0.24) });
       y -= 13;
     }
 
@@ -1825,8 +1825,8 @@ export class FlujosOperativosSuizaService {
     const page = pdfDoc.addPage([595.28, 841.89]);
     const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
     const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-    const azul = rgb(0.02, 0.17, 0.38);
-    const borde = rgb(0.72, 0.78, 0.86);
+    const azul = rgb(0.08, 0.08, 0.08);
+    const borde = rgb(0.75, 0.75, 0.75);
 
     let y = await dibujarMembreteInstitucionalA4(
       pdfDoc,
@@ -1860,13 +1860,13 @@ export class FlujosOperativosSuizaService {
     for (const [k, v] of cab) {
       page.drawRectangle({ x: mx, y: y - 22, width: utilW, height: 22, borderColor: borde, borderWidth: 0.5 });
       page.drawText(sanitizarWinAnsi(k), { x: mx + 8, y: y - 14, size: 7.2, font: fontBold, color: azul });
-      page.drawText(sanitizarWinAnsi(v).slice(0, 74), { x: mx + 185, y: y - 14, size: 7.8, font, color: rgb(0.1, 0.14, 0.2) });
+      page.drawText(sanitizarWinAnsi(v).slice(0, 74), { x: mx + 185, y: y - 14, size: 7.8, font, color: rgb(0.10, 0.10, 0.10) });
       y -= 22;
     }
 
     if (datos.esAbastecimiento && datos.bienSolicitado) {
       y -= 12;
-      page.drawRectangle({ x: mx, y: y - 20, width: utilW, height: 20, color: rgb(0.94, 0.97, 1), borderColor: azul, borderWidth: 0.7 });
+      page.drawRectangle({ x: mx, y: y - 20, width: utilW, height: 20, color: rgb(0.95, 0.95, 0.95), borderColor: azul, borderWidth: 0.7 });
       page.drawText('ITEM', { x: mx + 8, y: y - 13, size: 7.2, font: fontBold, color: azul });
       page.drawText('CANTIDAD', { x: mx + 55, y: y - 13, size: 7.2, font: fontBold, color: azul });
       page.drawText('UNIDAD', { x: mx + 120, y: y - 13, size: 7.2, font: fontBold, color: azul });
@@ -1874,10 +1874,10 @@ export class FlujosOperativosSuizaService {
       y -= 20;
 
       page.drawRectangle({ x: mx, y: y - 26, width: utilW, height: 26, borderColor: borde, borderWidth: 0.6 });
-      page.drawText('01', { x: mx + 12, y: y - 16, size: 8, font: fontBold, color: rgb(0.1, 0.14, 0.2) });
+      page.drawText('01', { x: mx + 12, y: y - 16, size: 8, font: fontBold, color: rgb(0.10, 0.10, 0.10) });
       page.drawText(String(datos.cantidad || 1), { x: mx + 68, y: y - 16, size: 8.5, font: fontBold, color: azul });
-      page.drawText(sanitizarWinAnsi(datos.unidadMedida || 'UNIDAD'), { x: mx + 120, y: y - 16, size: 7.8, font, color: rgb(0.1, 0.14, 0.2) });
-      page.drawText(sanitizarWinAnsi(datos.bienSolicitado).slice(0, 58), { x: mx + 195, y: y - 16, size: 8.2, font: fontBold, color: rgb(0.1, 0.14, 0.2) });
+      page.drawText(sanitizarWinAnsi(datos.unidadMedida || 'UNIDAD'), { x: mx + 120, y: y - 16, size: 7.8, font, color: rgb(0.10, 0.10, 0.10) });
+      page.drawText(sanitizarWinAnsi(datos.bienSolicitado).slice(0, 58), { x: mx + 195, y: y - 16, size: 8.2, font: fontBold, color: rgb(0.10, 0.10, 0.10) });
       y -= 26;
     }
 
@@ -1885,7 +1885,7 @@ export class FlujosOperativosSuizaService {
     page.drawText('FUNDAMENTACION / DETALLE DEL REQUERIMIENTO:', { x: mx, y, size: 8, font: fontBold, color: azul });
     y -= 14;
     for (const ln of envolverLineasPdf(datos.detalle, font, 8.2, utilW - 12, 8)) {
-      page.drawText(ln, { x: mx + 6, y, size: 8.2, font, color: rgb(0.12, 0.16, 0.22) });
+      page.drawText(ln, { x: mx + 6, y, size: 8.2, font, color: rgb(0.12, 0.12, 0.12) });
       y -= 13;
     }
 
@@ -1923,9 +1923,9 @@ export class FlujosOperativosSuizaService {
     const page = pdfDoc.addPage([595.28, 841.89]);
     const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
     const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-    const azul = rgb(0.02, 0.17, 0.38);
+    const azul = rgb(0.08, 0.08, 0.08);
     const verde = rgb(0.04, 0.38, 0.24);
-    const borde = rgb(0.72, 0.78, 0.86);
+    const borde = rgb(0.75, 0.75, 0.75);
 
     let y = await dibujarMembreteInstitucionalA4(
       pdfDoc,
@@ -1962,7 +1962,7 @@ export class FlujosOperativosSuizaService {
     for (const [k, v] of filas) {
       page.drawRectangle({ x: mx, y: y - 23, width: utilW, height: 23, borderColor: borde, borderWidth: 0.55 });
       page.drawText(sanitizarWinAnsi(k), { x: mx + 8, y: y - 15, size: 7.4, font: fontBold, color: azul });
-      page.drawText(sanitizarWinAnsi(v).slice(0, 74), { x: mx + 175, y: y - 15, size: 8, font, color: rgb(0.1, 0.14, 0.2) });
+      page.drawText(sanitizarWinAnsi(v).slice(0, 74), { x: mx + 175, y: y - 15, size: 8, font, color: rgb(0.10, 0.10, 0.10) });
       y -= 23;
     }
 
@@ -1976,7 +1976,7 @@ export class FlujosOperativosSuizaService {
     });
     y -= 14;
     for (const ln of envolverLineasPdf(datos.observaciones, font, 8.2, utilW - 12, 5)) {
-      page.drawText(ln, { x: mx + 6, y, size: 8.2, font, color: rgb(0.12, 0.16, 0.22) });
+      page.drawText(ln, { x: mx + 6, y, size: 8.2, font, color: rgb(0.12, 0.12, 0.12) });
       y -= 13;
     }
 
@@ -2045,8 +2045,8 @@ export class FlujosOperativosSuizaService {
     const page = pdfDoc.addPage([595.28, 841.89]);
     const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
     const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-    const azul = rgb(0.02, 0.17, 0.38);
-    const borde = rgb(0.72, 0.78, 0.86);
+    const azul = rgb(0.08, 0.08, 0.08);
+    const borde = rgb(0.75, 0.75, 0.75);
 
     const etiquetaCorta =
       datos.tipoCierre === 'DESPACHO_PECOSA_ABASTECIMIENTO'
@@ -2084,7 +2084,7 @@ export class FlujosOperativosSuizaService {
     for (const [k, v] of filas) {
       page.drawRectangle({ x: mx, y: y - 23, width: utilW, height: 23, borderColor: borde, borderWidth: 0.55 });
       page.drawText(sanitizarWinAnsi(k), { x: mx + 8, y: y - 15, size: 7.4, font: fontBold, color: azul });
-      page.drawText(sanitizarWinAnsi(v).slice(0, 72), { x: mx + 175, y: y - 15, size: 7.9, font, color: rgb(0.1, 0.14, 0.2) });
+      page.drawText(sanitizarWinAnsi(v).slice(0, 72), { x: mx + 175, y: y - 15, size: 7.9, font, color: rgb(0.10, 0.10, 0.10) });
       y -= 23;
     }
 
@@ -2092,7 +2092,7 @@ export class FlujosOperativosSuizaService {
     page.drawText('DETALLE DE ATENCION / DESPACHO INSTITUCIONAL:', { x: mx, y, size: 8.2, font: fontBold, color: azul });
     y -= 14;
     for (const ln of envolverLineasPdf(datos.resumen, font, 8.3, utilW - 12, 8)) {
-      page.drawText(ln, { x: mx + 6, y, size: 8.3, font, color: rgb(0.12, 0.16, 0.22) });
+      page.drawText(ln, { x: mx + 6, y, size: 8.3, font, color: rgb(0.12, 0.12, 0.12) });
       y -= 13;
     }
 
@@ -2158,10 +2158,10 @@ export class FlujosOperativosSuizaService {
     cvd: string,
     urlVerificacion: string,
   ) {
-    const azul = rgb(0.02, 0.17, 0.38);
-    const borde = rgb(0.72, 0.78, 0.86);
+    const azul = rgb(0.08, 0.08, 0.08);
+    const borde = rgb(0.75, 0.75, 0.75);
 
-    page.drawRectangle({ x, y, width: w, height: 78, color: rgb(0.97, 0.98, 1), borderColor: borde, borderWidth: 0.7 });
+    page.drawRectangle({ x, y, width: w, height: 78, color: rgb(0.97, 0.97, 0.97), borderColor: borde, borderWidth: 0.7 });
 
     try {
       const qrPng = await QRCode.toBuffer(urlVerificacion, { type: 'png', width: 180, margin: 1 });
@@ -2187,7 +2187,7 @@ export class FlujosOperativosSuizaService {
     });
     page.drawText(
       'Documento electronico oficial emitido en el marco de la Ley N° 27269 y el TUO de la Ley N° 27444 (LPAG).',
-      { x: x + 82, y: y + 30, size: 6.8, font, color: rgb(0.3, 0.35, 0.42) },
+      { x: x + 82, y: y + 30, size: 6.8, font, color: rgb(0.35, 0.35, 0.35) },
     );
     page.drawText(sanitizarWinAnsi(`Verifique su autenticidad escaneando el QR o en: ${urlVerificacion}`).slice(0, 95), {
       x: x + 82,

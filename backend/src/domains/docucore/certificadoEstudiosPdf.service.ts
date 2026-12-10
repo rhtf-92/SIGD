@@ -59,9 +59,9 @@ const A4_ALTO = 841.89;
 const MARGEN = 48;
 const ANCHO_UTIL = A4_ANCHO - MARGEN * 2;
 
-const NEGRO = rgb(0.08, 0.10, 0.14);
-const GRIS = rgb(0.35, 0.40, 0.48);
-const BORDE = rgb(0.76, 0.80, 0.86);
+const NEGRO = rgb(0.06, 0.06, 0.06);
+const GRIS = rgb(0.36, 0.36, 0.36);
+const BORDE = rgb(0.76, 0.76, 0.76);
 const BORDE_ALERTA = rgb(0.82, 0.56, 0.12);
 const ROJO_LAB = rgb(0.70, 0.16, 0.16);
 

@@ -103,7 +103,7 @@ export function generarSpreadsheetMl(hojas: HojaExcel[]): { contenido: Buffer; c
     '<Styles>' +
     '<Style ss:ID="Default" ss:Name="Normal"><Alignment ss:Vertical="Bottom"/><Font ss:FontName="Calibri" ss:Size="11"/></Style>' +
     '<Style ss:ID="Encabezado"><Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1"/>' +
-    '<Interior ss:Color="#D9E1F2" ss:Pattern="Solid"/></Style>' +
+    '<Interior ss:Color="#E5E5E5" ss:Pattern="Solid"/></Style>' +
     '<Style ss:ID="Numero"><NumberFormat ss:Format="0.00"/></Style>' +
     '</Styles>' +
     hojas.map(hojaXml).join('') +

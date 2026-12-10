@@ -139,20 +139,20 @@ function dibujarTituloSeccion(ctx: CtxFutPdf, titulo: string): void {
     y: ctx.y,
     size: 7.7,
     font: ctx.fontBold,
-    color: rgb(0.06, 0.16, 0.31),
+    color: rgb(0.06, 0.06, 0.06),
   });
   ctx.y -= 3.5;
   ctx.page.drawLine({
     start: { x: ctx.margenX, y: ctx.y },
     end: { x: ctx.margenX + ctx.anchoUtil, y: ctx.y },
     thickness: 0.55,
-    color: rgb(0.82, 0.85, 0.89),
+    color: rgb(0.78, 0.78, 0.78),
   });
   ctx.page.drawLine({
     start: { x: ctx.margenX, y: ctx.y },
     end: { x: ctx.margenX + 28, y: ctx.y },
     thickness: 1.4,
-    color: rgb(0.08, 0.28, 0.56),
+    color: rgb(0.16, 0.16, 0.16),
   });
   ctx.y -= 6.5;
 }
@@ -180,7 +180,7 @@ function dibujarFilaCeldas(ctx: CtxFutPdf, celdas: CeldaTablaFut[], minAlto = 24
       width: celda.ancho,
       height: altoFila,
       color: rgb(1, 1, 1),
-      borderColor: rgb(0.82, 0.85, 0.89),
+      borderColor: rgb(0.78, 0.78, 0.78),
       borderWidth: 0.5,
     });
     dibujarTextoSeguro(ctx.page, celda.etiqueta.toUpperCase(), {
@@ -330,8 +330,8 @@ function dibujarCabeceraTituloYRecepcion(
     });
   } else {
     // Tarjeta minimalista y plana de Cargo Digital en el FUT
-    const navyColor = rgb(0.06, 0.16, 0.31);
-    const bordeSuave = rgb(0.82, 0.85, 0.89);
+    const navyColor = rgb(0.06, 0.06, 0.06);
+    const bordeSuave = rgb(0.78, 0.78, 0.78);
     const estadoPago = datos.estadoPago ?? (datos.montoPago && datos.montoPago > 0 ? 'PENDIENTE' : 'GRATUITO');
     const payH = 18;
     const cardH = Math.max(boxH, 76);
@@ -554,15 +554,15 @@ function dibujarSeccionCierreYFirma(
     y: boxY,
     width: ctx.anchoUtil,
     height: boxH,
-    color: rgb(0.975, 0.982, 0.992),
-    borderColor: rgb(0.75, 0.79, 0.85),
+    color: rgb(0.97, 0.97, 0.97),
+    borderColor: rgb(0.74, 0.74, 0.74),
     borderWidth: 0.6,
   });
   ctx.page.drawLine({
     start: { x: colDerX, y: boxY },
     end: { x: colDerX, y: boxY + boxH },
     thickness: 0.5,
-    color: rgb(0.82, 0.85, 0.89),
+    color: rgb(0.78, 0.78, 0.78),
   });
 
   let yIzq = boxY + boxH - 12;
@@ -571,7 +571,7 @@ function dibujarSeccionCierreYFirma(
     y: yIzq,
     size: 6.7,
     font: ctx.fontBold,
-    color: rgb(0.06, 0.16, 0.31),
+    color: rgb(0.06, 0.06, 0.06),
   });
   yIzq -= 11;
   for (const lt of lineasTitular) {
@@ -617,7 +617,7 @@ function dibujarSeccionCierreYFirma(
     y: yDer,
     size: 6.7,
     font: ctx.fontBold,
-    color: rgb(0.06, 0.16, 0.31),
+    color: rgb(0.06, 0.06, 0.06),
   });
   yDer -= 11;
   dibujarTextoSeguro(ctx.page, `Expediente / CUT: ${datos.cut || 'POR ASIGNAR'}`, {

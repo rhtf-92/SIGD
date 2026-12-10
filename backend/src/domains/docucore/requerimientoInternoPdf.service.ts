@@ -62,10 +62,10 @@ const A4_ALTO = 841.89;
 const MARGEN = 48;
 const ANCHO_UTIL = A4_ANCHO - MARGEN * 2;
 
-const NEGRO = rgb(0.08, 0.10, 0.14);
-const GRIS_SUAVE = rgb(0.35, 0.40, 0.48);
-const BORDE = rgb(0.75, 0.79, 0.85);
-const FONDO_HDR = rgb(0.92, 0.94, 0.97);
+const NEGRO = rgb(0.06, 0.06, 0.06);
+const GRIS_SUAVE = rgb(0.36, 0.36, 0.36);
+const BORDE = rgb(0.76, 0.76, 0.76);
+const FONDO_HDR = rgb(0.94, 0.94, 0.94);
 const BORDE_PROVISIONAL = rgb(0.80, 0.58, 0.16);
 
 function formatearFecha(valor: string | Date): string {

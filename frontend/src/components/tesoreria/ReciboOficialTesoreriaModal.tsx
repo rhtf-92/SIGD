@@ -109,10 +109,10 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
       {/* Contenedor Hoja A5 (148 mm de ancho proporcional = 559px en pantalla, 148mm exactos en impresión) */}
       <div
         data-print-target="recibo-card"
-        className="relative w-full max-w-[560px] rounded-xl border-2 border-[#052c65] bg-white shadow-2xl overflow-hidden print:w-[136mm] print:max-w-[136mm] print:mx-auto print:rounded-none print:border-2 print:border-slate-900 print:shadow-none break-inside-avoid text-slate-900"
+        className="relative w-full max-w-[560px] rounded-xl border-2 border-[#18181b] bg-white shadow-2xl overflow-hidden print:w-[136mm] print:max-w-[136mm] print:mx-auto print:rounded-none print:border-2 print:border-slate-900 print:shadow-none break-inside-avoid text-slate-900"
       >
         {/* Cinta Tricolor Institucional Superior IESTP "Suiza" */}
-        <div className="h-1.5 w-full bg-gradient-to-r from-[#052c65] via-[#d60d70] to-[#eab308]" />
+        <div className="h-1.5 w-full bg-neutral-900" />
 
         {/* Marca de Agua Institucional Central Sutil */}
         <img
@@ -144,7 +144,7 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
                 <p className="text-[9px] uppercase font-extrabold text-slate-500 tracking-wide">
                   Gobierno Regional de Ucayali · DRE Ucayali
                 </p>
-                <h1 className="text-xs sm:text-[13px] font-black text-[#052c65] tracking-tight">
+                <h1 className="text-xs sm:text-[13px] font-black text-[#18181b] tracking-tight">
                   IESTP «SUIZA» — PUCALLPA
                 </h1>
                 <p className="text-[10px] font-bold text-emerald-800">
@@ -159,11 +159,11 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
             {/* Bloque Derecho: Recuadro Oficial R.U.C. y N° de Boleta/Recibo */}
             <div className="col-span-12 sm:col-span-4 flex flex-col justify-between bg-slate-50 text-center">
               <div className="py-1 px-2 border-b border-slate-300">
-                <p className="text-[11px] font-mono font-black text-[#052c65]">
+                <p className="text-[11px] font-mono font-black text-[#18181b]">
                   R.U.C. 20496155601
                 </p>
               </div>
-              <div className="bg-[#052c65] py-1 px-2 text-white">
+              <div className="bg-[#18181b] py-1 px-2 text-white">
                 <p
                   id="recibo-titulo-modal"
                   className="text-[10px] font-black uppercase tracking-wider"
@@ -181,7 +181,7 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
 
           {/* 2. CUADRÍCULA DE DATOS DEL ADMINISTRADO Y EXPEDIENTE (100% CUADRADA) */}
           <div className="border border-slate-300 rounded-lg overflow-hidden text-xs">
-            <div className="bg-[#052c65] px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-white">
+            <div className="bg-[#18181b] px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-white">
               I. Datos del Administrado y Operación de Recaudación
             </div>
             <div className="grid grid-cols-2 divide-x divide-y divide-slate-300 bg-white">
@@ -197,7 +197,7 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
                 <span className="block text-[9px] font-bold uppercase text-slate-500">
                   N° Orden de Pago
                 </span>
-                <span className="font-mono font-extrabold text-[11px] text-[#052c65]">
+                <span className="font-mono font-extrabold text-[11px] text-[#18181b]">
                   {datos.codigoPago}
                 </span>
               </div>
@@ -238,12 +238,12 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
 
           {/* 3. TABLA CUADRADA DE LIQUIDACIÓN TUPA 2026 */}
           <div className="border border-slate-300 rounded-lg overflow-hidden text-xs">
-            <div className="bg-[#052c65] px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-white">
+            <div className="bg-[#18181b] px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-white">
               II. Detalle de Liquidación de Tasa / Derecho de Trámite (TUPA 2026)
             </div>
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="bg-slate-100 border-b border-slate-300 text-[#052c65] font-extrabold text-[10px] uppercase divide-x divide-slate-300">
+                <tr className="bg-slate-100 border-b border-slate-300 text-[#18181b] font-extrabold text-[10px] uppercase divide-x divide-slate-300">
                   <th className="py-1.5 px-2 w-12 text-center">Cant.</th>
                   <th className="py-1.5 px-2.5 w-24 text-center">Cód. TUPA</th>
                   <th className="py-1.5 px-2.5">Concepto / Procedimiento TUPA</th>
@@ -255,7 +255,7 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
                   <td className="py-2.5 px-2 text-center font-mono font-bold text-slate-900">
                     01
                   </td>
-                  <td className="py-2.5 px-2.5 text-center font-mono font-extrabold text-[#052c65] text-[11px]">
+                  <td className="py-2.5 px-2.5 text-center font-mono font-extrabold text-[#18181b] text-[11px]">
                     {codigoTupaLimpio}
                   </td>
                   <td className="py-2.5 px-2.5">
@@ -279,7 +279,7 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
                   >
                     {textoEnLetras}
                   </td>
-                  <td className="py-2 px-2.5 text-right font-mono font-black text-sm bg-[#052c65] text-white whitespace-nowrap">
+                  <td className="py-2 px-2.5 text-right font-mono font-black text-sm bg-[#18181b] text-white whitespace-nowrap">
                     {montoFormateado}
                   </td>
                 </tr>
@@ -315,7 +315,7 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
                 <QRCodeSVG value={qrValidationUrl} size={56} level="M" />
               </div>
               <div className="text-[9px] text-slate-600 leading-tight space-y-0.5">
-                <p className="font-extrabold text-[#052c65] uppercase">
+                <p className="font-extrabold text-[#18181b] uppercase">
                   Constancia Digital SIGD
                 </p>
                 <p>Escanee con su celular para validar autenticidad.</p>
@@ -331,7 +331,7 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
                 <p className="text-[8px] font-black uppercase text-emerald-800">
                   IESTP «SUIZA»
                 </p>
-                <p className="text-[8px] font-bold uppercase text-[#052c65]">
+                <p className="text-[8px] font-bold uppercase text-[#18181b]">
                   Tesorería y Caja
                 </p>
                 <p className="text-[10px] font-black uppercase tracking-wider text-emerald-700 my-0.5">
@@ -345,8 +345,8 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
 
             {/* Celda 3: Constancia de Caja / Tesorería (sin firma PAdES RENIEC) */}
             <div className="col-span-6 sm:col-span-4 flex flex-col justify-between p-2 text-center bg-white">
-              <div className="rounded border border-blue-200 bg-blue-50/50 px-1.5 py-1 text-left leading-tight">
-                <p className="text-[7px] font-black uppercase text-[#052c65]">
+              <div className="rounded border border-neutral-300 bg-neutral-50 px-1.5 py-1 text-left leading-tight">
+                <p className="text-[7px] font-black uppercase text-[#18181b]">
                   CONSTANCIA DE CAJA (SIGD):
                 </p>
                 <p className="text-[7.5px] font-extrabold text-slate-900 truncate">
@@ -400,7 +400,7 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
               type="button"
               disabled={descargandoPdf}
               onClick={() => void handleDescargarPdfA5()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-800 bg-blue-50 px-3.5 py-1.5 text-xs font-bold text-blue-950 hover:bg-blue-100 transition cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-100 px-3.5 py-1.5 text-xs font-bold text-neutral-900 hover:bg-neutral-200 transition cursor-pointer disabled:opacity-50"
             >
               <span>📥</span>
               <span>{descargandoPdf ? 'Generando PDF...' : 'Descargar Boleta de Pago (PDF)'}</span>
@@ -408,7 +408,7 @@ export const ReciboOficialTesoreriaModal: React.FC<ReciboOficialTesoreriaModalPr
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#052c65] px-4 py-1.5 text-xs font-bold text-white hover:bg-slate-900 transition shadow-xs cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-4 py-1.5 text-xs font-bold text-white hover:bg-slate-900 transition shadow-xs cursor-pointer"
             >
               <span>🖨️</span>
               <span>Imprimir Comprobante</span>

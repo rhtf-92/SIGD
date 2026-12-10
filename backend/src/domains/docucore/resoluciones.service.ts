@@ -1410,15 +1410,15 @@ export async function generarCertificadoOficialIestpSuizaBuffer(
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const fontItalic = await pdfDoc.embedFont(StandardFonts.HelveticaOblique);
 
-  const colorAzulSuiza = rgb(0.02, 0.17, 0.39);
+  const colorAzulSuiza = rgb(0.06, 0.06, 0.06);
   const colorVerdeSuiza = rgb(0.04, 0.38, 0.24);
   const colorDoradoSuiza = rgb(0.78, 0.58, 0.08);
   const colorGuindaSuiza = rgb(0.84, 0.05, 0.44);
-  const colorTextoPrincipal = rgb(0.08, 0.12, 0.18);
-  const colorTextoSecundario = rgb(0.35, 0.41, 0.49);
-  const colorFondoSuave = rgb(0.96, 0.98, 1.0);
-  const colorFilaPar = rgb(0.98, 0.99, 1.0);
-  const colorBorde = rgb(0.75, 0.81, 0.89);
+  const colorTextoPrincipal = rgb(0.06, 0.06, 0.06);
+  const colorTextoSecundario = rgb(0.36, 0.36, 0.36);
+  const colorFondoSuave = rgb(0.96, 0.96, 0.96);
+  const colorFilaPar = rgb(0.98, 0.98, 0.98);
+  const colorBorde = rgb(0.76, 0.76, 0.76);
   const colorBlanco = rgb(1, 1, 1);
 
   const margenX = 38;

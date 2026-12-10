@@ -209,11 +209,11 @@ export class EntregaExternaService {
         `Vigencia: 15 minutos.\n` +
         `Si usted no solicitó este código, ignore este mensaje.\n`,
       html:
-        `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;">` +
-        `<h2 style="color:#1e3a8a;margin-bottom:8px;">IESTP «Suiza» — Verificación de correo</h2>` +
+        `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#111111;">` +
+        `<h2 style="color:#111111;margin-bottom:8px;">IESTP «Suiza» — Verificación de correo</h2>` +
         `<p>Use el siguiente código temporal para validar su correo electrónico antes de registrar su trámite:</p>` +
-        `<div style="background:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px;padding:16px;text-align:center;font-size:26px;font-weight:700;letter-spacing:6px;margin:16px 0;">${codigoOtp}</div>` +
-        `<p style="font-size:12px;color:#475569;">El código vence en 15 minutos. No comparta este código con terceros.</p>` +
+        `<div style="background:#f5f5f5;border:1px solid #d4d4d4;border-radius:8px;padding:16px;text-align:center;font-size:26px;font-weight:700;letter-spacing:6px;margin:16px 0;">${codigoOtp}</div>` +
+        `<p style="font-size:12px;color:#525252;">El código vence en 15 minutos. No comparta este código con terceros.</p>` +
         `</div>`,
     });
 
@@ -899,12 +899,12 @@ export class EntregaExternaService {
           `Instrucciones: ${ticket.instrucciones}\n` +
           `Consulta pública: ${ticket.qrUrlConsulta}\n`,
         html:
-          `<div style="font-family:Arial,sans-serif;max-width:580px;color:#0f172a;">` +
-          `<h2 style="color:#1e3a8a;">${tituloDoc} disponible para recojo presencial</h2>` +
+          `<div style="font-family:Arial,sans-serif;max-width:580px;color:#111111;">` +
+          `<h2 style="color:#111111;">${tituloDoc} disponible para recojo presencial</h2>` +
           `<p>El expediente <strong>${params.cut}</strong> cuenta con ${esCertificado ? 'certificado emitido' : 'acto resolutivo'} listo para entrega física en ventanilla.</p>` +
           `<p><strong>Código de recojo:</strong> <span style="font-family:monospace;font-size:16px;">${ticket.codigoRecojo}</span></p>` +
           `<p><strong>Unidad:</strong> ${ticket.unidadResponsable}</p>` +
-          `<p style="font-size:13px;color:#334155;">${ticket.instrucciones}</p>` +
+          `<p style="font-size:13px;color:#404040;">${ticket.instrucciones}</p>` +
           `</div>`,
       });
       return;
@@ -977,16 +977,16 @@ export class EntregaExternaService {
           `${urlDescargaSegura}\n\n` +
           `Atentamente,\nMesa de Partes Digital — IESTP «Suiza»\n`,
         html:
-          `<div style="font-family:Arial,sans-serif;max-width:600px;color:#0f172a;">` +
-          `<h2 style="color:#1e3a8a;margin-bottom:8px;">${esCertificado ? 'Certificado oficial disponible' : 'Resultado disponible'} — IESTP «Suiza»</h2>` +
+          `<div style="font-family:Arial,sans-serif;max-width:600px;color:#111111;">` +
+          `<h2 style="color:#111111;margin-bottom:8px;">${esCertificado ? 'Certificado oficial disponible' : 'Resultado disponible'} — IESTP «Suiza»</h2>` +
           `<p>Su expediente <strong>${params.cut}</strong> ha concluido con la emisión de <strong>${numDocTexto}</strong>.</p>` +
           (doc.cvd
             ? `<p style="font-size:13px;">CVD de verificación pública: <strong style="font-family:monospace;">${doc.cvd}</strong></p>`
             : '') +
           `<p style="margin:18px 0;">` +
-          `<a href="${urlDescargaSegura}" style="background:#1d4ed8;color:#ffffff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:bold;display:inline-block;">${esCertificado ? 'Descargar Certificado Seguro' : 'Acceder al Documento Seguro'}</a>` +
+          `<a href="${urlDescargaSegura}" style="background:#18181b;color:#ffffff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:bold;display:inline-block;">${esCertificado ? 'Descargar Certificado Seguro' : 'Acceder al Documento Seguro'}</a>` +
           `</p>` +
-          `<p style="font-size:12px;color:#475569;">Este enlace temporal caduca en 72 horas y exige validación de su documento de identidad antes de la descarga. No contiene datos personales en la URL.</p>` +
+          `<p style="font-size:12px;color:#525252;">Este enlace temporal caduca en 72 horas y exige validación de su documento de identidad antes de la descarga. No contiene datos personales en la URL.</p>` +
           `</div>`,
         attachments: attachments.length > 0 ? attachments : undefined,
       });

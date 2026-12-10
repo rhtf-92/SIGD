@@ -492,11 +492,11 @@ export class DestinoEmail implements DestinoNotificacion {
           `Motivo: ${motivo}\n\n` +
           `Puede revisar y subsanar su trámite en: ${urlConsulta}\n`,
         html:
-          `<div style="font-family:Arial,sans-serif;max-width:600px;color:#0f172a;">` +
-          `<h2 style="color:#b45309;margin-bottom:8px;">Observación registrada — Trámite ${cutLabel}</h2>` +
+          `<div style="font-family:Arial,sans-serif;max-width:600px;color:#111111;">` +
+          `<h2 style="color:#111111;margin-bottom:8px;">Observación registrada — Trámite ${cutLabel}</h2>` +
           `<p>La unidad <strong>${areaNombre}</strong> registró una observación sobre su expediente <strong>${cutLabel}</strong>:</p>` +
           `<blockquote style="border-left:4px solid #f59e0b;padding:8px 12px;background:#fffbeb;margin:12px 0;">${motivo}</blockquote>` +
-          `<p><a href="${urlConsulta}" style="background:#1d4ed8;color:#ffffff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold;display:inline-block;">Consultar y Subsanar Trámite</a></p>` +
+          `<p><a href="${urlConsulta}" style="background:#18181b;color:#ffffff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold;display:inline-block;">Consultar y Subsanar Trámite</a></p>` +
           `</div>`,
       }).catch(() => undefined);
       return;
@@ -531,13 +531,13 @@ export class DestinoEmail implements DestinoNotificacion {
             `Estado actual: SUBSANADO (Pendiente de revisión institucional)\n` +
             `Seguimiento: ${urlConsulta}\n`,
           html:
-            `<div style="font-family:Arial,sans-serif;max-width:600px;color:#0f172a;">` +
-            `<h2 style="color:#0f766e;margin-bottom:8px;">Subsanación registrada — ${cutLabel}</h2>` +
+            `<div style="font-family:Arial,sans-serif;max-width:600px;color:#111111;">` +
+            `<h2 style="color:#111111;margin-bottom:8px;">Subsanación registrada — ${cutLabel}</h2>` +
             `<p><strong>Constancia:</strong> <span style="font-family:monospace;">${numConstancia}</span></p>` +
             `<p><strong>Unidad receptora:</strong> ${areaNombre}</p>` +
             `<p><strong>Respuesta enviada:</strong> ${motivoSub}</p>` +
             `<p>El expediente pasó al estado <strong>SUBSANADO</strong> y quedó pendiente de revisión institucional.</p>` +
-            `<p><a href="${urlConsulta}" style="background:#0f766e;color:#ffffff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold;display:inline-block;">Ver seguimiento del trámite</a></p>` +
+            `<p><a href="${urlConsulta}" style="background:#18181b;color:#ffffff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold;display:inline-block;">Ver seguimiento del trámite</a></p>` +
             `</div>`,
         }).catch(() => undefined);
       }
@@ -555,8 +555,8 @@ export class DestinoEmail implements DestinoNotificacion {
             `Descargo: ${motivoSub}\n` +
             `Acceda al detalle del expediente para iniciar revisión formal (SUBSANADO -> EN_REVISION).`,
           html:
-            `<div style="font-family:Arial,sans-serif;max-width:600px;color:#0f172a;">` +
-            `<h2 style="color:#0f766e;">Subsanación lista para revisión — ${cutLabel}</h2>` +
+            `<div style="font-family:Arial,sans-serif;max-width:600px;color:#111111;">` +
+            `<h2 style="color:#111111;">Subsanación lista para revisión — ${cutLabel}</h2>` +
             `<p>El administrado registró la constancia <strong>${numConstancia}</strong> ante <strong>${areaNombre}</strong>.</p>` +
             `<p><strong>Descargo:</strong> ${motivoSub}</p>` +
             `<p>Ingrese a la bandeja de su unidad para iniciar revisión formal.</p>` +
@@ -589,12 +589,12 @@ export class DestinoEmail implements DestinoNotificacion {
             `Detalle: ${detalleMsg}\n\n` +
             `Seguimiento y confirmación en línea: ${urlConsulta}\n`,
           html:
-            `<div style="font-family:Arial,sans-serif;max-width:600px;color:#0f172a;">` +
-            `<h2 style="color:#0f766e;margin-bottom:8px;">Solicitud Comercial ${codigoSolicitud}</h2>` +
+            `<div style="font-family:Arial,sans-serif;max-width:600px;color:#111111;">` +
+            `<h2 style="color:#111111;margin-bottom:8px;">Solicitud Comercial ${codigoSolicitud}</h2>` +
             `<p><strong>Producto:</strong> ${producto}</p>` +
             `<p><strong>Estado actual:</strong> ${estadoNuevo}</p>` +
-            `<p style="background:#f8fafc;border-left:4px solid #0284c7;padding:8px 12px;">${detalleMsg}</p>` +
-            `<p><a href="${urlConsulta}" style="background:#0369a1;color:#ffffff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold;display:inline-block;">Consultar Solicitud ${codigoSolicitud}</a></p>` +
+            `<p style="background:#f5f5f5;border-left:4px solid #525252;padding:8px 12px;">${detalleMsg}</p>` +
+            `<p><a href="${urlConsulta}" style="background:#18181b;color:#ffffff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold;display:inline-block;">Consultar Solicitud ${codigoSolicitud}</a></p>` +
             `</div>`,
         }).catch(() => undefined);
       }
@@ -611,8 +611,8 @@ export class DestinoEmail implements DestinoNotificacion {
             `Estado: ${estadoNuevo}\n` +
             `Detalle: ${detalleMsg}\n`,
           html:
-            `<div style="font-family:Arial,sans-serif;max-width:600px;color:#0f172a;">` +
-            `<h2 style="color:#0369a1;">[SIGD Productivo] ${codigoSolicitud}</h2>` +
+            `<div style="font-family:Arial,sans-serif;max-width:600px;color:#111111;">` +
+            `<h2 style="color:#111111;">[SIGD Productivo] ${codigoSolicitud}</h2>` +
             `<p><strong>Producto:</strong> ${producto}</p>` +
             `<p><strong>Estado:</strong> ${estadoNuevo}</p>` +
             `<p>${detalleMsg}</p>` +
@@ -729,19 +729,19 @@ export class DestinoEmail implements DestinoNotificacion {
             `${listaDocsTexto}` +
             `Seguimiento en línea: ${urlConsulta}\n`,
           html:
-            `<div style="font-family:Arial,sans-serif;max-width:620px;color:#0f172a;line-height:1.5;">` +
-            `<h2 style="color:#1e3a8a;margin-bottom:8px;">FUT con Sello Digital de Cargo — ${escaparHtml(cut)}</h2>` +
+            `<div style="font-family:Arial,sans-serif;max-width:620px;color:#111111;line-height:1.5;">` +
+            `<h2 style="color:#111111;margin-bottom:8px;">FUT con Sello Digital de Cargo — ${escaparHtml(cut)}</h2>` +
             `<p>Estimado(a) <strong>${escaparHtml(solicitanteNombre)}</strong>, su expediente ingresó correctamente por Mesa de Partes Digital del IESTP &quot;Suiza&quot;. Adjuntamos su FUT sellado digitalmente y los anexos presentados.</p>` +
             `<table style="width:100%;border-collapse:collapse;margin:12px 0;font-size:13px;">` +
-            `<tr><td style="padding:6px 8px;border:1px solid #e2e8f0;background:#f8fafc;width:38%;"><strong>Expediente (CUT)</strong></td><td style="padding:6px 8px;border:1px solid #e2e8f0;font-family:monospace;"><strong>${escaparHtml(cut)}</strong></td></tr>` +
-            `<tr><td style="padding:6px 8px;border:1px solid #e2e8f0;background:#f8fafc;"><strong>Orden de Cargo</strong></td><td style="padding:6px 8px;border:1px solid #e2e8f0;font-family:monospace;">${escaparHtml(codigoCargo)}</td></tr>` +
-            `<tr><td style="padding:6px 8px;border:1px solid #e2e8f0;background:#f8fafc;"><strong>Procedimiento</strong></td><td style="padding:6px 8px;border:1px solid #e2e8f0;">${escaparHtml(procNombre)}</td></tr>` +
-            `<tr><td style="padding:6px 8px;border:1px solid #e2e8f0;background:#f8fafc;"><strong>Asunto / FUT</strong></td><td style="padding:6px 8px;border:1px solid #e2e8f0;">${escaparHtml(asuntoExp)}</td></tr>` +
-            `<tr><td style="padding:6px 8px;border:1px solid #e2e8f0;background:#f8fafc;"><strong>Área que llevará su trámite</strong></td><td style="padding:6px 8px;border:1px solid #e2e8f0;">${escaparHtml(areaNombre)}</td></tr>` +
-            `<tr><td style="padding:6px 8px;border:1px solid #e2e8f0;background:#f8fafc;"><strong>Responsable asignado</strong></td><td style="padding:6px 8px;border:1px solid #e2e8f0;"><strong>${escaparHtml(etiquetaResponsable)}</strong></td></tr>` +
+            `<tr><td style="padding:6px 8px;border:1px solid #d4d4d4;background:#f5f5f5;width:38%;"><strong>Expediente (CUT)</strong></td><td style="padding:6px 8px;border:1px solid #d4d4d4;font-family:monospace;"><strong>${escaparHtml(cut)}</strong></td></tr>` +
+            `<tr><td style="padding:6px 8px;border:1px solid #d4d4d4;background:#f5f5f5;"><strong>Orden de Cargo</strong></td><td style="padding:6px 8px;border:1px solid #d4d4d4;font-family:monospace;">${escaparHtml(codigoCargo)}</td></tr>` +
+            `<tr><td style="padding:6px 8px;border:1px solid #d4d4d4;background:#f5f5f5;"><strong>Procedimiento</strong></td><td style="padding:6px 8px;border:1px solid #d4d4d4;">${escaparHtml(procNombre)}</td></tr>` +
+            `<tr><td style="padding:6px 8px;border:1px solid #d4d4d4;background:#f5f5f5;"><strong>Asunto / FUT</strong></td><td style="padding:6px 8px;border:1px solid #d4d4d4;">${escaparHtml(asuntoExp)}</td></tr>` +
+            `<tr><td style="padding:6px 8px;border:1px solid #d4d4d4;background:#f5f5f5;"><strong>Área que llevará su trámite</strong></td><td style="padding:6px 8px;border:1px solid #d4d4d4;">${escaparHtml(areaNombre)}</td></tr>` +
+            `<tr><td style="padding:6px 8px;border:1px solid #d4d4d4;background:#f5f5f5;"><strong>Responsable asignado</strong></td><td style="padding:6px 8px;border:1px solid #d4d4d4;"><strong>${escaparHtml(etiquetaResponsable)}</strong></td></tr>` +
             `</table>` +
             `${listaDocsHtml}` +
-            `<p style="margin:16px 0;"><a href="${urlConsulta}" style="background:#0369a1;color:#ffffff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold;display:inline-block;">Seguimiento del Expediente</a></p>` +
+            `<p style="margin:16px 0;"><a href="${urlConsulta}" style="background:#18181b;color:#ffffff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold;display:inline-block;">Seguimiento del Expediente</a></p>` +
             `</div>`,
           adjuntosS3: adjuntosS3Lista,
         }).catch(() => undefined);
@@ -786,8 +786,8 @@ export class DestinoEmail implements DestinoNotificacion {
             `Procedimiento: ${procNombre}\n` +
             `Asunto / FUT: ${asuntoExp}\n`,
           html:
-            `<div style="font-family:Arial,sans-serif;max-width:600px;color:#0f172a;">` +
-            `<h2 style="color:#0f766e;">Orden de Cargo de Ingreso — ${codigoCargo}</h2>` +
+            `<div style="font-family:Arial,sans-serif;max-width:600px;color:#111111;">` +
+            `<h2 style="color:#111111;">Orden de Cargo de Ingreso — ${codigoCargo}</h2>` +
             `<p><strong>CUT:</strong> <span style="font-family:monospace;">${cut}</span></p>` +
             `<p><strong>Unidad receptora:</strong> ${areaNombre}</p>` +
             `<p><strong>Solicitante:</strong> ${solicitanteNombre}</p>` +
@@ -973,19 +973,19 @@ export class DestinoEmail implements DestinoNotificacion {
               : '') +
             `Seguimiento en línea: ${urlConsulta}\n`,
           html:
-            `<div style="font-family:Arial,sans-serif;max-width:620px;color:#0f172a;line-height:1.5;">` +
-            `<h2 style="color:#047857;margin-bottom:8px;">Pago Verificado y FUT Sellado — ${escaparHtml(cutResuelto)}</h2>` +
+            `<div style="font-family:Arial,sans-serif;max-width:620px;color:#111111;line-height:1.5;">` +
+            `<h2 style="color:#111111;margin-bottom:8px;">Pago Verificado y FUT Sellado — ${escaparHtml(cutResuelto)}</h2>` +
             `<p>Estimado(a) <strong>${escaparHtml(solicitanteNombre)}</strong>, Tesorería del IESTP &quot;Suiza&quot; ha verificado el pago correspondiente a su expediente.</p>` +
             `<table style="width:100%;border-collapse:collapse;margin:12px 0;font-size:13px;">` +
-            `<tr><td style="padding:6px 8px;border:1px solid #e2e8f0;background:#f8fafc;width:38%;"><strong>Expediente (CUT)</strong></td><td style="padding:6px 8px;border:1px solid #e2e8f0;font-family:monospace;"><strong>${escaparHtml(cutResuelto)}</strong></td></tr>` +
-            `<tr><td style="padding:6px 8px;border:1px solid #e2e8f0;background:#f8fafc;"><strong>Boleta N.°</strong></td><td style="padding:6px 8px;border:1px solid #e2e8f0;font-family:monospace;"><strong>${escaparHtml(codigoRecibo)}</strong></td></tr>` +
-            `<tr><td style="padding:6px 8px;border:1px solid #e2e8f0;background:#f8fafc;"><strong>Procedimiento</strong></td><td style="padding:6px 8px;border:1px solid #e2e8f0;">${escaparHtml(procNombre)}</td></tr>` +
-            `<tr><td style="padding:6px 8px;border:1px solid #e2e8f0;background:#f8fafc;"><strong>Monto confirmado</strong></td><td style="padding:6px 8px;border:1px solid #e2e8f0;">S/ ${montoNum.toFixed(2)} (${escaparHtml(metodoPago)})</td></tr>` +
+            `<tr><td style="padding:6px 8px;border:1px solid #d4d4d4;background:#f5f5f5;width:38%;"><strong>Expediente (CUT)</strong></td><td style="padding:6px 8px;border:1px solid #d4d4d4;font-family:monospace;"><strong>${escaparHtml(cutResuelto)}</strong></td></tr>` +
+            `<tr><td style="padding:6px 8px;border:1px solid #d4d4d4;background:#f5f5f5;"><strong>Boleta N.°</strong></td><td style="padding:6px 8px;border:1px solid #d4d4d4;font-family:monospace;"><strong>${escaparHtml(codigoRecibo)}</strong></td></tr>` +
+            `<tr><td style="padding:6px 8px;border:1px solid #d4d4d4;background:#f5f5f5;"><strong>Procedimiento</strong></td><td style="padding:6px 8px;border:1px solid #d4d4d4;">${escaparHtml(procNombre)}</td></tr>` +
+            `<tr><td style="padding:6px 8px;border:1px solid #d4d4d4;background:#f5f5f5;"><strong>Monto confirmado</strong></td><td style="padding:6px 8px;border:1px solid #d4d4d4;">S/ ${montoNum.toFixed(2)} (${escaparHtml(metodoPago)})</td></tr>` +
             `</table>` +
             (adjuntosPagoS3.length > 0
               ? `<p style="font-size:13px;">Se adjunta el documento actualizado: <strong>${escaparHtml(adjuntosPagoS3[0].filename)}</strong> con el sello digital de Tesorería.</p>`
               : '') +
-            `<p style="margin:16px 0;"><a href="${urlConsulta}" style="background:#047857;color:#ffffff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold;display:inline-block;">Seguimiento del Expediente</a></p>` +
+            `<p style="margin:16px 0;"><a href="${urlConsulta}" style="background:#18181b;color:#ffffff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold;display:inline-block;">Seguimiento del Expediente</a></p>` +
             `</div>`,
           adjuntosS3: adjuntosPagoS3.length > 0 ? adjuntosPagoS3 : undefined,
         })

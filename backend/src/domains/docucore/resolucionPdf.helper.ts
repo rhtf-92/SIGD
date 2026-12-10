@@ -341,7 +341,7 @@ export async function renderizarResolucionProvisionalA4(
       y: 16,
       size: 7.2,
       font: fontRegular,
-      color: rgb(0.42, 0.45, 0.5),
+      color: rgb(0.45, 0.45, 0.45),
     });
   }
 

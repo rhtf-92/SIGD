@@ -21,8 +21,8 @@ const GRIS_OSCURO = rgb(0.22, 0.22, 0.22);
 const GRIS_SUAVE = rgb(0.45, 0.45, 0.45);
 const BORDE_TABLA = rgb(0.65, 0.65, 0.65);
 const FONDO_HEADER = rgb(0.94, 0.94, 0.94);
-const TINTA_SELLO = rgb(0.11, 0.16, 0.34);
-const TINTA_FIRMA = rgb(0.08, 0.11, 0.24);
+const TINTA_SELLO = rgb(0.14, 0.14, 0.14);
+const TINTA_FIRMA = rgb(0.08, 0.08, 0.08);
 
 interface FuentesDoc {
   regular: PDFFont;

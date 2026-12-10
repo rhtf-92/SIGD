@@ -70,7 +70,7 @@ export const ReciboPagoPrintable: React.FC<ReciboPagoPrintableProps> = ({
           alt='Escudo IESTP "Suiza"'
           className="h-10 w-10 mx-auto mb-1 object-contain"
         />
-        <p className="text-[11px] font-bold text-blue-950 tracking-wide uppercase">
+        <p className="text-[11px] font-bold text-neutral-900 tracking-wide uppercase">
           INSTITUTO DE EDUCACIÓN SUPERIOR TECNOLÓGICO PÚBLICO &ldquo;SUIZA&rdquo;
         </p>
         <p className="text-[10px] text-slate-500">Av. Túpac Amaru s/n, Pucallpa – Ucayali</p>
@@ -115,7 +115,7 @@ export const ReciboPagoPrintable: React.FC<ReciboPagoPrintableProps> = ({
         </div>
         <div className="flex justify-between gap-4">
           <span className="text-slate-500 shrink-0">Expediente CUT:</span>
-          <span className="font-mono font-semibold text-blue-800 text-right">{orden.codigoExpediente}</span>
+          <span className="font-mono font-semibold text-neutral-900 text-right">{orden.codigoExpediente}</span>
         </div>
         <div className="flex justify-between gap-4">
           <span className="text-slate-500 shrink-0">Administrado:</span>
@@ -192,7 +192,7 @@ export const ReciboPagoPrintable: React.FC<ReciboPagoPrintableProps> = ({
           <span className="font-bold text-slate-900 text-sm">
             {esConfirmado ? "TOTAL PAGADO:" : esPendiente ? "IMPORTE POR PAGAR:" : "IMPORTE DE LA ORDEN:"}
           </span>
-          <span className="font-mono text-lg font-extrabold text-blue-900">
+          <span className="font-mono text-lg font-extrabold text-neutral-900">
             {monedaSimbolo} {Number(orden.monto).toFixed(2)} ({orden.moneda || "PEN"})
           </span>
         </div>
@@ -228,7 +228,7 @@ export const ReciboPagoPrintable: React.FC<ReciboPagoPrintableProps> = ({
         <button
           type="button"
           onClick={() => window.print()}
-          className="rounded-xl bg-blue-800 px-4 py-2 text-xs font-bold text-white hover:bg-blue-900 shadow-xs"
+          className="rounded-xl bg-neutral-900 px-4 py-2 text-xs font-bold text-white hover:bg-neutral-800 shadow-xs"
         >
           {esConfirmado ? "Imprimir Recibo" : "Imprimir Orden"}
         </button>

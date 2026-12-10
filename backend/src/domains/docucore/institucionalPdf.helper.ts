@@ -186,12 +186,12 @@ const MARGEN_SUPERIOR = 42;
 const MARGEN_INFERIOR = 54;
 const ANCHO_CONTENIDO = A4_ANCHO - MARGEN_X * 2;
 
-export const COLOR_NAVY = rgb(0.08, 0.22, 0.39);
-export const COLOR_TEXTO = rgb(0.11, 0.14, 0.18);
-export const COLOR_SECUNDARIO = rgb(0.36, 0.41, 0.48);
-export const COLOR_BORDE = rgb(0.79, 0.83, 0.88);
-export const COLOR_FONDO_SUAVE = rgb(0.95, 0.97, 0.99);
-export const COLOR_FONDO_FILA = rgb(0.985, 0.99, 0.995);
+export const COLOR_NAVY = rgb(0.06, 0.06, 0.06);
+export const COLOR_TEXTO = rgb(0.06, 0.06, 0.06);
+export const COLOR_SECUNDARIO = rgb(0.35, 0.35, 0.35);
+export const COLOR_BORDE = rgb(0.78, 0.78, 0.78);
+export const COLOR_FONDO_SUAVE = rgb(0.96, 0.96, 0.96);
+export const COLOR_FONDO_FILA = rgb(0.985, 0.985, 0.985);
 export const COLOR_FONDO_AVISO = rgb(0.99, 0.96, 0.88);
 export const COLOR_BORDE_AVISO = rgb(0.84, 0.65, 0.20);
 
@@ -474,7 +474,7 @@ export class A4InstitutionalDocBuilder {
     });
 
     const negro = rgb(0, 0, 0);
-    const bordeSobrio = rgb(0.32, 0.35, 0.40);
+    const bordeSobrio = rgb(0.35, 0.35, 0.35);
     const refBoxW = 174;
     const titleAreaW = ANCHO_CONTENIDO - refBoxW - 14;
     const topBandY = nextY - 12;
@@ -725,7 +725,7 @@ export class A4InstitutionalDocBuilder {
     this.ensureSpace(boxH + 8);
     const bottomY = this.y - boxH;
     const isWarn = tone === 'warn';
-    const borderColor = isWarn ? COLOR_BORDE_AVISO : rgb(0.45, 0.48, 0.54);
+    const borderColor = isWarn ? COLOR_BORDE_AVISO : rgb(0.45, 0.45, 0.45);
     const titleColor = isWarn ? rgb(0.55, 0.34, 0.04) : rgb(0, 0, 0);
 
     this.page.drawRectangle({
@@ -741,7 +741,7 @@ export class A4InstitutionalDocBuilder {
       y: bottomY,
       width: 2.5,
       height: boxH,
-      color: isWarn ? COLOR_BORDE_AVISO : rgb(0.18, 0.21, 0.25),
+      color: isWarn ? COLOR_BORDE_AVISO : rgb(0.15, 0.15, 0.15),
     });
 
     let cursorY = bottomY + boxH - padY - 8;
@@ -811,7 +811,7 @@ export class A4InstitutionalDocBuilder {
       y: bottomY,
       width: ANCHO_CONTENIDO,
       height: cardH,
-      borderColor: rgb(0.32, 0.35, 0.40),
+      borderColor: rgb(0.35, 0.35, 0.35),
       borderWidth: 0.75,
     });
 

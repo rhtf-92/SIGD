@@ -167,7 +167,7 @@ export default function CargoDigitalModal({
           {/* Código CUT Destacado */}
           <div className="text-center py-2 bg-slate-50 rounded border border-slate-200 print:bg-transparent print:border-black">
             <p className="text-[10px] font-sans font-semibold text-slate-500">CÓDIGO ÚNICO DE TRÁMITE</p>
-            <p className="text-lg font-black text-blue-700 print:text-black tracking-wider font-mono">
+            <p className="text-lg font-black text-neutral-900 print:text-black tracking-wider font-mono">
               {codigoCut}
             </p>
           </div>
@@ -271,7 +271,7 @@ export default function CargoDigitalModal({
           <button
             type="button"
             onClick={handleImprimirTicket}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-800 transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-neutral-800 transition cursor-pointer"
           >
             🖨️ Imprimir Ticket Térmico
           </button>
