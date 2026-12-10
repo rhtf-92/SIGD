@@ -422,11 +422,11 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
               estadoDisp?.estado !== "LECTOR_PRESENTE_SIN_TARJETA" && (
                 <div className="mt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded border border-slate-200 bg-white p-2.5 text-[11px] text-slate-600">
                   <p className="leading-snug">
-                    Si desea firmar con lectora USB en Windows, ejecute el Conector DNIe SIGD en este equipo (sin instalación ni terminal) y luego presione <strong>Reintentar detección</strong>.
+                    Si desea firmar con lectora USB en Windows, ejecute el Conector DNIe oficial (<code>Conector-DNIe-Suiza.exe</code>, con ventana visible en segundo plano y cierre completo al cerrarlo) y presione <strong>Reintentar detección</strong>.
                   </p>
                   <a
                     href="/api/v1/firma/dnie/conector-windows"
-                    download="Conector-DNIe-Suiza.cmd"
+                    download="Conector-DNIe-Suiza.exe"
                     className="shrink-0 inline-flex items-center justify-center rounded border border-slate-300 bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 transition"
                   >
                     Descargar Conector DNIe (Windows)

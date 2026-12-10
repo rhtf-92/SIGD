@@ -74,7 +74,7 @@ describe('ResolverModal con DNIe (Fase 5I)', () => {
     expect(screen.getByText(/No se detectó ningún lector/)).toBeInTheDocument();
     const linkDescarga = screen.getByRole('link', { name: /Descargar Conector DNIe \(Windows\)/i });
     expect(linkDescarga).toHaveAttribute('href', '/api/v1/firma/dnie/conector-windows');
-    expect(linkDescarga).toHaveAttribute('download', 'Conector-DNIe-Suiza.cmd');
+    expect(linkDescarga).toHaveAttribute('download', 'Conector-DNIe-Suiza.exe');
     const btnResolver = screen.getByRole('button', { name: /Emitir Resolución Formal/i });
     expect(btnResolver).toBeDisabled();
   });

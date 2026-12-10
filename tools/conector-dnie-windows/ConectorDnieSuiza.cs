@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -13,7 +14,14 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
-using Microsoft.Win32;
+
+[assembly: AssemblyTitle("Conector DNIe — IESTP Suiza")]
+[assembly: AssemblyDescription("Servicio local de lectura y firma digital con DNI electrónico para el SIGD del IESTP Suiza")]
+[assembly: AssemblyCompany("Instituto de Educación Superior Tecnológico Público Suiza — Pucallpa")]
+[assembly: AssemblyProduct("SIGD IESTP Suiza — Conector DNIe")]
+[assembly: AssemblyCopyright("Copyright © 2026 IESTP Suiza - Pucallpa")]
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyFileVersion("2.0.0.0")]
 
 namespace SigdConectorDnie
 {
@@ -24,18 +32,13 @@ namespace SigdConectorDnie
         [STAThread]
         private static void Main()
         {
-            RunFromHost(null);
-        }
-
-        public static void RunFromHost(string hostScriptPath)
-        {
             bool createdNew;
             using (var mutex = new Mutex(true, MutexName, out createdNew))
             {
                 if (!createdNew)
                 {
                     MessageBox.Show(
-                        "El Conector DNIe SIGD ya se encuentra en ejecución en la bandeja del sistema (puerto 127.0.0.1:4789).",
+                        "El Conector DNIe SIGD ya se encuentra abierto en segundo plano (127.0.0.1:4789). Búsquelo en la barra de tareas o en los íconos ocultos del reloj.",
                         "SIGD IESTP Suiza — Conector DNIe",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information
@@ -50,11 +53,12 @@ namespace SigdConectorDnie
                 };
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                using (var app = new TrayBridgeContext(hostScriptPath))
+                using (var mainForm = new ConectorMainForm())
                 {
-                    Application.Run(app);
+                    Application.Run(mainForm);
                 }
             }
+            Environment.Exit(0);
         }
     }
 
@@ -79,23 +83,137 @@ namespace SigdConectorDnie
         }
     }
 
-    internal sealed class TrayBridgeContext : ApplicationContext
+    internal sealed class ConectorMainForm : Form
     {
-        private const string StartupRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        private const string StartupValueName = "SIGDConectorDNIe";
-
-        private static Control _uiHost;
-        private readonly string _hostScriptPath;
+        private static ConectorMainForm _instance;
         private readonly NotifyIcon _trayIcon;
-        private readonly ToolStripMenuItem _startupItem;
         private readonly BridgeHttpServer _server;
+        private readonly Label _lblEstadoServicio;
+        private readonly Label _lblEstadoLector;
+        private readonly Button _btnVerificar;
+        private readonly Icon _appIcon;
+        private readonly Image _logoImg;
 
-        public TrayBridgeContext(string hostScriptPath)
+        public ConectorMainForm()
         {
-            _hostScriptPath = hostScriptPath;
-            _uiHost = new Control();
-            _uiHost.CreateControl();
-            IntPtr _ = _uiHost.Handle;
+            _instance = this;
+            _appIcon = CargarIconoAplicacion();
+            _logoImg = CargarLogoEmbebido();
+
+            Text = "Conector DNIe — IESTP \"Suiza\"";
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            StartPosition = FormStartPosition.CenterScreen;
+            MaximizeBox = false;
+            MinimizeBox = true;
+            ShowInTaskbar = true;
+            ClientSize = new Size(430, 260);
+            BackColor = Color.White;
+            Font = new Font("Segoe UI", 9F);
+            if (_appIcon != null)
+            {
+                Icon = _appIcon;
+            }
+
+            if (_logoImg != null)
+            {
+                var picLogo = new PictureBox
+                {
+                    Image = _logoImg,
+                    SizeMode = PictureBoxSizeMode.Zoom,
+                    Location = new Point(22, 18),
+                    Size = new Size(44, 44),
+                    BackColor = Color.Transparent
+                };
+                Controls.Add(picLogo);
+            }
+
+            int titleLeft = _logoImg != null ? 78 : 22;
+            var lblTitulo = new Label
+            {
+                Text = "Conector DNIe — IESTP \"Suiza\"",
+                Font = new Font("Segoe UI", 11F, FontStyle.Bold),
+                ForeColor = Color.FromArgb(17, 17, 17),
+                Location = new Point(titleLeft, 20),
+                Size = new Size(ClientSize.Width - titleLeft - 20, 22)
+            };
+            Controls.Add(lblTitulo);
+
+            var lblSub = new Label
+            {
+                Text = "Servicio local de firma digital (127.0.0.1:4789)",
+                Font = new Font("Segoe UI", 8.5F),
+                ForeColor = Color.FromArgb(82, 82, 82),
+                Location = new Point(titleLeft, 44),
+                Size = new Size(ClientSize.Width - titleLeft - 20, 18)
+            };
+            Controls.Add(lblSub);
+
+            var cardPanel = new Panel
+            {
+                Location = new Point(22, 78),
+                Size = new Size(ClientSize.Width - 44, 76),
+                BackColor = Color.FromArgb(250, 250, 250),
+                BorderStyle = BorderStyle.FixedSingle
+            };
+
+            _lblEstadoServicio = new Label
+            {
+                Text = "Servicio local: Activo en 127.0.0.1:4789",
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                ForeColor = Color.FromArgb(17, 17, 17),
+                Location = new Point(12, 12),
+                Size = new Size(cardPanel.Width - 24, 20)
+            };
+            cardPanel.Controls.Add(_lblEstadoServicio);
+
+            _lblEstadoLector = new Label
+            {
+                Text = "Lector USB: Verificando dispositivo...",
+                Font = new Font("Segoe UI", 8.5F),
+                ForeColor = Color.FromArgb(82, 82, 82),
+                Location = new Point(12, 36),
+                Size = new Size(cardPanel.Width - 24, 30)
+            };
+            cardPanel.Controls.Add(_lblEstadoLector);
+            Controls.Add(cardPanel);
+
+            var lblNota = new Label
+            {
+                Text = "Mantenga esta ventana abierta o minimizada mientras firma en SIGD. Al cerrarla, el servicio se detiene por completo.",
+                Font = new Font("Segoe UI", 8.2F),
+                ForeColor = Color.FromArgb(82, 82, 82),
+                Location = new Point(22, 166),
+                Size = new Size(ClientSize.Width - 44, 34)
+            };
+            Controls.Add(lblNota);
+
+            _btnVerificar = new Button
+            {
+                Text = "Verificar lector",
+                Location = new Point(164, 212),
+                Size = new Size(118, 32),
+                BackColor = Color.White,
+                ForeColor = Color.FromArgb(17, 17, 17),
+                FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand
+            };
+            _btnVerificar.FlatAppearance.BorderColor = Color.FromArgb(212, 212, 216);
+            _btnVerificar.Click += delegate { ActualizarEstadoLectorAsync(true); };
+            Controls.Add(_btnVerificar);
+
+            var btnCerrar = new Button
+            {
+                Text = "Detener y cerrar",
+                Location = new Point(290, 212),
+                Size = new Size(118, 32),
+                BackColor = Color.FromArgb(24, 24, 27),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand
+            };
+            btnCerrar.FlatAppearance.BorderSize = 0;
+            btnCerrar.Click += delegate { Close(); };
+            Controls.Add(btnCerrar);
 
             _server = new BridgeHttpServer(4789);
             _server.Start();
@@ -104,186 +222,183 @@ namespace SigdConectorDnie
                 " desktop=" + SigdNative.GetCurrentDesktopName()
             );
 
-            ThreadPool.QueueUserWorkItem(delegate
-            {
-                try
-                {
-                    var sw = Stopwatch.StartNew();
-                    EstadoLectorPayload st = PcScBridgeService.ObtenerEstadoCacheado(false);
-                    ConectorLog.Write("warmup_estado=" + st.estado + " ms=" + sw.ElapsedMilliseconds);
-                }
-                catch { }
-            });
-
             var menu = new ContextMenuStrip();
-
-            var statusItem = new ToolStripMenuItem("SIGD IESTP Suiza — Activo (127.0.0.1:4789)");
+            var statusItem = new ToolStripMenuItem("Conector DNIe SIGD — Activo (127.0.0.1:4789)");
             statusItem.Enabled = false;
             menu.Items.Add(statusItem);
             menu.Items.Add(new ToolStripSeparator());
 
-            var probeItem = new ToolStripMenuItem("Probar lector DNIe ahora");
-            probeItem.Click += delegate { ProbarLectorYNotificar(); };
-            menu.Items.Add(probeItem);
+            var mostrarItem = new ToolStripMenuItem("Mostrar ventana");
+            mostrarItem.Click += delegate { RestaurarVentana(); };
+            menu.Items.Add(mostrarItem);
 
-            _startupItem = new ToolStripMenuItem("Iniciar automáticamente con Windows");
-            _startupItem.Checked = EsInicioAutomaticoActivo();
-            _startupItem.Click += delegate { AlternarInicioAutomatico(); };
-            menu.Items.Add(_startupItem);
+            var probeItem = new ToolStripMenuItem("Verificar lector DNIe");
+            probeItem.Click += delegate { ActualizarEstadoLectorAsync(true); };
+            menu.Items.Add(probeItem);
 
             menu.Items.Add(new ToolStripSeparator());
 
-            var exitItem = new ToolStripMenuItem("Salir");
-            exitItem.Click += delegate { Salir(); };
+            var exitItem = new ToolStripMenuItem("Detener y salir");
+            exitItem.Click += delegate { Close(); };
             menu.Items.Add(exitItem);
 
             _trayIcon = new NotifyIcon
             {
-                Icon = SystemIcons.Shield,
+                Icon = _appIcon ?? SystemIcons.Application,
                 Text = "SIGD IESTP Suiza — Conector DNIe (127.0.0.1:4789)",
                 ContextMenuStrip = menu,
                 Visible = true
             };
-            _trayIcon.DoubleClick += delegate { ProbarLectorYNotificar(); };
+            _trayIcon.DoubleClick += delegate { RestaurarVentana(); };
 
-            _trayIcon.ShowBalloonTip(
-                3500,
-                "Conector DNIe SIGD activo",
-                "Listo en segundo plano (127.0.0.1:4789). Ya puedes firmar con tu DNIe desde el navegador.",
-                ToolTipIcon.Info
-            );
-        }
-
-        private void ProbarLectorYNotificar()
-        {
-            ThreadPool.QueueUserWorkItem(delegate
+            Shown += delegate
             {
-                try
-                {
-                    EstadoLectorPayload estado = PcScBridgeService.ObtenerEstadoCacheado(true);
-                    ToolTipIcon icono = estado.estado == "CERTIFICADO_VALIDO"
-                        ? ToolTipIcon.Info
-                        : ToolTipIcon.Warning;
-                    _trayIcon.ShowBalloonTip(5000, "Estado del Lector DNIe", estado.mensaje, icono);
-                }
-                catch (Exception ex)
-                {
-                    _trayIcon.ShowBalloonTip(5000, "Error en Lector DNIe", ex.Message, ToolTipIcon.Error);
-                }
-            });
+                ActualizarEstadoLectorAsync(false);
+            };
         }
 
-        private static bool EsInicioAutomaticoActivo()
+        public static Icon CargarIconoAplicacion()
         {
             try
             {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(StartupRunKey, false))
+                return Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static Image CargarLogoEmbebido()
+        {
+            try
+            {
+                using (Stream st = Assembly.GetExecutingAssembly().GetManifestResourceStream("SigdConectorDnie.logo-suiza.png"))
                 {
-                    if (key == null) return false;
-                    object val = key.GetValue(StartupValueName);
-                    return val != null && !string.IsNullOrWhiteSpace(val.ToString());
+                    if (st == null) return null;
+                    using (var tmp = Image.FromStream(st))
+                    {
+                        return new Bitmap(tmp);
+                    }
                 }
             }
             catch
             {
-                return false;
+                return null;
             }
         }
 
-        private void AlternarInicioAutomatico()
+        private void RestaurarVentana()
         {
+            if (IsDisposed) return;
+            Show();
+            if (WindowState == FormWindowState.Minimized)
+            {
+                WindowState = FormWindowState.Normal;
+            }
+            BringToFront();
+            Activate();
+        }
+
+        private void ActualizarEstadoLectorAsync(bool forzarRelectura)
+        {
+            if (IsDisposed) return;
             try
             {
-                bool actualmenteActivo = EsInicioAutomaticoActivo();
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(StartupRunKey, true))
+                _btnVerificar.Enabled = false;
+                _lblEstadoLector.Text = "Lector USB: Consultando dispositivo...";
+            }
+            catch { }
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string textoEstado = "Lector USB: No se detectó lector conectado.";
+                try
                 {
-                    if (key == null) return;
-                    if (actualmenteActivo)
+                    var sw = Stopwatch.StartNew();
+                    EstadoLectorPayload st = PcScBridgeService.ObtenerEstadoCacheado(forzarRelectura);
+                    ConectorLog.Write("estado_lector=" + st.estado + " ms=" + sw.ElapsedMilliseconds);
+                    if (st.estado == "CERTIFICADO_VALIDO" && st.certificados != null && st.certificados.Count > 0)
                     {
-                        key.DeleteValue(StartupValueName, false);
-                        _startupItem.Checked = false;
+                        CertificadoBridgeDto cert0 = st.certificados[0];
+                        string nombre = string.IsNullOrEmpty(cert0.nombreCompleto)
+                            ? "Titular válido"
+                            : cert0.nombreCompleto;
+                        string dniPart = string.IsNullOrEmpty(cert0.dni)
+                            ? ""
+                            : " (DNI " + cert0.dni + ")";
+                        textoEstado = "DNIe listo: " + nombre + dniPart;
                     }
-                    else
+                    else if (st.estado == "LECTOR_PRESENTE_SIN_TARJETA")
                     {
-                        string startupCommand;
-                        if (!string.IsNullOrEmpty(_hostScriptPath) && File.Exists(_hostScriptPath))
-                        {
-                            string appDir = Path.Combine(
-                                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                "SIGD"
-                            );
-                            Directory.CreateDirectory(appDir);
-                            string cmdDest = Path.Combine(appDir, "Conector-DNIe-Suiza.cmd");
-                            if (!string.Equals(Path.GetFullPath(_hostScriptPath), Path.GetFullPath(cmdDest), StringComparison.OrdinalIgnoreCase))
-                            {
-                                File.Copy(_hostScriptPath, cmdDest, true);
-                            }
-
-                            string ps1Path = Path.Combine(appDir, "iniciar-conector.ps1");
-                            string ps1Body =
-                                "$p = '" + cmdDest.Replace("'", "''") + "'\r\n" +
-                                "$raw = [System.IO.File]::ReadAllText($p, [System.Text.Encoding]::UTF8)\r\n" +
-                                "$m = '###SIGD_' + 'CSHARP_START###'\r\n" +
-                                "$i = $raw.LastIndexOf($m)\r\n" +
-                                "$src = $raw.Substring($i + $m.Length).Trim()\r\n" +
-                                "Add-Type -TypeDefinition $src -ReferencedAssemblies @('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Security.dll','System.Web.Extensions.dll')\r\n" +
-                                "[SigdConectorDnie.Program]::RunFromHost($p)\r\n";
-                            File.WriteAllText(ps1Path, ps1Body, new UTF8Encoding(false));
-                            startupCommand = "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -STA -File \"" + ps1Path + "\"";
-                        }
-                        else
-                        {
-                            startupCommand = "\"" + Application.ExecutablePath + "\"";
-                        }
-
-                        key.SetValue(StartupValueName, startupCommand, RegistryValueKind.String);
-                        _startupItem.Checked = true;
+                        textoEstado = "Lector USB conectado — inserte su DNIe.";
+                    }
+                    else if (!string.IsNullOrEmpty(st.mensaje))
+                    {
+                        textoEstado = "Lector USB: " + st.mensaje;
                     }
                 }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(
-                    "No se pudo actualizar el inicio automático con Windows: " + ex.Message,
-                    "SIGD Conector DNIe",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning
-                );
-            }
+                catch (Exception ex)
+                {
+                    textoEstado = "Error al consultar lector: " + ex.Message;
+                }
+
+                try
+                {
+                    if (!IsDisposed && IsHandleCreated)
+                    {
+                        BeginInvoke((MethodInvoker)delegate
+                        {
+                            if (!IsDisposed)
+                            {
+                                _lblEstadoLector.Text = textoEstado;
+                                _btnVerificar.Enabled = true;
+                            }
+                        });
+                    }
+                }
+                catch { }
+            });
         }
 
         public static T InvokeOnUiThread<T>(Func<T> fn)
         {
-            Control host = _uiHost;
-            if (host != null && !host.IsDisposed && host.InvokeRequired)
+            ConectorMainForm host = _instance;
+            if (host != null && !host.IsDisposed && host.IsHandleCreated && host.InvokeRequired)
             {
                 return (T)host.Invoke(fn);
             }
             return fn();
         }
 
-        private void Salir()
+        protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            _server.Stop();
-            _trayIcon.Visible = false;
-            _trayIcon.Dispose();
-            if (_uiHost != null)
+            ConectorLog.Write("bridge_stopping reason=" + e.CloseReason);
+            try { _server.Stop(); } catch { }
+            if (_trayIcon != null)
             {
-                _uiHost.Dispose();
-                _uiHost = null;
+                _trayIcon.Visible = false;
             }
-            ExitThread();
+            base.OnFormClosing(e);
         }
 
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
-                _server.Stop();
+                try { _server.Stop(); } catch { }
                 if (_trayIcon != null)
                 {
                     _trayIcon.Visible = false;
                     _trayIcon.Dispose();
+                }
+                if (_logoImg != null)
+                {
+                    _logoImg.Dispose();
+                }
+                if (_appIcon != null)
+                {
+                    _appIcon.Dispose();
                 }
             }
             base.Dispose(disposing);
@@ -1889,6 +2004,11 @@ namespace SigdConectorDnie
                 Height = intentosRestantes.HasValue ? 235 : 215;
                 Font = new Font("Segoe UI", 9.5F);
                 BackColor = Color.White;
+                var appIcon = ConectorMainForm.CargarIconoAplicacion();
+                if (appIcon != null)
+                {
+                    Icon = appIcon;
+                }
 
                 var lblTitulo = new Label
                 {
@@ -1898,7 +2018,7 @@ namespace SigdConectorDnie
                     Height = 22,
                     Text = "Ingrese el PIN de Firma de su DNIe",
                     Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
-                    ForeColor = Color.FromArgb(15, 23, 42)
+                    ForeColor = Color.FromArgb(17, 17, 17)
                 };
 
                 string sub = titular + (!string.IsNullOrEmpty(dni) ? " · DNI " + dni : "");
@@ -1914,7 +2034,7 @@ namespace SigdConectorDnie
                     Width = 365,
                     Height = intentosRestantes.HasValue ? 38 : 22,
                     Text = sub,
-                    ForeColor = Color.FromArgb(71, 85, 105)
+                    ForeColor = Color.FromArgb(82, 82, 82)
                 };
 
                 _txtPin = new TextBox
@@ -1946,7 +2066,7 @@ namespace SigdConectorDnie
                     Width = 87,
                     Height = 32,
                     DialogResult = DialogResult.OK,
-                    BackColor = Color.FromArgb(15, 23, 42),
+                    BackColor = Color.FromArgb(24, 24, 27),
                     ForeColor = Color.White,
                     FlatStyle = FlatStyle.Flat
                 };
@@ -2031,7 +2151,7 @@ namespace SigdConectorDnie
             ConectorLog.Write("pin_dialog_open dni=" + (dni ?? ""));
             var swDlg = Stopwatch.StartNew();
 
-            byte[] pinResult = TrayBridgeContext.InvokeOnUiThread(delegate
+            byte[] pinResult = ConectorMainForm.InvokeOnUiThread(delegate
             {
                 using (var dlg = new PinFirmaDialog(titularUi, dni, intentosRestantes))
                 {
