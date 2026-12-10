@@ -212,6 +212,7 @@ export function crearControladorRutaDoc(
             return {
               idDocumento: d.id_documento,
               nombreArchivo: d.nombre_archivo,
+              s3Key: d.s3_key ?? undefined,
               tamanoBytes: Number(d.tamano_bytes),
               mimeType: d.mime_type,
               sha256: d.sha256 ? d.sha256.trim() : null,

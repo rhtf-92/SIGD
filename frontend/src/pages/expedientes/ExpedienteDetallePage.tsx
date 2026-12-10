@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useExpedienteTimeline } from "../../hooks/useExpedienteTimeline";
@@ -181,6 +181,9 @@ export default function ExpedienteDetallePage() {
   const [verDatosSolicitante, setVerDatosSolicitante] = useState(false);
   const [expandirShaDoc, setExpandirShaDoc] = useState<Record<string, boolean>>({});
   const [copiadoId, setCopiadoId] = useState<string | null>(null);
+  const [subiendoEntregable, setSubiendoEntregable] = useState(false);
+  const [errorEntregable, setErrorEntregable] = useState<string | null>(null);
+  const entregableInputRef = useRef<HTMLInputElement>(null);
 
   // Manejador tecla Escape para cerrar modales
   useEffect(() => {
@@ -247,6 +250,49 @@ export default function ExpedienteDetallePage() {
     }
   };
 
+  const handleSubirEntregableEscaneado = async (file: File | null) => {
+    if (!id || !file) return;
+    setErrorEntregable(null);
+    const esPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    if (!esPdf) {
+      setErrorEntregable("Solo se admiten archivos PDF para el documento oficial escaneado.");
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      setErrorEntregable("El archivo PDF escaneado supera el límite de 15 MB.");
+      return;
+    }
+    setSubiendoEntregable(true);
+    try {
+      const b64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === "string") resolve(reader.result);
+          else reject(new Error("No se pudo leer el archivo PDF."));
+        };
+        reader.onerror = () => reject(new Error("Error al leer el archivo seleccionado."));
+        reader.readAsDataURL(file);
+      });
+      await apiClient.post(`/api/v1/expedientes/${encodeURIComponent(id)}/entregable-escaneado`, {
+        pdf_escaneado_b64: b64,
+        nombre_archivo: file.name,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["rutadoc", id] });
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } }; message?: string };
+      setErrorEntregable(
+        apiErr?.response?.data?.message ||
+          apiErr?.message ||
+          "No se pudo adjuntar el documento oficial escaneado."
+      );
+    } finally {
+      setSubiendoEntregable(false);
+      if (entregableInputRef.current) {
+        entregableInputRef.current.value = "";
+      }
+    }
+  };
+
   // 1. Endpoint consolidado: 1 solo request HTTP (/resumen) alimenta la vista inicial
   const queryClient = useQueryClient();
   const resumen = useQuery({
@@ -305,6 +351,16 @@ export default function ExpedienteDetallePage() {
           );
     if (lista.length === 0) return null;
     return [...lista].sort((a, b) => Date.parse(b.creadoEn) - Date.parse(a.creadoEn))[0];
+  }, [documentosAdjuntos]);
+  const documentoEntregableEscaneado = useMemo(() => {
+    if (!documentosAdjuntos.length) return null;
+    const candidatos = documentosAdjuntos.filter(
+      (d) =>
+        Boolean(d.s3Key && (d.s3Key.startsWith("entregables/") || d.s3Key.includes("certificados-escaneados/"))) ||
+        /Escaneado/i.test(d.nombreArchivo)
+    );
+    if (candidatos.length === 0) return null;
+    return [...candidatos].sort((a, b) => Date.parse(b.creadoEn) - Date.parse(a.creadoEn))[0];
   }, [documentosAdjuntos]);
   const solicitanteResumen: SolicitanteResumenDto | null = usaResumen ? (resumen.data?.solicitanteResumen ?? null) : null;
   const tupaResumen = usaResumen ? (resumen.data?.tupaResumen ?? null) : null;
@@ -2410,6 +2466,44 @@ export default function ExpedienteDetallePage() {
                             ? "Abriendo PDF..."
                             : "📄 Ver documento firmado (PDF)"}
                         </button>
+                      )}
+                      {documentoEntregableEscaneado && (
+                        <button
+                          type="button"
+                          onClick={() => void handleVerPdf(documentoEntregableEscaneado)}
+                          disabled={cargandoAccionDoc?.id === documentoEntregableEscaneado.idDocumento}
+                          className="shrink-0 rounded-xl border border-emerald-700 bg-white px-4 py-2.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100 transition shadow-xs disabled:opacity-50"
+                        >
+                          {cargandoAccionDoc?.id === documentoEntregableEscaneado.idDocumento &&
+                          cargandoAccionDoc.tipo === "preview"
+                            ? "Abriendo..."
+                            : "📄 Ver documento entregado (PDF)"}
+                        </button>
+                      )}
+                      {esContextoInstitucional &&
+                        !esTitular &&
+                        usuario?.rol &&
+                        ["DIRECTOR", "SECRETARIO", "MESA_PARTES", "ADMINISTRADOR"].includes(usuario.rol) && (
+                          <>
+                            <input
+                              ref={entregableInputRef}
+                              type="file"
+                              accept="application/pdf"
+                              className="hidden"
+                              onChange={(e) => void handleSubirEntregableEscaneado(e.target.files?.[0] ?? null)}
+                            />
+                            <button
+                              type="button"
+                              disabled={subiendoEntregable}
+                              onClick={() => entregableInputRef.current?.click()}
+                              className="shrink-0 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition disabled:opacity-50"
+                            >
+                              {subiendoEntregable ? "Subiendo PDF..." : "📎 Adjuntar documento escaneado (PDF)"}
+                            </button>
+                          </>
+                        )}
+                      {errorEntregable && (
+                        <span className="text-[11px] font-medium text-rose-700">{errorEntregable}</span>
                       )}
                       {esAccionVisible("archivar") && (puedeArchivar || Boolean(capacidadesBackend?.archivar?.prevalidacion)) && (
                         <button

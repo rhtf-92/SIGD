@@ -1,6 +1,9 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import type { Pool, PoolClient } from 'pg';
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { documentoStorageService } from '../../core/storage/documento-storage.service.js';
+import { decodificarValidarPdfEscaneadoB64 } from '../../shared/utils/pdfEscaneado.util.js';
 import {
   DerivarExpedienteSchema,
   RecepcionarExpedienteSchema,
@@ -4033,6 +4036,21 @@ export function crearRouterDerivaciones(
         );
 
         const firma = firmaRes.rows[0];
+        const entregableRes = await cliente.query<{
+          documento_id: string;
+          nombre_archivo: string;
+          s3_key: string;
+        }>(
+          `SELECT documento_adjunto_id::text AS documento_id, nombre_archivo, s3_key
+             FROM sigd_doc.documento_adjunto
+            WHERE (expediente_tra_id = $1::uuid OR expediente_id = $1::uuid)
+              AND (s3_key LIKE 'entregables/%' OR s3_key LIKE 'resoluciones/certificados-escaneados/%')
+            ORDER BY creado_en DESC
+            LIMIT 1`,
+          [expedienteId],
+        );
+        const entregable = entregableRes.rows[0];
+        const documentoEntrega = entregable ?? firma;
         const cvd = firma?.cvd || 'CVD-2026-OFICIAL';
         const frontendBase = obtenerUrlBasePublica('http://localhost:5173');
         const trackingUrl = `${frontendBase}/consulta/${encodeURIComponent(exp.codigo_expediente)}`;
@@ -4071,13 +4089,13 @@ export function crearRouterDerivaciones(
             cut: exp.codigo_expediente,
             persona_id: exp.solicitante_id,
             expediente_id: expedienteId,
-            documento_id: firma?.documento_id ?? null,
+            documento_id: documentoEntrega?.documento_id ?? null,
             cvd,
             asunto: `Notificación y Entrega Oficial: ${exp.codigo_expediente} — ${exp.asunto}`,
             tipo_acto: 'RESOLUCION',
             subtipo: 'ATENDIDO_NOTIFICADO',
             resultado_resumen: `Documento oficial notificado y entregado formalmente al solicitante (${exp.nombre_solicitante}) por Mesa de Partes.`,
-            documento_url: firma?.s3_key ?? null,
+            documento_url: documentoEntrega?.s3_key ?? null,
             identidad: {
               expediente_id: expedienteId,
               codigo_expediente: exp.codigo_expediente,
@@ -4182,6 +4200,124 @@ export function crearRouterDerivaciones(
 
   router.post('/:id/notificar-entrega', handlerNotificarEntrega);
   router.post('/:id/notificar-usuario', handlerNotificarEntrega);
+
+  const EntregableEscaneadoSchema = z.object({
+    pdf_escaneado_b64: z.string().trim().min(100, 'pdf_escaneado_b64 debe contener un PDF escaneado válido en Base64.'),
+    nombre_archivo: z.string().trim().min(3).max(200).optional(),
+    descripcion: z.string().trim().max(500).optional(),
+  });
+
+  router.post('/:id/entregable-escaneado', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const expedienteId = z.string().uuid().parse(req.params.id);
+      const actor = await resolverActor(req);
+      if (!actor) {
+        throw new UnauthorizedError({ detail: 'Autenticación requerida para adjuntar documentos oficiales escaneados.' });
+      }
+      validarActorNoAdministradoNiPersonal(
+        req,
+        actor,
+        'En contexto personal no puede adjuntar documentos oficiales institucionales.',
+        'Los administrados externos no pueden adjuntar entregables oficiales.',
+      );
+
+      const tieneRolAutorizado = actor.roles.some((r) =>
+        ['DIRECTOR', 'SECRETARIO', 'ESPECIALISTA', 'MESA_PARTES', 'ADMINISTRADOR'].includes(r),
+      );
+      if (!tieneRolAutorizado) {
+        throw new ForbiddenError({
+          code: 'ROL_NO_AUTORIZADO_ENTREGABLE',
+          message: 'No posee permisos institucionales para adjuntar el documento oficial escaneado.',
+        });
+      }
+
+      const bodyParsed = EntregableEscaneadoSchema.safeParse(req.body ?? {});
+      if (!bodyParsed.success) {
+        throw new ValidationError({
+          message: bodyParsed.error.issues[0]?.message || 'Datos inválidos para documento oficial escaneado.',
+          invalidParams: bodyParsed.error.issues.map((i) => ({
+            name: i.path.join('.') || 'body',
+            reason: i.message,
+          })),
+        });
+      }
+
+      const pdfValidado = decodificarValidarPdfEscaneadoB64(bodyParsed.data.pdf_escaneado_b64, 'pdf_escaneado_b64');
+
+      const expRes = await pool.query<{ expediente_id: string; codigo_expediente: string }>(
+        `SELECT expediente_id::text, codigo_expediente
+           FROM sigd_tra.expediente
+          WHERE expediente_id = $1::uuid
+          LIMIT 1`,
+        [expedienteId],
+      );
+      if (expRes.rowCount === 0) {
+        throw new NotFoundError({ detail: 'Expediente no encontrado.' });
+      }
+      const exp = expRes.rows[0];
+
+      const rawNombre = (bodyParsed.data.nombre_archivo ?? `Documento_Oficial_Escaneado_${exp.codigo_expediente}.pdf`).trim();
+      const baseLimpio = rawNombre.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^_+|_+$/g, '') || `Documento_Oficial_${exp.codigo_expediente}`;
+      const nombreArchivo = baseLimpio.toLowerCase().endsWith('.pdf') ? baseLimpio : `${baseLimpio}.pdf`;
+
+      const documentoId = randomUUID();
+      const s3KeyDestino = `entregables/${expedienteId}/${documentoId}.pdf`;
+      const subido = await documentoStorageService.subirDocumentoPdf({
+        s3Key: s3KeyDestino,
+        buffer: pdfValidado.buffer,
+      });
+
+      const resTipo = await pool.query<{ tipo_documental_id: string }>(
+        `SELECT tipo_documental_id::text
+           FROM sigd_doc.tipo_documento
+          WHERE vigente = true
+          ORDER BY CASE WHEN codigo IN ('CERT', 'CERT_ESTUDIOS', 'CONSTANCIA', 'RD', 'RES') THEN 0 ELSE 1 END,
+                   nombre ASC
+          LIMIT 1`,
+      );
+      const tipoDocumentalId = resTipo.rows[0]?.tipo_documental_id ?? 'a373f0c7-8d3e-4328-aec1-78409b539131';
+
+      await pool.query(
+        `INSERT INTO sigd_doc.documento_adjunto (
+           documento_adjunto_id,
+           expediente_tra_id,
+           tipo_documental_id,
+           nombre_archivo,
+           s3_bucket,
+           s3_key,
+           sha256,
+           tamano_bytes,
+           mime_type,
+           subido_por,
+           id_requisito
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, 'application/pdf', $9::uuid, NULL
+         )`,
+        [
+          documentoId,
+          expedienteId,
+          tipoDocumentalId,
+          nombreArchivo,
+          subido.s3Bucket,
+          subido.s3Key,
+          subido.sha256,
+          subido.tamanoBytes,
+          actor.id,
+        ],
+      );
+
+      res.status(201).json({
+        ok: true,
+        documentoId,
+        nombreArchivo,
+        s3Key: subido.s3Key,
+        sha256: subido.sha256,
+        tamanoBytes: subido.tamanoBytes,
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
 
   async function construirActorOperativoSuiza(req: Request) {
     const actor = await resolverActor(req);

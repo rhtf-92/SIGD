@@ -118,11 +118,13 @@ export default function CentroIdiomasFlujoPanel({
   const [resumenCert, setResumenCert] = useState("Certificado emitido por Subdirección Académica");
   const [motivoNsp, setMotivoNsp] = useState("Declaratoria de improcedencia por inasistencia injustificada (NSP).");
 
-  // Paso 6: Dirección V/B y Firma Digital con Certificado Institucional
+  // Paso 6: Dirección V/B y Firma Digital o PDF Escaneado
   const [vistoBuenoDir, setVistoBuenoDir] = useState(true);
   const [canalDir, setCanalDir] = useState<"DIGITAL" | "PRESENCIAL" | "">("");
   const [resumenDir, setResumenDir] = useState("Visto Bueno y emisión del Certificado de Inglés aprobados por Dirección General");
   const [passwordDir, setPasswordDir] = useState("");
+  const [pdfEscaneadoB64, setPdfEscaneadoB64] = useState<string | null>(null);
+  const [pdfEscaneadoNombre, setPdfEscaneadoNombre] = useState<string | null>(null);
 
   // Paso 7: Entrega / Notificación
   const [dniReceptor, setDniReceptor] = useState("");
@@ -916,8 +918,8 @@ export default function CentroIdiomasFlujoPanel({
                   setErrorAccion("Debe marcar el Visto Bueno (V/B) para aprobar la emisión.");
                   return;
                 }
-                if (!flujo.firmaDigitalCvd && !passwordDir.trim()) {
-                  setErrorAccion("Ingresa tu contraseña de sesión para autorizar la firma digital institucional.");
+                if (!flujo.firmaDigitalCvd && !passwordDir.trim() && !pdfEscaneadoB64) {
+                  setErrorAccion("Ingresa tu contraseña de sesión para firmar o adjunta el Certificado de Inglés escaneado en PDF.");
                   return;
                 }
                 setErrorAccion(null);
@@ -927,7 +929,7 @@ export default function CentroIdiomasFlujoPanel({
                   let docFirmadoId = flujo.firmaDigitalDocumentoId || undefined;
                   let cvdFirmado = flujo.firmaDigitalCvd || undefined;
 
-                  if (!cvdFirmado) {
+                  if (!cvdFirmado && !pdfEscaneadoB64) {
                     const resFirma = await apiClient.post<{
                       ok: boolean;
                       documentoId: string;
@@ -950,10 +952,18 @@ export default function CentroIdiomasFlujoPanel({
                         resumenDir.trim() || "Visto Bueno y emisión del Certificado de Inglés aprobados por Dirección General",
                       ...(docFirmadoId ? { documento_firmado_id: docFirmadoId } : {}),
                       ...(cvdFirmado ? { cvd: cvdFirmado } : {}),
+                      ...(pdfEscaneadoB64
+                        ? {
+                            pdf_escaneado_b64: pdfEscaneadoB64,
+                            ...(pdfEscaneadoNombre ? { nombre_archivo: pdfEscaneadoNombre } : {}),
+                          }
+                        : {}),
                     }
                   );
 
-                  setMensajeOk("Visto Bueno y Certificado firmado digitalmente por Dirección General.");
+                  setPdfEscaneadoB64(null);
+                  setPdfEscaneadoNombre(null);
+                  setMensajeOk("Visto Bueno y Certificado oficial registrados por Dirección General.");
                   await queryClient.invalidateQueries({ queryKey: ["rutadoc", expedienteId, "flujo-certificado"] });
                   await queryClient.invalidateQueries({ queryKey: ["rutadoc", expedienteId, "resumen"] });
                   await queryClient.invalidateQueries({ queryKey: ["rutadoc", expedienteId] });
@@ -961,7 +971,7 @@ export default function CentroIdiomasFlujoPanel({
                   setErrorAccion(
                     err?.response?.data?.message ||
                       err?.response?.data?.detail ||
-                      "No se pudo firmar y emitir el certificado en Dirección."
+                      "No se pudo visar y emitir el certificado en Dirección."
                   );
                 } finally {
                   setEnviando(false);
@@ -971,10 +981,10 @@ export default function CentroIdiomasFlujoPanel({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-bold text-slate-900 uppercase">
-                  Paso 6 — Visto Bueno y Firma Digital (Dirección General)
+                  Paso 6 — Visto Bueno y Emisión Final (Dirección General)
                 </h3>
                 <span className="rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                  Certificado Institucional
+                  Certificado Institucional / Escaneado
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-4">
@@ -997,18 +1007,57 @@ export default function CentroIdiomasFlujoPanel({
                 </select>
               </div>
               {!flujo.firmaDigitalCvd && (
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Contraseña de sesión para autorizar la firma digital
-                  </label>
-                  <input
-                    type="password"
-                    value={passwordDir}
-                    onChange={(e) => setPasswordDir(e.target.value)}
-                    placeholder="Ingresa tu contraseña de SIGD"
-                    autoComplete="current-password"
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-                  />
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Adjuntar Certificado de Inglés escaneado (PDF con firma y sello físico)
+                    </label>
+                    <input
+                      type="file"
+                      accept="application/pdf"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) {
+                          setPdfEscaneadoB64(null);
+                          setPdfEscaneadoNombre(null);
+                          return;
+                        }
+                        if (f.size > 15 * 1024 * 1024) {
+                          setErrorAccion("El archivo PDF escaneado supera los 15 MB.");
+                          return;
+                        }
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          if (typeof reader.result === "string") {
+                            setPdfEscaneadoB64(reader.result);
+                            setPdfEscaneadoNombre(f.name);
+                          }
+                        };
+                        reader.readAsDataURL(f);
+                      }}
+                      className="block w-full text-[11px] text-slate-700 file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1 file:text-xs file:font-semibold file:text-slate-700 hover:file:bg-slate-100"
+                    />
+                    {pdfEscaneadoNombre && (
+                      <p className="mt-1 text-[11px] text-emerald-800">
+                        Certificado escaneado listo: <strong>{pdfEscaneadoNombre}</strong>
+                      </p>
+                    )}
+                  </div>
+                  {!pdfEscaneadoB64 && (
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        O ingresa tu contraseña de sesión para autorizar la firma digital
+                      </label>
+                      <input
+                        type="password"
+                        value={passwordDir}
+                        onChange={(e) => setPasswordDir(e.target.value)}
+                        placeholder="Ingresa tu contraseña de SIGD"
+                        autoComplete="current-password"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                      />
+                    </div>
+                  )}
                 </div>
               )}
               <input
@@ -1019,10 +1068,10 @@ export default function CentroIdiomasFlujoPanel({
               />
               <button
                 type="submit"
-                disabled={enviando || !vistoBuenoDir || (!flujo.firmaDigitalCvd && !passwordDir.trim())}
+                disabled={enviando || !vistoBuenoDir || (!flujo.firmaDigitalCvd && !passwordDir.trim() && !pdfEscaneadoB64)}
                 className="rounded-lg bg-emerald-700 px-4 py-2 font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
               >
-                {enviando ? "Firmando y emitiendo..." : "Otorgar V/B y Firmar Certificado"}
+                {enviando ? "Procesando emisión..." : "Otorgar V/B y Emitir Certificado"}
               </button>
             </form>
           )}

@@ -1005,12 +1005,12 @@ export async function estamparSelloFirmaDigitalModernoPdf(
   const dividerX = cardX + Math.round(cardW * 0.675);
 
   const colorBlanco = rgb(1, 1, 1);
-  const colorNavy = rgb(0.08, 0.22, 0.39);
-  const colorEsmeralda = rgb(0.04, 0.45, 0.28);
-  const colorOscuro = rgb(0.07, 0.11, 0.17);
-  const colorSlate = rgb(0.24, 0.29, 0.37);
-  const colorMuted = rgb(0.36, 0.42, 0.50);
-  const colorDivider = rgb(0.86, 0.89, 0.92);
+  const colorTitulo = rgb(0.05, 0.05, 0.05);
+  const colorBadge = rgb(0.24, 0.24, 0.24);
+  const colorOscuro = rgb(0, 0, 0);
+  const colorSlate = rgb(0.22, 0.22, 0.22);
+  const colorMuted = rgb(0.40, 0.40, 0.40);
+  const colorDivider = rgb(0.78, 0.78, 0.78);
 
   // Máscara blanca pura sin bordes ni fondo gris para limpiar cualquier texto pre-firma sobre la hoja blanca
   ultima.drawRectangle({
@@ -1050,7 +1050,7 @@ export async function estamparSelloFirmaDigitalModernoPdf(
     y: cardY + 58,
     size: 6.8,
     font: fontBold,
-    color: colorNavy,
+    color: colorTitulo,
   });
 
   const etiquetaModalidad =
@@ -1061,7 +1061,7 @@ export async function estamparSelloFirmaDigitalModernoPdf(
     y: cardY + 58,
     size: 6.2,
     font: fontBold,
-    color: colorEsmeralda,
+    color: colorBadge,
   });
 
   const nombreLimpio = limpiarNombreFirmanteDisplay(opts.firmanteNombre || 'FUNCIONARIO AUTORIZADO');
@@ -1154,7 +1154,7 @@ export async function estamparSelloFirmaDigitalModernoPdf(
     y: cardY + 56,
     size: 6.2,
     font: fontBold,
-    color: colorNavy,
+    color: colorTitulo,
   });
   const lineasCvd = envolverLineasPdf(opts.cvd, fontBold, 5.9, maxRightW);
   let yCvd = cardY + 45;

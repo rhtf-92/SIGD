@@ -1350,7 +1350,7 @@ export class A4GeneratorService {
       A4_PUNTOS.ancho - MARGEN_PUNTOS,
       y,
       0.85,
-      rgb(0.16, 0.24, 0.36),
+      rgb(0.1, 0.1, 0.1),
     );
 
     y -= 18;
@@ -1358,7 +1358,7 @@ export class A4GeneratorService {
       centrar(membrete.tipoDocumento, "negrita", 11.5, COLOR_TEXTO);
     }
     if (membrete.numeroDocumento !== undefined) {
-      centrar(membrete.numeroDocumento, "negrita", 10.5, rgb(0.14, 0.22, 0.34));
+      centrar(membrete.numeroDocumento, "negrita", 10.5, COLOR_TEXTO);
     }
   }
 

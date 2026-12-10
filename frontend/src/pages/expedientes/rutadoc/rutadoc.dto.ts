@@ -153,6 +153,7 @@ export type Sla = z.infer<typeof slaSchema>;
 export const documentoAdjuntoSchema = z.object({
   idDocumento: uuid,
   nombreArchivo: z.string(),
+  s3Key: z.string().nullable().optional(),
   tamanoBytes: z.number().int().nonnegative(),
   mimeType: z.string(),
   sha256: z.string().nullable(),

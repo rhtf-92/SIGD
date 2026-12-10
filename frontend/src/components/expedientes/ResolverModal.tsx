@@ -63,6 +63,10 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
   const [abriendoPdf, setAbriendoPdf] = useState(false);
   const [errorPdf, setErrorPdf] = useState<string | null>(null);
   const [urlPdfFallback, setUrlPdfFallback] = useState<string | null>(null);
+  const [entregablePdfB64, setEntregablePdfB64] = useState<string | null>(null);
+  const [entregablePdfNombre, setEntregablePdfNombre] = useState<string | null>(null);
+  const [subiendoEntregable, setSubiendoEntregable] = useState(false);
+  const [errorEntregable, setErrorEntregable] = useState<string | null>(null);
 
   const resumenRef = useRef<HTMLTextAreaElement>(null);
   const preparacionCreadaEnRef = useRef<number>(0);
@@ -238,14 +242,63 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
     }
   }
 
+  function handleSeleccionarEntregable(file: File | null) {
+    setErrorEntregable(null);
+    if (!file) {
+      setEntregablePdfB64(null);
+      setEntregablePdfNombre(null);
+      return;
+    }
+    const esPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    if (!esPdf) {
+      setErrorEntregable("Solo se admiten archivos PDF para el documento oficial escaneado.");
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      setErrorEntregable("El archivo PDF escaneado supera el límite de 15 MB.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setEntregablePdfB64(reader.result);
+        setEntregablePdfNombre(file.name);
+      }
+    };
+    reader.onerror = () => {
+      setErrorEntregable("No se pudo leer el archivo PDF seleccionado.");
+    };
+    reader.readAsDataURL(file);
+  }
+
   // 3. Resolución formal post-firma
-  function enviar(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (formulario.pending || !registroFirma) return;
+  async function procesarEnvio() {
+    if (formulario.pending || subiendoEntregable || !registroFirma) return;
 
     if (!resumenValido) {
       resumenRef.current?.focus();
       return;
+    }
+
+    setErrorEntregable(null);
+    if (entregablePdfB64) {
+      setSubiendoEntregable(true);
+      try {
+        await apiClient.post(`/api/v1/expedientes/${encodeURIComponent(expediente.id)}/entregable-escaneado`, {
+          pdf_escaneado_b64: entregablePdfB64,
+          nombre_archivo: entregablePdfNombre || undefined,
+        });
+      } catch (err: unknown) {
+        const apiErr = err as { response?: { data?: { message?: string } }; message?: string };
+        setErrorEntregable(
+          apiErr?.response?.data?.message ||
+            apiErr?.message ||
+            "No se pudo subir el documento oficial escaneado."
+        );
+        setSubiendoEntregable(false);
+        return;
+      }
+      setSubiendoEntregable(false);
     }
 
     const payload: SolicitudResolver = {
@@ -260,8 +313,15 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
       setObservacionInterna("");
       setRegistroFirma(null);
       setPreparacion(null);
+      setEntregablePdfB64(null);
+      setEntregablePdfNombre(null);
       onClose();
     });
+  }
+
+  function enviar(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void procesarEnvio();
   }
 
   const certActivo = estadoDisp?.certificados?.[0];
@@ -579,6 +639,39 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
 
         {/* FORMULARIO DE RESOLUCIÓN FINAL (HABILITADO SOLO TRAS FIRMA VÁLIDA) */}
         <form noValidate onSubmit={enviar} className="space-y-4 pt-1">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1.5 text-xs">
+            <label htmlFor={`${id}-entregable`} className="block font-bold text-slate-800">
+              Documento oficial escaneado para entregar (opcional — certificados con firma y sello físico)
+            </label>
+            <p className="text-[11px] text-slate-600">
+              Si el trámite requiere entregar un certificado o constancia física escaneada con sellos y firmas manuscritas, adjúntelo aquí en formato PDF.
+            </p>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <input
+                id={`${id}-entregable`}
+                type="file"
+                accept="application/pdf"
+                onChange={(e) => handleSeleccionarEntregable(e.target.files?.[0] ?? null)}
+                className="block w-full text-[11px] text-slate-700 file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1 file:text-xs file:font-semibold file:text-slate-700 hover:file:bg-slate-100"
+              />
+              {entregablePdfNombre && (
+                <div className="flex items-center gap-2 text-[11px] text-slate-700">
+                  <span>Seleccionado: <strong>{entregablePdfNombre}</strong></span>
+                  <button
+                    type="button"
+                    onClick={() => handleSeleccionarEntregable(null)}
+                    className="text-rose-700 underline hover:text-rose-900"
+                  >
+                    Quitar
+                  </button>
+                </div>
+              )}
+            </div>
+            {errorEntregable && (
+              <p className="text-[11px] font-medium text-rose-700">{errorEntregable}</p>
+            )}
+          </div>
+
           <div>
             <label htmlFor={`${id}-resumen`} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
               Resumen de la resolución (obligatorio)

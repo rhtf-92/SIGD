@@ -49,10 +49,10 @@ export class CvdStampService {
     const tieneZonaFirmaReservada = Boolean(matchSignY);
     const signYRaw = matchSignY ? Number(matchSignY[1]) : 110;
 
-    const colorMuted = rgb(0.42, 0.47, 0.54);
-    const colorNavy = rgb(0.08, 0.22, 0.39);
-    const colorTexto = rgb(0.14, 0.19, 0.26);
-    const colorDivider = rgb(0.86, 0.89, 0.92);
+    const colorMuted = rgb(0.42, 0.42, 0.42);
+    const colorNavy = rgb(0.08, 0.08, 0.08);
+    const colorTexto = rgb(0.25, 0.25, 0.25);
+    const colorDivider = rgb(0.78, 0.78, 0.78);
 
     for (let i = 0; i < paginas.length; i += 1) {
       const pagina = paginas[i];
