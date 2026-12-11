@@ -1,6 +1,6 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { ModalAccionProps, ResultadoArchivado, SolicitudArchivado } from "../../types/expedienteActions";
-import type { CondicionPrevalidacionArchivoDto, PrevalidacionArchivoDto } from "../../pages/expedientes/rutadoc/rutadoc.service";
+import { rutaDoc, type CondicionPrevalidacionArchivoDto, type PrevalidacionArchivoDto } from "../../pages/expedientes/rutadoc/rutadoc.service";
 import type { DocumentoExpedienteResumenDto, ReglaActuacionRutaDocDto } from "../../services/motorDocumental.service";
 import { useFormularioExpediente } from "../../hooks/useFormularioExpediente";
 import AccionModal from "./AccionModal";
@@ -116,6 +116,22 @@ function FormularioArchivado({
   const cajaRef = useRef<HTMLInputElement>(null);
   const confirmacionRef = useRef<HTMLInputElement>(null);
   const formulario = useFormularioExpediente(accion);
+  const [sugerenciaAuto, setSugerenciaAuto] = useState<Awaited<ReturnType<typeof rutaDoc.archivoSugerido>> | null>(null);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    void rutaDoc
+      .archivoSugerido(expediente.id, ctrl.signal)
+      .then((sug) => {
+        setSugerenciaAuto(sug);
+        if (sug.estante) setEstante(sug.estante);
+        if (sug.balda) setBalda(sug.balda);
+        if (sug.caja) setCaja(sug.caja);
+        if (sug.observaciones) setObservaciones(sug.observaciones);
+      })
+      .catch(() => undefined);
+    return () => ctrl.abort();
+  }, [expediente.id]);
 
   const tiposReglaArchivar = reglasSustento
     .filter((r) => r.modo_sustento !== "NO_REQUIERE")
@@ -210,11 +226,20 @@ function FormularioArchivado({
       pending={formulario.pending}
       onClose={cerrar}
     >
-      <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900 mb-3">
-        <p className="font-semibold mb-1">Cierre de Ciclo Institucional:</p>
-        <p>
-          Esta acción cierra el trámite y transiciona el expediente al estado terminal <strong>ARCHIVADO</strong>. Solo procede cuando se cumplen y verifican todas las condiciones previas del circuito.
-        </p>
+      <div className="rounded-lg bg-slate-50 border border-slate-300 p-3 text-xs text-slate-900 mb-3 space-y-1">
+        <p className="font-semibold">Clasificación Automática del Archivo Institucional:</p>
+        {sugerenciaAuto ? (
+          <>
+            <p className="font-mono text-[11px] font-bold text-slate-900">
+              {sugerenciaAuto.codigoArchivo} · {sugerenciaAuto.serieCodigo} ({sugerenciaAuto.serieNombre})
+            </p>
+            <p className="text-[11px] text-slate-600">{sugerenciaAuto.resumenHistorial}</p>
+          </>
+        ) : (
+          <p className="text-slate-600">
+            El sistema asigna automáticamente estante, balda, caja y serie según el tipo de trámite, número e historial.
+          </p>
+        )}
       </div>
 
       {prevalidacion && (

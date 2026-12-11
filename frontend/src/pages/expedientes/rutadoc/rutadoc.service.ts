@@ -192,6 +192,32 @@ export const rutaDoc = {
         archivar: CapacidadAccionDto;
         acumular: CapacidadAccionDto;
       } | null;
+      archivoInstitucional?: {
+        codigoArchivo: string | null;
+        serieCodigo: string | null;
+        serieNombre: string | null;
+        estante: string | null;
+        balda: string | null;
+        caja: string | null;
+        fechaArchivado: string | null;
+        resumenHistorial: string | null;
+        archivadoAutomatico: boolean;
+      } | null;
+    };
+  },
+  archivoSugerido: async (id: string, signal?: AbortSignal) => {
+    const data = await leer(`${rutaId(id)}/archivo-sugerido`, signal);
+    return data as {
+      codigoArchivo: string;
+      serieCodigo: string;
+      serieNombre: string;
+      subserieCodigo: string;
+      estante: string;
+      balda: string;
+      caja: string;
+      observaciones: string;
+      resumenHistorial: string;
+      archivadoAutomatico: boolean;
     };
   },
   obtenerUrlArchivo: async (idExpediente: string, idDocumento: string, signal?: AbortSignal) => {

@@ -2522,19 +2522,74 @@ export default function ExpedienteDetallePage() {
                   </div>
                 )}
 
-                {detalleData.estadoActual === "ARCHIVADO" && (
-                  <div className="rounded-2xl border border-slate-200 bg-slate-100/90 p-4 sm:p-5 shadow-xs">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-slate-600"></span>
-                      <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
-                        Expediente Archivado Formalmente
-                      </h3>
+                {detalleData.estadoActual === "ARCHIVADO" && (() => {
+                  const archInfo = resumen.data?.archivoInstitucional ?? detalleData.archivoInstitucional ?? null;
+                  return (
+                    <div className="rounded-2xl border border-slate-300 bg-slate-100/90 p-4 sm:p-5 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="w-2.5 h-2.5 rounded-full bg-slate-700"></span>
+                          <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
+                            Expediente Archivado Automáticamente
+                          </h3>
+                          {archInfo?.codigoArchivo && (
+                            <span className="rounded border border-slate-300 bg-white px-2 py-0.5 font-mono text-[11px] font-bold text-slate-900">
+                              {archInfo.codigoArchivo}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-700">
+                          Trámite cerrado en estado terminal ARCHIVADO. Clasificación documental registrada en el Archivo Institucional.
+                        </p>
+                        {archInfo && (
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-700 pt-1">
+                            {archInfo.serieCodigo && (
+                              <span>
+                                <strong className="text-slate-900">Serie CCD:</strong> {archInfo.serieCodigo} — {archInfo.serieNombre}
+                              </span>
+                            )}
+                            {archInfo.estante && (
+                              <span>
+                                <strong className="text-slate-900">Ubicación:</strong> {archInfo.estante} / {archInfo.balda} / {archInfo.caja}
+                              </span>
+                            )}
+                            {archInfo.resumenHistorial && (
+                              <span className="text-slate-600">{archInfo.resumenHistorial}</span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {documentoResolucionFirmada && (
+                          <button
+                            type="button"
+                            onClick={() => void handleVerPdf(documentoResolucionFirmada)}
+                            disabled={cargandoAccionDoc?.id === documentoResolucionFirmada.idDocumento}
+                            className="shrink-0 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 transition shadow-xs disabled:opacity-50"
+                          >
+                            {cargandoAccionDoc?.id === documentoResolucionFirmada.idDocumento &&
+                            cargandoAccionDoc.tipo === "preview"
+                              ? "Abriendo PDF..."
+                              : "Ver documento firmado (PDF)"}
+                          </button>
+                        )}
+                        {documentoEntregableEscaneado && (
+                          <button
+                            type="button"
+                            onClick={() => void handleVerPdf(documentoEntregableEscaneado)}
+                            disabled={cargandoAccionDoc?.id === documentoEntregableEscaneado.idDocumento}
+                            className="shrink-0 rounded-xl border border-slate-400 bg-white px-4 py-2 text-xs font-bold text-slate-900 hover:bg-slate-50 transition shadow-xs disabled:opacity-50"
+                          >
+                            {cargandoAccionDoc?.id === documentoEntregableEscaneado.idDocumento &&
+                            cargandoAccionDoc.tipo === "preview"
+                              ? "Abriendo..."
+                              : "Ver documento entregado (PDF)"}
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <p className="text-xs text-slate-700 mt-1">
-                      Trámite cerrado en estado terminal ARCHIVADO. Custodia física formal registrada en el Archivo Institucional.
-                    </p>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* 3. RESUMEN SUPERIOR: DOS TARJETAS COMPACTAS (SOLICITANTE + TRÁMITE) */}
                 <section aria-label="Resumen operativo" className="grid grid-cols-1 md:grid-cols-2 gap-4">

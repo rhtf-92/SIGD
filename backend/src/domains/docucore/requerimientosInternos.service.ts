@@ -26,6 +26,10 @@ import {
   RequerimientoInternoPdfService,
   type ItemRequerimientoPdfDto,
 } from './requerimientoInternoPdf.service.js';
+import {
+  clasificarParaArchivoAutomatico,
+  type ClasificacionArchivoAutomatico,
+} from '../rutadoc/clasificadorArchivoAutomatico.service.js';
 
 export type EstadoRequerimientoInterno =
   | 'BORRADOR'
@@ -211,6 +215,7 @@ export interface RequerimientoInternoDetalleDto {
   fechaEntrega: string | null;
   conformidadObservacion: string | null;
   sha256Pdf: string | null;
+  archivoAutomatico: ClasificacionArchivoAutomatico | null;
   versionConcurrencia: number;
   creadoEn: string;
   actualizadoEn: string;
@@ -294,6 +299,7 @@ export interface RequerimientoInternoDetalleDto {
     motivoBloqueoEntrega: string | null;
     puedeDarConformidad: boolean;
     motivoBloqueoConformidad: string | null;
+    puedeAtenderDirecto: boolean;
   };
 }
 
@@ -2547,6 +2553,250 @@ export class RequerimientosInternosService {
   }
 
   /**
+   * Atención directa por Abastecimiento (sin Secretaría Académica ni Dirección General):
+   * aprueba, atiende al 100%, suscribe institucionalmente, entrega y archiva de forma automática.
+   */
+  public async atenderFirmarYArchivarDirecto(
+    pool: Pool,
+    actor: ActorDocuCore,
+    requerimientoId: string,
+    input?: { observacion?: string | null; receptorNombre?: string | null },
+  ): Promise<RequerimientoInternoDetalleDto> {
+    this.exigirNotAuditor(actor);
+
+    const cliente = await pool.connect();
+    try {
+      await cliente.query('BEGIN');
+
+      const reqRes = await cliente.query<{
+        requerimiento_id: string;
+        codigo_borrador: string;
+        documento_interno_id: string;
+        numero_documento: string | null;
+        numero_correlativo: string | null;
+        area_solicitante_id: string;
+        area_destinataria_id: string | null;
+        area_destinataria_codigo: string | null;
+        responsable_solicitante_id: string;
+        responsable_nombre: string | null;
+        estado: string;
+        etapa_autorizacion_estado: string;
+        asunto: string;
+      }>(
+        `SELECT ri.requerimiento_id::text, ri.codigo_borrador, ri.documento_interno_id::text,
+                di.numero_documento, di.numero_correlativo::text,
+                ri.area_solicitante_id::text, ri.area_destinataria_id::text,
+                ad.codigo AS area_destinataria_codigo,
+                ri.responsable_solicitante_id::text,
+                COALESCE(pn.nombre_completo, cu.usuario) AS responsable_nombre,
+                ri.estado, ri.etapa_autorizacion_estado, ri.asunto
+           FROM sigd_doc.requerimiento_interno ri
+           JOIN sigd_doc.documento_interno di ON di.documento_interno_id = ri.documento_interno_id
+      LEFT JOIN sigd_org.area ad ON ad.area_id = ri.area_destinataria_id
+           JOIN sigd_auth.cuenta_usuario cu ON cu.id_usuario = ri.responsable_solicitante_id
+      LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = cu.id_persona
+          WHERE ri.requerimiento_id = $1::uuid
+          FOR UPDATE OF ri`,
+        [requerimientoId],
+      );
+
+      if (reqRes.rowCount === 0) {
+        throw new NotFoundError({ detail: 'Requerimiento interno no encontrado.' });
+      }
+      const reqRow = reqRes.rows[0];
+      const estadosPermitidos = new Set([
+        'EMITIDO',
+        'PENDIENTE_REVISION',
+        'APROBADO',
+        'ATENDIDO_PARCIAL',
+        'ATENDIDO_TOTAL',
+        'ENTREGADO',
+      ]);
+      if (!estadosPermitidos.has(reqRow.estado)) {
+        throw new ConflictError({
+          code: 'ESTADO_INVALIDO_ATENCION_DIRECTA',
+          message: `El requerimiento en estado ${reqRow.estado} no puede atenderse directamente.`,
+        });
+      }
+
+      const cfg = await this.cargarCircuitoParaArea(cliente, reqRow.area_solicitante_id);
+      const unidades = await obtenerUnidadesVigentesActor(cliente, actor);
+      const autorizadoDirecto =
+        Boolean(reqRow.area_destinataria_id && unidades.has(reqRow.area_destinataria_id)) ||
+        Boolean(cfg.unidad_abastecimiento_area_id && unidades.has(cfg.unidad_abastecimiento_area_id)) ||
+        Boolean(cfg.unidad_ejecutora_area_id && unidades.has(cfg.unidad_ejecutora_area_id)) ||
+        Boolean(cfg.unidad_entrega_area_id && unidades.has(cfg.unidad_entrega_area_id));
+
+      if (!autorizadoDirecto) {
+        throw new ForbiddenError({
+          code: 'ATENCION_DIRECTA_NO_AUTORIZADA',
+          detail: 'Solo la unidad de Abastecimiento o área destinataria competente puede firmar y archivar directamente este requerimiento.',
+        });
+      }
+
+      const itemsRes = await cliente.query<{
+        item_id: string;
+        nombre_bien_servicio: string;
+        cantidad: string;
+        unidad_medida: string;
+      }>(
+        `SELECT item_id::text, nombre_bien_servicio, cantidad::text, unidad_medida
+           FROM sigd_doc.requerimiento_interno_item
+          WHERE requerimiento_id = $1::uuid
+          ORDER BY orden ASC`,
+        [requerimientoId],
+      );
+
+      let totalCantidad = 0;
+      const detalleItems = itemsRes.rows.map((it) => {
+        const cant = Number(it.cantidad);
+        totalCantidad += cant;
+        return {
+          itemId: it.item_id,
+          nombreBienServicio: it.nombre_bien_servicio,
+          cantidadEntregada: cant,
+          unidadMedida: it.unidad_medida,
+          estadoBien: 'CONFORME',
+        };
+      });
+      totalCantidad = Number(totalCantidad.toFixed(2));
+
+      await cliente.query(
+        `UPDATE sigd_doc.requerimiento_interno_item
+            SET cantidad_aprobada = cantidad,
+                disponibilidad_informada = cantidad,
+                cantidad_atendida = cantidad,
+                saldo_pendiente = 0
+          WHERE requerimiento_id = $1::uuid`,
+        [requerimientoId],
+      );
+
+      const obsTexto =
+        input?.observacion?.trim() ||
+        'Atendido, firmado y cerrado directamente por Jefatura de Abastecimiento sin mediación de Secretaría.';
+      const receptorTexto = input?.receptorNombre?.trim() || reqRow.responsable_nombre || 'Unidad solicitante';
+      const areaEntregaEfectiva =
+        reqRow.area_destinataria_id ?? cfg.unidad_entrega_area_id ?? cfg.unidad_abastecimiento_area_id ?? reqRow.area_solicitante_id;
+      const idempKey = `directo-abast-${requerimientoId}`;
+
+      await cliente.query(
+        `INSERT INTO sigd_doc.requerimiento_interno_entrega (
+           requerimiento_id, responsable_entrega_id, responsable_recepcion_id, unidad_entrega_area_id,
+           detalle_items, observaciones, estado_bien, conformidad_estado,
+           conformidad_actor_id, conformidad_fecha, conformidad_observacion,
+           clave_idempotencia, cantidades_inmutables, cerrado_en, cerrado_por
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+           $5::jsonb, $6, 'CONFORME', 'OTORGADA',
+           $2::uuid, now(), $7,
+           $8, TRUE, now(), $2::uuid
+         )
+         ON CONFLICT DO NOTHING`,
+        [
+          requerimientoId,
+          actor.idUsuario,
+          reqRow.responsable_solicitante_id,
+          areaEntregaEfectiva,
+          JSON.stringify(detalleItems),
+          obsTexto,
+          `Recepción conforme verificada por ${receptorTexto}.`,
+          idempKey,
+        ],
+      );
+
+      await cliente.query(
+        `UPDATE sigd_doc.documento_interno
+            SET estado = 'FIRMADO',
+                firmado_en = COALESCE(firmado_en, now()),
+                actualizado_en = now()
+          WHERE documento_interno_id = $1::uuid`,
+        [reqRow.documento_interno_id],
+      );
+
+      await cliente.query(
+        `UPDATE sigd_doc.requerimiento_interno
+            SET estado = 'CERRADO',
+                etapa_autorizacion_estado = 'APROBADA',
+                etapa_abastecimiento_estado = 'ATENDIDO_TOTAL',
+                etapa_entrega_estado = 'CERRADA',
+                autoridad_aprobadora_id = COALESCE(autoridad_aprobadora_id, $2::uuid),
+                disponibilidad_informada = $3,
+                cantidad_aprobada = $3,
+                cantidad_atendida = $3,
+                fecha_entrega = COALESCE(fecha_entrega, now()),
+                recibido_por_id = COALESCE(recibido_por_id, $4::uuid),
+                conformidad_observacion = $5,
+                ultima_clave_idempotencia = $6,
+                version_concurrencia = version_concurrencia + 1,
+                actualizado_en = now()
+          WHERE requerimiento_id = $1::uuid`,
+        [
+          requerimientoId,
+          actor.idUsuario,
+          totalCantidad,
+          reqRow.responsable_solicitante_id,
+          obsTexto,
+          idempKey,
+        ],
+      );
+
+      const datosPdf = await this.recopilarDatosPdf(cliente, requerimientoId);
+      const pdfBytes = await this.pdfService.generarPdfA4(datosPdf);
+      const shaPdf = await this.guardarBinario(
+        `emitidos/${reqRow.documento_interno_id}.pdf`,
+        pdfBytes,
+        'application/pdf',
+      );
+      await cliente.query(
+        `UPDATE sigd_doc.documento_interno
+            SET sha256_preliminar = $2,
+                sha256_firmado = COALESCE(sha256_firmado, $2),
+                actualizado_en = now()
+          WHERE documento_interno_id = $1::uuid`,
+        [reqRow.documento_interno_id, shaPdf],
+      );
+
+      const numCorr = reqRow.numero_correlativo ? Number(reqRow.numero_correlativo) : undefined;
+      const archivoAuto = clasificarParaArchivoAutomatico({
+        tipoTramite: 'Requerimiento Interno de Abastecimiento',
+        codigoDocumento: reqRow.numero_documento ?? reqRow.codigo_borrador,
+        anio: new Date().getFullYear(),
+        correlativoNumero: Number.isFinite(numCorr) ? numCorr : undefined,
+        totalFolios: Math.max(1, detalleItems.length),
+        totalMovimientos: 3,
+        areaResponsable: reqRow.area_destinataria_codigo ?? 'ABAST',
+        documentoFinal: reqRow.numero_documento ?? reqRow.codigo_borrador,
+      });
+
+      await cliente.query(
+        `INSERT INTO sigd_doc.requerimiento_interno_historial (
+           requerimiento_id, actor_usuario_id, actor_area_id, tipo_evento,
+           estado_anterior, estado_posterior, etapa_autorizacion_snap, detalle, metadatos
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, 'ARCHIVADO_AUTOMATICO',
+           $4, 'CERRADO', 'APROBADA', $5, $6::jsonb
+         )`,
+        [
+          requerimientoId,
+          actor.idUsuario,
+          areaEntregaEfectiva,
+          reqRow.estado,
+          `${obsTexto} Archivador automático asignado: ${archivoAuto.codigoArchivo} (${archivoAuto.estante}/${archivoAuto.balda}/${archivoAuto.caja}).`,
+          JSON.stringify(archivoAuto),
+        ],
+      );
+
+      await cliente.query('COMMIT');
+      return this.obtenerPorId(pool, actor, requerimientoId);
+    } catch (err) {
+      await cliente.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      cliente.release();
+    }
+  }
+
+  /**
    * Mantiene compatibilidad para llamadas directas de bloqueo sin payload.
    */
   public async intentarEntregaOAbastecimiento(
@@ -2900,6 +3150,20 @@ export class RequerimientosInternosService {
           ? `Sin facultad explícita (${permConf}) para otorgar conformidad.`
           : null;
 
+    const archivoAutomatico =
+      row.estado === 'CERRADO'
+        ? clasificarParaArchivoAutomatico({
+            tipoTramite: 'Requerimiento Interno de Abastecimiento',
+            codigoDocumento: row.numero_documento ?? row.codigo_borrador,
+            anio: new Date(row.actualizado_en ?? row.creado_en).getFullYear(),
+            correlativoNumero: row.numero_correlativo !== null ? Number(row.numero_correlativo) : undefined,
+            totalFolios: Math.max(1, itemsRes.rows.length),
+            totalMovimientos: Math.max(1, histRes.rows.length),
+            areaResponsable: row.area_destinataria_codigo ?? 'ABAST',
+            documentoFinal: row.numero_documento ?? row.codigo_borrador,
+          })
+        : null;
+
     return {
       requerimientoId: row.requerimiento_id,
       codigoBorrador: row.codigo_borrador,
@@ -2982,6 +3246,7 @@ export class RequerimientosInternosService {
       fechaEntrega: row.fecha_entrega ? new Date(row.fecha_entrega).toISOString() : null,
       conformidadObservacion: row.conformidad_observacion ?? null,
       sha256Pdf: row.sha256_preliminar ?? null,
+      archivoAutomatico,
       versionConcurrencia: Number(row.version_concurrencia),
       creadoEn: new Date(row.creado_en).toISOString(),
       actualizadoEn: new Date(row.actualizado_en).toISOString(),
@@ -3103,6 +3368,15 @@ export class RequerimientosInternosService {
           conformidadBloqueadaMotivo === null &&
           row.estado === 'ENTREGADO',
         motivoBloqueoConformidad: conformidadBloqueadaMotivo,
+        puedeAtenderDirecto:
+          !auditor &&
+          (esDestino || esEjecutorCfg || esEntregadorCfg) &&
+          (row.estado === 'EMITIDO' ||
+            row.estado === 'PENDIENTE_REVISION' ||
+            row.estado === 'APROBADO' ||
+            row.estado === 'ATENDIDO_PARCIAL' ||
+            row.estado === 'ATENDIDO_TOTAL' ||
+            row.estado === 'ENTREGADO'),
       },
     };
   }

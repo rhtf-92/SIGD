@@ -58,6 +58,7 @@ import {
   useCatalogoDocumentos,
   useConsolidarSinFirmaDocumento,
   useCrearDocumentoInstitucional,
+  useReglasRespuestaDocumental,
   useUnidadesEmisoras,
   type VistaPreviaEnVivoPayload,
 } from '../../services/motorDocumental.service';
@@ -279,6 +280,7 @@ export const EditarMemorandoPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const { id } = useParams<{ id: string }>();
   const esEdicion = Boolean(id);
+  const responderAId = !esEdicion ? (searchParams.get('responderA')?.trim() || '') : '';
 
   const usuario = useAuthStore((s) => s.usuario);
 
@@ -287,6 +289,13 @@ export const EditarMemorandoPage: React.FC = () => {
     isLoading: cargandoDoc,
     refetch: refetchMemorando,
   } = useObtenerMemorando(id);
+  const { data: docOrigenRespuesta } = useObtenerMemorando(responderAId || undefined);
+  const { data: reglaRespuestaData } = useReglasRespuestaDocumental(
+    docOrigenRespuesta?.tipo_documental_codigo,
+    Boolean(responderAId && docOrigenRespuesta?.tipo_documental_codigo),
+  );
+  const reglaRespuestaActiva = reglaRespuestaData?.regla ?? null;
+  const respuestaPrellenadaRef = useRef<string>('');
   const crearMutation = useCrearDocumentoInstitucional();
   const actualizarMutation = useActualizarMemorandoBorrador(id ?? '');
   const prepararMutation = usePrepararMemorandoParaFirma(id ?? '');
@@ -460,12 +469,17 @@ export const EditarMemorandoPage: React.FC = () => {
 
   const { data: catalogoData, isLoading: cargandoCatalogo } = useCatalogoDocumentos(areaEmisoraId || undefined);
   const todosTiposCatalogo = catalogoData?.tipos ?? [];
-  const tiposPermitidosArea = todosTiposCatalogo.filter(
-    (t) =>
+  const tiposPermitidosArea = todosTiposCatalogo.filter((t) => {
+    const baseOk =
       t.es_operativo &&
       t.puede_redactar_en_area !== false &&
-      (!['REQ_INT', 'CERT_ESTUDIOS'].includes(t.codigo) || t.codigo === tipoCodigo),
-  );
+      (!['REQ_INT', 'CERT_ESTUDIOS'].includes(t.codigo) || t.codigo === tipoCodigo);
+    if (!baseOk) return false;
+    if (!esEdicion && reglaRespuestaActiva) {
+      return reglaRespuestaActiva.tiposPermitidos.includes(t.codigo.toUpperCase());
+    }
+    return true;
+  });
   const esOficio = (memorandoExistente?.tipo_documental_codigo ?? tipoCodigo).trim().toUpperCase() === 'OFI';
   const esConstancia = (memorandoExistente?.tipo_documental_codigo ?? tipoCodigo).trim().toUpperCase() === 'CONST';
   const esResolucion = (memorandoExistente?.tipo_documental_codigo ?? tipoCodigo).trim().toUpperCase() === 'RES';
@@ -766,6 +780,45 @@ export const EditarMemorandoPage: React.FC = () => {
     constCodigoTupa,
     constMotivo,
   ]);
+
+  // Prellenar respuesta tipificada cuando se accede desde "Responder" (?responderA=<uuid>)
+  useEffect(() => {
+    if (esEdicion || !responderAId || !docOrigenRespuesta || !reglaRespuestaActiva) return;
+    if (respuestaPrellenadaRef.current === docOrigenRespuesta.documento_interno_id) return;
+    respuestaPrellenadaRef.current = docOrigenRespuesta.documento_interno_id;
+
+    const tipoRec = reglaRespuestaActiva.tipoRecomendado.toUpperCase();
+    setTipoCodigo(tipoRec);
+    setPlantillaCodigo(tipoRec === 'MEM' ? 'MEMORANDO_A4_V1' : `${tipoRec}_A4_V1`);
+
+    const numRef =
+      docOrigenRespuesta.numero_documento?.trim() ||
+      `${docOrigenRespuesta.tipo_documental_codigo} (${docOrigenRespuesta.documento_interno_id.slice(0, 8)})`;
+    setReferencia((prev) => prev.trim() || numRef);
+    setAsunto((prev) => prev.trim() || `${reglaRespuestaActiva.prefijoAsunto} ${numRef}: ${docOrigenRespuesta.asunto}`.slice(0, 240));
+    if (reglaRespuestaActiva.plantillaCuerpo) {
+      setCuerpo((prev) => prev.trim() || reglaRespuestaActiva.plantillaCuerpo);
+    }
+    if (docOrigenRespuesta.area_emisora_id) {
+      setAreaDestinatariaId((prev) => prev || docOrigenRespuesta.area_emisora_id || '');
+    }
+    if (docOrigenRespuesta.expediente_id) {
+      setExpedienteId((prev) => prev || docOrigenRespuesta.expediente_id || '');
+      if (docOrigenRespuesta.expediente_cut) {
+        setExpedienteCutLabel((prev) => prev || docOrigenRespuesta.expediente_cut || '');
+      }
+    }
+    if (tipoRec === 'INF' && docOrigenRespuesta.asunto) {
+      setInfAntecedentes(
+        (prev) =>
+          prev.trim() ||
+          `Mediante ${numRef}, emitido por ${docOrigenRespuesta.area_emisora_nombre ?? docOrigenRespuesta.area_emisora_codigo}, se solicitó atención respecto a: ${docOrigenRespuesta.asunto}.`,
+      );
+      setInfDocumentosEvaluados((prev) =>
+        prev.includes(numRef) ? prev : [numRef, ...prev.filter((d) => !d.includes('Solicitud TUPA'))],
+      );
+    }
+  }, [esEdicion, responderAId, docOrigenRespuesta, reglaRespuestaActiva]);
 
   // Ajustar tipo automáticamente en creación si cambia el área y el tipo actual no está permitido
   useEffect(() => {
@@ -1399,6 +1452,7 @@ export const EditarMemorandoPage: React.FC = () => {
           destinatario_cargo: destinatarioCargo.trim() || null,
           destinatario_nombre: destinatarioNombre.trim() || null,
           expediente_id: expedienteId.trim() || null,
+          ...(responderAId ? { documento_origen_id: responderAId } : {}),
         });
         setSnapshotBase(snapshotActual);
         setUltimoGuardadoTs(
@@ -2416,6 +2470,24 @@ export const EditarMemorandoPage: React.FC = () => {
         )}
 
         <form onSubmit={handleGuardar} className="p-6 space-y-6">
+          {!esEdicion && docOrigenRespuesta && reglaRespuestaActiva && (
+            <div className="rounded-xl border border-slate-300 bg-slate-50 p-4 text-xs text-slate-900 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold uppercase tracking-wide text-slate-900">
+                  {reglaRespuestaActiva.tituloRegla} ({docOrigenRespuesta.numero_documento || docOrigenRespuesta.tipo_documental_codigo})
+                </span>
+                <span className="rounded border border-slate-300 bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-800">
+                  Permitidos: {reglaRespuestaActiva.tiposPermitidos.join(' / ')}
+                </span>
+              </div>
+              <p className="text-slate-700">{reglaRespuestaActiva.descripcionRegla}</p>
+              <p className="text-[11px] text-slate-600">
+                <strong className="text-slate-800">Referencia obligatoria:</strong>{' '}
+                {docOrigenRespuesta.numero_documento || docOrigenRespuesta.asunto}
+              </p>
+            </div>
+          )}
+
           {/* Fila 0: Tipo y Formato Documental */}
           <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -357,5 +357,17 @@ export function crearRouterRequerimientosInternos(
     return res.status(200).json(det);
   });
 
+  router.post('/:id/atender-y-archivar', async (req: Request, res: Response) => {
+    const actor = await autenticarActorDocuCore(pool, req);
+    const body = z
+      .object({
+        observacion: z.string().trim().max(1500).optional().nullable(),
+        receptorNombre: z.string().trim().max(160).optional().nullable(),
+      })
+      .parse(req.body ?? {});
+    const det = await service.atenderFirmarYArchivarDirecto(pool, actor, String(req.params.id), body);
+    return res.status(200).json(det);
+  });
+
   return router;
 }

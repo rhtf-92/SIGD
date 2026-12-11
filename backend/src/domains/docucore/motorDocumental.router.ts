@@ -32,11 +32,15 @@ import {
 } from './constanciasInstitucionales.types.js';
 import { intentarEmisionOficialResolucionSchema } from './resolucionesInstitucionales.types.js';
 import { MotorDocumentalService } from './motorDocumental.service.js';
+import {
+  listarReglasRespuestaDocumental,
+  obtenerReglaRespuestaDocumental,
+} from './reglasRespuestaDocumental.js';
 import { obtenerUnidadesVigentesActor } from './memorandos.auth.js';
 import { esModoEstrictoAutorizacion } from '../../core/auth/authorization.service.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const RUTAS_RESERVADAS = new Set(['catalogo', 'expedientes-buscar', 'unidades-emisoras', 'oficios', 'constancias', 'resoluciones', 'informes', 'capacidades', 'recibidos', 'firma', 'borradores', 'vista-previa-pdf']);
+const RUTAS_RESERVADAS = new Set(['catalogo', 'expedientes-buscar', 'unidades-emisoras', 'reglas-respuesta', 'oficios', 'constancias', 'resoluciones', 'informes', 'capacidades', 'recibidos', 'firma', 'borradores', 'vista-previa-pdf']);
 
 function validarUuidParam(idParam: unknown, nombre = 'id'): string {
   if (!idParam || typeof idParam !== 'string' || !UUID_RE.test(idParam.trim())) {
@@ -70,6 +74,29 @@ export function crearRouterDocumentosInstitucionales(
           : undefined;
       const catalogo = await motorService.obtenerCatalogo(pool, actor, areaId);
       res.status(200).json(catalogo);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /**
+   * GET /reglas-respuesta?tipoOrigen=MEM
+   * Devuelve las reglas tipificadas de respuesta documental según el tipo de documento origen.
+   */
+  router.get('/reglas-respuesta', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const actor = await autenticarActorDocuCore(pool, req, { soloLectura: true });
+      setUsuarioId(actor.idUsuario);
+      const rawTipo =
+        typeof req.query.tipoOrigen === 'string'
+          ? req.query.tipoOrigen
+          : typeof req.query.tipo_origen === 'string'
+            ? req.query.tipo_origen
+            : '';
+      const tipoOrigen = rawTipo.trim();
+      const reglas = listarReglasRespuestaDocumental();
+      const regla = tipoOrigen ? obtenerReglaRespuestaDocumental(tipoOrigen) : null;
+      res.status(200).json({ reglas, ...(regla ? { regla } : {}) });
     } catch (error) {
       next(error);
     }

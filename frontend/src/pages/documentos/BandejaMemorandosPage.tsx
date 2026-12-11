@@ -564,18 +564,33 @@ export const BandejaMemorandosPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => navigate(`/documentos/institucionales/${doc.documento_interno_id}`)}
-                            className="inline-flex items-center px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded hover:bg-blue-100 transition"
+                            className="inline-flex items-center px-2.5 py-1 text-xs font-semibold text-slate-900 bg-slate-100 border border-slate-300 rounded hover:bg-slate-200 transition cursor-pointer"
                           >
                             Editar
                           </button>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => navigate(`/documentos/institucionales/${doc.documento_interno_id}`)}
-                            className="inline-flex items-center px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded hover:bg-slate-200 transition"
-                          >
-                            Consultar
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/documentos/institucionales/${doc.documento_interno_id}`)}
+                              className="inline-flex items-center px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded hover:bg-slate-200 transition cursor-pointer"
+                            >
+                              Consultar
+                            </button>
+                            {(doc.estado === 'EMITIDO' || doc.estado === 'FIRMADO') && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  navigate(
+                                    `/documentos/institucionales/nuevo?responderA=${encodeURIComponent(doc.documento_interno_id)}`,
+                                  )
+                                }
+                                className="inline-flex items-center px-2.5 py-1 text-xs font-semibold text-slate-900 bg-white border border-slate-400 rounded hover:bg-slate-100 transition cursor-pointer"
+                              >
+                                Responder
+                              </button>
+                            )}
+                          </div>
                         )}
                       </td>
                     </tr>

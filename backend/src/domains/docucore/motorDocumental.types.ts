@@ -73,6 +73,7 @@ export const crearDocumentoInstitucionalSchema = z
     destinatario_cargo: z.string().trim().max(150).optional().nullable(),
     destinatario_nombre: z.string().trim().max(150).optional().nullable(),
     expediente_id: uuidValido('El expediente debe ser un UUID válido.').optional().nullable(),
+    documento_origen_id: uuidValido('El documento origen debe ser un UUID válido.').optional().nullable(),
     plantilla_codigo: z
       .string()
       .trim()
@@ -194,6 +195,7 @@ export const vistaPreviaEnVivoSchema = z
     area_emisora_id: uuidValido('El área emisora debe ser un UUID válido.'),
     area_destinataria_id: uuidValido('El área destinataria debe ser un UUID válido.').optional().nullable(),
     expediente_id: uuidValido('El expediente debe ser un UUID válido.').optional().nullable(),
+    documento_origen_id: uuidValido('El documento origen debe ser un UUID válido.').optional().nullable(),
     asunto: z.string().trim().max(500).optional().default(''),
     referencia: z.string().trim().max(255).optional().nullable(),
     cuerpo: z.string().max(20000).optional().default(''),

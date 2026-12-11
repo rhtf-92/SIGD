@@ -35,6 +35,7 @@ import {
   evaluarSustentoAtencionExpediente,
   InformesTecnicosService,
 } from './informesTecnicos.service.js';
+import { validarRespuestaDocumental } from './reglasRespuestaDocumental.js';
 import {
   evaluarCapacidadesExpediente,
   evaluarElegibilidadDerivacion,
@@ -200,7 +201,37 @@ export class MotorDocumentalService {
     actor: ActorDocuCore,
     dto: CrearDocumentoInstitucionalDto,
   ): Promise<MemorandoInstitucionalDto> {
-    return await this.baseService.crearBorrador(pool, actor, dto);
+    let dtoNormalizado = dto;
+    if (dto.documento_origen_id) {
+      const origRes = await pool.query<{
+        tipo_codigo: string;
+        numero_documento: string | null;
+        expediente_id: string | null;
+      }>(
+        `SELECT td.codigo AS tipo_codigo,
+                di.numero_documento,
+                di.expediente_id::text
+           FROM sigd_doc.documento_interno di
+           JOIN sigd_doc.tipo_documento td ON td.tipo_documental_id = di.tipo_documental_id
+          WHERE di.documento_interno_id = $1::uuid
+          LIMIT 1`,
+        [dto.documento_origen_id],
+      );
+      if (origRes.rowCount === 0) {
+        throw new NotFoundError({
+          detail: 'El documento origen indicado para responder no existe.',
+        });
+      }
+      const orig = origRes.rows[0];
+      validarRespuestaDocumental(orig.tipo_codigo, dto.tipo_documental_codigo);
+      const refBase = orig.numero_documento?.trim() || `${orig.tipo_codigo} (${dto.documento_origen_id.slice(0, 8)})`;
+      dtoNormalizado = {
+        ...dto,
+        referencia: dto.referencia?.trim() || refBase,
+        expediente_id: dto.expediente_id ?? orig.expediente_id ?? null,
+      };
+    }
+    return await this.baseService.crearBorrador(pool, actor, dtoNormalizado);
   }
 
   public async generarVistaPreviaPdfEnVivo(

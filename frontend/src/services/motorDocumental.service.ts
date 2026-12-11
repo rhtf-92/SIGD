@@ -227,6 +227,7 @@ export interface CrearDocumentoInstitucionalPayload {
   destinatario_cargo?: string | null;
   destinatario_nombre?: string | null;
   expediente_id?: string | null;
+  documento_origen_id?: string | null;
   plantilla_codigo?: string;
   datos_nsp?: DatosPlantillaNsp | null;
   datos_oficio?: DatosOficio | null;
@@ -257,6 +258,16 @@ export interface VistaPreviaEnVivoPayload {
   destinatario_nombre?: string | null;
 }
 
+export interface ReglaRespuestaDocumentalDto {
+  tipoOrigen: string;
+  tiposPermitidos: string[];
+  tipoRecomendado: string;
+  tituloRegla: string;
+  descripcionRegla: string;
+  prefijoAsunto: string;
+  plantillaCuerpo: string;
+}
+
 const BASE_MOTOR_URL = '/api/v1/documentos/institucionales';
 
 function resolverUrlMotor(ruta: string): string {
@@ -269,6 +280,8 @@ function resolverUrlMotor(ruta: string): string {
 export const motorDocumentalKeys = {
   todos: ['motor-documental'] as const,
   catalogo: (areaId?: string) => ['motor-documental', 'catalogo', areaId ?? 'global'] as const,
+  reglasRespuesta: (tipoOrigen?: string) =>
+    ['motor-documental', 'reglas-respuesta', tipoOrigen ?? 'ALL'] as const,
   unidadesEmisoras: ['motor-documental', 'unidades-emisoras'] as const,
   lista: (filtros?: Record<string, unknown>) => ['motor-documental', 'lista', filtros ?? {}] as const,
   buscarExp: (q: string) => ['motor-documental', 'expedientes-buscar', q] as const,
@@ -292,6 +305,18 @@ export const motorDocumentalService = {
       tipos: ConfiguracionTipoDocumentoDto[];
     }>(`${BASE_MOTOR_URL}/catalogo`, {
       params: areaId ? { area_id: areaId } : undefined,
+    });
+    return res.data;
+  },
+
+  async obtenerReglasRespuesta(
+    tipoOrigen?: string,
+  ): Promise<{ regla?: ReglaRespuestaDocumentalDto; reglas?: ReglaRespuestaDocumentalDto[] }> {
+    const res = await apiClient.get<{
+      regla?: ReglaRespuestaDocumentalDto;
+      reglas?: ReglaRespuestaDocumentalDto[];
+    }>(`${BASE_MOTOR_URL}/reglas-respuesta`, {
+      params: tipoOrigen ? { tipoOrigen } : undefined,
     });
     return res.data;
   },
@@ -791,6 +816,18 @@ export function useCatalogoDocumentos(areaId?: string): UseQueryResult<{
   return useQuery({
     queryKey: motorDocumentalKeys.catalogo(areaId),
     queryFn: () => motorDocumentalService.obtenerCatalogo(areaId),
+    staleTime: 60_000,
+  });
+}
+
+export function useReglasRespuestaDocumental(
+  tipoOrigen?: string,
+  habilitado = true,
+): UseQueryResult<{ regla?: ReglaRespuestaDocumentalDto; reglas?: ReglaRespuestaDocumentalDto[] }> {
+  return useQuery({
+    queryKey: motorDocumentalKeys.reglasRespuesta(tipoOrigen),
+    queryFn: () => motorDocumentalService.obtenerReglasRespuesta(tipoOrigen),
+    enabled: habilitado,
     staleTime: 60_000,
   });
 }

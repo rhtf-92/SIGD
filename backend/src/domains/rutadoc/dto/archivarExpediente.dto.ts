@@ -3,10 +3,15 @@ import { z } from 'zod';
 const REGEX_UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 export const ArchivarExpedienteSchema = z.object({
-  estante: z.string().min(1, 'El estante es obligatorio'),
-  balda: z.string().min(1, 'La balda es obligatoria'),
-  caja: z.string().min(1, 'La caja es obligatoria'),
+  estante: z.string().trim().min(1).optional(),
+  balda: z.string().trim().min(1).optional(),
+  caja: z.string().trim().min(1).optional(),
   observaciones: z.string().optional(),
+  archivado_automatico: z.boolean().optional(),
+  codigo_archivo: z.string().trim().max(80).optional().nullable(),
+  serie_codigo: z.string().trim().max(40).optional().nullable(),
+  serie_nombre: z.string().trim().max(180).optional().nullable(),
+  resumen_historial: z.string().trim().max(500).optional().nullable(),
   documento_interno_id: z
     .string()
     .trim()

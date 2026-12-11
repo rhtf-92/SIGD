@@ -135,6 +135,18 @@ export interface RequerimientoInternoDetalleDto {
   fechaEntrega: string | null;
   conformidadObservacion: string | null;
   sha256Pdf: string | null;
+  archivoAutomatico?: {
+    codigoArchivo: string;
+    serieCodigo: string;
+    serieNombre: string;
+    subserieCodigo: string;
+    estante: string;
+    balda: string;
+    caja: string;
+    observaciones: string;
+    resumenHistorial: string;
+    archivadoAutomatico: boolean;
+  } | null;
   versionConcurrencia: number;
   creadoEn: string;
   actualizadoEn: string;
@@ -192,6 +204,7 @@ export interface RequerimientoInternoDetalleDto {
     motivoBloqueoEntrega?: string | null;
     puedeDarConformidad?: boolean;
     motivoBloqueoConformidad?: string | null;
+    puedeAtenderDirecto?: boolean;
   };
 }
 
@@ -307,5 +320,16 @@ export const requerimientosInternosService = {
 
   async marcarNotificacionLeida(notifId: string): Promise<void> {
     await apiClient.patch(`${BASE}/notificaciones/${notifId}/leida`, {});
+  },
+
+  async atenderFirmarYArchivar(
+    id: string,
+    payload?: { observacion?: string; receptorNombre?: string },
+  ): Promise<RequerimientoInternoDetalleDto> {
+    const resp = await apiClient.post<RequerimientoInternoDetalleDto>(
+      `${BASE}/${encodeURIComponent(id)}/atender-y-archivar`,
+      payload ?? {},
+    );
+    return resp.data;
   },
 };

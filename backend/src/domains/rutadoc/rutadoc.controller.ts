@@ -547,12 +547,63 @@ export function crearControladorRutaDoc(
               : null,
           };
 
+      let archivoInstitucional: {
+        codigoArchivo: string | null;
+        serieCodigo: string | null;
+        serieNombre: string | null;
+        estante: string | null;
+        balda: string | null;
+        caja: string | null;
+        fechaArchivado: string | null;
+        resumenHistorial: string | null;
+        archivadoAutomatico: boolean;
+      } | null = null;
+      if (opciones.pool && expediente.estadoActual === 'ARCHIVADO') {
+        try {
+          const resArch = await opciones.pool.query<{
+            fecha_hora: Date | string;
+            datos: Record<string, unknown> | null;
+          }>(
+            `SELECT fecha_hora, datos
+               FROM sigd_rut.movimiento_tramite
+              WHERE expediente_id = $1::uuid
+                AND estado_nuevo = 'ARCHIVADO'
+              ORDER BY fecha_hora DESC
+              LIMIT 1`,
+            [id],
+          );
+          if (resArch.rows[0]) {
+            const d = (resArch.rows[0].datos ?? {}) as Record<string, unknown>;
+            const fh = resArch.rows[0].fecha_hora;
+            archivoInstitucional = {
+              codigoArchivo: typeof d.codigo_archivo === 'string' ? d.codigo_archivo : null,
+              serieCodigo: typeof d.serie_codigo === 'string' ? d.serie_codigo : null,
+              serieNombre: typeof d.serie_nombre === 'string' ? d.serie_nombre : null,
+              estante: typeof d.estante === 'string' ? d.estante : null,
+              balda: typeof d.balda === 'string' ? d.balda : null,
+              caja: typeof d.caja === 'string' ? d.caja : null,
+              fechaArchivado: fh instanceof Date ? fh.toISOString() : String(fh),
+              resumenHistorial:
+                typeof d.resumen_historial === 'string'
+                  ? d.resumen_historial
+                  : typeof d.detalle === 'string'
+                    ? d.detalle
+                    : null,
+              archivadoAutomatico: Boolean(d.archivado_automatico),
+            };
+          }
+        } catch {
+          archivoInstitucional = null;
+        }
+      }
+
       res.json({
         expediente: expedienteParaRespuesta,
         estado: expediente.estadoActual,
         incidenciaPlazo,
         estadoEntrega: expediente.estadoEntrega ?? null,
         estadoEntregaDetalle: expediente.estadoEntregaDetalle ?? null,
+        archivoInstitucional,
         observacionActual,
         historialObservaciones,
         slaResumen: slaData

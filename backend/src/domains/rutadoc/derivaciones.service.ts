@@ -2020,14 +2020,24 @@ export async function archivarExpediente(
 
   const operadorId = resolverOperadorBigInt(usuarioActorId);
   const sustentoMeta = datos.documento_sustento_meta ?? null;
+  const estanteFinal = datos.estante?.trim() || 'EST-GEN01';
+  const baldaFinal = datos.balda?.trim() || 'B-01';
+  const cajaFinal = datos.caja?.trim() || `CAJ-${new Date().getFullYear()}-GEN-01`;
 
   const datosMovimiento = {
     areaId: areaActualExpediente || null,
-    estante: datos.estante,
-    balda: datos.balda,
-    caja: datos.caja,
+    estante: estanteFinal,
+    balda: baldaFinal,
+    caja: cajaFinal,
     observaciones: datos.observaciones || null,
-    detalle: `Archivado físico formal en Estante: ${datos.estante}, Balda: ${datos.balda}, Caja: ${datos.caja}`,
+    detalle:
+      datos.resumen_historial ||
+      `Archivado físico formal en Estante: ${estanteFinal}, Balda: ${baldaFinal}, Caja: ${cajaFinal}`,
+    ...(datos.codigo_archivo ? { codigo_archivo: datos.codigo_archivo } : {}),
+    ...(datos.serie_codigo ? { serie_codigo: datos.serie_codigo } : {}),
+    ...(datos.serie_nombre ? { serie_nombre: datos.serie_nombre } : {}),
+    ...(datos.resumen_historial ? { resumen_historial: datos.resumen_historial } : {}),
+    ...(datos.archivado_automatico !== undefined ? { archivado_automatico: datos.archivado_automatico } : {}),
     ...(sustentoMeta
       ? {
           documento_interno_id: sustentoMeta.documento_interno_id,
@@ -2096,10 +2106,13 @@ export async function archivarExpediente(
       },
       contexto: { usuario_actor_id: usuarioActorId, area_contexto_id: areaActualExpediente },
       datos_especificos: {
-        estante: datos.estante,
-        balda: datos.balda,
-        caja: datos.caja,
+        estante: estanteFinal,
+        balda: baldaFinal,
+        caja: cajaFinal,
         observaciones: datos.observaciones,
+        ...(datos.codigo_archivo ? { codigo_archivo: datos.codigo_archivo } : {}),
+        ...(datos.serie_codigo ? { serie_codigo: datos.serie_codigo } : {}),
+        ...(datos.serie_nombre ? { serie_nombre: datos.serie_nombre } : {}),
         ...(sustentoMeta
           ? {
               documento_interno_id: sustentoMeta.documento_interno_id,

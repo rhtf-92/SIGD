@@ -12,6 +12,10 @@ import {
 import { AtenderExpedienteSchema } from './dto/atenderExpediente.dto.js';
 import { ArchivarExpedienteSchema } from './dto/archivarExpediente.dto.js';
 import {
+  calcularArchivoAutomaticoExpediente,
+  type ClasificacionArchivoAutomatico,
+} from './clasificadorArchivoAutomatico.service.js';
+import {
   derivarExpediente,
   recepcionarExpediente,
   atenderExpediente,
@@ -2060,12 +2064,40 @@ export function crearRouterDerivaciones(
           await rollbackSavepointSeguro(cliente, 'sp_wf_resolver');
         }
 
+        // Archivado automático clasificado según tipo de trámite, número e historial
+        let archivoAutomatico: ClasificacionArchivoAutomatico | null = null;
+        if (req.body?.archivar_automaticamente !== false) {
+          try {
+            await cliente.query('SAVEPOINT sp_auto_archivar');
+            const sug = await calcularArchivoAutomaticoExpediente(cliente, expedienteId);
+            await archivarExpediente(cliente, expedienteId, {
+              estante: sug.estante,
+              balda: sug.balda,
+              caja: sug.caja,
+              observaciones: sug.observaciones,
+              archivado_automatico: true,
+              codigo_archivo: sug.codigoArchivo,
+              serie_codigo: sug.serieCodigo,
+              serie_nombre: sug.serieNombre,
+              resumen_historial: sug.resumenHistorial,
+            });
+            await cliente.query('RELEASE SAVEPOINT sp_auto_archivar');
+            archivoAutomatico = sug;
+          } catch {
+            await rollbackSavepointSeguro(cliente, 'sp_auto_archivar');
+            archivoAutomatico = null;
+          }
+        }
+
         await cliente.query('COMMIT');
         res.status(200).json({
           ok: true,
-          mensaje: 'Expediente resuelto formalmente con firma digitalizada/criptográfica válida.',
+          mensaje: archivoAutomatico
+            ? `Expediente resuelto y archivado automáticamente (${archivoAutomatico.codigoArchivo}).`
+            : 'Expediente resuelto formalmente con firma digitalizada/criptográfica válida.',
           expedienteId,
-          nuevoEstado: 'RESUELTO',
+          nuevoEstado: archivoAutomatico ? 'ARCHIVADO' : 'RESUELTO',
+          archivoAutomatico,
           ...resultado,
         });
       } catch (error) {
@@ -2193,8 +2225,20 @@ export function crearRouterDerivaciones(
           sha256DocumentoEsperado: datos.sha256_documento_esperado ?? null,
         });
 
+        const clasifAuto = await calcularArchivoAutomaticoExpediente(cliente, expedienteId);
+        const esAuto = Boolean(datos.archivado_automatico || !datos.estante || !datos.balda || !datos.caja);
+
         const resArch = await archivarExpediente(cliente, expedienteId, {
           ...datos,
+          estante: datos.estante?.trim() || clasifAuto.estante,
+          balda: datos.balda?.trim() || clasifAuto.balda,
+          caja: datos.caja?.trim() || clasifAuto.caja,
+          observaciones: datos.observaciones?.trim() || clasifAuto.observaciones,
+          archivado_automatico: esAuto,
+          codigo_archivo: datos.codigo_archivo ?? clasifAuto.codigoArchivo,
+          serie_codigo: datos.serie_codigo ?? clasifAuto.serieCodigo,
+          serie_nombre: datos.serie_nombre ?? clasifAuto.serieNombre,
+          resumen_historial: datos.resumen_historial ?? clasifAuto.resumenHistorial,
           documento_sustento_meta: docSustento,
         });
 
@@ -2254,6 +2298,20 @@ export function crearRouterDerivaciones(
 
   router.post('/:id/archivar', handlerArchivar);
   router.post('/:id/movimientos/archivar', handlerArchivar);
+
+  router.get('/:id/archivo-sugerido', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const expedienteId = String(req.params.id);
+      const actor = await resolverActor(req);
+      if (!actor) {
+        throw new UnauthorizedError({ detail: 'Autenticación requerida para consultar la clasificación automática de archivo.' });
+      }
+      const clasificacion = await calcularArchivoAutomaticoExpediente(pool, expedienteId);
+      res.status(200).json(clasificacion);
+    } catch (error) {
+      next(error);
+    }
+  });
 
   router.get('/:id/prevalidacion-archivo', async (req: Request, res: Response, next: NextFunction) => {
     try {

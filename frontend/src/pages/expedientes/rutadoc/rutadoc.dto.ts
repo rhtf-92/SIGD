@@ -63,6 +63,17 @@ export const detalleSchema = resumenSchema.extend({
     estadoRecepcion: z.enum(["EN_TRANSITO_PENDIENTE_RECEPCION", "RECIBIDO", "NO_APLICA"]).optional(),
   }).nullable(),
   sla: z.null(),
+  archivoInstitucional: z.object({
+    codigoArchivo: z.string().nullable(),
+    serieCodigo: z.string().nullable(),
+    serieNombre: z.string().nullable(),
+    estante: z.string().nullable(),
+    balda: z.string().nullable(),
+    caja: z.string().nullable(),
+    fechaArchivado: z.string().nullable(),
+    resumenHistorial: z.string().nullable(),
+    archivadoAutomatico: z.boolean(),
+  }).nullable().optional(),
 });
 export const bandejaSchema = z.object({
   elementos: z.array(resumenSchema), siguienteCursor: z.string().min(1).nullable(), tieneMas: z.boolean(),
