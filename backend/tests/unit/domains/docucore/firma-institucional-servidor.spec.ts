@@ -161,4 +161,42 @@ describe('Firma Digital Institucional en Servidor (Modo Híbrido)', () => {
       await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
     }
   });
+
+  it('expone GET /api/v1/firma/dnie/conector-windows/codigo-fuente con código C# y SHA-256 real del .exe', async () => {
+    const app = express();
+    app.use('/api/v1/firma/dnie', crearRouterDnieFirma({} as any));
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+
+    try {
+      const addr = server.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+      const resJson = await fetch(`http://127.0.0.1:${port}/api/v1/firma/dnie/conector-windows/codigo-fuente`);
+      expect(resJson.status).toBe(200);
+      const data = (await resJson.json()) as {
+        nombreArchivo: string;
+        ejecutable: string;
+        sha256Ejecutable: string;
+        tamanoBytes: number;
+        codigoFuente: string;
+      };
+      expect(data.nombreArchivo).toBe('ConectorDnieSuiza.cs');
+      expect(data.ejecutable).toBe('Conector-DNIe-Suiza.exe');
+      expect(data.sha256Ejecutable).toMatch(/^[0-9a-f]{64}$/);
+      expect(data.tamanoBytes).toBeGreaterThan(20_000);
+      expect(data.codigoFuente).toContain('SigdConectorDnie');
+
+      const resRaw = await fetch(
+        `http://127.0.0.1:${port}/api/v1/firma/dnie/conector-windows/codigo-fuente?descargar=1`,
+      );
+      expect(resRaw.status).toBe(200);
+      expect(resRaw.headers.get('content-disposition')).toContain('ConectorDnieSuiza.cs');
+      const txt = await resRaw.text();
+      expect(txt).toContain('ConectorMainForm');
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+    }
+  });
 });

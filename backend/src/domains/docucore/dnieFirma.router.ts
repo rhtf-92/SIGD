@@ -191,6 +191,74 @@ export function crearRouterDnieFirma(pool: Pool, prepStore?: DniePreparationStor
   });
 
   /**
+   * GET /api/v1/firma/dnie/conector-windows/codigo-fuente
+   * Expone el código fuente completo (C#) y el SHA-256 real del ejecutable Windows para auditoría previa.
+   */
+  router.get('/conector-windows/codigo-fuente', (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const candidatosFuente = [
+        path.resolve(process.cwd(), 'src/assets/downloads/ConectorDnieSuiza.cs'),
+        path.resolve(process.cwd(), 'backend/src/assets/downloads/ConectorDnieSuiza.cs'),
+        path.resolve(process.cwd(), '../tools/conector-dnie-windows/ConectorDnieSuiza.cs'),
+        path.resolve(process.cwd(), 'tools/conector-dnie-windows/ConectorDnieSuiza.cs'),
+        '/app/backend/src/assets/downloads/ConectorDnieSuiza.cs',
+      ];
+      const rutaFuente = candidatosFuente.find((ruta) => fs.existsSync(ruta));
+      if (!rutaFuente) {
+        res.status(404).json({
+          code: 'FUENTE_CONECTOR_NO_DISPONIBLE',
+          message: 'El código fuente del Conector DNIe no se encuentra disponible.',
+        });
+        return;
+      }
+
+      const codigoFuente = fs.readFileSync(rutaFuente, 'utf8');
+
+      if (req.query.descargar === '1' || req.query.raw === '1') {
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.setHeader(
+          'Content-Disposition',
+          req.query.descargar === '1'
+            ? 'attachment; filename="ConectorDnieSuiza.cs"'
+            : 'inline; filename="ConectorDnieSuiza.cs"',
+        );
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(200).send(codigoFuente);
+        return;
+      }
+
+      const candidatosExe = [
+        path.resolve(process.cwd(), 'src/assets/downloads/Conector-DNIe-Suiza.exe'),
+        path.resolve(process.cwd(), 'backend/src/assets/downloads/Conector-DNIe-Suiza.exe'),
+        '/app/backend/src/assets/downloads/Conector-DNIe-Suiza.exe',
+      ];
+      const rutaExe = candidatosExe.find((ruta) => fs.existsSync(ruta));
+      let sha256Ejecutable: string | null = null;
+      let tamanoBytes = 0;
+      if (rutaExe) {
+        const exeBytes = fs.readFileSync(rutaExe);
+        sha256Ejecutable = crypto.createHash('sha256').update(exeBytes).digest('hex');
+        tamanoBytes = exeBytes.length;
+      }
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({
+        nombreArchivo: 'ConectorDnieSuiza.cs',
+        ejecutable: 'Conector-DNIe-Suiza.exe',
+        sha256Ejecutable,
+        tamanoBytes,
+        compilador: 'csc.exe (.NET Framework 4.x /target:winexe)',
+        repositorioUrl:
+          'https://github.com/rhtf-92/SIGD/blob/B_GERIC/tools/conector-dnie-windows/ConectorDnieSuiza.cs',
+        codigoFuente,
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /**
    * POST /api/v1/firma/dnie/registrar-pdf-firmado
    * Verifica PAdES/PKCS#7 real contra el PDF preparado original y registra evidencia WORM.
    */

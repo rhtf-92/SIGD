@@ -67,6 +67,39 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
   const [entregablePdfNombre, setEntregablePdfNombre] = useState<string | null>(null);
   const [subiendoEntregable, setSubiendoEntregable] = useState(false);
   const [errorEntregable, setErrorEntregable] = useState<string | null>(null);
+  const [verFuenteConector, setVerFuenteConector] = useState(false);
+  const [cargandoFuenteConector, setCargandoFuenteConector] = useState(false);
+  const [infoFuenteConector, setInfoFuenteConector] = useState<{
+    sha256Ejecutable: string | null;
+    tamanoBytes: number;
+    repositorioUrl: string;
+    codigoFuente: string;
+  } | null>(null);
+  const [errorFuenteConector, setErrorFuenteConector] = useState<string | null>(null);
+
+  async function toggleCodigoFuenteConector() {
+    if (verFuenteConector) {
+      setVerFuenteConector(false);
+      return;
+    }
+    setVerFuenteConector(true);
+    if (infoFuenteConector) return;
+    setCargandoFuenteConector(true);
+    setErrorFuenteConector(null);
+    try {
+      const resp = await apiClient.get<{
+        sha256Ejecutable: string | null;
+        tamanoBytes: number;
+        repositorioUrl: string;
+        codigoFuente: string;
+      }>("/api/v1/firma/dnie/conector-windows/codigo-fuente");
+      setInfoFuenteConector(resp.data);
+    } catch {
+      setErrorFuenteConector("No se pudo cargar el código fuente en este momento.");
+    } finally {
+      setCargandoFuenteConector(false);
+    }
+  }
 
   const resumenRef = useRef<HTMLTextAreaElement>(null);
   const preparacionCreadaEnRef = useRef<number>(0);
@@ -420,17 +453,66 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
             {!cargandoDispositivo &&
               estadoDisp?.estado !== "CERTIFICADO_VALIDO" &&
               estadoDisp?.estado !== "LECTOR_PRESENTE_SIN_TARJETA" && (
-                <div className="mt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded border border-slate-200 bg-white p-2.5 text-[11px] text-slate-600">
-                  <p className="leading-snug">
-                    Si desea firmar con lectora USB en Windows, ejecute el Conector DNIe oficial (<code>Conector-DNIe-Suiza.exe</code>, con ventana visible en segundo plano y cierre completo al cerrarlo) y presione <strong>Reintentar detección</strong>.
-                  </p>
-                  <a
-                    href="/api/v1/firma/dnie/conector-windows"
-                    download="Conector-DNIe-Suiza.exe"
-                    className="shrink-0 inline-flex items-center justify-center rounded border border-slate-300 bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 transition"
-                  >
-                    Descargar Conector DNIe (Windows)
-                  </a>
+                <div className="mt-2 rounded border border-slate-200 bg-white p-2.5 text-[11px] text-slate-600 space-y-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <p className="leading-snug">
+                      Opcional (solo si firma con lectora USB física; los navegadores no acceden directo al chip PC/SC). Para firmar sin descargar nada, use <strong>Certificado Institucional</strong>. Si usa DNIe USB, puede auditar el código antes de descargar <code>Conector-DNIe-Suiza.exe</code>.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void toggleCodigoFuenteConector()}
+                        className="inline-flex items-center justify-center rounded border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 transition cursor-pointer"
+                      >
+                        {verFuenteConector ? "Ocultar código (.cs)" : "Ver código fuente (.cs)"}
+                      </button>
+                      <a
+                        href="/api/v1/firma/dnie/conector-windows"
+                        download="Conector-DNIe-Suiza.exe"
+                        className="inline-flex items-center justify-center rounded border border-slate-300 bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 transition"
+                      >
+                        Descargar Conector DNIe (Windows)
+                      </a>
+                    </div>
+                  </div>
+                  {verFuenteConector && (
+                    <div className="rounded border border-slate-200 bg-slate-50 p-2.5 space-y-2">
+                      {cargandoFuenteConector ? (
+                        <p className="text-[11px] text-slate-500">Cargando código fuente auditado...</p>
+                      ) : errorFuenteConector ? (
+                        <p className="text-[11px] text-rose-700">{errorFuenteConector}</p>
+                      ) : infoFuenteConector ? (
+                        <>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-700">
+                            <span className="font-mono break-all">
+                              <strong className="text-slate-900">SHA-256 (.exe):</strong>{" "}
+                              {infoFuenteConector.sha256Ejecutable ?? "N/D"} ({Math.round(infoFuenteConector.tamanoBytes / 1024)} KB)
+                            </span>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <a
+                                href="/api/v1/firma/dnie/conector-windows/codigo-fuente?descargar=1"
+                                download="ConectorDnieSuiza.cs"
+                                className="rounded border border-slate-300 bg-white px-2 py-0.5 font-semibold text-slate-800 hover:bg-slate-100"
+                              >
+                                Descargar .cs
+                              </a>
+                              <a
+                                href={infoFuenteConector.repositorioUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="rounded border border-slate-300 bg-white px-2 py-0.5 font-semibold text-slate-800 hover:bg-slate-100"
+                              >
+                                Ver en GitHub
+                              </a>
+                            </div>
+                          </div>
+                          <pre className="max-h-56 overflow-auto rounded border border-slate-300 bg-slate-950 p-2.5 font-mono text-[10px] leading-relaxed text-slate-100 whitespace-pre">
+                            {infoFuenteConector.codigoFuente}
+                          </pre>
+                        </>
+                      ) : null}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -542,7 +624,7 @@ function FormularioResolver({ expediente, accion, onClose }: ResolverModalProps)
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-600">
-                    Confirma tu identidad ({usuario?.nombreCompleto || "Autoridad"}) con tu contraseña de sesión para firmar el documento digitalmente desde cualquier equipo.
+                    Firma directamente desde el navegador sin descargar programas ni conectar lectoras USB. Confirma tu identidad ({usuario?.nombreCompleto || "Autoridad"}) con tu contraseña de sesión de SIGD.
                   </p>
                   <div className="flex flex-col sm:flex-row gap-2">
                     <input
