@@ -8,6 +8,8 @@ import { calcularHorarioCorte } from './horarioCorte.util.js';
 import { DocumentoStorageService } from '../../core/storage/documento-storage.service.js';
 import { TesoreriaRepository } from '../tesoreria/tesoreria.repository.js';
 import { calcularVencimientoOrdenPago } from '../tesoreria/tesoreria.service.js';
+import { registrarPdfOrdenPagoAdjunto } from '../tesoreria/ordenPagoPdf.helper.js';
+import { construirUrlConsultaPublica } from '../../shared/urlPublica.js';
 import { TupaVersionRepository } from './tupaVersion.repository.js';
 import { WorkflowService } from '../rutadoc/workflow.service.js';
 import { resolverOperadorBigInt } from '../rutadoc/derivaciones.service.js';
@@ -745,6 +747,28 @@ export class FlujosOperativosSuizaService {
           concepto: conceptoPago,
           fechaVencimiento: vencimiento.toISOString(),
         };
+
+        const ordenPdf = await registrarPdfOrdenPagoAdjunto(cliente, this.documentoStorageService, {
+          expedienteId,
+          cut,
+          codigoPago,
+          estado: 'PENDIENTE',
+          monto: montoTotal,
+          moneda: 'PEN',
+          concepto: conceptoPago,
+          codigoTupa: proc.codigo_ref,
+          tipoOrden: 'PRINCIPAL',
+          fechaEmision: horario.radicacionLegal,
+          fechaVencimiento: vencimiento,
+          solicitanteNombre: nombreRemitente,
+          solicitanteDocumento: datos.numeroDocumento.trim(),
+          solicitanteTipoDoc: datos.tipoDocumento,
+          subidoPor: personaId,
+          urlConsulta: construirUrlConsultaPublica(cut),
+        });
+        if (ordenPdf) {
+          objetosSubidos.push(ordenPdf.s3Key);
+        }
       }
 
       // Cargo oficial de radicación

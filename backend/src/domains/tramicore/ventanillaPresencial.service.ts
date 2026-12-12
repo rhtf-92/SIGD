@@ -35,6 +35,7 @@ import { inicializarFlujoCertificadoSiAplica } from '../rutadoc/flujoCertificado
 import { EntregaExternaService, type ModalidadEntrega } from './entregaExterna.service.js';
 import { resolverTiposDocumentalesIngreso } from '../docucore/clasificacionDocumental.util.js';
 import { construirUrlConsultaPublica } from '../../shared/urlPublica.js';
+import { registrarPdfOrdenPagoAdjunto } from '../tesoreria/ordenPagoPdf.helper.js';
 
 export interface DocumentoAdjuntoPresencialInput {
   nombreArchivo: string;
@@ -531,6 +532,28 @@ export class VentanillaPresencialService {
             concepto: contextoPago.concepto,
             fechaVencimiento: vencimiento.toISOString(),
           };
+
+          const ordenPdf = await registrarPdfOrdenPagoAdjunto(cliente, documentoStorageService, {
+            expedienteId,
+            cut,
+            codigoPago,
+            estado: 'PENDIENTE',
+            monto: contextoPago.costoOficial,
+            moneda: 'PEN',
+            concepto: contextoPago.concepto,
+            codigoTupa: contextoPago.codigoTupa,
+            tipoOrden: 'PRINCIPAL',
+            fechaEmision: fechaOrdenPago,
+            fechaVencimiento: vencimiento,
+            solicitanteNombre: nombreRemitente,
+            solicitanteDocumento: numDoc,
+            solicitanteTipoDoc: tipoDoc,
+            subidoPor: datos.idOperadorVentanilla ?? solicitanteId,
+            urlConsulta: construirUrlConsultaPublica(cut),
+          });
+          if (ordenPdf) {
+            objetosSubidosParaCompensar.push(ordenPdf.s3Key);
+          }
 
           if (typeof this.pool?.query === 'function') {
             await cliente.query(

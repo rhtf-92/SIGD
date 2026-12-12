@@ -16,6 +16,9 @@ import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
 import { EntregaExternaService, type ModalidadEntrega } from './entregaExterna.service.js';
 import { CalendarioLaboralPostgresRutaDoc } from '../rutadoc/sla.calendario.js';
 import { insertarEvento } from '../../audit/evento-outbox.repository.js';
+import { documentoStorageService, type DocumentoStorageService } from '../../core/storage/documento-storage.service.js';
+import { registrarPdfOrdenPagoAdjunto } from '../tesoreria/ordenPagoPdf.helper.js';
+import { construirUrlConsultaPublica } from '../../shared/urlPublica.js';
 
 /**
  * T-BE-TC-02 y T-BE-TC-03 — Logica de negocio de la radicacion virtual
@@ -118,6 +121,7 @@ export class RadicacionVirtualService {
     private readonly pool: Pool,
     obtenerFeriados?: ProveedorFeriados,
     entregaExternaService?: EntregaExternaService,
+    private readonly storageService: Pick<DocumentoStorageService, 'canonicalBucket' | 'generarKeyOrdenPago' | 'subirDocumentoPdf'> | undefined = process.env.NODE_ENV === 'test' ? undefined : documentoStorageService,
   ) {
     this.cutService = new CutService(pool);
     this.obtenerFeriados = obtenerFeriados ?? crearProveedorFeriados(pool);
@@ -187,6 +191,7 @@ export class RadicacionVirtualService {
         if (!contextoPago) throw new Error('No se pudo resolver el costo TUPA del expediente radicado.');
         if (contextoPago.costoOficial > 0) {
           const codigoPago = await this.tesoreriaRepository.obtenerSiguienteCodigoPago(cliente, now.getFullYear());
+          const fechaVencimiento = calcularVencimientoOrdenPago(now);
           const orden = await this.tesoreriaRepository.insertarOrdenPago(cliente, {
             codigoPago,
             expedienteId: expediente.expediente_id,
@@ -196,7 +201,7 @@ export class RadicacionVirtualService {
             codigoTupa: contextoPago.codigoTupa,
             monto: contextoPago.costoOficial,
             moneda: 'PEN',
-            fechaVencimiento: calcularVencimientoOrdenPago(now),
+            fechaVencimiento,
           });
           ordenPagoCreadaId = orden.orden_pago_id;
           await cliente.query(
@@ -209,6 +214,26 @@ export class RadicacionVirtualService {
             datos_despues: { ordenPagoId: orden.orden_pago_id, codigoPago, expedienteId: expediente.expediente_id,
               monto: contextoPago.costoOficial, fechaVencimiento: orden.fecha_vencimiento },
           });
+
+          if (this.storageService) {
+            await registrarPdfOrdenPagoAdjunto(cliente, this.storageService, {
+              expedienteId: expediente.expediente_id,
+              cut,
+              codigoPago,
+              estado: 'PENDIENTE',
+              monto: contextoPago.costoOficial,
+              moneda: 'PEN',
+              concepto: contextoPago.concepto,
+              codigoTupa: contextoPago.codigoTupa,
+              tipoOrden: 'PRINCIPAL',
+              fechaEmision: horario.radicacionLegal,
+              fechaVencimiento,
+              solicitanteNombre: persona.id_documento,
+              solicitanteDocumento: persona.id_documento,
+              subidoPor: persona.id_persona,
+              urlConsulta: construirUrlConsultaPublica(cut),
+            });
+          }
         }
 
         // Registrar evidencias documentales asociadas a requisitos (Fase 5F)

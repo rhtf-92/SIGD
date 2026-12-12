@@ -31,6 +31,9 @@ import type {
 import { TaypiProvider } from './providers/taypi.provider.js';
 import { DemoQrProvider } from './providers/demo-qr.provider.js';
 import { AuthorizationService } from '../../core/auth/authorization.service.js';
+import { documentoStorageService, type DocumentoStorageService } from '../../core/storage/documento-storage.service.js';
+import { registrarPdfOrdenPagoAdjunto } from './ordenPagoPdf.helper.js';
+import { construirUrlConsultaPublica } from '../../shared/urlPublica.js';
 
 export function calcularVencimientoOrdenPago(ahora: Date): Date {
   const horasStr = process.env.PAYMENT_ORDER_EXPIRY_HOURS;
@@ -48,6 +51,7 @@ export class TesoreriaService {
     private readonly taypiProvider: TaypiProvider = new TaypiProvider(),
     private readonly demoQrProvider: DemoQrProvider = new DemoQrProvider(),
     authorizationService?: AuthorizationService,
+    private readonly storageService: Pick<DocumentoStorageService, 'canonicalBucket' | 'generarKeyOrdenPago' | 'subirDocumentoPdf'> | undefined = process.env.NODE_ENV === 'test' ? undefined : documentoStorageService,
   ) {
     this.authorizationService = authorizationService ?? new AuthorizationService(pool);
   }
@@ -313,6 +317,55 @@ export class TesoreriaService {
             motivoAdicional: nuevaOrden.motivo_adicional,
           },
         });
+      }
+
+      if (this.storageService) {
+        try {
+          await cliente.query('SAVEPOINT sp_orden_pago_meta');
+          const resMeta = await cliente.query<{
+            codigo_expediente: string;
+            solicitante_tipo: string | null;
+            solicitante_doc: string | null;
+            solicitante_nombre: string | null;
+          }>(
+            `SELECT e.codigo_expediente,
+                    p.tipo AS solicitante_tipo,
+                    p.id_documento AS solicitante_doc,
+                    COALESCE(pn.nombre_completo, pj.razon_social, p.id_documento) AS solicitante_nombre
+               FROM sigd_tra.expediente e
+          LEFT JOIN sigd_auth.persona p ON p.id_persona = e.solicitante_id
+          LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = p.id_persona
+          LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = p.id_persona
+              WHERE e.expediente_id = $1::uuid
+              LIMIT 1`,
+            [expedienteId],
+          );
+          await cliente.query('RELEASE SAVEPOINT sp_orden_pago_meta');
+          const meta = resMeta.rows[0];
+          if (meta?.codigo_expediente) {
+            await registrarPdfOrdenPagoAdjunto(cliente, this.storageService, {
+              expedienteId,
+              cut: meta.codigo_expediente,
+              codigoPago: nuevaOrden.codigo_pago,
+              estado: nuevaOrden.estado,
+              monto: Number(nuevaOrden.monto),
+              moneda: nuevaOrden.moneda ?? 'PEN',
+              concepto: nuevaOrden.concepto,
+              codigoTupa: nuevaOrden.codigo_tupa ?? null,
+              tipoOrden: nuevaOrden.tipo_orden,
+              motivoAdicional: nuevaOrden.motivo_adicional ?? null,
+              fechaEmision: ahora,
+              fechaVencimiento,
+              solicitanteNombre: meta.solicitante_nombre || 'Solicitante',
+              solicitanteDocumento: meta.solicitante_doc ?? null,
+              solicitanteTipoDoc: meta.solicitante_tipo === 'JURIDICA' ? 'RUC' : 'DNI',
+              subidoPor: usuarioActorId || null,
+              urlConsulta: construirUrlConsultaPublica(meta.codigo_expediente),
+            });
+          }
+        } catch {
+          await Promise.resolve(cliente.query('ROLLBACK TO SAVEPOINT sp_orden_pago_meta')).catch(() => undefined);
+        }
       }
 
       await cliente.query('COMMIT');

@@ -166,6 +166,10 @@ export class DocumentoStorageService {
     return `expedientes/${expedienteId}/resoluciones/${crypto.randomUUID()}.pdf`;
   }
 
+  public generarKeyOrdenPago(expedienteId: string): string {
+    return `expedientes/${expedienteId}/ordenes-pago/${crypto.randomUUID()}.pdf`;
+  }
+
   /**
    * Obtiene la cantidad física de páginas de un documento PDF.
    */

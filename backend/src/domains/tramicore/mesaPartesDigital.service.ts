@@ -38,6 +38,7 @@ import { requiereProgramaEstudiosTupa } from './programaEstudiosTupa.helper.js';
 import { insertarEvento } from '../../audit/evento-outbox.repository.js';
 import { generarFutOficialPdf } from './futPdf.helper.js';
 import { construirUrlConsultaPublica } from '../../shared/urlPublica.js';
+import { registrarPdfOrdenPagoAdjunto } from '../tesoreria/ordenPagoPdf.helper.js';
 
 function limpiarEtiquetaLab(valor?: string | null): string {
   return String(valor ?? '')
@@ -645,6 +646,28 @@ export class MesaPartesDigitalService {
           concepto: contextoPago.concepto,
           fechaVencimiento: vencimiento.toISOString(),
         };
+
+        const ordenPdf = await registrarPdfOrdenPagoAdjunto(cliente, this.documentoStorageService, {
+          expedienteId,
+          cut,
+          codigoPago,
+          estado: 'PENDIENTE',
+          monto: contextoPago.costoOficial,
+          moneda: 'PEN',
+          concepto: contextoPago.concepto,
+          codigoTupa: contextoPago.codigoTupa,
+          tipoOrden: 'PRINCIPAL',
+          fechaEmision: horario.radicacionLegal,
+          fechaVencimiento: vencimiento,
+          solicitanteNombre: nombreRemitente,
+          solicitanteDocumento: datos.numeroDocumento,
+          solicitanteTipoDoc: datos.tipoDocumento,
+          subidoPor: personaId,
+          urlConsulta: construirUrlConsultaPublica(cut),
+        });
+        if (ordenPdf) {
+          objetosSubidosMinIO.push(ordenPdf.s3Key);
+        }
 
         const reqFinanciero = await cliente.query<{ id_requisito: string }>(
           `SELECT id_requisito FROM sigd_doc.tupa_requisito_documental
