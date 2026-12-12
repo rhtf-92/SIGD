@@ -2,11 +2,12 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import AdminPageHeader from "../../components/administracion/AdminPageHeader";
+import AsignacionesInstitucionalesPanel from "../../components/administracion/AsignacionesInstitucionalesPanel";
 import UserEditModal from "../../components/administracion/UserEditModal";
 import CrearUsuarioModal from "../../components/administracion/CrearUsuarioModal";
 import { useUsuariosAdmin } from "../../hooks/useUsuariosAdmin";
 import { ApiHttpError } from "../../types/api";
-import type { EstadoUsuario, UpdateUsuarioDTO } from "../../types/usuarioAdmin";
+import type { AlcanceDirectorioUsuarios, EstadoUsuario, UpdateUsuarioDTO } from "../../types/usuarioAdmin";
 
 function estiloEstado(estado: EstadoUsuario) {
   if (estado === "Activo") {
@@ -61,12 +62,14 @@ export default function UsuariosPage() {
   const [errorServidor, setErrorServidor] = useState("");
   const [crearAbierto, setCrearAbierto] = useState(false);
   const [detallePendiente, setDetallePendiente] = useState("");
-
+  const [vistaActiva, setVistaActiva] = useState<"DIRECTORIO" | "ASIGNACIONES">("DIRECTORIO");
   const {
     usuarios,
     totalUsuarios,
     busqueda,
     setBusqueda,
+    alcance,
+    setAlcance,
     area,
     setArea,
     rol,
@@ -96,13 +99,14 @@ export default function UsuariosPage() {
 
   function limpiarFiltros() {
     setBusqueda("");
+    setAlcance("TODOS");
     setArea("");
     setRol("");
     setEstado("Todos");
     setPagina(1);
   }
 
-  const hayFiltrosActivos = busqueda !== "" || area !== "" || rol !== "" || estado !== "Todos";
+  const hayFiltrosActivos = busqueda !== "" || alcance !== "TODOS" || area !== "" || rol !== "" || estado !== "Todos";
 
   async function guardar(cambios: UpdateUsuarioDTO) {
     if (!usuarioEditando) throw new Error("Seleccione una cuenta del directorio.");
@@ -151,17 +155,26 @@ export default function UsuariosPage() {
     setErrorServidor("");
     setMensaje("");
     try {
-      const creado = await crearUsuario(datos);
+      const payload =
+        rolesSeleccionados.length > 0
+          ? { ...datos, rolIds: rolesSeleccionados, estado: "ACTIVO" as const }
+          : datos;
+      const creado = await crearUsuario(payload);
+      const rolesAsignadosAtomic = creado.roles.filter((r) => r.activo !== false).length;
+
       const rolesExitosos: string[] = [];
       const rolesFallidos: string[] = [];
 
-      for (const rolId of rolesSeleccionados) {
-        try {
-          await asignarRol(creado.id, rolId);
-          rolesExitosos.push(rolId);
-        } catch (err) {
-          console.error(`Error al asignar rol ${rolId} a usuario ${creado.id}:`, err);
-          rolesFallidos.push(rolId);
+      // Compatibilidad defensiva si el backend no asignó roles en la creación
+      if (rolesAsignadosAtomic === 0 && rolesSeleccionados.length > 0) {
+        for (const rolId of rolesSeleccionados) {
+          try {
+            await asignarRol(creado.id, rolId);
+            rolesExitosos.push(rolId);
+          } catch (err) {
+            console.error(`Error al asignar rol ${rolId} a usuario ${creado.id}:`, err);
+            rolesFallidos.push(rolId);
+          }
         }
       }
 
@@ -171,10 +184,14 @@ export default function UsuariosPage() {
         setErrorServidor(
           `La cuenta ${creado.nombre} fue registrada (INACTIVA), pero falló la asignación de ${rolesFallidos.length} rol(es). Ingrese a "Administrar usuario" para completar la asignación.`,
         );
+      } else if (rolesAsignadosAtomic > 0 && rolesSeleccionados.length > 0) {
+        setMensaje(
+          `La cuenta institucional ${creado.nombre} fue registrada y activada exitosamente con ${rolesAsignadosAtomic} rol(es) asignado(s). Ya puede iniciar sesión.`,
+        );
       } else if (rolesExitosos.length > 0) {
         await actualizarUsuario(creado.id, { estado: "ACTIVO" });
         setMensaje(
-          `La cuenta institucional ${creado.nombre} fue registrada y activada exitosamente con ${rolesExitosos.length} rol(es) asignado(s).`,
+          `La cuenta institucional ${creado.nombre} fue registrada y activada exitosamente con ${rolesExitosos.length} rol(es) asignado(s). Ya puede iniciar sesión.`,
         );
       } else {
         setMensaje(`La cuenta ${creado.nombre} fue registrada correctamente.`);
@@ -210,6 +227,26 @@ export default function UsuariosPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex rounded-lg border border-slate-300 bg-white p-1">
+              <button
+                type="button"
+                onClick={() => setVistaActiva("DIRECTORIO")}
+                className={`rounded-md px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  vistaActiva === "DIRECTORIO" ? "bg-blue-700 text-white" : "text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                Directorio de Usuarios
+              </button>
+              <button
+                type="button"
+                onClick={() => setVistaActiva("ASIGNACIONES")}
+                className={`rounded-md px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  vistaActiva === "ASIGNACIONES" ? "bg-blue-700 text-white" : "text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                Asignaciones de Personal
+              </button>
+            </div>
             <Link
               to="/administracion/roles-permisos"
               className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 hover:text-blue-700"
@@ -321,6 +358,10 @@ export default function UsuariosPage() {
           </div>
         )}
 
+        {vistaActiva === "ASIGNACIONES" ? (
+          <AsignacionesInstitucionalesPanel />
+        ) : (
+        <>
         {/* Tarjeta de Filtros de Búsqueda */}
         <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
@@ -341,7 +382,7 @@ export default function UsuariosPage() {
             )}
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
             <div>
               <label htmlFor="busqueda" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-600">
                 Buscar usuario
@@ -351,10 +392,27 @@ export default function UsuariosPage() {
                   id="busqueda"
                   value={busqueda}
                   onChange={event => setBusqueda(event.target.value)}
-                  placeholder="Nombre, DNI o correo"
+                  placeholder="Nombre, DNI, usuario o correo"
                   className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
                 />
               </div>
+            </div>
+
+            <div>
+              <label htmlFor="alcance" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-600">
+                Alcance del directorio
+              </label>
+              <select
+                id="alcance"
+                value={alcance}
+                onChange={event => setAlcance(event.target.value as AlcanceDirectorioUsuarios)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-800 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
+              >
+                <option value="TODOS">Todas las cuentas autorizadas</option>
+                <option value="PERSONAL_INSTITUCIONAL">Personal institucional</option>
+                <option value="CIUDADANOS_EXTERNOS">Ciudadanos y externos</option>
+                <option value="CON_VINCULO_VALIDADO">Con vínculo institucional validado</option>
+              </select>
             </div>
 
             <div>
@@ -493,6 +551,30 @@ export default function UsuariosPage() {
                               <p className="text-xs font-mono text-slate-500">
                                 @{usernameVisual} · {u.correo}
                               </p>
+                              {(u.tipoMembresia || (u.vinculosActivos && u.vinculosActivos.length > 0)) && (
+                                <div className="mt-1 flex flex-wrap gap-1">
+                                  {u.tipoMembresia && (
+                                    <span className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold border ${
+                                      u.tipoMembresia === "INTERNO_VALIDADO"
+                                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                        : u.tipoMembresia === "EXTERNO_PORTAL"
+                                          ? "bg-sky-50 text-sky-700 border-sky-200"
+                                          : "bg-amber-50 text-amber-800 border-amber-200"
+                                    }`}>
+                                      {u.tipoMembresia === "INTERNO_VALIDADO"
+                                        ? "Interno validado"
+                                        : u.tipoMembresia === "EXTERNO_PORTAL"
+                                          ? "Externo portal"
+                                          : "Sin clasificar"}
+                                    </span>
+                                  )}
+                                  {(u.vinculosActivos ?? []).map((v) => (
+                                    <span key={v} className="inline-flex items-center rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 border border-indigo-200">
+                                      {v}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -605,6 +687,8 @@ export default function UsuariosPage() {
             </div>
           </nav>
         )}
+        </>
+        )}
       </section>
 
       {/* Modal de edición */}
@@ -649,6 +733,7 @@ export default function UsuariosPage() {
           cargos={catalogos.cargos}
           roles={catalogos.roles}
           tiposDocumento={catalogos.tiposDocumento}
+          programas={catalogos.programas ?? []}
           pending={crearPendiente}
           onClose={() => setCrearAbierto(false)}
           onSave={registrarUsuario}

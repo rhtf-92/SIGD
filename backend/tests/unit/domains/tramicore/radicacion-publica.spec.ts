@@ -4,6 +4,7 @@ import { PDFDocument, PDFName, PDFString } from 'pdf-lib';
 import type { Pool } from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { crearRouterRadicacionPublica, publicHash, validarPdfPublico } from '../../../../src/domains/tramicore/radicacionPublica.router.js';
+import { resolverTrustProxy } from '../../../../src/core/http/clientIp.js';
 import { radicacionPublicaSchema } from '../../../../src/domains/tramicore/radicacionPublica.schemas.js';
 import { RadicacionVirtualService } from '../../../../src/domains/tramicore/radicacionVirtual.service.js';
 import { admisibilidadPublica } from '../../../../src/domains/tramicore/admisibilidadPublica.js';
@@ -132,6 +133,62 @@ describe('HTTP público sin credenciales institucionales', () => {
     pdf.catalog.set(PDFName.of('Names'), pdf.context.obj({ JavaScript: pdf.context.obj({ Names: [PDFString.of('x')] }) }));
     await expect(validarPdfPublico(Buffer.from(await pdf.save()))).rejects.toThrow();
   });
+  it('acepta PDF de 2 páginas con OpenAction benigno de zoom (/Fit) o /GoTo y rechaza OpenAction con acción', async () => {
+    const pdfOk = await PDFDocument.create();
+    const p1 = pdfOk.addPage(); pdfOk.addPage();
+    pdfOk.catalog.set(PDFName.of('OpenAction'), pdfOk.context.obj([p1.ref, PDFName.of('Fit')]));
+    expect(await validarPdfPublico(Buffer.from(await pdfOk.save()))).toBe(2);
+
+    const pdfGoTo = await PDFDocument.create();
+    const pGo = pdfGoTo.addPage();
+    pdfGoTo.catalog.set(PDFName.of('OpenAction'), pdfGoTo.context.obj({ S: PDFName.of('GoTo'), D: [pGo.ref, PDFName.of('Fit')] }));
+    expect(await validarPdfPublico(Buffer.from(await pdfGoTo.save()))).toBe(1);
+
+    const pdfMal = await PDFDocument.create(); pdfMal.addPage();
+    pdfMal.catalog.set(PDFName.of('OpenAction'), pdfMal.context.obj({ S: PDFName.of('Launch'), F: PDFString.of('cmd.exe') }));
+    await expect(validarPdfPublico(Buffer.from(await pdfMal.save()))).rejects.toThrow();
+  });
+  it('acepta PDF con Content Credentials C2PA (application/c2pa) y rechaza adjuntos incrustados arbitrarios', async () => {
+    const pdfC2pa = await PDFDocument.create();
+    pdfC2pa.addPage();
+    const streamC2pa = pdfC2pa.context.flateStream(Buffer.from('c2pa-manifest-bytes'), {
+      Type: 'EmbeddedFile',
+      Subtype: 'application/c2pa',
+    });
+    const streamRef = pdfC2pa.context.register(streamC2pa);
+    const filespecRef = pdfC2pa.context.register(
+      pdfC2pa.context.obj({
+        Type: PDFName.of('Filespec'),
+        F: PDFString.of('Content Credentials'),
+        AFRelationship: PDFName.of('C2PA_Manifest'),
+        Subtype: PDFString.of('application/c2pa'),
+        EF: pdfC2pa.context.obj({ F: streamRef }),
+      }),
+    );
+    pdfC2pa.catalog.set(
+      PDFName.of('Names'),
+      pdfC2pa.context.obj({ EmbeddedFiles: pdfC2pa.context.obj({ Names: [PDFString.of('Content Credentials'), filespecRef] }) }),
+    );
+    expect(await validarPdfPublico(Buffer.from(await pdfC2pa.save()))).toBe(1);
+
+    const pdfAdjuntoMal = await PDFDocument.create();
+    pdfAdjuntoMal.addPage();
+    const badStreamRef = pdfAdjuntoMal.context.register(
+      pdfAdjuntoMal.context.flateStream(Buffer.from('alert(1)'), { Type: 'EmbeddedFile', Subtype: 'application/javascript' }),
+    );
+    const badFilespecRef = pdfAdjuntoMal.context.register(
+      pdfAdjuntoMal.context.obj({
+        Type: PDFName.of('Filespec'),
+        F: PDFString.of('payload.js'),
+        EF: pdfAdjuntoMal.context.obj({ F: badStreamRef }),
+      }),
+    );
+    pdfAdjuntoMal.catalog.set(
+      PDFName.of('Names'),
+      pdfAdjuntoMal.context.obj({ EmbeddedFiles: pdfAdjuntoMal.context.obj({ Names: [PDFString.of('payload.js'), badFilespecRef] }) }),
+    );
+    await expect(validarPdfPublico(Buffer.from(await pdfAdjuntoMal.save()))).rejects.toThrow();
+  });
   it('no devuelve cargo de otro formulario', async () => {
     const f = routerFixture();
     expect((await request(f.app).get('/publico/cargo')).status).toBe(403);
@@ -240,5 +297,63 @@ describe('HTTP de órdenes públicas pendiente de migración',()=>{
   });
   it('no expone una búsqueda pública de órdenes mediante DNI',async()=>{
     const f=routerFixture();expect((await request(f.app).get('/publico/ordenes?dni=00000999')).status).toBe(404);
+  });
+});
+
+describe('estabilidad de IP cliente tras proxy multicapa (Render/Cloudflare)', () => {
+  it('mantiene la sesión pública entre saltos rotativos de Cloudflare en Render y rechaza otra IP cliente', async () => {
+    vi.stubEnv('RENDER', 'true');
+    const f = routerFixture();
+    f.app.set('trust proxy', resolverTrustProxy());
+
+    const challenge = await request(f.app)
+      .post('/publico/reto')
+      .set('True-Client-IP', '190.119.44.10')
+      .set('X-Forwarded-For', '190.119.44.10, 172.70.111.5')
+      .send({});
+    expect(challenge.status).toBe(200);
+
+    let nonce = 0;
+    while (!publicHash(`${challenge.body.challenge}:${nonce}`).startsWith('000')) nonce++;
+
+    // Mismo visitante llegando por otro nodo edge de Cloudflare
+    const issued = await request(f.app)
+      .post('/publico/sesion')
+      .set('True-Client-IP', '190.119.44.10')
+      .set('X-Forwarded-For', '190.119.44.10, 108.162.221.99')
+      .send({ id: challenge.body.id, nonce });
+    expect(issued.status).toBe(201);
+
+    // Un tercero con otra IP real no puede reutilizar la sesión emitida
+    const hijacked = await request(f.app)
+      .post('/publico/radicar')
+      .set('True-Client-IP', '200.48.225.130')
+      .set('X-SIGD-Public-Session', issued.body.token)
+      .send(input());
+    expect(hijacked.status).toBe(410);
+  });
+
+  it('ignora cabeceras True-Client-IP fuera de Render y mantiene trust proxy = 1', async () => {
+    vi.stubEnv('RENDER', '');
+    vi.stubEnv('RENDER_EXTERNAL_URL', '');
+    vi.stubEnv('RENDER_SERVICE_ID', '');
+    expect(resolverTrustProxy()).toBe(1);
+
+    const f = routerFixture();
+    const challenge = await request(f.app)
+      .post('/publico/reto')
+      .set('True-Client-IP', '198.51.100.1')
+      .send({});
+    expect(challenge.status).toBe(200);
+
+    let nonce = 0;
+    while (!publicHash(`${challenge.body.challenge}:${nonce}`).startsWith('000')) nonce++;
+
+    // Aunque cambie True-Client-IP, fuera de Render se ignora esa cabecera y prima req.ip real
+    const issued = await request(f.app)
+      .post('/publico/sesion')
+      .set('True-Client-IP', '203.0.113.99')
+      .send({ id: challenge.body.id, nonce });
+    expect(issued.status).toBe(201);
   });
 });

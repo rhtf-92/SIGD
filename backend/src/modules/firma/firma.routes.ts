@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { Pool } from 'pg';
 import { AppError } from '../../shared/domain/errors/index.js';
-import { resolverIdentidad, verificarFacultadFirma } from '../../core/auth/auth.guard.js';
+import { resolverIdentidad, verificarFacultadFirma, obtenerAutorizacionCuenta } from '../../core/auth/auth.guard.js';
 import { extraerClaveDeReferencia, generarUrlPresigned } from '../../core/storage/s3-storage.service.js';
 import { obtenerConfiguracionS3, type ConfiguracionS3 } from '../../config/s3.config.js';
 
@@ -112,8 +112,9 @@ export async function listarPendientesFirma(
   const cliente = await pool.connect();
   try {
     const filtros: string[] = [
-      "r.estado = 'BORRADOR_PENDIENTE_FIRMA'",
+      "r.estado IN ('BORRADOR_PENDIENTE_FIRMA', 'EN_FIRMA')",
       "rut_estado.estado_nuevo = 'EN_FIRMA'",
+      "NOT EXISTS (SELECT 1 FROM sigd_tra.asiento_registro ar_clean WHERE ar_clean.expediente_id = r.expediente_id AND ar_clean.anulado = TRUE AND ar_clean.motivo_anulacion = 'TEST_CLEANUP')",
     ];
     const valores: unknown[] = [usuarioId];
 
@@ -123,12 +124,13 @@ export async function listarPendientesFirma(
     }
     if (parametros.busqueda) {
       valores.push(`%${parametros.busqueda}%`);
-      filtros.push(`(r.numero_borrador ILIKE $${valores.length} OR r.asunto ILIKE $${valores.length})`);
+      filtros.push(`(COALESCE(r.numero_resolucion, r.numero_borrador) ILIKE $${valores.length} OR r.asunto ILIKE $${valores.length})`);
     }
 
     const filtrosCert: string[] = [
       "c.estado IN ('BORRADOR_PENDIENTE_FIRMA', 'EN_FIRMA')",
       "rut_estado.estado_nuevo = 'EN_FIRMA'",
+      "NOT EXISTS (SELECT 1 FROM sigd_tra.asiento_registro ar_clean WHERE ar_clean.expediente_id = c.expediente_id AND ar_clean.anulado = TRUE AND ar_clean.motivo_anulacion = 'TEST_CLEANUP')",
     ];
 
     if (parametros.busqueda) {
@@ -149,7 +151,7 @@ export async function listarPendientesFirma(
         r.resolucion_id,
         r.expediente_id,
         e.codigo_expediente AS cut,
-        r.numero_borrador,
+        COALESCE(r.numero_resolucion, r.numero_borrador) AS numero_borrador,
         r.tipo_resolucion,
         r.asunto,
         COALESCE(s.nombre_completo, 'ADMINISTRADO') AS solicitante_nombre,
@@ -177,6 +179,9 @@ export async function listarPendientesFirma(
               FROM sigd_org.encargatura_despacho ed
              WHERE ed.usuario_id = $1
                AND ed.vigente
+               AND ed.revocado_en IS NULL
+               AND ed.inicio <= now()
+               AND (ed.fin IS NULL OR ed.fin > now())
                AND ed.titular_usuario_id IS DISTINCT FROM $1
                AND (ed.tipo_resolucion IS NULL OR ed.tipo_resolucion = r.tipo_resolucion)
           )
@@ -200,6 +205,9 @@ export async function listarPendientesFirma(
               FROM sigd_org.encargatura_despacho ed
              WHERE ed.usuario_id = $1
                AND ed.vigente
+               AND ed.revocado_en IS NULL
+               AND ed.inicio <= now()
+               AND (ed.fin IS NULL OR ed.fin > now())
                AND ed.titular_usuario_id IS DISTINCT FROM $1
                AND (ed.tipo_resolucion IS NULL OR ed.tipo_resolucion = r.tipo_resolucion)
              LIMIT 1
@@ -217,17 +225,21 @@ export async function listarPendientesFirma(
         FROM sigd_tra.expediente_documento_folio x
         WHERE x.expediente_id = r.expediente_id
       ) fol ON TRUE
-      JOIN LATERAL (
+      LEFT JOIN LATERAL (
         SELECT 's3://' || a.s3_bucket || '/' || a.s3_key AS s3_referencia,
                a.documento_adjunto_id AS documento_id,
                a.sha256
         FROM sigd_doc.documento_adjunto a
         WHERE a.expediente_id = r.expediente_id
-          AND a.s3_key = ('resoluciones/' || r.numero_borrador || '.pdf')
+          AND (
+            a.s3_key = ('resoluciones/' || r.numero_borrador || '.pdf')
+            OR (r.numero_resolucion IS NOT NULL AND a.s3_key = ('resoluciones/' || r.numero_resolucion || '.pdf'))
+          )
           AND a.mime_type = 'application/pdf'
           AND a.sha256 IS NOT NULL
           AND LENGTH(TRIM(a.sha256)) > 0
-        ORDER BY a.creado_en DESC
+        ORDER BY CASE WHEN r.numero_resolucion IS NOT NULL AND a.s3_key = ('resoluciones/' || r.numero_resolucion || '.pdf') THEN 0 ELSE 1 END,
+                 a.creado_en DESC
         LIMIT 1
       ) adj ON TRUE
       LEFT JOIN sigd_doc.firma_digital_documento firma ON firma.documento_id = adj.documento_id
@@ -267,6 +279,9 @@ export async function listarPendientesFirma(
               FROM sigd_org.encargatura_despacho ed
              WHERE ed.usuario_id = $1
                AND ed.vigente
+               AND ed.revocado_en IS NULL
+               AND ed.inicio <= now()
+               AND (ed.fin IS NULL OR ed.fin > now())
                AND ed.titular_usuario_id IS DISTINCT FROM $1
                AND ed.tipo_resolucion IS NULL
           )
@@ -379,7 +394,45 @@ export function crearRouterFirma(pool: Pool): Router {
   router.get('/pendientes', async (req: Request, res: Response) => {
     const parametros = esquemaConsulta.parse(req.query);
     const identidad = resolverIdentidad(req);
-    const facultad = await verificarFacultadFirma(pool, identidad.idUsuario, identidad.roles);
+    if (
+      (identidad.contextoId && identidad.contextoId === identidad.idUsuario) ||
+      identidad.roles.includes('PERSONAL')
+    ) {
+      throw new AppError({
+        status: 403,
+        code: 'CONTEXTO_PERSONAL_NO_HABILITADO_FIRMA',
+        message: 'El contexto PERSONAL corresponde a actuaciones como solicitante y no habilita firma institucional.',
+      });
+    }
+    const autorizacion = await obtenerAutorizacionCuenta(
+      pool,
+      identidad.idUsuario,
+      identidad.contextoId ?? null,
+      identidad.sesionId,
+      identidad.tokenVersion,
+    );
+    if (!autorizacion) {
+      throw new AppError({
+        status: 403,
+        code: 'CUENTA_NO_AUTORIZADA',
+        message: 'La cuenta no dispone de autorización vigente o sesión válida para consultar bandeja de firma.',
+      });
+    }
+    if (autorizacion.contextoRevocado) {
+      throw new AppError({
+        status: 403,
+        code: 'CONTEXT_REVOKED',
+        message: 'El contexto activo ha sido revocado o no se encuentra vigente.',
+      });
+    }
+    if (autorizacion.requiereSeleccionContexto || autorizacion.roles.includes('PERSONAL')) {
+      throw new AppError({
+        status: 403,
+        code: 'CONTEXTO_INVALIDO_FIRMA',
+        message: 'Debe operar bajo un contexto institucional vigente habilitado para despacho o firma.',
+      });
+    }
+    const facultad = await verificarFacultadFirma(pool, identidad.idUsuario, identidad.roles, identidad.contextoId);
 
     if (!facultad.puedeFirmar) {
       throw new AppError({

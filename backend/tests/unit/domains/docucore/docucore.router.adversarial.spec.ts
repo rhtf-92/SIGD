@@ -19,8 +19,14 @@ describe('docucore.router.ts — Adversarial Route Parameter Verification', () =
 
   const adminToken = firmarTokenAcceso({ sub: '00000000-0000-4000-8000-000000000001', roles: ['ADMINISTRADOR'] });
   const ciudadanoToken = firmarTokenAcceso({ sub: '00000000-0000-4000-8000-000000000002', roles: ['CIUDADANO'] });
+  const operadorToken = firmarTokenAcceso({
+    sub: '00000000-0000-4000-8000-000000000003',
+    roles: ['SECRETARIO'],
+    ctx: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+  });
 
   function setupApp(paramOverride?: (req: Request) => void) {
+    let foliacionInsertada = false;
     const mockClient = {
       query: vi.fn().mockImplementation((queryText: string, params?: unknown[]) => {
         if (queryText === 'BEGIN' || queryText === 'COMMIT' || queryText === 'ROLLBACK') {
@@ -34,8 +40,26 @@ describe('docucore.router.ts — Adversarial Route Parameter Verification', () =
               rowCount: 1,
             });
           }
+          if (userId === '00000000-0000-4000-8000-000000000003') {
+            return Promise.resolve({
+              rows: [{
+                roles: ['SECRETARIO'],
+                permisos: [{ codigo: 'EXPEDIENTE_DERIVAR', ambito: 'AREA', areaId: 'area-sec-1' }],
+                unidad_organica_id: 'area-sec-1',
+              }],
+              rowCount: 1,
+            });
+          }
           return Promise.resolve({
             rows: [{ roles: ['ADMINISTRADOR'], permisos: [{ codigo: 'ADMIN_USUARIOS', ambito: 'GLOBAL', areaId: null }] }],
+            rowCount: 1,
+          });
+        }
+        if (queryText.includes('FROM sigd_tra.expediente e') && queryText.includes('AS autorizado')) {
+          const idExp = params?.[0];
+          const areas = Array.isArray(params?.[1]) ? (params?.[1] as string[]) : [];
+          return Promise.resolve({
+            rows: [{ autorizado: idExp === 'valid-exp-uuid' && areas.includes('area-sec-1') }],
             rowCount: 1,
           });
         }
@@ -54,6 +78,7 @@ describe('docucore.router.ts — Adversarial Route Parameter Verification', () =
           return Promise.resolve({ rows: [{ ultimo_folio: 0 }], rowCount: 1 });
         }
         if (queryText.includes('INSERT INTO sigd_doc.foliacion_documento')) {
+          foliacionInsertada = true;
           return Promise.resolve({
             rows: [
               {
@@ -116,18 +141,30 @@ describe('docucore.router.ts — Adversarial Route Parameter Verification', () =
     app.use(crearRouterDocuCore(mockPool));
     app.use(errorMiddleware);
 
-    return { app, mockClient, mockPool };
+    return { app, mockClient, mockPool, fueFoliado: () => foliacionInsertada };
   }
 
   describe('RFC 7807 and ValidationError compliance', () => {
-    it('returns 201 for valid expediente id and valid body', async () => {
-      const { app } = setupApp();
+    it('returns 201 for valid expediente id and valid body con facultad operativa en el área', async () => {
+      const { app, fueFoliado } = setupApp();
+      const res = await request(app)
+        .post('/v1/expedientes/valid-exp-uuid/foliar-documento')
+        .set('Authorization', `Bearer ${operadorToken}`)
+        .send(validBody);
+
+      expect(res.status).toBe(201);
+      expect(fueFoliado()).toBe(true);
+    });
+
+    it('deniega con HTTP 403 al rol técnico ADMINISTRADOR sin facultad operativa ni escritura en BD', async () => {
+      const { app, fueFoliado } = setupApp();
       const res = await request(app)
         .post('/v1/expedientes/valid-exp-uuid/foliar-documento')
         .set('Authorization', `Bearer ${adminToken}`)
         .send(validBody);
 
-      expect(res.status).toBe(201);
+      expect(res.status).toBe(403);
+      expect(fueFoliado()).toBe(false);
     });
 
     it('deniega peticiones anónimas sin token con HTTP 401', async () => {

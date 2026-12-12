@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { serializeError } from '../errors/error-mapper.js';
+import { esErrorPostgresql } from '../errors/postgres-error-mapper.js';
 import type { ApiErrorResponse } from '../shared/types/index.js';
 import { getRequestContext } from '../shared/request-context/request-context.js';
 import { CONTEXT_HEADER } from './context-middleware.js';
@@ -17,6 +18,12 @@ export function errorMiddleware(error: unknown, req: Request, res: Response, _ne
     console.error(
       `[ERROR 5xx] correlation_id=${correlation_id} method=${req.method} path=${rutaLimpia}`,
       error,
+    );
+  }
+
+  if (serializado.code === 'DUPLICATE_KEY' && esErrorPostgresql(error)) {
+    console.error(
+      `[ERROR 409 DUPLICATE_KEY] correlation_id=${correlation_id} method=${req.method} path=${rutaLimpia} constraint=${error.constraint ?? 'desconocida'}`,
     );
   }
 

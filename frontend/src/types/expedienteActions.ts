@@ -13,12 +13,31 @@ export interface UnidadDestino {
   readonly habilitada: boolean;
 }
 
+export type TipoDocumentoSustentoUI =
+  | "PROVEIDO"
+  | "MEMORANDO"
+  | "OFICIO"
+  | "INFORME"
+  | "DICTAMEN"
+  | "ACTA"
+  | "AUTORIZACION"
+  | "CONSTANCIA"
+  | "RESOLUCION"
+  | "OBSERVACION"
+  | "SUBSANACION"
+  | "DOCUMENTO_DIGITALIZADO"
+  | "DOCUMENTO_CIERRE";
+
 export interface SolicitudDerivacion {
   readonly expediente: ExpedienteAccionReferencia;
   readonly unidadDestinoId: string;
   readonly proveido: string;
-  readonly tipoDocumentoSustento?: "PROVEIDO" | "MEMORANDO" | "OFICIO" | "INFORME";
+  readonly tipoDocumentoSustento?: TipoDocumentoSustentoUI;
   readonly numeroDocumentoSustento?: string;
+  readonly documentoSustentoId?: string;
+  readonly generarProveidoAutomatico?: boolean;
+  readonly requiereConformidadSustentoFisico?: boolean;
+  readonly idempotencyKey?: string;
   readonly prioridad?: "NORMAL" | "URGENTE" | "MUY_URGENTE";
   readonly plazoDias?: number;
   readonly instrucciones?: string;

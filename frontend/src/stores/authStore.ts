@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { apiClient } from "../api/client";
+import { queryClient } from "../queryClient";
+import { esRutaPublica } from "../utils/rutasPublicas";
 import type { CapacidadOperativaId, TipoContextoInstitucional } from "../types/rbacRoles";
 
 export const AUTH_RETURN_TO_STORAGE_KEY = "SIGD_AUTH_RETURN_TO";
@@ -19,6 +21,27 @@ export interface ContextoUsuario {
   esPredeterminado?: boolean;
 }
 
+export interface ResumenIdentidadInstitucionalPerfil {
+  esquemaMigrado: boolean;
+  modeloActivado?: boolean;
+  idPersona?: string | null;
+  institucionId?: string | null;
+  tipoMembresia: 'SIN_CLASIFICAR' | 'EXTERNO_PORTAL' | 'INTERNO_VALIDADO';
+  portalRecomendado: 'PORTAL_EXTERNO' | 'PORTAL_PERSONAL' | 'PORTAL_ADMINISTRATIVO';
+  casillaElegible: boolean;
+  politicaEgresadosPendiente?: boolean;
+  vinculosActivos: Array<{
+    vinculoId: string;
+    tipoVinculo: string;
+    estado: string;
+    programaCodigo: string | null;
+    fechaInicio: string;
+    fechaFin: string | null;
+    fuenteValidacion: string | null;
+  }>;
+  vinculosPendientesCount: number;
+}
+
 export interface UsuarioPerfil {
   id: string;
   nombreCompleto: string;
@@ -31,6 +54,10 @@ export interface UsuarioPerfil {
   areaId?: string;
   contextoActivo?: ContextoUsuario;
   contextosDisponibles?: ContextoUsuario[];
+  contextoPersonalDisponible?: ContextoUsuario | null;
+  contextoRevocado?: boolean;
+  requiereSeleccionContexto?: boolean;
+  identidadInstitucional?: ResumenIdentidadInstitucionalPerfil;
 }
 
 export function esCapacidadOperativa(codigo?: string | null): boolean {
@@ -97,11 +124,12 @@ export interface AuthState {
   refreshToken: string | null;
   usuario: UsuarioPerfil | null;
   isAuthenticated: boolean;
+  sesionVerificada: boolean;
   login: (credentials: LoginCredentials) => Promise<void>;
   logout: () => void;
   cerrarSesion: () => Promise<void>;
   verificarSesion: () => Promise<void>;
-  seleccionarContexto: (idAsignacion: string) => Promise<void>;
+  seleccionarContexto: (idAsignacion: string) => Promise<ContextoUsuario | null>;
   setToken: (accessToken: string, refreshToken?: string | null, autorizacion?: Pick<UsuarioPerfil, 'roles' | 'permisos'>) => void;
 }
 
@@ -117,6 +145,7 @@ function createStore() {
     refreshToken: string | null;
     usuario: UsuarioPerfil | null;
     isAuthenticated: boolean;
+    sesionVerificada: boolean;
   } => {
     try {
       if (typeof window !== "undefined" && window.localStorage) {
@@ -124,11 +153,14 @@ function createStore() {
         if (item) {
           const parsed = JSON.parse(item);
           const state = parsed.state ?? parsed;
+          const accessToken = state.accessToken ?? null;
+          // Nunca autorizar roles ni permisos desde localStorage antes de validar contra /api/v1/auth/me.
           return {
-            accessToken: state.accessToken ?? null,
+            accessToken,
             refreshToken: state.refreshToken ?? null,
-            usuario: state.usuario ?? null,
-            isAuthenticated: state.isAuthenticated ?? Boolean(state.accessToken),
+            usuario: null,
+            isAuthenticated: Boolean(accessToken),
+            sesionVerificada: false,
           };
         }
       }
@@ -140,6 +172,7 @@ function createStore() {
       refreshToken: null,
       usuario: null,
       isAuthenticated: false,
+      sesionVerificada: false,
     };
   };
 
@@ -158,6 +191,13 @@ function createStore() {
             version: 0,
           })
         );
+        if (state.accessToken) {
+          window.localStorage.setItem("sigd_token", state.accessToken);
+          window.localStorage.setItem("token", state.accessToken);
+        } else {
+          window.localStorage.removeItem("sigd_token");
+          window.localStorage.removeItem("token");
+        }
       }
     } catch {
       // Ignore
@@ -166,6 +206,7 @@ function createStore() {
 
   const initialPersisted = loadInitialState();
   let cierrePendiente: Promise<void> | null = null;
+  let verificacionPendiente: Promise<void> | null = null;
 
   let state: AuthState = {
     ...initialPersisted,
@@ -184,88 +225,108 @@ function createStore() {
       return cierrePendiente;
     },
     verificarSesion: async () => {
+      if (verificacionPendiente) return verificacionPendiente;
       const token = state.accessToken;
-      if (!token) return;
-      try {
-        const respuesta = await apiClient.get<{
-          id: string;
-          nombreCompleto: string;
-          correo: string;
-          rol: string;
-          roles?: string[];
-          permisos?: { codigo: string; ambito: 'GLOBAL' | 'AREA'; areaId: string | null }[];
-          areaId?: string;
-          contextoActivo?: ContextoUsuario;
-          contextosDisponibles?: ContextoUsuario[];
-          contextoRevocado?: boolean;
-          requiereSeleccionContexto?: boolean;
-        }>('/api/v1/auth/me');
-        if (respuesta.status === 200 && respuesta.data) {
-          const d = respuesta.data;
-          const ctx = d.contextoRevocado ? undefined : d.contextoActivo;
-          const esCapacidad = ctx?.tipo === 'CAPACIDAD' || esCapacidadOperativa(ctx?.codigo) || esCapacidadOperativa(d.rol);
+      if (!token) {
+        set({ sesionVerificada: false, usuario: null, isAuthenticated: false });
+        return;
+      }
+      verificacionPendiente = (async () => {
+        try {
+          const respuesta = await apiClient.get<{
+            id: string;
+            nombreCompleto: string;
+            correo: string;
+            rol: string;
+            roles?: string[];
+            permisos?: { codigo: string; ambito: 'GLOBAL' | 'AREA'; areaId: string | null }[];
+            areaId?: string;
+            contextoActivo?: ContextoUsuario;
+            contextosDisponibles?: ContextoUsuario[];
+            contextoPersonalDisponible?: ContextoUsuario;
+            contextoRevocado?: boolean;
+            requiereSeleccionContexto?: boolean;
+            identidadInstitucional?: ResumenIdentidadInstitucionalPerfil;
+          }>('/api/v1/auth/me');
+          if (respuesta.status === 200 && respuesta.data) {
+            const d = respuesta.data;
+            const ctx = d.contextoRevocado ? undefined : d.contextoActivo;
+            const esCapacidad = !d.contextoRevocado && (ctx?.tipo === 'CAPACIDAD' || esCapacidadOperativa(ctx?.codigo) || esCapacidadOperativa(d.rol));
 
-          const rolFinal = esCapacidad ? '' : (ctx?.codigo || d.rol || '');
-          const rolesFinales = esCapacidad
-            ? []
-            : (Array.isArray(d.roles) ? d.roles.filter(r => !esCapacidadOperativa(r)) : (rolFinal ? [rolFinal] : []));
-          const capacidadActivaFinal = esCapacidad ? (ctx?.codigo || d.rol || 'GESTOR_APOYO_AREA') : undefined;
-          const capacidadesFinales = esCapacidad ? [capacidadActivaFinal!] : [];
+            const rolFinal = d.contextoRevocado ? '' : (esCapacidad ? '' : (ctx?.codigo || d.rol || ''));
+            const rolesFinales = d.contextoRevocado
+              ? []
+              : esCapacidad
+                ? []
+                : (Array.isArray(d.roles) ? d.roles.filter(r => !esCapacidadOperativa(r)) : (rolFinal ? [rolFinal] : []));
+            const capacidadActivaFinal = !d.contextoRevocado && esCapacidad ? (ctx?.codigo || d.rol || 'GESTOR_APOYO_AREA') : undefined;
+            const capacidadesFinales = !d.contextoRevocado && esCapacidad ? [capacidadActivaFinal!] : [];
 
-          const usuarioActualizado: UsuarioPerfil = {
-            id: d.id,
-            nombreCompleto: d.nombreCompleto,
-            correo: d.correo,
-            rol: rolFinal,
-            roles: rolesFinales,
-            capacidadActiva: capacidadActivaFinal,
-            capacidades: capacidadesFinales,
-            permisos: Array.isArray(d.permisos) ? d.permisos : (ctx?.permisos ?? []),
-            areaId: ctx?.areaId ?? d.areaId,
-            contextoActivo: ctx,
-            contextosDisponibles: d.contextosDisponibles,
-          };
+            const usuarioActualizado: UsuarioPerfil = {
+              id: d.id,
+              nombreCompleto: d.nombreCompleto,
+              correo: d.correo,
+              rol: rolFinal,
+              roles: rolesFinales,
+              capacidadActiva: capacidadActivaFinal,
+              capacidades: capacidadesFinales,
+              permisos: d.contextoRevocado ? [] : (Array.isArray(d.permisos) ? d.permisos : (ctx?.permisos ?? [])),
+              areaId: ctx?.areaId ?? d.areaId,
+              contextoActivo: ctx,
+              contextosDisponibles: d.contextosDisponibles,
+              contextoPersonalDisponible: d.contextoPersonalDisponible,
+              contextoRevocado: Boolean(d.contextoRevocado),
+              requiereSeleccionContexto: Boolean(d.requiereSeleccionContexto),
+              identidadInstitucional: d.identidadInstitucional,
+            };
 
-          set((s) => ({
-            ...s,
-            usuario: usuarioActualizado,
-            isAuthenticated: true,
-          }));
+            set((s) => ({
+              ...s,
+              usuario: usuarioActualizado,
+              isAuthenticated: true,
+              sesionVerificada: true,
+            }));
 
-          try {
-            if (typeof window !== "undefined" && window.localStorage) {
-              if (rolFinal) {
-                window.localStorage.setItem("sigd_rol", rolFinal);
-                window.localStorage.removeItem("sigd_capacidad");
-              } else if (capacidadActivaFinal) {
-                window.localStorage.removeItem("sigd_rol");
-                window.localStorage.setItem("sigd_capacidad", capacidadActivaFinal);
-              } else {
-                window.localStorage.removeItem("sigd_rol");
-                window.localStorage.removeItem("sigd_capacidad");
+            try {
+              if (typeof window !== "undefined" && window.localStorage) {
+                if (rolFinal) {
+                  window.localStorage.setItem("sigd_rol", rolFinal);
+                  window.localStorage.removeItem("sigd_capacidad");
+                } else if (capacidadActivaFinal) {
+                  window.localStorage.removeItem("sigd_rol");
+                  window.localStorage.setItem("sigd_capacidad", capacidadActivaFinal);
+                } else {
+                  window.localStorage.removeItem("sigd_rol");
+                  window.localStorage.removeItem("sigd_capacidad");
+                }
+
+                if (Array.isArray(d.roles)) {
+                  window.localStorage.setItem("sigd_roles", JSON.stringify(rolesFinales));
+                } else {
+                  window.localStorage.removeItem("sigd_roles");
+                }
+
+                window.localStorage.setItem("sigd_facultades", JSON.stringify(usuarioActualizado.permisos ?? []));
+                if (usuarioActualizado.contextoActivo) {
+                  window.localStorage.setItem("sigd_contexto_activo", JSON.stringify(usuarioActualizado.contextoActivo));
+                } else {
+                  window.localStorage.removeItem("sigd_contexto_activo");
+                }
               }
-
-              if (Array.isArray(d.roles)) {
-                window.localStorage.setItem("sigd_roles", JSON.stringify(rolesFinales));
-              } else {
-                window.localStorage.removeItem("sigd_roles");
-              }
-
-              window.localStorage.setItem("sigd_facultades", JSON.stringify(usuarioActualizado.permisos ?? []));
-              if (usuarioActualizado.contextoActivo) {
-                window.localStorage.setItem("sigd_contexto_activo", JSON.stringify(usuarioActualizado.contextoActivo));
-              } else {
-                window.localStorage.removeItem("sigd_contexto_activo");
-              }
+            } catch {
+              // Ignorar errores de almacenamiento local
             }
-          } catch {
-            // Ignorar errores de almacenamiento local
+          }
+        } catch (err: any) {
+          const status = err?.status ?? err?.response?.status;
+          if (status === 401 || status === 403) {
+            state.logout();
+          } else {
+            set((s) => ({ ...s, sesionVerificada: false }));
           }
         }
-      } catch {
-        // En caso de 401, apiClient se encarga de renovar o llamar a logout().
-        // Si hay error de red o servidor, preservamos el estado local para resiliencia offline.
-      }
+      })().finally(() => { verificacionPendiente = null; });
+      return verificacionPendiente;
     },
     seleccionarContexto: async (idAsignacion: string) => {
       const { data } = await apiClient.post<{
@@ -277,10 +338,11 @@ function createStore() {
 
       if (data?.ok && data.contextoActivo) {
         const nuevoCtx = data.contextoActivo;
-        const esCapacidad = nuevoCtx.tipo === 'CAPACIDAD' || esCapacidadOperativa(nuevoCtx.codigo);
+        const esPersonal = nuevoCtx.tipo === 'PERSONAL' || nuevoCtx.codigo === 'PERSONAL';
+        const esCapacidad = !esPersonal && (nuevoCtx.tipo === 'CAPACIDAD' || esCapacidadOperativa(nuevoCtx.codigo));
 
-        const rolActualizado = esCapacidad ? '' : nuevoCtx.codigo;
-        const rolesActualizados = esCapacidad ? [] : [nuevoCtx.codigo];
+        const rolActualizado = esCapacidad ? '' : (esPersonal ? 'PERSONAL' : nuevoCtx.codigo);
+        const rolesActualizados = esCapacidad ? [] : [esPersonal ? 'PERSONAL' : nuevoCtx.codigo];
         const capacidadActivaActualizada = esCapacidad ? nuevoCtx.codigo : undefined;
         const capacidadesActualizadas = esCapacidad ? [nuevoCtx.codigo] : [];
 
@@ -301,12 +363,15 @@ function createStore() {
             permisos: nuevoCtx.permisos,
             areaId: nuevoCtx.areaId ?? undefined,
             contextoActivo: nuevoCtx,
+            requiereSeleccionContexto: false,
+            contextoRevocado: false,
           };
 
           return {
             ...s,
             accessToken: data.accessToken,
             usuario: usuarioActualizado,
+            sesionVerificada: true,
           };
         });
 
@@ -329,7 +394,12 @@ function createStore() {
         } catch {
           // ignore
         }
+
+        // Regla A2: limpiar caché de consultas para no exponer información del contexto anterior
+        queryClient.clear();
+        return nuevoCtx;
       }
+      return null;
     },
     login: async (credentials: LoginCredentials) => {
       const { data } = await apiClient.post("/api/v1/auth/login", credentials);
@@ -353,6 +423,14 @@ function createStore() {
             capacidadActiva: codCapacidad,
             capacidades: [codCapacidad],
           };
+        } else if (rawUser.contextoActivo?.tipo === 'PERSONAL') {
+          usuarioFinal = {
+            ...rawUser,
+            rol: 'PERSONAL',
+            roles: ['PERSONAL'],
+            capacidadActiva: undefined,
+            capacidades: [],
+          };
         } else if (rawUser.contextoActivo?.tipo === 'ROL') {
           usuarioFinal = {
             ...rawUser,
@@ -371,6 +449,7 @@ function createStore() {
         refreshToken: data.refreshToken,
         usuario: usuarioFinal,
         isAuthenticated: true,
+        sesionVerificada: true,
       });
 
       try {
@@ -408,10 +487,22 @@ function createStore() {
       }
     },
     logout: () => {
-      set({ accessToken: null, refreshToken: null, usuario: null, isAuthenticated: false });
+      set({ accessToken: null, refreshToken: null, usuario: null, isAuthenticated: false, sesionVerificada: false });
       try {
-        window.sessionStorage.removeItem('sigd_token');
-        window.sessionStorage.removeItem('token');
+        queryClient.cancelQueries();
+        queryClient.clear();
+      } catch (err) {
+        console.warn("[AUTH] Error al limpiar React Query cache en logout:", err);
+      }
+      try {
+        window.sessionStorage.removeItem("sigd_token");
+        window.sessionStorage.removeItem("token");
+        window.sessionStorage.removeItem(AUTH_RETURN_TO_STORAGE_KEY);
+        window.sessionStorage.removeItem("SIGD_TRAMITE_WIZARD_DRAFT");
+        window.sessionStorage.removeItem("sigd_tramite_wizard_borrador_v1");
+        window.sessionStorage.removeItem("SIGD_PUBLIC_FORM_OWNER");
+        window.sessionStorage.removeItem("SIGD_PUBLIC_FORM_SESSION");
+        window.sessionStorage.removeItem("SIGD_PUBLIC_LAST_RECEIPT");
       } catch {
         // El cierre local también funciona cuando el navegador restringe el almacenamiento.
       }
@@ -431,8 +522,12 @@ function createStore() {
         // Ignore storage errors
       }
       try {
-        if (typeof window !== "undefined" && window.location) {
-          window.location.href = "/login";
+        if (typeof window !== "undefined" && window.location && !esRutaPublica(window.location.pathname)) {
+          if (typeof window.location.replace === "function") {
+            window.location.replace("/");
+          } else {
+            window.location.href = "/";
+          }
         }
       } catch {
         // Ignore navigation error in test environments
@@ -450,6 +545,8 @@ function createStore() {
       }
 
       if (typeof window !== 'undefined') {
+        window.localStorage.setItem('sigd_token', accessToken);
+        window.localStorage.setItem('token', accessToken);
         window.localStorage.setItem('sigd_facultades', JSON.stringify(autorizacion?.permisos ?? []));
         if (autorizacion?.roles) {
           window.localStorage.setItem('sigd_roles', JSON.stringify(filteredRoles));
@@ -477,6 +574,7 @@ function createStore() {
           accessToken,
           refreshToken: refreshToken ?? s.refreshToken,
           isAuthenticated: true,
+          sesionVerificada: Boolean(usuarioActualizado),
           usuario: usuarioActualizado,
         };
       });
@@ -498,7 +596,12 @@ function createStore() {
 
   const set: SetStateFn = (updater) => {
     const nextPartial = typeof updater === "function" ? updater(state) : updater;
-    state = Object.assign({}, state, nextPartial);
+    const extraVerificada =
+      nextPartial.sesionVerificada === undefined &&
+      Object.prototype.hasOwnProperty.call(nextPartial, "usuario")
+        ? { sesionVerificada: Boolean(nextPartial.usuario) }
+        : {};
+    state = Object.assign({}, state, nextPartial, extraVerificada);
     persistState(state);
     listeners.forEach((listener) => listener());
   };

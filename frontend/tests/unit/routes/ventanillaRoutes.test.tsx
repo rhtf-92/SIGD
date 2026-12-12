@@ -94,18 +94,18 @@ describe("Rutas de Ventanilla Presencial en AppRouter", () => {
     expect(VentanillaPresencialPage).not.toHaveBeenCalled();
   });
 
-  it.each(rutasVentanilla)("deniega %s si la sesión carece de rol", async (ruta) => {
+  it.each(rutasVentanilla)("deniega %s si la sesión verificada carece de rol", async (ruta) => {
     await autenticar("MESA_PARTES");
-    localStorage.removeItem("sigd_rol");
+    useAuthStore.getState().setToken("access-renovado", null, { roles: [], permisos: [] });
     abrir(ruta);
     expect(await screen.findByText("Acceso denegado")).toBeInTheDocument();
     expect(screen.queryByText("Ventanilla presencial")).not.toBeInTheDocument();
     expect(VentanillaPresencialPage).not.toHaveBeenCalled();
   });
 
-  it.each(rutasVentanilla)("deniega %s si queda el rol sin token", async (ruta) => {
-    await autenticar("MESA_PARTES");
-    localStorage.removeItem("sigd_token");
+  it.each(rutasVentanilla)("deniega %s si la sesión carece de token verificado aunque localStorage tenga claves", async (ruta) => {
+    localStorage.setItem("sigd_token", "token-manipulado");
+    localStorage.setItem("sigd_rol", "MESA_PARTES");
     abrir(ruta);
     expect(await screen.findByText("Login institucional")).toBeInTheDocument();
     expect(screen.queryByText("Ventanilla presencial")).not.toBeInTheDocument();

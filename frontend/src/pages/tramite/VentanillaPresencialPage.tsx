@@ -295,7 +295,7 @@ export default function VentanillaPresencialPage() {
   useEffect(() => {
     let activo = true;
     const controller = new AbortController();
-    apiClient.get<TipoDocumental[]>("/api/v1/admin/maestras/tipo-documento", { signal: controller.signal })
+    apiClient.get<TipoDocumental[]>("/api/v1/catalogo/tipos-documento", { signal: controller.signal })
       .then((res) => {
         if (!activo) return;
         if (res.status !== 200 || !Array.isArray(res.data) || res.data.some((tipo) => (

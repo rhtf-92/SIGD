@@ -159,7 +159,9 @@ describe('ReasignarMasivoModal — Componente de Reasignación en Lote', () => {
 
     const btnConfirmar = screen.getByRole('button', { name: /Confirmar y Reasignar/i });
     fireEvent.click(btnConfirmar);
+    fireEvent.click(btnConfirmar);
 
+    expect(evaluadoresApi.reasignarMasivo).toHaveBeenCalledTimes(1);
     expect(evaluadoresApi.reasignarMasivo).toHaveBeenCalledWith({
       expedienteIds: ['exp-uuid-1', 'exp-uuid-2'],
       idNuevoDocente: 'doc-uuid-1',
@@ -172,6 +174,9 @@ describe('ReasignarMasivoModal — Componente de Reasignación en Lote', () => {
       expect(screen.getByText(/2 exitosos/i)).toBeInTheDocument();
       expect(screen.getByText(/Reasignación masiva procesada/i)).toBeInTheDocument();
     });
+
+    fireEvent.click(screen.getByRole('button', { name: /Aceptar y Finalizar/i }));
+    expect(onExitoMock).toHaveBeenCalledTimes(1);
   });
 
   it('maneja errores del backend sin perder el estado ni cerrar el modal', async () => {

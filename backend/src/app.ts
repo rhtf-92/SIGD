@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express, { Express } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
@@ -6,9 +9,11 @@ import { errorMiddleware } from './middleware/error-middleware.js';
 import { crearRouterReferencia } from './referencia/expediente.router.js';
 import { crearRouterResoluciones } from './domains/docucore/resoluciones.controller.js';
 import { crearRouterCertificadoIngles } from './domains/docucore/certificadoIngles.controller.js';
+import { crearRouterCentroIdiomasOperativo } from './domains/docucore/centroIdiomasOperativo.controller.js';
 import { crearRouterCertificadoEstudios } from './domains/docucore/certificadoEstudios.controller.js';
 import { crearUsuariosAdminRouter, exigirAdministracionUsuarios } from './domains/organicore/usuariosAdmin.routes.js';
 import { crearUsuariosAdminService } from './domains/organicore/usuariosAdmin.service.js';
+import { crearRolAdminSchema } from './domains/organicore/dto/usuarioAdmin.dto.js';
 
 // Módulos de DocuCore / Firma Digital (B_VALENTIN)
 import { crearFirmaRouter } from './domains/docucore/firma.controller.js';
@@ -59,8 +64,9 @@ import { crearRouterAuth } from './domains/identicore/auth.router.js';
 import { crearRouterCasilla } from './domains/identicore/casilla.router.js';
 import { crearRouterCorreos } from './domains/identicore/correos.router.js';
 
-// Módulo Almacenamiento S3 MinIO
+// Módulo Almacenamiento S3 MinIO / Almacenamiento local temporal DEMO
 import { crearRouterStorage } from './core/storage/storage.router.js';
+import { crearRouterLocalS3 } from './core/storage/local-s3.router.js';
 import { crearRouterTesoreria } from './domains/tesoreria/tesoreria.router.js';
 import { crearRouterPlataforma } from './domains/plataforma/plataforma.router.js';
 
@@ -68,6 +74,7 @@ import { crearRouterPlataforma } from './domains/plataforma/plataforma.router.js
 import { crearRouterFirma as crearRouterFirmaPendientes } from './modules/firma/firma.routes.js';
 
 import { corsMiddleware } from './middleware/cors.middleware.js';
+import { resolverTrustProxy } from './core/http/clientIp.js';
 import { verificarTokenAcceso } from './core/auth/jwt.service.js';
 import { obtenerAutorizacionCuenta } from './core/auth/auth.guard.js';
 import { AppError, UnauthorizedError, ForbiddenError } from './shared/domain/errors/index.js';
@@ -117,6 +124,7 @@ export function construirApp(
 
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', resolverTrustProxy());
 
   app.use(corsMiddleware);
   app.use(express.json({
@@ -148,15 +156,44 @@ export function construirApp(
     }
   });
 
-  // Configuración de Pasarela y Sesiones de Firma (DocuCore - B_VALENTIN)
-  const hostsPermitidos = (process.env.REFIRMA_HOSTS_PERMITIDOS ?? 'sigd.iestp-suiza.edu.pe')
-    .split(',')
-    .map((h) => h.trim())
-    .filter((h) => h.length > 0);
+  // Configuración de Pasarela y Sesiones de Firma (DocuCore - B_VALENTIN + C1)
+  const esProduccion = process.env.NODE_ENV === 'production';
+  const hostsDinamicos: string[] = [];
+  for (const candidata of [
+    process.env.HOST_PUBLICO,
+    process.env.SIGD_PUBLIC_BASE_URL,
+    process.env.RENDER_EXTERNAL_URL,
+  ]) {
+    if (candidata && candidata.trim().length > 0) {
+      try {
+        hostsDinamicos.push(new URL(candidata.trim()).hostname);
+      } catch {
+        // Ignorar si no es URL completa
+      }
+    }
+  }
+  if (process.env.RENDER_EXTERNAL_HOSTNAME?.trim()) {
+    hostsDinamicos.push(process.env.RENDER_EXTERNAL_HOSTNAME.trim());
+  }
+
+  const hostsPermitidosBase = Array.from(
+    new Set([
+      ...(
+        process.env.REFIRMA_HOSTS_PERMITIDOS ??
+        (esProduccion ? 'sigd.iestp-suiza.edu.pe' : 'sigd.iestp-suiza.edu.pe,localhost,127.0.0.1')
+      )
+        .split(',')
+        .map((h) => h.trim())
+        .filter((h) => h.length > 0),
+      ...hostsDinamicos,
+    ]),
+  );
 
   const pasarela = new RefirmaGatewayService({
-    hostsPermitidos,
-    exigirHttps: process.env.REFIRMA_EXIGIR_HTTPS !== 'false',
+    hostsPermitidos: hostsPermitidosBase,
+    exigirHttps: esProduccion
+      ? process.env.REFIRMA_EXIGIR_HTTPS !== 'false'
+      : process.env.REFIRMA_EXIGIR_HTTPS === 'true',
   });
 
   let sesiones: FirmaSessionStore;
@@ -182,7 +219,7 @@ export function construirApp(
         try {
           const claims = verificarTokenAcceso(token);
           if (!z.string().uuid().safeParse(claims.sub).success) return null;
-          const autorizacion = await obtenerAutorizacionCuenta(pool, claims.sub, claims.ctx);
+          const autorizacion = await obtenerAutorizacionCuenta(pool, claims.sub, claims.ctx, claims.sid, claims.tv);
           if (!autorizacion) throw new ForbiddenError();
           if (claims.ctx && autorizacion.contextoRevocado) {
             throw new AppError({
@@ -200,12 +237,18 @@ export function construirApp(
             puedeVerExpediente: async (expedienteId) => {
               if (!z.string().uuid().safeParse(claims.sub).success ||
                   !z.string().uuid().safeParse(expedienteId).success) return false;
-              if (autorizacion.requiereSeleccionContexto) {
+              if ((autorizacion.requiereSeleccionContexto && !autorizacion.identidadIncompleta) || autorizacion.roles.includes('PERSONAL')) {
                 const esTitular = await pool.query<{ titular: boolean }>(`
                   SELECT EXISTS (
                     SELECT 1 FROM sigd_auth.cuenta_usuario cu
                     JOIN sigd_tra.expediente e ON e.expediente_id = $2::uuid
-                    WHERE cu.id_usuario = $1::uuid AND e.solicitante_id = cu.id_persona
+                    WHERE cu.id_usuario = $1::uuid AND (
+                      e.solicitante_id = cu.id_persona
+                      OR EXISTS (
+                        SELECT 1 FROM sigd_tra.vinculacion_expediente_cuenta vec
+                         WHERE vec.expediente_id = e.expediente_id AND vec.id_usuario = cu.id_usuario AND vec.estado = 'APROBADA'
+                      )
+                    )
                   ) AS titular`, [claims.sub, expedienteId]);
                 return esTitular.rows[0]?.titular === true;
               }
@@ -246,12 +289,49 @@ export function construirApp(
                            AND (
                              (p.codigo = 'EXPEDIENTE_LEER' AND p.ambito = 'GLOBAL' AND ur.area_id IS NULL)
                              OR (
+                               r.codigo = 'DIRECTOR'
+                               AND p.codigo IN ('EXPEDIENTE_LEER', 'FIRMA_FIRMAR')
+                               AND e.solicitante_id IS DISTINCT FROM cu.id_persona
+                               AND EXISTS (
+                                 SELECT 1 FROM sigd_doc.resolucion res
+                                  WHERE res.expediente_id = e.expediente_id
+                                    AND res.estado IN ('EN_FIRMA', 'BORRADOR_PENDIENTE_FIRMA')
+                               )
+                             )
+                             OR (
                                p.codigo = 'EXPEDIENTE_LEER' AND ur.area_id IS NOT NULL AND (
                                  ur.area_id::text = NULLIF(ultimo.area_actual_id, '')
                                  OR (
                                    ar.canal_ingreso IN ('MESA_PRESENCIAL', 'MESA_VIRTUAL')
                                    AND (ar.anulado IS FALSE OR ar.anulado IS NULL)
                                    AND ur.area_id::text = (SELECT area_id::text FROM sigd_org.area WHERE codigo = 'MP')
+                                 )
+                                 OR EXISTS (
+                                   SELECT 1 FROM sigd_tra.disponibilidad_tramite dt
+                                    WHERE dt.expediente_id = e.expediente_id
+                                      AND dt.area_responsable_id = ur.area_id
+                                 )
+                                 OR (
+                                   ur.area_id = (SELECT area_id FROM sigd_org.area WHERE codigo = 'SEC' AND vigente = TRUE LIMIT 1)
+                                   AND EXISTS (
+                                     SELECT 1 FROM sigd_doc.expediente de
+                                     JOIN sigd_doc.tipo_tramite_tupa tt ON tt.tipo_tramite_id = de.tipo_tramite_id
+                                      WHERE de.expediente_id = e.expediente_id
+                                        AND tt.codigo IN ('SUZ26-006', 'SUZ26-013', 'SUZ26-016', 'SUZ26-017')
+                                   )
+                                 )
+                                 OR (
+                                   ur.area_id = (SELECT area_id FROM sigd_org.area WHERE codigo = 'CI' AND vigente = TRUE LIMIT 1)
+                                   AND EXISTS (
+                                     SELECT 1 FROM sigd_doc.expediente de
+                                     JOIN sigd_doc.tipo_tramite_tupa tt ON tt.tipo_tramite_id = de.tipo_tramite_id
+                                      WHERE de.expediente_id = e.expediente_id
+                                        AND tt.codigo IN ('SUZ26-006', 'SUZ26-007', 'SUZ26-008', 'SUZ26-009')
+                                   )
+                                 )
+                                 OR (
+                                   ur.area_id = (SELECT area_id FROM sigd_org.area WHERE codigo = 'AC' AND vigente = TRUE LIMIT 1)
+                                   AND COALESCE(ultimo.estado_nuevo, e.estado) IN ('RESUELTO', 'ARCHIVADO')
                                  )
                                )
                              )
@@ -278,11 +358,73 @@ export function construirApp(
                        )
                      )
                 ) AS autorizado`, [claims.sub, expedienteId]);
-              return acceso.rows.length === 1 && acceso.rows[0].autorizado === true;
+              if (acceso.rows.length === 1 && acceso.rows[0].autorizado === true) {
+                return true;
+              }
+              // IMP-03: Verificar acceso acotado por Participante Temporal vigente o Delegación vigente de EXPEDIENTE_LEER
+              // (siempre bloqueando auto-actuación sobre expediente propio y exigiendo que el delegante conserve su facultad).
+              try {
+                const extra = await pool.query<{ autorizado: boolean }>(
+                  `SELECT (
+                     EXISTS (
+                       SELECT 1
+                         FROM sigd_org.participante_temporal pt
+                         JOIN sigd_auth.cuenta_usuario cu ON cu.id_usuario = pt.id_usuario AND cu.activo = TRUE
+                         JOIN sigd_tra.expediente e ON e.expediente_id = pt.expediente_id
+                        WHERE pt.id_usuario = $1::uuid
+                          AND pt.expediente_id = $2::uuid
+                          AND pt.revocado_en IS NULL
+                          AND pt.estado IN ('VIGENTE', 'PROGRAMADA')
+                          AND pt.vigente_desde <= now()
+                          AND (pt.vigente_hasta IS NULL OR pt.vigente_hasta > now())
+                          AND e.solicitante_id IS DISTINCT FROM cu.id_persona
+                     )
+                     OR EXISTS (
+                       SELECT 1
+                         FROM sigd_org.delegacion_facultad df
+                         JOIN sigd_auth.cuenta_usuario cu ON cu.id_usuario = df.usuario_delegado_id AND cu.activo = TRUE
+                         JOIN sigd_tra.expediente e ON e.expediente_id = $2::uuid
+                         LEFT JOIN sigd_rut.estado_actual_expediente ultimo ON ultimo.expediente_id = e.expediente_id
+                        WHERE df.usuario_delegado_id = $1::uuid
+                          AND df.codigo_facultad = 'EXPEDIENTE_LEER'
+                          AND df.revocado_en IS NULL
+                          AND df.estado IN ('VIGENTE', 'PROGRAMADA')
+                          AND df.vigente_desde <= now()
+                          AND df.vigente_hasta > now()
+                          AND e.solicitante_id IS DISTINCT FROM cu.id_persona
+                          AND (
+                            (df.alcance = 'EXPEDIENTE' AND df.expediente_id = e.expediente_id)
+                            OR (df.area_id IS NOT NULL AND df.area_id::text = NULLIF(ultimo.area_actual_id, ''))
+                          )
+                          AND EXISTS (
+                            SELECT 1
+                              FROM sigd_auth.cuenta_usuario cu_del
+                              JOIN sigd_org.usuario_rol ur ON ur.id_usuario = cu_del.id_usuario
+                              JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id AND r.vigente = TRUE
+                              JOIN sigd_org.rol_permiso rp ON rp.rol_id = r.rol_id
+                              JOIN sigd_org.permiso_sistema p ON p.permiso_id = rp.permiso_id
+                             WHERE cu_del.id_usuario = df.autoridad_delegante_id
+                               AND cu_del.activo = TRUE
+                               AND ur.vigente_desde <= now()
+                               AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+                               AND p.codigo = 'EXPEDIENTE_LEER'
+                               AND (
+                                 (p.ambito = 'GLOBAL' AND ur.area_id IS NULL)
+                                 OR (df.area_id IS NOT NULL AND ur.area_id = df.area_id)
+                               )
+                          )
+                     )
+                   ) AS autorizado`,
+                  [claims.sub, expedienteId],
+                );
+                return extra.rows[0]?.autorizado === true;
+              } catch {
+                return false;
+              }
             },
             obtenerAlcanceBandeja: async () => {
               if (!z.string().uuid().safeParse(claims.sub).success) return null;
-              if (autorizacion.requiereSeleccionContexto) {
+              if ((autorizacion.requiereSeleccionContexto && !autorizacion.identidadIncompleta) || autorizacion.roles.includes('PERSONAL')) {
                 const persona = await pool.query<{ solicitante_id: string | null }>(`
                   SELECT cu.id_persona::text AS solicitante_id
                     FROM sigd_auth.cuenta_usuario cu
@@ -360,6 +502,7 @@ export function construirApp(
   app.use('/api/v1', crearRouterCasilla(pool));
   app.use('/api/v1', crearRouterCorreos(pool));
   app.use('/api/v1/tramites/publico', crearRouterRadicacionPublica(pool));
+  app.use('/api/v1/local-s3', crearRouterLocalS3(pool));
   app.use('/api/v1', crearRouterStorage(pool));
   app.use('/api/v1', crearRouterPlataforma(pool));
   app.use('/api/v1/tesoreria', crearRouterTesoreria(pool));
@@ -385,6 +528,7 @@ export function construirApp(
   app.use('/api/v1/resoluciones', crearRouterResoluciones(pool));
   app.use('/api/v1/mesa-partes', crearRouterMesaPartes(pool, actorProviderRutaDocEfectivo));
   app.use('/api/v1/certificados-ingles', crearRouterCertificadoIngles(pool, actorProviderRutaDocEfectivo));
+  app.use('/api/v1/centro-idiomas', crearRouterCentroIdiomasOperativo(pool, actorProviderRutaDocEfectivo));
   app.use('/api/v1/certificados-estudios', crearRouterCertificadoEstudios(pool, actorProviderRutaDocEfectivo));
   app.use('/api/v1/firma', crearFirmaRouter(servicio, pool, jwtActorProvider));
 
@@ -404,7 +548,7 @@ export function construirApp(
    */
   const routerAdminMaestras = crearRouterAdminMaestras(pool);
   app.use('/api/v1/admin', routerAdminMaestras);
-  app.get('/api/v1/admin/calendario/feriados', (req, res, next) => {
+  app.get('/api/v1/admin/calendario/feriados', exigirAdministracionUsuarios(pool), (req, res, next) => {
     req.url = '/calendario-laboral';
     routerAdminMaestras(req, res, next);
   });
@@ -413,10 +557,12 @@ export function construirApp(
    * OrganiCore - Organigrama y Áreas Jerárquicas ltree (#44, #45)
    */
   const organigramaCtrl = crearControladorOrganigrama(new OrganigramaService(pool));
-  app.get('/api/v1/admin/organigrama', organigramaCtrl.getOrganigrama);
-  app.get('/api/v1/admin/organigrama/arbol', organigramaCtrl.getOrganigrama);
+  app.get('/api/v1/admin/organigrama', exigirAdministracionUsuarios(pool), organigramaCtrl.getOrganigrama);
+  app.get('/api/v1/admin/organigrama/arbol', exigirAdministracionUsuarios(pool), organigramaCtrl.getOrganigrama);
+  app.get('/api/v1/admin/organigrama/areas/:id/detalle', exigirAdministracionUsuarios(pool), organigramaCtrl.getDetalleUnidad);
   app.post('/api/v1/admin/organigrama/areas', exigirAdministracionUsuarios(pool), organigramaCtrl.crearUnidad);
   app.put('/api/v1/admin/organigrama/areas/:id', exigirAdministracionUsuarios(pool), organigramaCtrl.actualizarUnidad);
+  app.delete('/api/v1/admin/organigrama/areas/:id', exigirAdministracionUsuarios(pool), organigramaCtrl.eliminarUnidad);
 
   /*
    * DocuCore - Foliación continua AGN, Callback Refirma y Validador CVD/QR (#31, #35, #36)
@@ -449,16 +595,63 @@ export function construirApp(
    */
   app.get('/api/v1/admin/auditoria/bitacora', exigirAdministracionUsuarios(pool), async (req, res, next) => {
     try {
-      const limite = Math.min(Number(req.query.limite ?? 50), 100);
-      const offset = Number(req.query.offset ?? 0);
-      const { rows } = await pool.query(
-        `SELECT id_auditoria, correlation_id, usuario_id, ip_origen, esquema, tabla, operacion, fecha_hora AS creado_en
-         FROM sigd_audit.bitacora_auditoria
-         ORDER BY fecha_hora DESC
-         LIMIT $1 OFFSET $2`,
-        [limite, offset],
+      const limite = Math.min(Math.max(Number(req.query.limite ?? 50) || 50, 1), 100);
+      const offset = Math.max(Number(req.query.offset ?? 0) || 0, 0);
+      const usuarioFiltro = typeof req.query.usuario === 'string' && req.query.usuario.trim() ? req.query.usuario.trim() : null;
+      const esquemaFiltro = typeof req.query.esquema === 'string' && req.query.esquema.trim() ? req.query.esquema.trim() : null;
+      const operacionFiltro = typeof req.query.operacion === 'string' && req.query.operacion.trim() ? req.query.operacion.trim().toUpperCase() : null;
+
+      const condiciones: string[] = [];
+      const params: unknown[] = [];
+
+      if (usuarioFiltro) {
+        params.push(`%${usuarioFiltro}%`);
+        condiciones.push(`(COALESCE(cu.usuario, '') ILIKE $${params.length} OR COALESCE(pn.nombre_completo, '') ILIKE $${params.length} OR COALESCE(ba.usuario_id::text, '') ILIKE $${params.length} OR COALESCE(ba.correlation_id::text, '') ILIKE $${params.length})`);
+      }
+      if (esquemaFiltro) {
+        params.push(esquemaFiltro);
+        condiciones.push(`LOWER(ba.esquema) = LOWER($${params.length})`);
+      }
+      if (operacionFiltro) {
+        params.push(operacionFiltro);
+        condiciones.push(`UPPER(ba.operacion) = $${params.length}`);
+      }
+
+      const whereSql = condiciones.length > 0 ? `WHERE ${condiciones.join(' AND ')}` : '';
+      const countRes = await pool.query<{ total: string }>(
+        `SELECT COUNT(*)::text AS total
+           FROM sigd_audit.bitacora_auditoria ba
+           LEFT JOIN sigd_auth.cuenta_usuario cu ON cu.id_usuario = ba.usuario_id
+           LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = cu.id_persona
+          ${whereSql}`,
+        params,
       );
-      res.json({ total: rows.length, registros: rows });
+      const total = Number(countRes.rows[0]?.total ?? 0);
+
+      const listParams = [...params, limite, offset];
+      const { rows } = await pool.query(
+        `SELECT ba.id_auditoria,
+                ba.correlation_id,
+                ba.usuario_id,
+                cu.usuario AS usuario_login,
+                COALESCE(NULLIF(TRIM(pn.nombre_completo), ''), NULLIF(TRIM(CONCAT_WS(' ', pn.nombres, pn.apellidos)), ''), cu.usuario, 'Sistema / Proceso Automático') AS usuario_nombre,
+                host(ba.ip_origen)::text AS ip_origen,
+                ba.user_agent,
+                ba.esquema,
+                ba.tabla,
+                ba.operacion,
+                ba.datos_antes,
+                ba.datos_despues,
+                ba.fecha_hora AS creado_en
+           FROM sigd_audit.bitacora_auditoria ba
+           LEFT JOIN sigd_auth.cuenta_usuario cu ON cu.id_usuario = ba.usuario_id
+           LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = cu.id_persona
+          ${whereSql}
+          ORDER BY ba.fecha_hora DESC
+          LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`,
+        listParams,
+      );
+      res.json({ total, limite, offset, registros: rows });
     } catch (error) {
       next(error);
     }
@@ -538,7 +731,24 @@ export function construirApp(
   app.put('/api/v1/roles/:id/permisos', exigirAdministracionUsuarios(pool), handlerEditarPermisos);
   app.put('/api/v1/admin/roles/:id/permisos', exigirAdministracionUsuarios(pool), handlerEditarPermisos);
 
-  app.get('/api/v1/admin/maestras/sede', (_req, res) => {
+  const handlerCrearRol = async (req: any, res: any, next: any) => {
+    try {
+      const datos = crearRolAdminSchema.parse(req.body);
+      const actorId = getRequestContext()?.usuario_id ?? (req as any).usuarioId;
+      if (!actorId) {
+        throw new UnauthorizedError({ message: 'No se identificó la sesión del administrador autenticado.' });
+      }
+      const creado = await crearUsuariosAdminService(pool).crearRol(datos, actorId);
+      res.status(201).json(creado);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  app.post('/api/v1/roles', exigirAdministracionUsuarios(pool), handlerCrearRol);
+  app.post('/api/v1/admin/roles', exigirAdministracionUsuarios(pool), handlerCrearRol);
+
+  app.get('/api/v1/catalogo/sedes', (_req, res) => {
     res.json({
       sedes: [
         { id: '1', codigo: 'SEDE_CENTRAL', nombre: 'Sede Central Pucallpa - Av. Túpac Amaru Km. 4.5' },
@@ -547,7 +757,30 @@ export function construirApp(
     });
   });
 
-  app.get('/api/v1/admin/maestras/tipo-documento', async (_req, res, next) => {
+  app.get('/api/v1/catalogo/tipos-documento', async (_req, res, next) => {
+    try {
+      const { rows } = await pool.query(
+        `SELECT tipo_documental_id, codigo, nombre, vigente
+         FROM sigd_doc.tipo_documento
+         WHERE vigente = TRUE
+         ORDER BY nombre ASC`,
+      );
+      res.json(rows);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/v1/admin/maestras/sede', exigirAdministracionUsuarios(pool), (_req, res) => {
+    res.json({
+      sedes: [
+        { id: '1', codigo: 'SEDE_CENTRAL', nombre: 'Sede Central Pucallpa - Av. Túpac Amaru Km. 4.5' },
+        { id: '2', codigo: 'SEDE_FILIAL', nombre: 'Filial Yarinacocha' },
+      ],
+    });
+  });
+
+  app.get('/api/v1/admin/maestras/tipo-documento', exigirAdministracionUsuarios(pool), async (_req, res, next) => {
     try {
       const { rows } = await pool.query(
         `SELECT tipo_documental_id, codigo, nombre, vigente
@@ -570,6 +803,43 @@ export function construirApp(
     req.url = '/tramites/radicacion-virtual';
     routerTramites(req, res, next);
   });
+
+  /*
+   * Servicio de Frontend compilado (SPA) bajo el mismo dominio HTTPS en despliegue Render/Docker.
+   * No intercepta rutas /api, /health ni /ready.
+   */
+  const __appDir = path.dirname(fileURLToPath(import.meta.url));
+  const candidatosFrontendDist = [
+    process.env.FRONTEND_DIST_DIR,
+    path.resolve(__appDir, '../../../frontend/dist'),
+    path.resolve(__appDir, '../../frontend/dist'),
+  ].filter((p): p is string => Boolean(p && p.trim().length > 0));
+
+  const frontendDistDir = candidatosFrontendDist.find((dir) =>
+    fs.existsSync(path.join(dir, 'index.html')),
+  );
+
+  if (frontendDistDir && process.env.SERVE_FRONTEND_STATIC !== 'false') {
+    const indexHtmlPath = path.join(frontendDistDir, 'index.html');
+    app.use(
+      express.static(frontendDistDir, {
+        index: false,
+        maxAge: '1d',
+        setHeaders: (res, filePath) => {
+          if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      }),
+    );
+
+    app.get(/^(?!\/api(?:\/|$)|\/health$|\/ready$).*/, (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(indexHtmlPath);
+    });
+  }
 
   app.use(errorMiddleware);
 

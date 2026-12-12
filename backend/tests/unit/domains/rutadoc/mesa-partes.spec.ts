@@ -113,6 +113,9 @@ describe('Mesa de Partes - Suite Funcional y Regulatoria (LPAG)', () => {
 
       mockQuery.mockImplementation((sql: string) => {
         const s = String(sql).toUpperCase();
+        if (s.includes('AS CUENTA_VALIDA') || s.includes('AS ES_PROPIO')) {
+          return Promise.resolve({ rowCount: 1, rows: [{ cuenta_valida: true, expediente_existe: true, es_propio: false }] });
+        }
         if (s.includes('BEGIN') || s.includes('COMMIT') || s.includes('ROLLBACK')) {
           return Promise.resolve({ rowCount: 0, rows: [] });
         }
@@ -141,6 +144,9 @@ describe('Mesa de Partes - Suite Funcional y Regulatoria (LPAG)', () => {
 
       mockQuery.mockImplementation((sql: string) => {
         const s = String(sql).toUpperCase();
+        if (s.includes('AS CUENTA_VALIDA') || s.includes('AS ES_PROPIO')) {
+          return Promise.resolve({ rowCount: 1, rows: [{ cuenta_valida: true, expediente_existe: true, es_propio: false }] });
+        }
         if (s.includes('BEGIN') || s.includes('COMMIT') || s.includes('ROLLBACK')) {
           return Promise.resolve({ rowCount: 0, rows: [] });
         }

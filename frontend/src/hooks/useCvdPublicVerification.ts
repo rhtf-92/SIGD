@@ -33,6 +33,16 @@ async function consultarCvd(codigo: string): Promise<ValidacionCVDResult> {
       || typeof data.mensajeSeguridad !== "string") {
       throw new CvdError("Respuesta no verificable", "El servidor no devolvió un resultado de verificación válido.", 502);
     }
+
+    // Respuestas DocuCore Etapa 2 y documentos físicos digitalizados siempre entregan metadatos públicos controlados
+    if (
+      (data.origen === "DOCUCORE_INSTITUCIONAL" || data.origen === "FISICO_DIGITALIZADO") &&
+      data.documento &&
+      data.estadoDocumental
+    ) {
+      return data;
+    }
+
     if (data.esValido && (!data.documento || !/^[a-f0-9]{64}$/i.test(data.documento.hashIntegridadSha256)
       || !Array.isArray(data.documento.firmantes) || data.documento.firmantes.length === 0)) {
       throw new CvdError("Respuesta no verificable", "Falta evidencia documental en la respuesta del servidor.", 502);

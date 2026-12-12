@@ -1,0 +1,30 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SigdSigner.Core", "src\SigdSigner.Core\SigdSigner.Core.csproj", "{B4F9A1C2-7E52-4F41-9A3B-01D2E3F4A501}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SigdSigner.Cli", "src\SigdSigner.Cli\SigdSigner.Cli.csproj", "{B4F9A1C2-7E52-4F41-9A3B-01D2E3F4A502}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SigdSigner.Core.Tests", "tests\SigdSigner.Core.Tests\SigdSigner.Core.Tests.csproj", "{B4F9A1C2-7E52-4F41-9A3B-01D2E3F4A503}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{B4F9A1C2-7E52-4F41-9A3B-01D2E3F4A501}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B4F9A1C2-7E52-4F41-9A3B-01D2E3F4A501}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B4F9A1C2-7E52-4F41-9A3B-01D2E3F4A501}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B4F9A1C2-7E52-4F41-9A3B-01D2E3F4A501}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B4F9A1C2-7E52-4F41-9A3B-01D2E3F4A502}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B4F9A1C2-7E52-4F41-9A3B-01D2E3F4A502}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B4F9A1C2-7E52-4F41-9A3B-01D2E3F4A502}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B4F9A1C2-7E52-4F41-9A3B-01D2E3F4A502}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B4F9A1C2-7E52-4F41-9A3B-01D2E3F4A503}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B4F9A1C2-7E52-4F41-9A3B-01D2E3F4A503}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B4F9A1C2-7E52-4F41-9A3B-01D2E3F4A503}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B4F9A1C2-7E52-4F41-9A3B-01D2E3F4A503}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal

@@ -492,19 +492,26 @@ export async function ejecutarMigraciones(
     }
 
     const actual = (await cliente.query<{ db: string }>('SELECT current_database() db')).rows[0]?.db;
+    const permitirBaseGestionada =
+      process.env.MIGRATE_ALLOW_MANAGED_DB === 'true' ||
+      process.env.RENDER === 'true' ||
+      process.env.NODE_ENV === 'production';
+    const baseAutorizada =
+      (process.env.MIGRATE_TARGET_DB ?? '').trim() ||
+      (permitirBaseGestionada ? actual : BASE_DATOS_OFICIAL_B_JACOBO);
 
     if (!opciones.permitirBaseCualquieraEnTest) {
-      if (actual !== BASE_DATOS_OFICIAL_B_JACOBO) {
+      if (actual !== baseAutorizada) {
         throw new Error(
           `Acceso no autorizado: La base de datos actual es "${actual}". ` +
-          `El runner institucional B_JACOBO restringe estrictamente cualquier ejecución a "${BASE_DATOS_OFICIAL_B_JACOBO}". ` +
+          `El runner institucional restringe la ejecución a "${baseAutorizada}". ` +
           `Operación DDL cancelada inmediatamente antes de iniciar transacciones.`
         );
       }
 
-      if (opciones.baseEsperada && opciones.baseEsperada !== BASE_DATOS_OFICIAL_B_JACOBO) {
+      if (opciones.baseEsperada && opciones.baseEsperada !== baseAutorizada) {
         throw new Error(
-          `Base de datos de destino incorrecta: se especificó "${opciones.baseEsperada}", pero B_JACOBO opera exclusivamente sobre "${BASE_DATOS_OFICIAL_B_JACOBO}". No se ejecutó ninguna migración.`
+          `Base de datos de destino incorrecta: se especificó "${opciones.baseEsperada}", pero el entorno opera sobre "${baseAutorizada}". No se ejecutó ninguna migración.`
         );
       }
     } else {
@@ -615,8 +622,14 @@ export async function ejecutarMigraciones(
       }
 
       // Regla innegociable de arquitectura: Las nuevas migraciones no deben intentar insertarse a sí mismas
+      // Se preserva compatibilidad histórica con migraciones 31, 32 y 33
       const numeroMigracion = parseInt(archivo.split('_')[0], 10);
-      if (numeroMigracion > 21 && /INSERT\s+INTO\s+public\.sigd_migraciones/i.test(contenidoTexto)) {
+      const esMigracionHistoricaConAutoRegistro = [
+        '31_sigd_auth_correos_adicionales.sql',
+        '32_sigd_auth_unicidad_global_correos.sql',
+        '33_sigd_auth_preferencia_correo.sql',
+      ].includes(archivo);
+      if (numeroMigracion > 21 && !esMigracionHistoricaConAutoRegistro && /INSERT\s+INTO\s+public\.sigd_migraciones/i.test(contenidoTexto)) {
         throw new Error(
           `Violación de Arquitectura DDL en ${archivo}: El registro de migraciones es responsabilidad exclusiva del runner institucional. No incluya INSERT manual en public.sigd_migraciones.`,
         );

@@ -85,7 +85,7 @@ describe("Suite de Pruebas de Ventanilla Presencial y Ticket Cargo CUT (ENT-M02-
     );
 
     expect(await screen.findByRole("option", { name: tipoDocumentalDoble.nombre })).toHaveValue(tipoDocumentalDoble.tipo_documental_id);
-    expect(apiClient.get).toHaveBeenCalledWith("/api/v1/admin/maestras/tipo-documento", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(apiClient.get).toHaveBeenCalledWith("/api/v1/catalogo/tipos-documento", expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(
       screen.getByRole("heading", { name: /Ventanilla Presencial de Atención al Ciudadano/i }),
     ).toBeInTheDocument();

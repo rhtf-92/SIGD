@@ -10,14 +10,14 @@ export interface DocumentoCvdViewerProps {
 }
 
 const ESTAMPA_DEMO_DEFAULT: EstampaCvdData = {
-  codigoCvd: "CVD-2026-RD-000412-892F",
-  urlValidacion: "https://sigd.iestpsuiza.edu.pe/validador-cvd",
-  numeroDocumento: "RD N.° 0412-2026-DG-IESTP-SUIZA",
-  fechaFirmaIso: "2026-09-05T11:42:15-05:00",
-  firmanteNombre: "Lic. Julio César Mori Paredes",
+  codigoCvd: "CVD-PENDIENTE",
+  urlValidacion: "/validador-cvd",
+  numeroDocumento: "Documento Institucional",
+  fechaFirmaIso: "",
+  firmanteNombre: "Dirección General",
   firmanteCargo: "Director General",
   entidadCertificadora: "RENIEC / IOFE INDECOPI",
-  hashSha256: "9b73c93d7798ec3bf09bed4642f930f4e80fb5f9738c15258269d6b844f0430e",
+  hashSha256: "—",
 };
 
 export default function DocumentoCvdViewer({
@@ -79,28 +79,27 @@ export default function DocumentoCvdViewer({
               <h4 className="font-bold text-sm underline tracking-wide">
                 {numeroDocumento}
               </h4>
-              <p className="text-[11px] text-slate-600 mt-1 italic">
-                Pucallpa, 05 de setiembre de 2026
-              </p>
+              {estampa.fechaFirmaIso && (
+                <p className="text-[11px] text-slate-600 mt-1 italic">
+                  Pucallpa, {new Date(estampa.fechaFirmaIso).toLocaleDateString("es-PE", { timeZone: "America/Lima", dateStyle: "long" })}
+                </p>
+              )}
             </div>
 
             <div className="text-justify indent-6">
               <span className="font-bold">VISTO: </span>
-              El Expediente N.° EXP-2026-000155 y el Informe Técnico Favorable N.° 045-2026-SA-IESTP-SUIZA,
-              relativo a la solicitud de titulación profesional técnica presentada por el administrado
-              don Carlos Enrique Mendoza Ríos.
+              El expediente administrativo vinculado y los informes técnicos favorables correspondientes al acto resolutivo institucional {numeroDocumento}.
             </div>
 
             <div className="space-y-2">
               <p className="font-bold uppercase tracking-wider">Considerando:</p>
               <p className="text-justify indent-6">
-                Que, conforme a lo establecido en la Ley N.° 30512 y el Reglamento Institucional,
-                el egresado ha sustentado satisfactoriamente su proyecto aplicativo de fin de carrera,
-                acreditando las competencias profesionales requeridas.
+                Que, conforme a lo establecido en la Ley N.° 30512 y el Reglamento Institucional del IESTP "Suiza",
+                se han verificado los requisitos legales y técnicos aplicables al procedimiento administrativo correspondiente.
               </p>
               <p className="text-justify indent-6">
-                Que, habiéndose cumplido con los requisitos de ley y contando con opinión técnica favorable,
-                corresponde emitir el acto resolutivo que confiera el grado respectivo.
+                Que, habiéndose cumplido con las actuaciones del expediente y contando con opinión técnica favorable,
+                corresponde emitir el acto administrativo respectivo con firma digital e integridad verificable mediante CVD.
               </p>
             </div>
 
@@ -108,12 +107,11 @@ export default function DocumentoCvdViewer({
               <p className="font-bold uppercase tracking-wider text-center">Se Resuelve:</p>
               <p className="text-justify">
                 <span className="font-bold">ARTÍCULO 1°.- </span>
-                CONFERIR el Título Profesional Técnico en Desarrollo de Sistemas de Información
-                a don CARLOS ENRIQUE MENDOZA RÍOS.
+                APROBAR Y EMITIR formalmente el acto administrativo {numeroDocumento}, conforme a lo sustentado en el expediente correspondiente.
               </p>
               <p className="text-justify">
                 <span className="font-bold">ARTÍCULO 2°.- </span>
-                REGÍSTRESE en el Libro de Títulos Institucional y notifíquese a los interesados.
+                REGÍSTRESE en el archivo institucional y notifíquese electrónicamente a los interesados.
               </p>
             </div>
 

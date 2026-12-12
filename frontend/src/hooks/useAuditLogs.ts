@@ -1,114 +1,116 @@
-// Hook del Visor Forense de Logs Inmutables WORM (ENT-M05-04)
-import { useMemo, useState } from "react";
+// Hook del Visor Forense de Logs Inmutables WORM (ENT-M05-04) — Conectado a PostgreSQL
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { apiClient } from "../api/client";
 
 import type {
   RegistroAuditoria,
   ResultadoAuditoria,
 } from "../types/auditoriaForense";
 
-const registrosIniciales: RegistroAuditoria[] = [
-  {
-    id: "AUD-000145",
-    fecha: "29/08/2026 10:15:22",
-    usuario: "María Fernanda López",
-    rol: "Responsable de Área",
-    area: "Secretaría Académica",
-    accion: "Derivó expediente",
-    modulo: "Expedientes",
-    registro: "EXP-2026-000184",
-    resultado: "Exitoso",
-    ip: "192.168.1.25",
-    correlationId: "d8f3a1c2-4b5e-4c7f-9a1d-2e3f4a5b6c7d",
+interface BitacoraFilaApi {
+  id_auditoria: number | string;
+  correlation_id?: string | null;
+  usuario_id?: string | null;
+  usuario_login?: string | null;
+  usuario_nombre?: string | null;
+  ip_origen?: string | null;
+  user_agent?: string | null;
+  esquema: string;
+  tabla: string;
+  operacion: string;
+  datos_antes?: Record<string, unknown> | null;
+  datos_despues?: Record<string, unknown> | null;
+  creado_en: string;
+}
+
+function mapearModulo(esquema: string): string {
+  const norm = (esquema || "").toLowerCase();
+  if (norm === "sigd_tra" || norm === "sigd_rut") return "Expedientes";
+  if (norm === "sigd_doc") return "Documentos";
+  if (norm === "sigd_tes") return "Tesorería";
+  if (norm === "sigd_auth") return "Autenticación";
+  if (norm === "sigd_audit") return "Seguridad";
+  if (norm === "sigd_org") return "Administración";
+  return esquema || "Sistema";
+}
+
+function mapearResultado(fila: BitacoraFilaApi): ResultadoAuditoria {
+  const op = (fila.operacion || "").toUpperCase();
+  const payload = fila.datos_despues ?? fila.datos_antes ?? {};
+  const status = typeof payload?.status === "number" ? payload.status : undefined;
+  if (status !== undefined && status >= 500) return "Error";
+  if (status === 401 || status === 403 || op.includes("DENEG") || op.includes("BLOQ")) {
+    return "Denegado";
+  }
+  if (op.includes("ERROR") || op.includes("FALLO")) return "Error";
+  return "Exitoso";
+}
+
+function mapearIdentificadorRegistro(fila: BitacoraFilaApi): string {
+  const fuente = fila.datos_despues ?? fila.datos_antes ?? {};
+  const candidato =
+    fuente.codigo_expediente ??
+    fuente.cut ??
+    fuente.numero_documento ??
+    fuente.numero_resolucion ??
+    fuente.numero_borrador ??
+    fuente.codigo ??
+    fuente.usuario ??
+    fuente.id_expediente ??
+    fuente.expediente_id;
+  if (typeof candidato === "string" && candidato.trim()) {
+    return candidato.trim();
+  }
+  return `${fila.esquema}.${fila.tabla}`;
+}
+
+function formatearFechaLima(iso: string): string {
+  const fecha = new Date(iso);
+  if (Number.isNaN(fecha.getTime())) return iso;
+  return new Intl.DateTimeFormat("es-PE", {
+    timeZone: "America/Lima",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).format(fecha);
+}
+
+function mapearFila(fila: BitacoraFilaApi): RegistroAuditoria {
+  const op = (fila.operacion || "").toUpperCase();
+  const accionVerbo =
+    op === "INSERT"
+      ? "Registró"
+      : op === "UPDATE"
+      ? "Actualizó"
+      : op === "DELETE"
+      ? "Eliminó"
+      : fila.operacion;
+
+  return {
+    id: `AUD-${String(fila.id_auditoria).padStart(6, "0")}`,
+    fecha: formatearFechaLima(fila.creado_en),
+    usuario: fila.usuario_nombre || fila.usuario_login || "Sistema / Proceso Automático",
+    rol: fila.usuario_login ? `@${fila.usuario_login}` : "Proceso institucional",
+    area: fila.esquema || "sigd",
+    accion: `${accionVerbo} en ${fila.tabla}`,
+    modulo: mapearModulo(fila.esquema),
+    registro: mapearIdentificadorRegistro(fila),
+    resultado: mapearResultado(fila),
+    ip: fila.ip_origen || "Interna",
+    correlationId: fila.correlation_id ?? undefined,
     detallesTecnicos: {
-      anterior: { areaOrigen: "Mesa de Partes", estado: "En revisión" },
-      nuevo: {
-        areaOrigen: "Mesa de Partes",
-        estado: "Derivado a Secretaría Académica",
-      },
+      tabla: `${fila.esquema}.${fila.tabla}`,
+      operacion: fila.operacion,
+      userAgent: fila.user_agent ?? undefined,
+      anterior: fila.datos_antes ?? null,
+      nuevo: fila.datos_despues ?? null,
     },
-  },
-  {
-    id: "AUD-000144",
-    fecha: "29/08/2026 09:57:10",
-    usuario: "Ana Torres García",
-    rol: "Administrador",
-    area: "Administración",
-    accion: "Intento de inicio de sesión",
-    modulo: "Autenticación",
-    registro: "Cuenta de usuario",
-    resultado: "Denegado",
-    ip: "192.168.1.42",
-    correlationId: "7c9e1f2a-b3d4-4e5f-8a1b-2c3d4e5f6a7b",
-    detallesTecnicos: {
-      status: 403,
-      problemDetails: "Credenciales inválidas",
-    },
-  },
-  {
-    id: "AUD-000143",
-    fecha: "29/08/2026 09:45:03",
-    usuario: "Juan Carlos Pérez",
-    rol: "Operador",
-    area: "Mesa de Partes",
-    accion: "Registró documento",
-    modulo: "Documentos",
-    registro: "DOC-2026-000322",
-    resultado: "Exitoso",
-    ip: "192.168.1.18",
-    correlationId: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
-    detallesTecnicos: {
-      anterior: null,
-      nuevo: { radicado: "MP-2026-000322", folio: 322 },
-    },
-  },
-  {
-    id: "AUD-000142",
-    fecha: "29/08/2026 09:10:34",
-    usuario: "Sistema",
-    rol: "Sistema",
-    area: "Seguridad",
-    accion: "Bloqueó cuenta",
-    modulo: "Seguridad",
-    registro: "Usuario ATG-004",
-    resultado: "Exitoso",
-    ip: "127.0.0.1",
-    correlationId: "f4e5d6c7-b8a9-4c1d-9e2f-3a4b5c6d7e8f",
-    detallesTecnicos: {
-      anterior: { estado: "Activo" },
-      nuevo: { estado: "Bloqueado", motivo: "Exceso de intentos fallidos" },
-    },
-  },
-  {
-    id: "AUD-000141",
-    fecha: "28/08/2026 16:31:55",
-    usuario: "Luis Alberto Ramos",
-    rol: "Consulta",
-    area: "Archivo Central",
-    accion: "Consultó expediente",
-    modulo: "Expedientes",
-    registro: "EXP-2026-000165",
-    resultado: "Denegado",
-    ip: "192.168.1.31",
-    correlationId: "5b6a7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d",
-  },
-  {
-    id: "AUD-000140",
-    fecha: "28/08/2026 15:20:11",
-    usuario: "Juan Carlos Pérez",
-    rol: "Operador",
-    area: "Mesa de Partes",
-    accion: "Archivó expediente",
-    modulo: "Expedientes",
-    registro: "EXP-2026-000165",
-    resultado: "Error",
-    ip: "192.168.1.18",
-    correlationId: "9a8b7c6d-5e4f-4d3c-8b2a-1f0e9d8c7b6a",
-    detallesTecnicos: {
-      status: 500,
-      problemDetails: "Timeout en microservicio de foliado",
-    },
-  },
-];
+  };
+}
 
 // Envoltorio para JSON.stringify de tipos desconocidos en el diff
 export function serializar(valor: unknown): Record<string, unknown> {
@@ -117,7 +119,10 @@ export function serializar(valor: unknown): Record<string, unknown> {
 }
 
 export function useAuditLogs() {
-  const [registros] = useState(registrosIniciales);
+  const [registros, setRegistros] = useState<RegistroAuditoria[]>([]);
+  const [totalServidor, setTotalServidor] = useState(0);
+  const [cargando, setCargando] = useState(true);
+  const [errorCarga, setErrorCarga] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState("");
   const [modulo, setModulo] = useState("Todos");
   const [resultado, setResultado] = useState<ResultadoAuditoria | "Todos">(
@@ -125,6 +130,36 @@ export function useAuditLogs() {
   );
   const [seleccionado, setSeleccionado] =
     useState<RegistroAuditoria | null>(null);
+
+  const cargar = useCallback(async () => {
+    setCargando(true);
+    setErrorCarga(null);
+    try {
+      const { data } = await apiClient.get<{
+        total?: number;
+        registros?: BitacoraFilaApi[];
+      }>("/api/v1/admin/auditoria/bitacora", {
+        params: { limite: 100, offset: 0 },
+      });
+      const lista = Array.isArray(data?.registros) ? data.registros.map(mapearFila) : [];
+      setRegistros(lista);
+      setTotalServidor(typeof data?.total === "number" ? data.total : lista.length);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "No se pudo consultar la bitácora WORM en PostgreSQL.";
+      setErrorCarga(msg);
+      setRegistros([]);
+      setTotalServidor(0);
+    } finally {
+      setCargando(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void cargar();
+  }, [cargar]);
 
   const filtrados = useMemo(() => {
     const texto = busqueda.trim().toLowerCase();
@@ -204,6 +239,10 @@ export function useAuditLogs() {
   return {
     filtrados,
     resumen,
+    totalServidor,
+    cargando,
+    errorCarga,
+    recargar: cargar,
     busqueda,
     setBusqueda,
     modulo,

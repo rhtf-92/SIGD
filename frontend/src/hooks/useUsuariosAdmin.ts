@@ -13,6 +13,7 @@ import { useAuthStore } from "../stores/authStore";
 import {
   DEBOUNCE_BUSQUEDA_MS,
   FILTROS_USUARIOS_INICIALES,
+  type AlcanceDirectorioUsuarios,
   type EstadoUsuario,
   type FiltrosUsuarios,
   type Usuario,
@@ -22,6 +23,7 @@ import {
 export function useUsuariosAdmin() {
   const [busqueda, setBusqueda] = useState("");
   const [busquedaAplicada, setBusquedaAplicada] = useState("");
+  const [alcance, cambiarAlcance] = useState<AlcanceDirectorioUsuarios>(FILTROS_USUARIOS_INICIALES.alcance ?? "TODOS");
   const [area, cambiarArea] = useState("");
   const [sede, cambiarSede] = useState("");
   const [rol, cambiarRol] = useState("");
@@ -36,7 +38,7 @@ export function useUsuariosAdmin() {
     return () => clearTimeout(temporizador);
   }, [busqueda, busquedaAplicada]);
   const filtros = useMemo<FiltrosUsuarios>(() => ({ ...FILTROS_USUARIOS_INICIALES,
-    busqueda: busquedaAplicada, area, sede, rol, estado, pagina }), [busquedaAplicada, area, sede, rol, estado, pagina]);
+    busqueda: busquedaAplicada, alcance, area, sede, rol, estado, pagina }), [busquedaAplicada, alcance, area, sede, rol, estado, pagina]);
   const consulta = useUsuariosQuery(filtros);
   useEffect(() => { if (consulta.isError) setUsuarioEditando(null); }, [consulta.isError]);
   const mutacionActualizacion = useActualizarUsuarioMutation();
@@ -57,7 +59,9 @@ export function useUsuariosAdmin() {
     usuarios, totalUsuarios: consulta.isError ? 0 : consulta.data?.paginacion.total ?? 0,
     paginacion: consulta.isError ? undefined : consulta.data?.paginacion, pagina, setPagina,
     catalogos: (!consulta.isError && consulta.data?.catalogos) || { areas: [], cargos: [], roles: [], tiposDocumento: [] },
-    busqueda, setBusqueda, area, setArea: (v: string) => { cambiarArea(v); setPagina(1); },
+    busqueda, setBusqueda,
+    alcance, setAlcance: (v: AlcanceDirectorioUsuarios) => { cambiarAlcance(v); setPagina(1); },
+    area, setArea: (v: string) => { cambiarArea(v); setPagina(1); },
     sede, setSede: (v: string) => { cambiarSede(v); setPagina(1); },
     rol, setRol: (v: string) => { cambiarRol(v); setPagina(1); },
     estado, setEstado: (v: EstadoUsuario | "Todos") => { cambiarEstado(v); setPagina(1); },

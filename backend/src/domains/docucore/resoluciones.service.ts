@@ -4,8 +4,17 @@ import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3
 import { AppError, ConflictError, NotFoundError } from '../../shared/domain/errors/index.js';
 import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
 import { a4GeneratorService } from './a4Generator.service.js';
+import { crearAlmacenAdjuntosMinioPorDefecto } from './documentoAdjuntos.service.js';
 import type { BloqueResolucion } from './types.js';
 import { exigirSinPagoDemoPendiente } from '../tramicore/demoPago.js';
+import { exigirNoAutoActuacionSobreExpedientePropio } from '../identicore/identidadInstitucional.service.js';
+import { formatearFechaPeru, obtenerAnioPeru } from '../../shared/utils/fechaPeru.js';
+import { cargarInsigniaSuizaPng } from '../tramicore/futPdf.service.js';
+import {
+  construirUrlVerificacionPublica,
+  generarCvdUnicoSeguro,
+  generarQrVerificacionPng,
+} from './cvdGenerator.service.js';
 
 // =============================================================================
 // DocuCore · Servicio de proyección de Resoluciones Directorales (A4)
@@ -184,8 +193,6 @@ async function verificarEsquemaResoluciones(pool: Pool): Promise<void> {
   }
 }
 
-const ultimoCorrelativoPorAnio: Record<number, number> = {};
-
 export function crearRepositorioResoluciones(pool: Pool): RepositorioProyectoResolucion {
   return {
     /**
@@ -208,9 +215,7 @@ export function crearRepositorioResoluciones(pool: Pool): RepositorioProyectoRes
           [anio],
         );
         const maxDb = parseInt(resultado.rows[0]?.max_correlativo ?? '0', 10);
-        const previo = ultimoCorrelativoPorAnio[anio] ?? 0;
-        const siguiente = Math.max(maxDb, previo) + 1;
-        ultimoCorrelativoPorAnio[anio] = siguiente;
+        const siguiente = maxDb + 1;
         await cliente.query('COMMIT');
         return `RD-${anio}-${String(siguiente).padStart(6, '0')}`;
       } catch (error) {
@@ -385,7 +390,7 @@ export function crearRepositorioResoluciones(pool: Pool): RepositorioProyectoRes
                (expediente_id, numero_borrador, numero_resolucion, tipo_resolucion,
                 asunto, estado, fecha_proyeccion, proyectado_por)
              VALUES
-               ($1::uuid, $2, $2, $3, $4, 'BORRADOR_PENDIENTE_FIRMA', CURRENT_DATE, $5::uuid)
+               ($1::uuid, $2, NULL, $3, $4, 'BORRADOR_PENDIENTE_FIRMA', CURRENT_DATE, $5::uuid)
              RETURNING resolucion_id, expediente_id, numero_borrador, numero_resolucion,
                        tipo_resolucion, asunto, estado, fecha_proyeccion, creado_en`,
             [
@@ -449,7 +454,7 @@ export function crearRepositorioResoluciones(pool: Pool): RepositorioProyectoRes
 
           const resultadoA4 = await a4GeneratorService.generar({
             titulo: `RESOLUCIÓN DIRECTORAL N° ${fila.numero_borrador}-IESTP-SUIZA`,
-            subtitulo: `Pucallpa, ${new Date().toLocaleDateString('es-PE')}`,
+            subtitulo: `Pucallpa, ${formatearFechaPeru(new Date())}`,
             bloques: bloquesA4,
           }, {
             membrete: {
@@ -463,25 +468,34 @@ export function crearRepositorioResoluciones(pool: Pool): RepositorioProyectoRes
           });
 
           const cfg = obtenerConfiguracionS3();
-          const client = getS3Client();
           const pdfKey = `resoluciones/${fila.numero_borrador}.pdf`;
+          const pdfBuffer = Buffer.from(resultadoA4.bytes);
 
-          await client.send(
-            new PutObjectCommand({
-              Bucket: cfg.bucket,
-              Key: pdfKey,
-              Body: Buffer.from(resultadoA4.bytes),
-              ContentType: 'application/pdf',
-            }),
-          );
+          try {
+            await crearAlmacenAdjuntosMinioPorDefecto().subir(pdfKey, pdfBuffer, 'application/pdf');
+          } catch {
+            const client = getS3Client();
+            await client.send(
+              new PutObjectCommand({
+                Bucket: cfg.bucket,
+                Key: pdfKey,
+                Body: pdfBuffer,
+                ContentType: 'application/pdf',
+              }),
+            );
+          }
 
           await cliente.query(
             `INSERT INTO sigd_doc.documento_adjunto
                (documento_adjunto_id, expediente_id, tipo_documental_id, nombre_archivo,
                 s3_bucket, s3_key, sha256, tamano_bytes, mime_type, magic_bytes, subido_por)
              VALUES
-               (gen_random_uuid(), $1::uuid, 'b7f37bde-ec45-49d0-b28e-fc2ad4341b60'::uuid, $2,
-                $3, $4, $5, $6, 'application/pdf', 'PDF', $7::uuid)
+               (gen_random_uuid(), $1::uuid,
+                COALESCE(
+                  (SELECT tipo_documental_id FROM sigd_doc.tipo_documento WHERE codigo = 'RESOLUCION_DIRECTORAL' AND vigente = TRUE LIMIT 1),
+                  (SELECT tipo_documental_id FROM sigd_doc.tipo_documento WHERE vigente = TRUE ORDER BY codigo LIMIT 1)
+                ),
+                $2, $3, $4, $5, $6, 'application/pdf', 'PDF', $7::uuid)
              ON CONFLICT (s3_bucket, s3_key) DO NOTHING`,
             [
               fila.expediente_id,
@@ -493,8 +507,8 @@ export function crearRepositorioResoluciones(pool: Pool): RepositorioProyectoRes
               proyecto.usuarioId ?? null,
             ],
           );
-        } catch {
-          // Continuar si S3/pdf no está disponible en entornos de prueba aislados
+        } catch (errPdf) {
+          console.warn('[DocuCore] Advertencia al generar/registrar PDF A4 de resolución:', errPdf instanceof Error ? errPdf.message : errPdf);
         }
 
         // 3. Bitácora WORM inmutable de auditoría (sigd_audit.bitacora_auditoria)
@@ -862,7 +876,7 @@ export function crearServicioResoluciones(
           });
         }
       }
-      const anio = new Date().getFullYear();
+      const anio = obtenerAnioPeru();
       const numero = await repositorio.asignarNumeroAnual(anio);
       const html = renderizarResolucionHTML({
         numero,
@@ -898,6 +912,14 @@ export function crearServicioResoluciones(
 
     async actualizarProyecto(id: string, datos: DatosActualizarResolucion): Promise<ProyectoResolucion> {
       const previo = await this.obtenerProyectoPorId(id);
+      if (datos.usuarioId) {
+        await exigirNoAutoActuacionSobreExpedientePropio(
+          pool,
+          datos.usuarioId,
+          previo.expedienteId,
+          'actualizar resolución de',
+        );
+      }
       if (previo.estado !== 'BORRADOR') {
         throw new ConflictError({
           code: 'RESOLUCION_ESTADO_NO_EDITABLE',
@@ -932,4 +954,279 @@ export function crearServicioResoluciones(
       });
     },
   };
+}
+
+/**
+ * Reserva atómicamente el correlativo oficial de una Resolución Directoral en sigd_doc.correlativo_serie
+ * respetando continuidad histórica (sin COUNT(*), sin comenzar en 1 si existen resoluciones históricas previas,
+ * serializado con pg_advisory_xact_lock + GREATEST, idempotente en reintentos, sin marcar firmado_en/emitido_en)
+ * y genera el PDF A4 con el número definitivo estampado ANTES de la firma criptográfica.
+ */
+export async function prepararResolucionOficialParaFirma(
+  pool: Pool,
+  resolucionId: string,
+  actorId: string,
+  opciones?: { anio?: number; areaCodigo?: string; institucionId?: string },
+): Promise<{
+  resolucionId: string;
+  documentoId: string | null;
+  numeroResolucion: string;
+  estado: string;
+  pdfBytes: Uint8Array;
+  sha256: string;
+  reutilizado: boolean;
+}> {
+  const cliente = await pool.connect();
+  try {
+    await cliente.query('BEGIN');
+    const cur = await cliente.query<{
+      resolucion_id: string;
+      expediente_id: string;
+      numero_borrador: string;
+      numero_resolucion: string | null;
+      tipo_resolucion: TipoResolucion;
+      asunto: string;
+      estado: string;
+    }>(
+      `SELECT resolucion_id::text, expediente_id::text, numero_borrador, numero_resolucion,
+              tipo_resolucion, asunto, estado
+         FROM sigd_doc.resolucion
+        WHERE resolucion_id = $1::uuid
+        FOR UPDATE`,
+      [resolucionId],
+    );
+    if (cur.rows.length !== 1) {
+      throw new NotFoundError({ message: 'Resolución no encontrada para preparación de firma.' });
+    }
+    const fila = cur.rows[0];
+    if (fila.estado === 'ANULADA') {
+      throw new ConflictError({ code: 'RESOLUCION_ANULADA', message: 'No se puede reservar numeración para una resolución anulada.' });
+    }
+    if (fila.estado === 'FIRMADA' || fila.estado === 'NOTIFICADA') {
+      throw new ConflictError({ code: 'RESOLUCION_YA_FIRMADA', message: 'No se puede alterar la numeración de una resolución ya firmada.' });
+    }
+
+    let numeroResolucion = fila.numero_resolucion;
+    let reutilizado = false;
+    if (numeroResolucion) {
+      reutilizado = true;
+    } else if (/^RD-\d{4}-\d{6}$/.test(fila.numero_borrador)) {
+      const coincidencia = fila.numero_borrador.match(/^RD-(\d{4})-(\d{6})$/);
+      const anioBorr = coincidencia ? Number(coincidencia[1]) : (opciones?.anio ?? obtenerAnioPeru());
+      const numBorr = coincidencia ? Number(coincidencia[2]) : 1;
+      const areaCodigo = (opciones?.areaCodigo ?? 'DG').toUpperCase();
+      const institucionId = opciones?.institucionId ?? '018f9805-51aa-7000-8111-2b00c3f00001';
+      await cliente.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`serie_hist_rd:${institucionId}:${areaCodigo}:${anioBorr}`]);
+      await cliente.query(
+        `INSERT INTO sigd_doc.correlativo_serie (
+           institucion_id, tipo_codigo, area_codigo, anio, prefijo_serie, patron_nomenclatura, ultimo_correlativo
+         ) VALUES ($1::uuid, 'RESOLUCION_DIRECTORAL', $2, $3, 'RD', '{PREFIJO}-{ANIO}-{CORRELATIVO}', $4::int)
+         ON CONFLICT (institucion_id, tipo_codigo, area_codigo, anio, prefijo_serie)
+         DO UPDATE SET ultimo_correlativo = GREATEST(sigd_doc.correlativo_serie.ultimo_correlativo, $4::int), actualizado_en = now()`,
+        [institucionId, areaCodigo, anioBorr, numBorr],
+      );
+      numeroResolucion = fila.numero_borrador;
+      await cliente.query(
+        `UPDATE sigd_doc.resolucion
+            SET numero_resolucion = $2,
+                estado = 'EN_FIRMA'
+          WHERE resolucion_id = $1::uuid`,
+        [resolucionId, numeroResolucion],
+      );
+    } else {
+      const anio = opciones?.anio ?? obtenerAnioPeru();
+      const areaCodigo = (opciones?.areaCodigo ?? 'DG').toUpperCase();
+      const institucionId = opciones?.institucionId ?? '018f9805-51aa-7000-8111-2b00c3f00001';
+      await cliente.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`serie_hist_rd:${institucionId}:${areaCodigo}:${anio}`]);
+      const histRes = await cliente.query<{ max_hist: number }>(
+        `SELECT COALESCE(MAX(
+           NULLIF(regexp_replace(COALESCE(numero_resolucion, numero_borrador), '^.*-([0-9]+)$', '\\1'), COALESCE(numero_resolucion, numero_borrador))::int
+         ), 0)::int AS max_hist
+           FROM sigd_doc.resolucion
+          WHERE EXTRACT(YEAR FROM fecha_proyeccion) = $1::int
+             OR numero_resolucion LIKE 'RD-' || $1::text || '-%'
+             OR numero_borrador LIKE 'RD-' || $1::text || '-%'`,
+        [anio],
+      );
+      const maxHist = Number(histRes.rows[0]?.max_hist ?? 0);
+      const serieRes = await cliente.query<{ ultimo_correlativo: number }>(
+        `INSERT INTO sigd_doc.correlativo_serie (
+           institucion_id, tipo_codigo, area_codigo, anio, prefijo_serie, patron_nomenclatura, ultimo_correlativo
+         ) VALUES ($1::uuid, 'RESOLUCION_DIRECTORAL', $2, $3, 'RD', '{PREFIJO}-{ANIO}-{CORRELATIVO}', $4::int + 1)
+         ON CONFLICT (institucion_id, tipo_codigo, area_codigo, anio, prefijo_serie)
+         DO UPDATE SET ultimo_correlativo = GREATEST(sigd_doc.correlativo_serie.ultimo_correlativo, $4::int) + 1, actualizado_en = now()
+         RETURNING ultimo_correlativo`,
+        [institucionId, areaCodigo, anio, maxHist],
+      );
+      numeroResolucion = formatearNumeroResolucion(anio, Number(serieRes.rows[0].ultimo_correlativo));
+      await cliente.query(
+        `UPDATE sigd_doc.resolucion
+            SET numero_resolucion = $2,
+                estado = 'EN_FIRMA'
+          WHERE resolucion_id = $1::uuid`,
+        [resolucionId, numeroResolucion],
+      );
+    }
+
+    const doc = almacenBorradoresResolucion.get(fila.resolucion_id)
+      ?? almacenBorradoresResolucion.get(fila.numero_borrador)
+      ?? (await obtenerBorradorDeS3(fila.resolucion_id));
+    const bloquesA4: BloqueResolucion[] = [
+      { tipo: 'parrafo', texto: `VISTO: ${doc?.visto ?? fila.asunto}`, espacioAntes: 4, espacioDespues: 8 },
+      { tipo: 'encabezado', texto: 'CONSIDERANDO:', nivel: 2, espacioAntes: 8, espacioDespues: 6 },
+      ...((Array.isArray(doc?.considerandos) && doc.considerandos.length > 0 ? doc.considerandos : ['Conforme al expediente institucional revisado.']).map(
+        (c: string) => ({ tipo: 'parrafo' as const, texto: String(c), espacioAntes: 2, espacioDespues: 6 }),
+      )),
+      { tipo: 'encabezado', texto: 'SE RESUELVE:', nivel: 2, espacioAntes: 10, espacioDespues: 6 },
+      ...((Array.isArray(doc?.articulos) && doc.articulos.length > 0 ? doc.articulos : [{ numero: 1, texto: fila.asunto }]).map(
+        (a: ArticuloResolutivo) => ({
+          tipo: 'articulo' as const,
+          numero: `Artículo ${a.numero}.-`,
+          texto: String(a.texto),
+          espacioAntes: 3,
+          espacioDespues: 7,
+        }),
+      )),
+      {
+        tipo: 'parrafo',
+        texto: 'Regístrese, comuníquese y archívese.',
+        alineacion: 'izquierda',
+        espacioAntes: 12,
+        espacioDespues: 8,
+      },
+    ];
+
+    const anioCvdRes = (() => {
+      const m = /^RD-(\d{4})-/.exec(numeroResolucion ?? '');
+      return m ? Number(m[1]) : (opciones?.anio ?? obtenerAnioPeru());
+    })();
+    let cvdResolucion: string | undefined;
+    let verificacionCvdRes: { cvd: string; urlPublica: string; qrPngBytes: Uint8Array } | undefined;
+    try {
+      cvdResolucion = await generarCvdUnicoSeguro(cliente, anioCvdRes);
+      const urlPublicaRes = construirUrlVerificacionPublica(cvdResolucion);
+      const qrPngBytesRes = await generarQrVerificacionPng(urlPublicaRes);
+      verificacionCvdRes = { cvd: cvdResolucion, urlPublica: urlPublicaRes, qrPngBytes: qrPngBytesRes };
+    } catch {
+      verificacionCvdRes = undefined;
+    }
+
+    const logoSuizaBytes = cargarInsigniaSuizaPng() ?? undefined;
+    const resultadoA4 = await a4GeneratorService.generar(
+      {
+        titulo: `RESOLUCIÓN DIRECTORAL N° ${numeroResolucion}-IESTP-SUIZA`,
+        subtitulo: `Pucallpa, ${formatearFechaPeru(new Date())}`,
+        bloques: bloquesA4,
+      },
+      {
+        membrete: {
+          institucion: 'INSTITUTO DE EDUCACIÓN SUPERIOR TECNOLÓGICO PÚBLICO "SUIZA"',
+          unidad: 'DIRECCIÓN GENERAL (DG) - RUC 20154572873',
+          direccion: 'Carretera Federico Basadre Km. 5.700, Pucallpa - Ucayali',
+          estiloEncabezado: 'CENTRADO_INSTITUCIONAL',
+          tipoDocumento: 'RESOLUCIÓN DIRECTORAL',
+          numeroDocumento: numeroResolucion,
+          correlativo: numeroResolucion,
+          sigla: 'IESTP "Suiza" · DG',
+          pieNota: 'Documento de demostración académica — Sin validez institucional oficial',
+          ...(logoSuizaBytes ? { logoPngBytes: logoSuizaBytes } : {}),
+          ...(verificacionCvdRes ? { verificacionCvd: verificacionCvdRes } : {}),
+        },
+        reservaFirmaDigital: {
+          cantidadFirmantes: 1,
+          incluirBloqueQrCvd: true,
+        },
+      },
+    );
+
+    let documentoAdjuntoId: string | null = null;
+    try {
+      const cfg = obtenerConfiguracionS3();
+      const pdfKey = `resoluciones/${numeroResolucion}.pdf`;
+      const pdfBuffer = Buffer.from(resultadoA4.bytes);
+      try {
+        await crearAlmacenAdjuntosMinioPorDefecto().subir(pdfKey, pdfBuffer, 'application/pdf');
+      } catch {
+        await getS3Client().send(
+          new PutObjectCommand({
+            Bucket: cfg.bucket,
+            Key: pdfKey,
+            Body: pdfBuffer,
+            ContentType: 'application/pdf',
+          }),
+        );
+      }
+      const adjRes = await cliente.query<{ documento_adjunto_id: string }>(
+        `INSERT INTO sigd_doc.documento_adjunto
+           (documento_adjunto_id, expediente_id, tipo_documental_id, nombre_archivo,
+            s3_bucket, s3_key, sha256, tamano_bytes, mime_type, magic_bytes, subido_por)
+         VALUES
+           (gen_random_uuid(), $1::uuid,
+            COALESCE(
+              (SELECT tipo_documental_id FROM sigd_doc.tipo_documento WHERE codigo = 'RESOLUCION_DIRECTORAL' AND vigente = TRUE LIMIT 1),
+              (SELECT tipo_documental_id FROM sigd_doc.tipo_documento WHERE vigente = TRUE ORDER BY codigo LIMIT 1)
+            ),
+            $2, $3, $4, $5, $6, 'application/pdf', 'PDF', $7::uuid)
+         ON CONFLICT (s3_bucket, s3_key) DO UPDATE
+           SET nombre_archivo = EXCLUDED.nombre_archivo,
+               sha256 = EXCLUDED.sha256,
+               tamano_bytes = EXCLUDED.tamano_bytes
+         RETURNING documento_adjunto_id::text`,
+        [
+          fila.expediente_id,
+          `${numeroResolucion}.pdf`,
+          cfg.bucket,
+          pdfKey,
+          resultadoA4.sha256,
+          resultadoA4.tamanoBytes,
+          actorId,
+        ],
+      );
+      documentoAdjuntoId = adjRes.rows[0]?.documento_adjunto_id ?? null;
+    } catch (errPdfPrep) {
+      console.warn('[DocuCore] Advertencia al persistir PDF oficial pre-firma de resolución:', errPdfPrep instanceof Error ? errPdfPrep.message : errPdfPrep);
+      const fallbackAdj = await cliente.query<{ documento_adjunto_id: string }>(
+        `SELECT documento_adjunto_id::text
+           FROM sigd_doc.documento_adjunto
+          WHERE expediente_id = $1::uuid AND s3_key = $2
+          ORDER BY creado_en DESC
+          LIMIT 1`,
+        [fila.expediente_id, `resoluciones/${numeroResolucion}.pdf`],
+      ).catch(() => ({ rows: [] as Array<{ documento_adjunto_id: string }> }));
+      documentoAdjuntoId = fallbackAdj.rows[0]?.documento_adjunto_id ?? null;
+    }
+
+    await cliente.query(
+      `INSERT INTO sigd_audit.bitacora_auditoria
+         (correlation_id, usuario_id, esquema, tabla, operacion, datos_despues)
+       VALUES ($1::uuid, $2::uuid, 'sigd_doc', 'resolucion', 'UPDATE', $3::jsonb)`,
+      [
+        crypto.randomUUID(),
+        actorId,
+        JSON.stringify({
+          accion: 'RESERVA_OFICIAL_PRE_FIRMA',
+          resolucion_id: fila.resolucion_id,
+          numero_resolucion: numeroResolucion,
+          ...(cvdResolucion ? { cvd: cvdResolucion } : {}),
+          sha256_pdf_preparado: resultadoA4.sha256,
+          reutilizado,
+        }),
+      ],
+    );
+    await cliente.query('COMMIT');
+    return {
+      resolucionId: fila.resolucion_id,
+      documentoId: documentoAdjuntoId,
+      numeroResolucion,
+      estado: 'EN_FIRMA',
+      pdfBytes: resultadoA4.bytes,
+      sha256: resultadoA4.sha256,
+      reutilizado,
+    };
+  } catch (err) {
+    await cliente.query('ROLLBACK');
+    throw err;
+  } finally {
+    cliente.release();
+  }
 }

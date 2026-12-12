@@ -61,6 +61,7 @@ export const listarUsuariosQuerySchema = z.object({
     .optional(),
 
   estado: estadoUsuarioSchema.optional(),
+  alcance: z.enum(["PERSONAL_INSTITUCIONAL", "TODOS", "CIUDADANOS_EXTERNOS", "CON_VINCULO_VALIDADO"]).optional(),
   motivo: z.string().trim().max(500, 'El motivo no puede superar los 500 caracteres').optional(),
 
   pagina: z.coerce
@@ -142,15 +143,62 @@ export const crearUsuarioAdminSchema = z.object({
     .uuid("El ID del puesto laboral no es válido").optional(),
   cargoId: z.string().uuid().optional(),
   areaId: z.string().uuid().optional(),
+  tipoVinculoInstitucional: z
+    .enum([
+      "ESTUDIANTE",
+      "DOCENTE_NOMBRADO",
+      "DOCENTE_CONTRATADO",
+      "ADMINISTRATIVO",
+      "DIRECTIVO",
+      "EGRESADO",
+      "TITULADO",
+    ])
+    .optional(),
+  direccion: z
+    .string()
+    .trim()
+    .max(255, "La dirección no puede superar los 255 caracteres")
+    .optional()
+    .nullable(),
+  programaCodigo: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .max(20, "El código de programa no puede superar los 20 caracteres")
+    .optional()
+    .nullable(),
+  codigoMatricula: z
+    .string()
+    .trim()
+    .max(40, "El código de matrícula no puede superar los 40 caracteres")
+    .optional()
+    .nullable(),
+  cicloAcademico: z
+    .string()
+    .trim()
+    .max(20, "El ciclo académico no puede superar los 20 caracteres")
+    .optional()
+    .nullable(),
 
   rolId: z
     .string()
     .uuid("El ID del rol no es válido")
     .optional(),
-  estado: z.enum(["ACTIVO", "INACTIVO"]).default("INACTIVO"),
+  rolIds: z
+    .array(z.string().uuid("El ID del rol no es válido"))
+    .max(20, "No se pueden asignar más de 20 roles simultáneamente")
+    .optional(),
+  estado: z.enum(["ACTIVO", "INACTIVO"]).optional(),
 }).strict().superRefine((datos, ctx) => {
-  if (!datos.puestoLaboralId && (!datos.cargoId || !datos.areaId)) {
+  const esPerfilNoLaboral =
+    datos.tipoVinculoInstitucional === "ESTUDIANTE" ||
+    datos.tipoVinculoInstitucional === "EGRESADO" ||
+    datos.tipoVinculoInstitucional === "TITULADO";
+  if (!esPerfilNoLaboral && !datos.puestoLaboralId && (!datos.cargoId || !datos.areaId)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['cargoId'], message: 'Seleccione cargo y área existentes.' });
+  }
+  if (datos.tipoVinculoInstitucional === "ESTUDIANTE" && !datos.programaCodigo?.trim()) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['programaCodigo'], message: 'Seleccione el programa de estudios oficial del estudiante.' });
   }
   if ([datos.apellidoPaterno, datos.apellidoMaterno].filter(Boolean).join(' ').length > 120) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['apellidoPaterno'], message: 'Los apellidos completos no pueden superar 120 caracteres.' });
@@ -256,6 +304,37 @@ export const revocarCapacidadParamSchema = z.object({
   id: z.string().uuid("El ID del usuario debe ser un UUID válido"),
   usuarioCapacidadId: z.string().uuid("El ID de capacidad debe ser un UUID válido"),
 }).strict();
+
+export const crearRolAdminSchema = z.object({
+  codigo: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .min(3, "El código del rol debe tener al menos 3 caracteres")
+    .max(30, "El código del rol no puede superar 30 caracteres")
+    .regex(
+      /^[A-Z][A-Z0-9_]{2,29}$/,
+      "El código del rol debe iniciar con letra y usar solo MAYÚSCULAS, números o guion bajo (3 a 30 caracteres)",
+    ),
+  nombre: z
+    .string()
+    .trim()
+    .min(3, "El nombre del rol debe tener al menos 3 caracteres")
+    .max(120, "El nombre del rol no puede superar 120 caracteres"),
+  descripcion: z
+    .string()
+    .trim()
+    .max(500, "La descripción del rol no puede superar 500 caracteres")
+    .optional()
+    .nullable(),
+  permisos: z
+    .array(z.string().uuid("El ID del permiso no es válido"))
+    .max(1000)
+    .refine(ids => new Set(ids).size === ids.length, "No se admiten permisos duplicados.")
+    .default([]),
+}).strict();
+
+export type CrearRolAdminDTO = z.infer<typeof crearRolAdminSchema>;
 
 export type AsignarRolUsuarioDTO = z.infer<typeof asignarRolUsuarioSchema>;
 export type AsignarCapacidadUsuarioDTO = z.infer<typeof asignarCapacidadUsuarioSchema>;

@@ -19,9 +19,18 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import TramiteWizard from "../../components/tramite/TramiteWizard";
+import { limpiarBorradoresWizardStorage } from "../../hooks/useTramiteWizardReducer";
+import { useAuthStore } from "../../stores/authStore";
 
 export default function TramitePage() {
   const [ultimoCut, setUltimoCut] = useState<string | null>(null);
+  // Para ciudadanos públicos sin sesión, cada ingreso a /tramite inicia siempre limpio en Paso 1.
+  useState(() => {
+    if (!useAuthStore.getState().isAuthenticated) {
+      limpiarBorradoresWizardStorage();
+    }
+    return null;
+  });
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto">

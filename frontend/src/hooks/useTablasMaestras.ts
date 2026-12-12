@@ -6,6 +6,7 @@ import { CATALOGO_DOCUMENTAL_TUPA_2026 } from "../data/catalogoDocumentalTupa202
 import type {
   AreaOrganica,
   EstadoRegistro,
+  ProgramaEstudioMaestro,
   RegistroMaestro,
   TipoTabla,
   VersionTupaAdmin,
@@ -17,6 +18,7 @@ export const TIPOS_TABLA: TipoTabla[] = [
   "Sedes",
   "Áreas",
   "Tipos documentales",
+  "Programas de Estudio",
   "Catálogo TUPA (Versiones y Requisitos)",
 ];
 
@@ -43,10 +45,18 @@ interface NodoOrganigramaApi {
   codigo?: string;
   sigla?: string;
   nombre: string;
+  padre_id?: string | null;
+  nivel?: number;
   ruta_jerarquica?: string;
   path?: string;
   detalle?: string;
+  vigente?: boolean;
   estado?: boolean | EstadoRegistro;
+  programa_id?: string | null;
+  programa_codigo?: string | null;
+  programa_nombre?: string | null;
+  personalAsignadoCount?: number;
+  responsables?: Array<{ idUsuario: string; nombreCompleto: string; cargo: string; tipoResponsabilidad?: "TITULAR" | "ENCARGADO"; documentoSustento?: string }>;
   children?: NodoOrganigramaApi[];
 }
 
@@ -78,7 +88,7 @@ const registrosIniciales: RegistroMaestro[] = [
   { id: 13, tipo: "Tipos documentales", codigo: "ACT", nombre: "Acta de Notas / Evaluación", detalle: "Registro oficial e inalterable de calificaciones.", estado: "Inactivo" },
 ];
 
-export function useTablasMaestras() {
+export function useTablasMaestras(rutaOrganigrama = "/api/v1/admin/organigrama") {
   const [registros, setRegistros] = useState(registrosIniciales);
   const [tipoActivo, setTipoActivo] = useState<TipoTabla>("Sedes");
   const [busqueda, setBusqueda] = useState("");
@@ -88,9 +98,13 @@ export function useTablasMaestras() {
   const [detalle, setDetalle] = useState("");
   const [mensaje, setMensaje] = useState("");
 
-  const [areasOrganicas, setAreasOrganicas] = useState<AreaOrganica[]>(ORGANIGRAMA_MATERIALIZED_PATH);
+  const [areasOrganicas, setAreasOrganicas] = useState<AreaOrganica[]>([]);
   const [cargandoAreas, setCargandoAreas] = useState(false);
   const [errorAreas, setErrorAreas] = useState<string | null>(null);
+
+  const [programasEstudio, setProgramasEstudio] = useState<ProgramaEstudioMaestro[]>([]);
+  const [cargandoProgramas, setCargandoProgramas] = useState(false);
+  const [errorProgramas, setErrorProgramas] = useState<string | null>(null);
 
   // Estado de Versionado TUPA, Trámites y Auditoría
   const [versionesTupa, setVersionesTupa] = useState<VersionTupaAdmin[]>([
@@ -334,13 +348,72 @@ export function useTablasMaestras() {
     });
   }, [tramitesTupa, busqueda, filtroValidacion]);
 
+  const mapearNodosOrganigrama = (rawData: NodoOrganigramaApi[]): AreaOrganica[] => {
+    if (rawData.length === 0) return [];
+    const nodosPlanos = aplanarOrganigrama(rawData);
+    return nodosPlanos.map((item, index) => {
+      const rawId = item.id !== undefined && item.id !== null
+        ? String(item.id).trim()
+        : (item.area_id ? String(item.area_id).trim() : "");
+      const esReal = esUuidValido(rawId);
+
+      const estado: EstadoRegistro =
+        typeof item.vigente === "boolean"
+          ? (item.vigente ? "Activo" : "Inactivo")
+          : typeof item.estado === "boolean"
+            ? (item.estado ? "Activo" : "Inactivo")
+            : (item.estado === "Inactivo" ? "Inactivo" : "Activo");
+
+      return {
+        id: rawId,
+        codigo: item.codigo ?? item.sigla ?? `ARE-${String(index + 1).padStart(3, "0")}`,
+        nombre: item.nombre,
+        padreId: item.padre_id ?? null,
+        nivel: item.nivel,
+        ruta: item.path ?? item.ruta_jerarquica ?? `01.${String(index + 1).padStart(2, "0")}`,
+        detalle: item.detalle ?? `Unidad orgánica (${item.sigla ?? item.codigo ?? item.nombre})`,
+        estado,
+        esReal,
+        programaId: item.programa_id ?? null,
+        programaCodigo: item.programa_codigo ?? null,
+        programaNombre: item.programa_nombre ?? null,
+        personalAsignadoCount: item.personalAsignadoCount ?? 0,
+        responsables: Array.isArray(item.responsables) ? item.responsables : [],
+      };
+    });
+  };
+
+  const rutaConsultaOrganigrama =
+    rutaOrganigrama === "/api/v1/admin/organigrama"
+      ? "/api/v1/admin/organigrama?incluir_inactivas=true"
+      : rutaOrganigrama;
+
+  const refrescarAreas = async () => {
+    setCargandoAreas(true);
+    setErrorAreas(null);
+    try {
+      const res = await apiClient.get<NodoOrganigramaApi[] | { data: NodoOrganigramaApi[] }>(rutaConsultaOrganigrama);
+      const rawData = Array.isArray(res.data)
+        ? res.data
+        : (res.data && typeof res.data === "object" && Array.isArray((res.data as { data?: unknown }).data))
+          ? (res.data as { data: NodoOrganigramaApi[] }).data
+          : [];
+      setAreasOrganicas(mapearNodosOrganigrama(rawData));
+    } catch (err: unknown) {
+      const mensajeError = err instanceof Error ? err.message : "Error al consultar organigrama";
+      setErrorAreas(mensajeError);
+    } finally {
+      setCargandoAreas(false);
+    }
+  };
+
   useEffect(() => {
     let montado = true;
     setCargandoAreas(true);
     setErrorAreas(null);
 
     apiClient
-      .get<NodoOrganigramaApi[] | { data: NodoOrganigramaApi[] }>("/api/v1/admin/organigrama")
+      .get<NodoOrganigramaApi[] | { data: NodoOrganigramaApi[] }>(rutaConsultaOrganigrama)
       .then((res) => {
         if (!montado) return;
         setCargandoAreas(false);
@@ -352,50 +425,112 @@ export function useTablasMaestras() {
             : null;
 
         if (rawData === null) return;
-
-        // Si el catálogo institucional está vacío ([]), se establece la lista vacía.
-        // Prohibido inyectar identificadores ficticios en operaciones reales.
-        if (rawData.length === 0) {
-          setAreasOrganicas([]);
-          return;
-        }
-
-        const nodosPlanos = aplanarOrganigrama(rawData);
-        const mapped: AreaOrganica[] = nodosPlanos.map((item, index) => {
-          const rawId = item.id !== undefined && item.id !== null
-            ? String(item.id).trim()
-            : (item.area_id ? String(item.area_id).trim() : "");
-          const esReal = esUuidValido(rawId);
-
-          const estado: EstadoRegistro =
-            typeof item.estado === "boolean"
-              ? (item.estado ? "Activo" : "Inactivo")
-              : (item.estado === "Inactivo" ? "Inactivo" : "Activo");
-
-          return {
-            id: rawId,
-            codigo: item.codigo ?? item.sigla ?? `ARE-${String(index + 1).padStart(3, "0")}`,
-            nombre: item.nombre,
-            ruta: item.path ?? item.ruta_jerarquica ?? `01.${String(index + 1).padStart(2, "0")}`,
-            detalle: item.detalle ?? `Unidad orgánica institucional (${item.sigla ?? item.codigo ?? item.nombre})`,
-            estado,
-            esReal,
-          };
-        });
-
-        setAreasOrganicas(mapped);
+        setAreasOrganicas(mapearNodosOrganigrama(rawData));
       })
       .catch((err: unknown) => {
         if (!montado) return;
         setCargandoAreas(false);
         const mensajeError = err instanceof Error ? err.message : "Error al consultar organigrama";
         setErrorAreas(mensajeError);
+        setAreasOrganicas([]);
       });
 
     return () => {
       montado = false;
     };
+  }, [rutaConsultaOrganigrama]);
+
+  const refrescarProgramas = async () => {
+    setCargandoProgramas(true);
+    setErrorProgramas(null);
+    try {
+      const res = await apiClient.get<{ data: ProgramaEstudioMaestro[] }>("/api/v1/admin/programas-estudio");
+      if (res.data?.data && Array.isArray(res.data.data)) {
+        setProgramasEstudio(res.data.data);
+      }
+    } catch (err: unknown) {
+      setErrorProgramas(err instanceof Error ? err.message : "Error al cargar programas de estudio");
+    } finally {
+      setCargandoProgramas(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tipoActivo !== "Programas de Estudio") return;
+    void refrescarProgramas();
+  }, [tipoActivo]);
+
+  useEffect(() => {
+    let activo = true;
+    apiClient
+      .get<{ plantillas?: Array<{ codigo: string; nombre: string; descripcion?: string; activo?: boolean; esOficial?: boolean }> }>("/api/v1/docucore/plantillas-admin")
+      .catch(() =>
+        apiClient.get<{ plantillas?: Array<{ codigo: string; nombre: string; descripcion?: string; activo?: boolean; esOficial?: boolean }> }>("/api/v1/docucore/plantillas"),
+      )
+      .then((res) => {
+        if (!activo || !Array.isArray(res?.data?.plantillas) || res.data.plantillas.length === 0) return;
+        const tiposReales: RegistroMaestro[] = res.data.plantillas.map((p, idx) => ({
+          id: idx + 1000,
+          tipo: "Tipos documentales",
+          codigo: String(p.codigo || `DOC-${idx + 1}`),
+          nombre: String(p.nombre || p.codigo),
+          detalle: String(p.descripcion || "Plantilla institucional unificada (DocuCore / SIGD)."),
+          estado: p.activo === false ? "Inactivo" : "Activo",
+        }));
+        setRegistros((prev) => [
+          ...prev.filter((r) => r.tipo !== "Tipos documentales"),
+          ...tiposReales,
+        ]);
+      })
+      .catch(() => {
+        // Mantiene respaldo local si el endpoint no está accesible en sesión sin permisos
+      });
+    return () => {
+      activo = false;
+    };
   }, []);
+
+  const crearAreaReal = async (datos: { sigla: string; nombre: string; padre_id: string | null }) => {
+    const res = await apiClient.post<NodoOrganigramaApi>("/api/v1/admin/organigrama/areas", datos);
+    await refrescarAreas();
+    setMensaje(`Área ${res.data?.codigo ?? datos.sigla.toUpperCase()} registrada en PostgreSQL.`);
+  };
+
+  const actualizarAreaReal = async (
+    id: string,
+    datos: { nombre?: string; padre_id?: string | null; vigente?: boolean }
+  ) => {
+    const res = await apiClient.put<NodoOrganigramaApi>(`/api/v1/admin/organigrama/areas/${id}`, datos);
+    await refrescarAreas();
+    setMensaje(`Área ${res.data?.codigo ?? ""} actualizada en PostgreSQL.`);
+  };
+
+  const crearProgramaEstudio = async (datos: { codigo: string; nombre: string; descripcion?: string | null }) => {
+    const res = await apiClient.post<{ data: ProgramaEstudioMaestro }>("/api/v1/admin/programas-estudio", datos);
+    await refrescarProgramas();
+    setMensaje(`Programa ${res.data?.data?.codigo ?? datos.codigo.toUpperCase()} registrado en PostgreSQL.`);
+  };
+
+  const actualizarProgramaEstudio = async (
+    programaId: string,
+    datos: { nombre?: string; descripcion?: string | null; vigente?: boolean }
+  ) => {
+    const res = await apiClient.put<{ data: ProgramaEstudioMaestro }>(
+      `/api/v1/admin/programas-estudio/${programaId}`,
+      datos
+    );
+    await refrescarProgramas();
+    setMensaje(`Programa ${res.data?.data?.codigo ?? ""} actualizado en PostgreSQL.`);
+  };
+
+  const agregarAliasHistoricoPrograma = async (
+    programaId: string,
+    datos: { codigoHistorico?: string | null; nombreHistorico: string; observaciones?: string | null }
+  ) => {
+    await apiClient.post(`/api/v1/admin/programas-estudio/${programaId}/denominaciones-historicas`, datos);
+    await refrescarProgramas();
+    setMensaje(`Denominación histórica "${datos.nombreHistorico}" asociada correctamente.`);
+  };
 
   const areasReales = useMemo(
     () => areasOrganicas.filter((area) => area.esReal === true),
@@ -479,6 +614,16 @@ export function useTablasMaestras() {
     areasReales,
     cargandoAreas,
     errorAreas,
+    refrescarAreas,
+    crearAreaReal,
+    actualizarAreaReal,
+    programasEstudio,
+    cargandoProgramas,
+    errorProgramas,
+    refrescarProgramas,
+    crearProgramaEstudio,
+    actualizarProgramaEstudio,
+    agregarAliasHistoricoPrograma,
     tipoActivo,
     cambiarTipo,
     busqueda,

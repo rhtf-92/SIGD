@@ -1,29 +1,33 @@
-/**
- * ==============================================================================
- * PROYECTO: SIGD (Sistema Integral de Gestión Documentaria) - IESTP "Suiza"
- * MÓDULO 2: Registro Documentario - Mesa de Partes Virtual
- * TAREA: T-FE-MPV-15 — Subvista Modular 3: Declaración Jurada y Condiciones Legales
- * ARCHIVO: src/components/tramite/WizardSteps/StepDeclaracionJurada.tsx
- * ==============================================================================
- * DESCRIPCIÓN:
- * Subvista desacoplada para la aceptación de declaraciones juradas de veracidad
- * (Art. 51 del TUO de la Ley N° 27444 - LPAG) y autorización de notificación
- * a Casilla Electrónica institucional.
- *
- * Características:
- * - Validación reactiva de checks obligatorios con feedback visual de error en rojo.
- * - Advertencias de responsabilidad penal y fiscalización posterior administrativa.
- * - Accesibilidad WCAG 2.1 AA con estados visuales y aria-checked.
- * - Cero 'any', 100% tipado estricto con contratos de tramiteWizardState.ts.
- * ==============================================================================
- */
-
 import React, { useId, useMemo, useState, useEffect } from 'react';
+import { apiClient } from '../../../api/client';
 import { useAuthStore } from '../../../stores/authStore';
 import type {
   DeclaracionJuradaData,
   WizardAction,
 } from '../../../types/tramiteWizardState';
+
+interface DeclaracionVeracidadVigente {
+  version: string;
+  esTextoOficialAprobado: boolean;
+  titulo: string;
+  textoCompleto: string;
+  textoSha256?: string;
+  notaInstitucional: string;
+}
+
+const DECLARACION_VERACIDAD_FALLBACK: DeclaracionVeracidadVigente = {
+  version: 'VERACIDAD-IESTP-SUIZA-2026-V1-PROPUESTA',
+  esTextoOficialAprobado: false,
+  titulo: 'DECLARACIÓN JURADA DE VERACIDAD DE LA INFORMACIÓN Y DOCUMENTACIÓN PRESENTADA',
+  textoCompleto: [
+    'Declaro bajo juramento que los datos personales, de contacto, académicos y particulares del procedimiento consignados en el presente Formulario Único de Trámite (FUT), así como todos los documentos y anexos adjuntos, responden estrictamente a la verdad de los hechos que se afirman.',
+    'Manifiesto conocer que la presente solicitud queda sujeta al principio de presunción de veracidad y a la facultad de fiscalización posterior del Instituto de Educación Superior Tecnológico Público "Suiza", conforme a los artículos IV numeral 1.7, 34 y 51 del Texto Único Ordenado de la Ley N.° 27444, Ley del Procedimiento Administrativo General.',
+    'En caso de comprobarse fraude o falsedad en la declaración, información o documentación presentada, asumo la responsabilidad administrativa, civil y penal correspondiente (incluyendo la nulidad del acto administrativo y las sanciones previstas en los artículos 411 y 427 del Código Penal).',
+    'Autorizo el uso del correo electrónico consignado para la remisión del presente FUT y de las comunicaciones vinculadas al estado de mi trámite, sin necesidad de crear una cuenta institucional cuando la solicitud sea presentada por canal externo.',
+  ].join('\n\n'),
+  notaInstitucional:
+    'Texto de declaración de veracidad basado en el TUO de la Ley N.° 27444.',
+};
 
 export interface StepDeclaracionJuradaProps {
   /** Datos reactivos del paso de declaración jurada */
@@ -46,28 +50,47 @@ export const StepDeclaracionJurada: React.FC<StepDeclaracionJuradaProps> = ({
   isSubmitting = false,
 }) => {
   const formId = useId();
-  const isAuthenticated = useAuthStore(auth => auth.isAuthenticated);
+  const isAuthenticated = useAuthStore((auth) => auth.isAuthenticated);
   useEffect(() => {
-    if (!isAuthenticated && data.autorizaNotificacionCasilla) dispatch({ type: 'UPDATE_DECLARACION', payload: { autorizaNotificacionCasilla: false } });
+    if (!isAuthenticated && data.autorizaNotificacionCasilla) {
+      dispatch({ type: 'UPDATE_DECLARACION', payload: { autorizaNotificacionCasilla: false } });
+    }
   }, [isAuthenticated, data.autorizaNotificacionCasilla, dispatch]);
-  const [touched, setTouched] = useState<Record<string, boolean>>({});
 
-  // ===========================================================================
-  // VALIDACIÓN REACTIVA EN TIEMPO REAL
-  // ===========================================================================
+  const [declaracionVigente, setDeclaracionVigente] = useState<DeclaracionVeracidadVigente>(DECLARACION_VERACIDAD_FALLBACK);
+  useEffect(() => {
+    const controller = new AbortController();
+    const ruta = isAuthenticated
+      ? '/api/v1/tramites/declaracion-veracidad'
+      : '/api/v1/tramites/publico/declaracion-veracidad';
+    apiClient
+      .get<DeclaracionVeracidadVigente>(ruta, { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted && res.data?.textoCompleto && res.data?.version) {
+          setDeclaracionVigente(res.data);
+          if (data.versionDeclaracionVeracidad !== res.data.version) {
+            dispatch({ type: 'UPDATE_DECLARACION', payload: { versionDeclaracionVeracidad: res.data.version } });
+          }
+        }
+      })
+      .catch(() => {
+        // Conserva el texto local canónico como respaldo
+      });
+    return () => controller.abort();
+  }, [isAuthenticated, data.versionDeclaracionVeracidad, dispatch]);
+
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [mostrarDeclaracionCompleta, setMostrarDeclaracionCompleta] = useState(false);
+  const [mostrarCondicionesCompletas, setMostrarCondicionesCompletas] = useState(false);
+
   const errors = useMemo(() => {
     const errs: Record<string, string> = {};
-
     if (!data.declaracionVeracidad) {
-      errs.declaracionVeracidad =
-        'Debe aceptar la Declaración Jurada de Veracidad conforme al Art. 51 de la Ley N° 27444 para continuar.';
+      errs.declaracionVeracidad = 'Debe aceptar la Declaración Jurada de Veracidad para continuar.';
     }
-
     if (!data.aceptaTerminos) {
-      errs.aceptaTerminos =
-        'Debe aceptar los Términos y Condiciones de Uso de la Mesa de Partes Virtual.';
+      errs.aceptaTerminos = 'Debe aceptar las condiciones de uso de la Mesa de Partes Virtual.';
     }
-
     return errs;
   }, [data]);
 
@@ -77,10 +100,7 @@ export const StepDeclaracionJurada: React.FC<StepDeclaracionJuradaProps> = ({
     setTouched((prev) => ({ ...prev, [field]: true }));
   };
 
-  const handleCheckboxChange = (
-    field: keyof DeclaracionJuradaData,
-    checked: boolean
-  ) => {
+  const handleCheckboxChange = (field: keyof DeclaracionJuradaData, checked: boolean) => {
     dispatch({
       type: 'UPDATE_DECLARACION',
       payload: { [field]: checked },
@@ -93,7 +113,6 @@ export const StepDeclaracionJurada: React.FC<StepDeclaracionJuradaProps> = ({
       declaracionVeracidad: true,
       aceptaTerminos: true,
     });
-
     if (isValid && !isSubmitting) {
       onNext();
     }
@@ -111,36 +130,12 @@ export const StepDeclaracionJurada: React.FC<StepDeclaracionJuradaProps> = ({
           Paso 3 de 4
         </span>
         <h2 className="text-xl sm:text-2xl font-black text-slate-900 mt-1">
-          Declaración Jurada y Condiciones Legales
+          Declaración de Veracidad y Condiciones
         </h2>
         <p className="mt-1 text-sm text-slate-500">
-          Revise las declaraciones de veracidad y condiciones de notificación conforme al Texto Único Ordenado de la Ley N° 27444.
+          Confirma la veracidad de tu solicitud y las condiciones de uso de la Mesa de Partes Virtual.
         </p>
       </header>
-
-      {/* Recuadro de Advertencia Legal LPAG */}
-      <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4.5 text-xs text-blue-900 space-y-2">
-        <div className="flex items-center gap-2 font-bold text-blue-800 text-sm">
-          <svg
-            className="h-5 w-5 shrink-0 text-[#006EC7]"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            aria-hidden="true"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-            />
-          </svg>
-          <span>Principio de Presunción de Veracidad (Art. 51 TUO Ley N° 27444)</span>
-        </div>
-        <p className="leading-relaxed">
-          En la tramitación de los procedimientos administrativos, se presume que los documentos y declaraciones formulados por los administrados responden a la verdad de los hechos que en ellos se afirman. La presentación fraudulenta acarrea la nulidad del acto administrativo y responsabilidad conforme a los artículos 411 y 427 del Código Penal.
-        </p>
-      </div>
 
       <div className="space-y-4 pt-1">
         {/* Checkbox 1: Declaración Jurada de Veracidad */}
@@ -158,9 +153,7 @@ export const StepDeclaracionJurada: React.FC<StepDeclaracionJuradaProps> = ({
               type="checkbox"
               required
               aria-required="true"
-              aria-invalid={
-                touched.declaracionVeracidad && Boolean(errors.declaracionVeracidad)
-              }
+              aria-invalid={touched.declaracionVeracidad && Boolean(errors.declaracionVeracidad)}
               aria-describedby={
                 touched.declaracionVeracidad && errors.declaracionVeracidad
                   ? `${formId}-declaracionVeracidad-error`
@@ -169,20 +162,43 @@ export const StepDeclaracionJurada: React.FC<StepDeclaracionJuradaProps> = ({
               checked={data.declaracionVeracidad}
               onChange={(e) => {
                 handleCheckboxChange('declaracionVeracidad', e.target.checked);
+                if (e.target.checked) {
+                  dispatch({
+                    type: 'UPDATE_DECLARACION',
+                    payload: { versionDeclaracionVeracidad: declaracionVigente.version },
+                  });
+                }
                 markTouched('declaracionVeracidad');
               }}
               disabled={isSubmitting}
               className="mt-1 h-4 w-4 rounded border-slate-300 text-[#006EC7] focus:ring-[#006EC7] cursor-pointer"
             />
-            <label
-              htmlFor={`${formId}-declaracionVeracidad`}
-              className="text-xs sm:text-sm text-slate-700 cursor-pointer select-none leading-relaxed"
-            >
-              <strong className="font-bold text-slate-900 block mb-0.5">
-                Declaración Jurada de Veracidad (Art. 51 LPAG) <span className="text-red-600">*</span>
-              </strong>
-              Declaro bajo juramento que los datos personales consignados, los documentos adjuntos y las manifestaciones contenidas en la presente solicitud responden estrictamente a la verdad, sometiéndome al procedimiento de fiscalización posterior que determine la autoridad competente del IESTP &ldquo;Suiza&rdquo;.
-            </label>
+            <div className="flex-1 text-xs sm:text-sm text-slate-700 leading-relaxed">
+              <label
+                htmlFor={`${formId}-declaracionVeracidad`}
+                className="cursor-pointer select-none block"
+              >
+                <strong className="font-bold text-slate-900 block mb-0.5">
+                  Declaración Jurada de Veracidad <span className="text-red-600">*</span>
+                </strong>
+                <span>
+                  Declaro que la información proporcionada y los documentos adjuntos son veraces y que están sujetos a verificación posterior por parte de la institución, conforme a la normativa aplicable.
+                </span>
+              </label>
+              <button
+                type="button"
+                onClick={() => setMostrarDeclaracionCompleta((prev) => !prev)}
+                aria-expanded={mostrarDeclaracionCompleta}
+                className="mt-1.5 inline-flex items-center text-xs font-semibold text-[#006EC7] hover:underline cursor-pointer"
+              >
+                {mostrarDeclaracionCompleta ? 'Ocultar declaración completa' : 'Leer declaración completa'}
+              </button>
+              {mostrarDeclaracionCompleta && (
+                <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 whitespace-pre-line leading-relaxed">
+                  {declaracionVigente.textoCompleto}
+                </div>
+              )}
+            </div>
           </div>
 
           {touched.declaracionVeracidad && errors.declaracionVeracidad && (
@@ -211,9 +227,7 @@ export const StepDeclaracionJurada: React.FC<StepDeclaracionJuradaProps> = ({
               type="checkbox"
               required
               aria-required="true"
-              aria-invalid={
-                touched.aceptaTerminos && Boolean(errors.aceptaTerminos)
-              }
+              aria-invalid={touched.aceptaTerminos && Boolean(errors.aceptaTerminos)}
               aria-describedby={
                 touched.aceptaTerminos && errors.aceptaTerminos
                   ? `${formId}-aceptaTerminos-error`
@@ -227,15 +241,32 @@ export const StepDeclaracionJurada: React.FC<StepDeclaracionJuradaProps> = ({
               disabled={isSubmitting}
               className="mt-1 h-4 w-4 rounded border-slate-300 text-[#006EC7] focus:ring-[#006EC7] cursor-pointer"
             />
-            <label
-              htmlFor={`${formId}-aceptaTerminos`}
-              className="text-xs sm:text-sm text-slate-700 cursor-pointer select-none leading-relaxed"
-            >
-              <strong className="font-bold text-slate-900 block mb-0.5">
-                Aceptación de Términos y Condiciones de Uso <span className="text-red-600">*</span>
-              </strong>
-              Acepto las condiciones operativas de la Mesa de Partes Virtual, manifestando conocer el horario oficial de corte para la recepción de documentos (08:00 a 16:30 horas en días hábiles) y las directivas de trámite institucional vigentes.
-            </label>
+            <div className="flex-1 text-xs sm:text-sm text-slate-700 leading-relaxed">
+              <label
+                htmlFor={`${formId}-aceptaTerminos`}
+                className="cursor-pointer select-none block"
+              >
+                <strong className="font-bold text-slate-900 block mb-0.5">
+                  Términos y Condiciones de Uso <span className="text-red-600">*</span>
+                </strong>
+                Acepto las condiciones de uso de la Mesa de Partes Virtual.
+              </label>
+              <button
+                type="button"
+                onClick={() => setMostrarCondicionesCompletas((prev) => !prev)}
+                aria-expanded={mostrarCondicionesCompletas}
+                className="mt-1.5 inline-flex items-center text-xs font-semibold text-[#006EC7] hover:underline cursor-pointer"
+              >
+                {mostrarCondicionesCompletas ? 'Ocultar condiciones de uso' : 'Leer condiciones de uso'}
+              </button>
+              {mostrarCondicionesCompletas && (
+                <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 space-y-1.5 leading-relaxed">
+                  <p>La Mesa de Partes Virtual del IESTP Público «Suiza» recibe solicitudes las 24 horas del día.</p>
+                  <p>Las solicitudes registradas en horario hábil (lunes a viernes de 08:00 a 16:30) se radican el mismo día; las presentadas fuera de horario o en días inhábiles adquieren fecha legal de radicación el siguiente día hábil.</p>
+                  <p>Los pagos por derechos de tramitación se realizan en Tesorería conforme al procedimiento seleccionado y su disponibilidad cuando corresponda.</p>
+                </div>
+              )}
+            </div>
           </div>
 
           {touched.aceptaTerminos && errors.aceptaTerminos && (
@@ -249,33 +280,37 @@ export const StepDeclaracionJurada: React.FC<StepDeclaracionJuradaProps> = ({
           )}
         </div>
 
-        {/* Checkbox 3: Notificación en Casilla Electrónica */}
-        {isAuthenticated && <div className="rounded-xl border border-slate-200 bg-white p-4.5 hover:border-[#006EC7] transition">
-          <div className="flex items-start gap-3">
-            <input
-              id={`${formId}-autorizaNotificacionCasilla`}
-              name="autorizaNotificacionCasilla"
-              type="checkbox"
-              checked={data.autorizaNotificacionCasilla}
-              onChange={(e) =>
-                handleCheckboxChange('autorizaNotificacionCasilla', e.target.checked)
-              }
-              disabled={isSubmitting}
-              className="mt-1 h-4 w-4 rounded border-slate-300 text-[#006EC7] focus:ring-[#006EC7] cursor-pointer"
-            />
-            <label
-              htmlFor={`${formId}-autorizaNotificacionCasilla`}
-              className="text-xs sm:text-sm text-slate-700 cursor-pointer select-none leading-relaxed"
-            >
-              <strong className="font-bold text-slate-900 block mb-0.5">
-                Autorización Expresa para Notificación por Casilla Electrónica{' '}
-                <span className="text-emerald-700 font-normal">(Recomendado)</span>
-              </strong>
-              Autorizo de forma expresa y voluntaria al IESTP &ldquo;Suiza&rdquo; a notificar válidamente las resoluciones, proveídos y actos administrativos vinculados al presente trámite a través del buzón de mi Casilla Electrónica Institucional y correo electrónico consignado.
-            </label>
+        {/* Checkbox 3: Notificación en Casilla Electrónica (solo usuarios con cuenta) */}
+        {isAuthenticated && (
+          <div className="rounded-xl border border-slate-200 bg-white p-4.5 hover:border-[#006EC7] transition">
+            <div className="flex items-start gap-3">
+              <input
+                id={`${formId}-autorizaNotificacionCasilla`}
+                name="autorizaNotificacionCasilla"
+                type="checkbox"
+                checked={data.autorizaNotificacionCasilla}
+                onChange={(e) => handleCheckboxChange('autorizaNotificacionCasilla', e.target.checked)}
+                disabled={isSubmitting}
+                className="mt-1 h-4 w-4 rounded border-slate-300 text-[#006EC7] focus:ring-[#006EC7] cursor-pointer"
+              />
+              <label
+                htmlFor={`${formId}-autorizaNotificacionCasilla`}
+                className="text-xs sm:text-sm text-slate-700 cursor-pointer select-none leading-relaxed"
+              >
+                <strong className="font-bold text-slate-900 block mb-0.5">
+                  Notificación por Casilla Electrónica{' '}
+                  <span className="text-emerald-700 font-normal">(Opcional)</span>
+                </strong>
+                Autorizo recibir las notificaciones de este trámite en mi Casilla Electrónica Institucional y correo registrado.
+              </label>
+            </div>
           </div>
-        </div>}
-        {!isAuthenticated && <p className="text-xs text-slate-600">No se creará una casilla electrónica. Conserve su CUT y la constancia; el correo declarado quedará registrado como contacto para atención institucional.</p>}
+        )}
+        {!isAuthenticated && (
+          <p className="text-xs text-slate-600">
+            Recibirás el FUT y las actualizaciones de tu trámite en el correo electrónico registrado, sin necesidad de crear una cuenta.
+          </p>
+        )}
       </div>
 
       {/* BOTONERA DE NAVEGACIÓN ACCESIBLE */}
@@ -304,5 +339,3 @@ export const StepDeclaracionJurada: React.FC<StepDeclaracionJuradaProps> = ({
     </form>
   );
 };
-
-export default StepDeclaracionJurada;

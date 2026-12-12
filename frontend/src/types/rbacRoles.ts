@@ -16,14 +16,18 @@ export type RolCanonicoId =
   // Rol transversal de plataforma SaaS (Migración 25)
   | "SUPER_ADMIN";
 
-// Capacidad operativa delegada institucional (Secretaría de Apoyo de Área)
+// Capacidades operativas y validadoras acotadas (M45 + M48)
 export type CapacidadOperativaId =
-  | "GESTOR_APOYO_AREA";
+  | "GESTOR_APOYO_AREA"
+  | "VALIDADOR_VINCULOS_ACADEMICOS"
+  | "VALIDADOR_VINCULOS_LABORALES"
+  | "VALIDADOR_VINCULOS_DIRECTIVOS";
 
 // Distinción formal de contexto de autorización
 export type TipoContextoInstitucional =
   | "ROL"
-  | "CAPACIDAD";
+  | "CAPACIDAD"
+  | "PERSONAL";
 
 export interface Rol {
   id: string;

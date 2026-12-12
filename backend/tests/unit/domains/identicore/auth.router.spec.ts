@@ -386,6 +386,7 @@ describe('Casilla: autenticación JWT y autorización por propietario', () => {
   it('las estadísticas separan lectura y acuse sin contar toda la casilla como notificada', async () => {
     const { app, query } = prepararCasilla();
     query.mockImplementationOnce(async () => ({ rows: [{ id_usuario: usuarioCasilla }], rowCount: 1 }))
+      .mockImplementationOnce(async () => ({ rows: [], rowCount: 0 }))
       .mockImplementationOnce(async (sql, params) => {
         expect(sql).toContain("= 'NOTIFICADO')::text AS notificadas");
         expect(sql).toContain("= 'LEIDO')::text AS leidas");
@@ -482,7 +483,7 @@ describe('Auth Router — Schema Alignment & Database Interactions', () => {
     expect(capturedQuery).toContain('r.rol_id = ur.rol_id');
     expect(capturedQuery).not.toContain('r.id_rol');
     expect(capturedQuery).not.toContain('ur.estado');
-    expect(capturedQuery).toContain('(c.usuario = $1 OR LOWER(c.correo) = LOWER($1) OR ca.id_correo_adicional IS NOT NULL)');
+    expect(capturedQuery).toContain('(LOWER(c.usuario) = LOWER($1) OR LOWER(c.correo) = LOWER($1) OR ca.id_correo_adicional IS NOT NULL)');
     expect(sessionInsertExecuted).toBe(true);
   });
 

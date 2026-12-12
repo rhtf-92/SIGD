@@ -97,6 +97,20 @@ export interface IdentificacionData {
   correo: string;
   telefono: string;
   direccion?: string;
+  referencia?: string;
+  ubigeoDistrito?: string;
+  departamento?: string;
+  provincia?: string;
+  distrito?: string;
+  vinculosAcademicos?: Array<{
+    programaId: string;
+    programaCodigo: string;
+    programaNombre: string;
+    tipoVinculo: string;
+    estado: string;
+    codigoMatricula?: string | null;
+    cicloAcademico?: string | null;
+  }>;
 }
 
 /**
@@ -111,6 +125,7 @@ export interface ArchivoTramite {
   tipoDocumentalId?: string;
   clasificacion?: 'EXPEDIENTE' | 'ANEXO';
   requisitoId?: string;
+  caraDocumento?: 'AMBAS_CARAS' | 'FRONTAL' | 'POSTERIOR';
   paginas?: number;
   folioInicio?: number;
   folioFin?: number;
@@ -120,7 +135,10 @@ export interface ArchivoTramite {
  * Datos correspondientes al Paso 2: Documentos del Trámite.
  */
 export interface DocumentosData {
+  programaId?: string;
   ordenPagoId?: string;
+  descripcionSolicitud?: string;
+  datosProcedimiento?: Record<string, string>;
   tipoTramiteId: string;
   asunto: string;
   numeroFolios: number;
@@ -134,6 +152,7 @@ export interface DocumentosData {
 export interface DeclaracionJuradaData {
   aceptaTerminos: boolean;
   declaracionVeracidad: boolean;
+  versionDeclaracionVeracidad?: string;
   autorizaNotificacionCasilla: boolean;
 }
 
@@ -141,6 +160,42 @@ export interface DeclaracionJuradaData {
  * Respuesta oficial del backend tras la radicación legal del trámite.
  * Contiene el Código Único de Trámite (CUT) inmutable y trazabilidad.
  */
+export interface FutExpedienteResumen {
+  futId: string;
+  expedienteId: string;
+  cut: string;
+  numeroExpediente: string;
+  documentoAdjuntoId: string;
+  nombreArchivo: string;
+  sha256Pdf: string;
+  tamanoBytes: number;
+  paginas: number;
+  folioInicio: number | null;
+  folioFin: number | null;
+  veracidadVersion: string;
+  veracidadAceptadaEn: string;
+  reutilizado?: boolean;
+}
+
+export interface NotificacionCorreoFutEstado {
+  envioId: string | null;
+  intentoNumero: number;
+  destinatario: string;
+  destinatarioEfectivo: string | null;
+  estado: 'ENVIADO' | 'ACEPTADO_GMAIL' | 'ENVIANDO' | 'PENDIENTE' | 'REINTENTO_AUTORIZADO' | 'FALLIDO' | 'NO_CONFIGURADO';
+  enviado: boolean;
+  aceptadoPorProveedor?: boolean;
+  confirmacionLecturaDisponible?: false;
+  notaLectura?: string;
+  proveedor: 'GMAIL_API' | 'GMAIL_SMTP' | 'RESEND' | 'NINGUNO';
+  messageId: string | null;
+  estadoEntregaProveedor: string | null;
+  errorDetalle: string | null;
+  intentadoEn: string;
+  puedeReintentar: boolean;
+  mensaje: string;
+}
+
 export interface CargoDigitalResponse {
   mensajeLegal?: string;
   cut: string;
@@ -150,6 +205,39 @@ export interface CargoDigitalResponse {
   remitente: string;
   hashTransaccion: string;
   qrValidationUrl: string;
+  expedienteId?: string;
+  tokenSeguimiento?: string;
+  enlaceSeguro?: string;
+  numeroExpediente?: string;
+  procedimientoNombre?: string;
+  procedimientoCodigo?: string;
+  categoriaProcedimiento?: 'TRAMITE' | 'VENTA' | 'ALQUILER';
+  areaDestinatariaNombre?: string;
+  areaActualNombre?: string;
+  etapaActual?: string;
+  estadoExpediente?: string;
+  proximaAccion?: string;
+  esUsuarioExterno?: boolean;
+  recursoSolicitado?: string;
+  fechaSolicitada?: string;
+  horarioSolicitado?: string;
+  correoSolicitante?: string;
+  totalFolios?: number;
+  fut?: FutExpedienteResumen;
+  notificacionCorreo?: NotificacionCorreoFutEstado;
+  tesoreria?: {
+    estado: string;
+    ordenId?: string;
+    codigo?: string;
+    importe?: string | number;
+    moneda?: string;
+    concepto?: string;
+    procedimiento?: string;
+    fechaEmision?: string;
+    fechaVencimiento?: string;
+    documentoId?: string;
+    mensaje: string;
+  };
 }
 
 /**

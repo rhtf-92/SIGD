@@ -36,6 +36,29 @@ export function DespachoResolutivoSeccion({
   const esEnFirma = estadoResolucion === "EN_FIRMA" || expediente.estadoActual === "EN_FIRMA";
   const esBorrador = estadoResolucion === "BORRADOR_PENDIENTE_FIRMA" || estadoResolucion === "BORRADOR";
 
+  const etiquetaEstadoResolucion = (estado?: string | null) => {
+    const clave = (estado ?? "").trim().toUpperCase();
+    switch (clave) {
+      case "BORRADOR":
+        return "Borrador";
+      case "BORRADOR_PENDIENTE_FIRMA":
+        return "Borrador pendiente de firma";
+      case "RESERVADO_PARA_FIRMA":
+        return "Reservado para firma";
+      case "ENVIAR_A_FIRMA":
+        return "Enviado a firma";
+      case "EN_FIRMA":
+        return "En firma digital";
+      case "FIRMADA":
+        return "Firmada digitalmente";
+      case "ANULADA":
+      case "ANULADO":
+        return "Anulada";
+      default:
+        return estado || "—";
+    }
+  };
+
   const formatearTipo = (tipo?: string | null) => {
     if (!tipo) return "Resolución Directoral";
     switch (tipo) {
@@ -125,9 +148,9 @@ export function DespachoResolutivoSeccion({
           {resolucion && esEnFirma && esFirmanteAutorizado && (
             <Link
               to="/flujo-validez-legal/firma"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 transition"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#004D9E] px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-[#003B7A] transition"
             >
-              Ir a Pasarela de Firma Refirma →
+              Ir a Bandeja de Firma (SIGD Signer) →
             </Link>
           )}
 
@@ -230,10 +253,14 @@ export function DespachoResolutivoSeccion({
 
             <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
               <span className="text-slate-400 font-medium block">
-                {esFirmada ? "Número de Resolución Oficial" : "Identificador de Borrador"}
-              </span>
-              <span className="font-mono font-bold text-blue-800 mt-1 block">
                 {esFirmada
+                  ? "Número de Resolución Oficial"
+                  : esEnFirma && resolucion.numeroResolucion
+                    ? "Número de Resolución Reservado"
+                    : "Identificador de Borrador"}
+              </span>
+              <span className="font-mono font-bold text-[#004D9E] mt-1 block">
+                {esFirmada || esEnFirma
                   ? (resolucion.numeroResolucion || resolucion.numeroBorrador)
                   : resolucion.numeroBorrador}
               </span>
@@ -253,7 +280,7 @@ export function DespachoResolutivoSeccion({
               <span className="font-semibold text-slate-700 mt-1 block">
                 {esFirmada && resolucion.firmadoEn
                   ? new Date(resolucion.firmadoEn).toLocaleString("es-PE")
-                  : resolucion.estado}
+                  : etiquetaEstadoResolucion(resolucion.estado)}
               </span>
             </div>
           </div>
@@ -362,14 +389,14 @@ export function DespachoResolutivoSeccion({
                 </>
               )}
 
-              {/* Botón de acceso a Refirma para Director */}
+              {/* Botón de acceso a firma digital para Director */}
               {esEnFirma && esFirmanteAutorizado && (
                 <button
                   type="button"
                   onClick={() => navigate("/flujo-validez-legal/firma")}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 transition"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#004D9E] px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-[#003B7A] transition cursor-pointer"
                 >
-                  Firmar Digitalmente en Refirma →
+                  Ir a Firmar (SIGD Signer) →
                 </button>
               )}
             </div>

@@ -21,6 +21,7 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { extraerTokenBearer, verificarTokenAcceso, firmarTokenAcceso } from '../../core/auth/jwt.service.js';
+import { exigirContextoValido, verificarSesionYCuentaActiva } from '../../core/auth/auth.guard.js';
 import { AppError, ConflictError, ForbiddenError, NotFoundError, UnauthorizedError } from '../../shared/domain/errors/index.js';
 import { generarDescargaAutorizada } from '../../core/storage/storage.router.js';
 import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
@@ -32,6 +33,8 @@ import {
   type DiaCalendario,
 } from '../organicore/calendario.service.js';
 import { generarCertificadoAcusePdf, type DatosAcusePdf } from './casillaAcusePdf.service.js';
+import { verificarElegibilidadCasillaM41 } from './identidadInstitucional.service.js';
+import { esModeloIdentidadActivado } from '../../config/identidad.config.js';
 
 const fechaFiltroSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((valor) => {
   const fecha = new Date(`${valor}T00:00:00.000Z`);
@@ -513,26 +516,62 @@ export function crearRouterCasilla(pool: Pool): Router {
     return claims.sub;
   }
 
-  // Todas las rutas y alias requieren JWT válido, cuenta activa y rol CIUDADANO
+  // Todas las rutas y alias requieren JWT válido, cuenta activa y elegibilidad de Casilla:
+  // - Con M41 activa: exclusivo para miembros INTERNO_VALIDADO (externos solo correo electrónico).
+  // - Pre-M41: compatibilidad transitoria por rol CIUDADANO hasta despliegue autorizado.
   router.use('/casilla', async (req, _res, next) => {
-    const usuarioId = obtenerUsuarioId(req);
     const authHeader = req.get('authorization');
     const token = extraerTokenBearer(authHeader)
       ?? (typeof req.query.token === 'string' ? req.query.token : undefined);
-    const claims = token ? verificarTokenAcceso(token) : null;
+    if (!token) {
+      throw new UnauthorizedError();
+    }
+    const claims = verificarTokenAcceso(token);
+    if (!z.string().uuid().safeParse(claims.sub).success) {
+      throw new UnauthorizedError();
+    }
+    const usuarioId = claims.sub;
 
-    // Validación obligatoria de rol CIUDADANO: cuentas con roles administrativos exclusivos no pueden ingresar
-    if (claims?.roles && claims.roles.length > 0 && !claims.roles.includes('CIUDADANO')) {
-      throw new ForbiddenError({
-        message: 'Acceso denegado: La Casilla Electrónica institucional está reservada exclusivamente para ciudadanos acreditados.',
+    await verificarSesionYCuentaActiva(pool, claims, { status: 403 });
+    if (claims.ctx) {
+      await exigirContextoValido(pool, usuarioId, claims.ctx, claims.sid, claims.tv);
+    }
+
+    // Regla definitiva IMP-01A.4:
+    // La Casilla Electrónica institucional exige SIEMPRE vínculo institucional activo y verificado
+    // en sigd_auth.vinculo_institucional (sin depender de activar SIGD_IDENTIDAD_MODELO_ACTIVO).
+    // Ningún ciudadano externo ni el contexto PERSONAL por sí solo otorgan acceso al casillero.
+    const elegibilidadCasilla = await verificarElegibilidadCasillaM41(pool, usuarioId);
+    if (!elegibilidadCasilla.permitido) {
+      const esFallaEsquema = elegibilidadCasilla.codigoError === 'IDENTIDAD_ESQUEMA_NO_DISPONIBLE';
+      throw new AppError({
+        status: esFallaEsquema ? 503 : 403,
+        code: elegibilidadCasilla.codigoError ?? 'CASILLA_SOLO_INTERNO_VALIDADO',
+        message:
+          elegibilidadCasilla.motivo ??
+          'Acceso denegado: la Casilla Electrónica institucional es exclusiva para miembros internos con vínculo verificado.',
       });
     }
 
-    const cuenta = await pool.query<{ id_usuario: string }>(
-      'SELECT id_usuario FROM sigd_auth.cuenta_usuario WHERE id_usuario = $1::uuid AND activo = TRUE',
-      [usuarioId],
-    );
-    if (cuenta.rows.length !== 1) throw new ForbiddenError();
+    if (elegibilidadCasilla.esquemaMigrado) {
+      next();
+      return;
+    }
+
+    // Fallback exclusivo para pruebas unitarias aisladas sin tabla sigd_auth.vinculo_institucional:
+    // bloquea roles operativos/externos explícitos y contexto PERSONAL sin vínculo acreditado.
+    if (
+      claims?.roles &&
+      claims.roles.length > 0 &&
+      !claims.roles.includes('CIUDADANO')
+    ) {
+      throw new AppError({
+        status: 403,
+        code: 'CASILLA_SOLO_INTERNO_VALIDADO',
+        message: 'Acceso denegado: La Casilla Electrónica institucional requiere vínculo institucional verificado.',
+      });
+    }
+
     next();
   });
 
@@ -861,9 +900,40 @@ export function crearRouterCasilla(pool: Pool): Router {
       if (!z.string().uuid().safeParse(documentoId).success) throw new ForbiddenError();
       const cuerpo = notificacion.cuerpo && typeof notificacion.cuerpo === 'object'
         ? notificacion.cuerpo as Record<string, unknown> : {};
-      const esResolucion = cuerpo.tipo_acto === 'resolucion_emitida'
+      const esCertDigFisico =
+        cuerpo.modalidad_documento === 'FISICO_DIGITALIZADO' ||
+        cuerpo.tipo_acto === 'certificado_fisico_digitalizado' ||
+        notificacion.tipo_acto === 'certificado_fisico_digitalizado';
+      const esResolucion = !esCertDigFisico && (
+        cuerpo.tipo_acto === 'resolucion_emitida'
         || cuerpo.tipo_acto === 'certificado_emitido'
-        || /resoluci|certificado/i.test(notificacion.tipo_acto);
+        || /resoluci|certificado/i.test(notificacion.tipo_acto)
+      );
+      if (esCertDigFisico) {
+        const docDig = await pool.query<{ s3_bucket: string; s3_key: string; sha256: string }>(
+          `SELECT a.s3_bucket, a.s3_key, a.sha256
+             FROM sigd_doc.documento_adjunto a
+             JOIN sigd_doc.expediente e ON e.expediente_id = a.expediente_id
+             JOIN sigd_doc.documento_digitalizado_meta dm ON dm.documento_adjunto_id = a.documento_adjunto_id
+             JOIN sigd_doc.certificado_estudios_superiores ce ON ce.documento_adjunto_id = a.documento_adjunto_id
+            WHERE a.documento_adjunto_id = $1::uuid
+              AND e.codigo_expediente = $2
+              AND ce.modalidad_documento = 'FISICO_DIGITALIZADO'
+              AND ce.estado = 'NOTIFICADO'
+              AND dm.estado_revision = 'CONFORME'
+              AND dm.es_firma_digital_criptografica = FALSE
+            LIMIT 1`,
+          [documentoId, notificacion.cut],
+        );
+        const filaDig = docDig.rows[0];
+        if (docDig.rows.length !== 1 || !filaDig?.s3_bucket || !filaDig.s3_key) {
+          throw new ForbiddenError({ detail: 'El certificado físico digitalizado aún no ha sido autorizado para entrega en Casilla.' });
+        }
+        return res.status(200).json({
+          downloadUrl: generarDescargaAutorizada(filaDig.s3_bucket, filaDig.s3_key, req),
+          expiraEnSegundos: 900,
+        });
+      }
       const documento = await pool.query<{ s3_bucket: string; s3_key: string; sha256_firmado: string | null }>(
         `SELECT CASE WHEN $3 THEN f.s3_bucket ELSE a.s3_bucket END AS s3_bucket,
                 CASE WHEN $3 THEN f.s3_key ELSE a.s3_key END AS s3_key,

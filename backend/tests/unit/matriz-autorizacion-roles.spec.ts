@@ -35,6 +35,11 @@ function crearPoolMock(usuarioIdActivo: string, config: {
       // SELECT 1 (ready check)
       if (q.trim() === 'SELECT 1') return { rows: [{ ok: 1 }] };
 
+      // Verificación H5 de no auto-actuación sobre expediente propio
+      if (q.includes('AS cuenta_valida') || q.includes('AS es_propio')) {
+        return { rows: [{ cuenta_valida: params?.[0] === usuarioIdActivo, expediente_existe: true, es_propio: false }] };
+      }
+
       // Consultas de cuenta / sesion / autorizacion
       if (q.includes('FROM sigd_auth.cuenta_usuario cu')) {
         // Query de datos personales para autorizarFirmante

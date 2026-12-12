@@ -10,6 +10,7 @@ export interface EventoPendiente {
   tipo_evento: string;
   payload: Record<string, unknown>;
   intentos: number;
+  creado_en?: Date | string;
 }
 
 /**
@@ -31,6 +32,7 @@ export interface ConfiguracionWorker {
   backoffTechoMs?: number;
   intervaloPollMs?: number;
   agregado?: string;
+  corteFecha?: Date | string | null;
 }
 
 export class OutboxWorker {
@@ -42,6 +44,7 @@ export class OutboxWorker {
   private readonly backoffTechoMs: number;
   private readonly intervaloPollMs: number;
   private readonly agregado: string | null;
+  private readonly corteFecha: Date | null;
   private detenido = false;
 
   constructor(pool: Pool, despachador: DespachadorEvento, config: ConfiguracionWorker = {}) {
@@ -53,6 +56,9 @@ export class OutboxWorker {
     this.backoffTechoMs = config.backoffTechoMs ?? 300_000;
     this.intervaloPollMs = config.intervaloPollMs ?? 5000;
     this.agregado = config.agregado ?? null;
+    this.corteFecha = config.corteFecha
+      ? new Date(config.corteFecha)
+      : (process.env.OUTBOX_FECHA_CORTE ? new Date(process.env.OUTBOX_FECHA_CORTE) : null);
   }
 
   async iniciar(): Promise<void> {
@@ -100,15 +106,18 @@ export class OutboxWorker {
         tipo_evento: string;
         payload: Record<string, unknown>;
         intentos: number;
+        creado_en?: Date | string;
       }>(
-        `SELECT id_evento, correlation_id, agregado, tipo_evento, payload, intentos
+        `SELECT id_evento, correlation_id, agregado, tipo_evento, payload, intentos, creado_en
            FROM sigd_audit.evento_outbox
           WHERE estado = 'PENDIENTE'
             AND ($2::text IS NULL OR agregado = $2)
+            AND ($2::text IS NOT NULL OR (agregado NOT LIKE 'test_%' AND agregado NOT LIKE 'outbox_%'))
+            AND ($3::timestamptz IS NULL OR creado_en >= $3)
           ORDER BY creado_en
           LIMIT $1
             FOR UPDATE SKIP LOCKED`,
-        [this.lote, this.agregado],
+        [this.lote, this.agregado, this.corteFecha ? this.corteFecha.toISOString() : null],
       );
 
       let procesados = 0;
@@ -120,6 +129,7 @@ export class OutboxWorker {
           tipo_evento: fila.tipo_evento,
           payload: fila.payload,
           intentos: fila.intentos,
+          creado_en: fila.creado_en,
         };
 
         try {

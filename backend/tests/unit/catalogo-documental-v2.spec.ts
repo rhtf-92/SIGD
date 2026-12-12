@@ -4,8 +4,11 @@ import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { construirApp } from '../../src/app.js';
 
+import { firmarTokenAcceso } from '../../src/core/auth/jwt.service.js';
+
 // MT48: todas las consultas se resuelven con dobles, sin PostgreSQL real.
-const ruta = '/api/v1/admin/maestras/tipo-documento';
+const ruta = '/api/v1/catalogo/tipos-documento';
+const rutaAdmin = '/api/v1/admin/maestras/tipo-documento';
 
 describe('Catálogo documental · endpoint PostgreSQL V2', () => {
   it('devuelve los UUID y datos del catálogo usando exclusivamente columnas V2 vigentes', async () => {
@@ -47,5 +50,14 @@ describe('Catálogo documental · endpoint PostgreSQL V2', () => {
     } finally {
       log.mockRestore();
     }
+  });
+
+  it('el alias administrativo /api/v1/admin/maestras/tipo-documento exige JWT y rol ADMINISTRADOR', async () => {
+    process.env.AUTH_JWT_SECRET = 'supersecretjwtforisolatedtestingonly32chars!';
+    const query = vi.fn(async () => ({ rows: [{ autorizado: false }], rowCount: 1 }));
+    const app = construirApp({ query } as unknown as Pool);
+    expect((await request(app).get(rutaAdmin)).status).toBe(401);
+    const tokenNoAdmin = firmarTokenAcceso({ sub: randomUUID(), roles: ['CIUDADANO'] });
+    expect((await request(app).get(rutaAdmin).set('Authorization', `Bearer ${tokenNoAdmin}`)).status).toBe(403);
   });
 });

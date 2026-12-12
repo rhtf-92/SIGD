@@ -187,6 +187,9 @@ describe('AF-24 — Bloqueo B: Despacho Proyección de Resoluciones & Compatibil
           if (sql.includes('AS roles')) {
             return { rows: [{ roles: ['DIRECTOR'], permisos: [{ codigo: 'FIRMA_FIRMAR', ambito: 'GLOBAL', areaId: null }] }] };
           }
+          if (sql.includes('AS cuenta_valida') || sql.includes('AS es_propio')) {
+            return { rows: [{ cuenta_valida: true, expediente_existe: true, es_propio: false }] };
+          }
           return { rows: [{ existe_proyecto: null, existe_secuencia: null }] };
         }),
       } as unknown as Pool;

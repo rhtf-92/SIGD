@@ -33,7 +33,7 @@ describe('Archivado desde detalle: contrato simulado sin escrituras reales', () 
     fixture.estado = 'REGISTRADO';
     vi.mocked(apiClient.post).mockResolvedValue({ data: { ok: true, nuevoEstado: 'RECEPCIONADO' } });
     abrir(); fireEvent.click(screen.getByRole('button', { name: /Recepcionar Expediente/ }));
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Pendiente de calificacion'));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/Pendiente de calificaci[oó]n/i));
     expect(apiClient.post).toHaveBeenCalledWith('/api/v1/expedientes/exp-prueba/recepcionar', {});
   });
   it('oculta la accion sin facultad o fuera del area autorizada', () => {

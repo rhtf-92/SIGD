@@ -51,6 +51,11 @@ export interface ExpedienteResumen {
   estadoActual: EstadoRutaDoc;
   /** Procede de datos.areaId del último movimiento, si el escritor lo aporta. */
   areaActualId: string | null;
+  areaActualNombre?: string | null;
+  solicitanteNombre?: string | null;
+  totalFolios?: number | null;
+  cantidadDocumentos?: number | null;
+  tipoTramitePlazoDias?: number | null;
   habilitacionInfo?: HabilitacionInfoResumen | null;
 }
 
@@ -60,6 +65,7 @@ export interface UltimoMovimiento {
   estadoNuevo: EstadoRutaDoc;
   fechaHora: string;
   usuarioOperadorId: string;
+  usuarioOperadorNombre?: string | null;
 }
 
 /** Información canónica de resolución directoral asociada al expediente. Consulta de PDF mediante Storage API (documentoAdjuntoId); nunca expone claves físicas S3. */
@@ -107,13 +113,33 @@ export interface OrdenPagoInfoRutaDoc {
   pagoVerificado: boolean;
   reciboNumero: string | null;
   pendienteVerificacion: boolean;
+  fechaPago?: string | null;
+  comprobantePdfUrl?: string | null;
+}
+
+export interface SlaResumenRutaDoc {
+  fechaInicio: string;
+  fechaCalculo: string;
+  fechaLimite: string;
+  diasHabilesLimite: number;
+  plazoFuente: 'TUPA' | 'REFERENCIAL_LPAG';
+  diasHabilesTranscurridos: number;
+  diasHabilesSuspendidos: number;
+  diasHabilesConsumidos: number;
+  diasHabilesRestantes: number;
+  porcentaje: number;
+  estado: 'VERDE' | 'AMARILLO' | 'ROJO';
+  suspendidoActualmente: boolean;
 }
 
 export interface ExpedienteDetalle extends ExpedienteResumen {
   tipoTramiteCodigo?: string | null;
   tipoTramiteDenominacion?: string | null;
-  /** UUID de sigd_tra.expediente.solicitante_id; el nombre requiere IdentiCore. */
+  tipoTramitePlazoDias?: number | null;
+  /** UUID de sigd_tra.expediente.solicitante_id; se resuelve nombre/documento cuando existen en sigd_auth. */
   solicitanteId: string | null;
+  solicitanteNombre?: string | null;
+  solicitanteDocumento?: string | null;
   resumenDocumentos: { cantidadDocumentos: number; totalFolios: number } | null;
   /** Documentos foliados consultables mediante Storage; nunca incluye claves S3. */
   documentos?: {
@@ -141,8 +167,7 @@ export interface ExpedienteDetalle extends ExpedienteResumen {
   ordenPagoInfo?: OrdenPagoInfoRutaDoc | null;
   habilitacionInfo?: HabilitacionInfoResumen | null;
   ultimoMovimiento: UltimoMovimiento | null;
-  /** El cálculo SLA corresponde a otro entregable. */
-  sla: null;
+  sla: SlaResumenRutaDoc | null;
 }
 
 export interface ResultadoBandeja {

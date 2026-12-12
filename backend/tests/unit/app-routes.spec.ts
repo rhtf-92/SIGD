@@ -109,7 +109,7 @@ describe('RutaDoc: autorización real del proveedor JWT con PostgreSQL simulado'
       expect(res.status, res.text).toBe(200);
       if (sufijo === '') expect(res.body).toMatchObject({ idExpediente: expediente,
         cut: 'EXP-2026-999999', solicitanteId: persona, resumenDocumentos: null,
-        ultimoMovimiento: null, sla: null });
+        ultimoMovimiento: null, sla: expect.objectContaining({ plazoFuente: 'REFERENCIAL_LPAG', diasHabilesLimite: 30 }) });
       if (sufijo === '/trazabilidad') expect(res.body).toEqual({ expedienteId: expediente, actuaciones: [] });
       expect(connect).not.toHaveBeenCalled();
     });
@@ -511,10 +511,13 @@ describe('App Routing & Health Verification', () => {
     expect(res.body).toHaveProperty('title');
   });
 
-  it('GET /api/v1/admin/organigrama/arbol responde adecuadamente con 200', async () => {
-    const res = await request(app).get('/api/v1/admin/organigrama/arbol');
-    expect(res.status).toBe(200);
-    expect(Array.isArray(res.body)).toBe(true);
+  it('GET /api/v1/admin/organigrama/arbol exige autenticación y rechaza no administradores', async () => {
+    const anon = await request(app).get('/api/v1/admin/organigrama/arbol');
+    expect(anon.status).toBe(401);
+    const ciu = await request(app)
+      .get('/api/v1/admin/organigrama/arbol')
+      .set('Authorization', `Bearer ${tokenStorage()}`);
+    expect(ciu.status).toBe(403);
   });
 
   it('GET /api/v1/validador/cvd/:codigo responde ante formato CVD', async () => {
@@ -535,16 +538,18 @@ describe('App Routing & Health Verification', () => {
     expect(res.body).not.toHaveProperty('roles');
   });
 
-  it('GET /api/v1/admin/maestras/sede responde con sedes institucionales', async () => {
-    const res = await request(app).get('/api/v1/admin/maestras/sede');
-    expect(res.status).toBe(200);
-    expect(res.body).toHaveProperty('sedes');
+  it('GET /api/v1/admin/maestras/sede exige autenticación y /api/v1/catalogo/sedes es público mínimo', async () => {
+    expect((await request(app).get('/api/v1/admin/maestras/sede')).status).toBe(401);
+    const pub = await request(app).get('/api/v1/catalogo/sedes');
+    expect(pub.status).toBe(200);
+    expect(pub.body).toHaveProperty('sedes');
   });
 
-  it('GET /api/v1/admin/maestras/tipo-documento responde con tipos documentales', async () => {
-    const res = await request(app).get('/api/v1/admin/maestras/tipo-documento');
-    expect(res.status).toBe(200);
-    expect(Array.isArray(res.body)).toBe(true);
+  it('GET /api/v1/admin/maestras/tipo-documento exige autenticación y /api/v1/catalogo/tipos-documento es público mínimo', async () => {
+    expect((await request(app).get('/api/v1/admin/maestras/tipo-documento')).status).toBe(401);
+    const pub = await request(app).get('/api/v1/catalogo/tipos-documento');
+    expect(pub.status).toBe(200);
+    expect(Array.isArray(pub.body)).toBe(true);
   });
 
   it('POST /api/v1/storage/presigned-url responde con error de validacion si faltan datos', async () => {

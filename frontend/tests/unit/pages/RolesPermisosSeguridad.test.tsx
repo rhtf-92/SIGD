@@ -234,11 +234,15 @@ describe('Frontend: Seguridad y Protecciones en RolesPermisosPage', () => {
 
     // Al hacer clic, se contrae
     fireEvent.click(btnModuloAdmin);
-    expect(btnModuloAdmin.getAttribute('aria-expanded')).toBe('false');
+    await waitFor(() => {
+      expect(btnModuloAdmin.getAttribute('aria-expanded')).toBe('false');
+    });
 
     // Al hacer clic de nuevo, se expande
     fireEvent.click(btnModuloAdmin);
-    expect(btnModuloAdmin.getAttribute('aria-expanded')).toBe('true');
+    await waitFor(() => {
+      expect(btnModuloAdmin.getAttribute('aria-expanded')).toBe('true');
+    });
   });
 
   it('7. Detecta modificaciones pendientes y permite revertirlas con Descartar cambios', async () => {

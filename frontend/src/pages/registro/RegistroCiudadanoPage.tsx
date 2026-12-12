@@ -268,9 +268,12 @@ export default function RegistroCiudadanoPage() {
         <h1 className="text-2xl font-bold text-gray-900 mb-2">
           Registro de Usuario Externo
         </h1>
-        <p className="text-sm text-gray-600 mb-8">
+        <p className="text-sm text-gray-600 mb-2">
           Complete sus datos para crear su cuenta y Casilla Electrónica
           Institucional
+        </p>
+        <p className="text-xs text-slate-500 mb-6">
+          Los postulantes y ciudadanos generales sin matrícula ni vínculo laboral vigente se registran aquí como usuarios externos.
         </p>
 
         <div

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Lock, FileText, AlertCircle, CheckCircle2, ShieldCheck, Info } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
+import SeccionDesplegableExpediente from './SeccionDesplegableExpediente';
 import {
   obtenerAnotacionesInternas,
   registrarAnotacionInterna,
@@ -127,25 +128,35 @@ export const AnotacionesInternasSeccion: React.FC<AnotacionesInternasSeccionProp
     }
   };
 
+  const textoResumenAnotaciones = isLoading
+    ? 'Cargando anotaciones…'
+    : isError
+      ? 'Error al consultar anotaciones'
+      : anotaciones.length === 0
+        ? '0 anotaciones registradas'
+        : anotaciones.length === 1
+          ? '1 anotación registrada'
+          : `${anotaciones.length} anotaciones registradas`;
+
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-      {/* Cabecera y Distinción Institucional */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-3 mb-4">
-        <div>
-          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-            <FileText className="h-5 w-5 text-indigo-600" />
-            <span>Anotaciones Internas de Seguimiento Institucional</span>
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Registro interno inmutable (WORM) de coordinación técnica y supervisión docente entre áreas operativas.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-800">
-            <Lock className="h-3 w-3" />
-            Anotación interna institucional — no visible para el ciudadano
-          </span>
-        </div>
+    <SeccionDesplegableExpediente
+      titulo="Anotaciones Internas de Seguimiento Institucional"
+      icono={<FileText className="h-5 w-5 text-indigo-600" />}
+      resumenEstado={
+        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-mono text-slate-600">
+          {textoResumenAnotaciones}
+        </span>
+      }
+    >
+      {/* Cabecera interna y Distinción Institucional */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <p className="text-xs text-slate-500">
+          Registro interno inmutable (WORM) de coordinación técnica y supervisión docente entre áreas operativas.
+        </p>
+        <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-800">
+          <Lock className="h-3 w-3" />
+          Anotación interna institucional — no visible para el ciudadano
+        </span>
       </div>
 
       {/* Banner Informativo de Separación Normativa LPAG */}
@@ -316,6 +327,6 @@ export const AnotacionesInternasSeccion: React.FC<AnotacionesInternasSeccionProp
           </div>
         )}
       </div>
-    </section>
+    </SeccionDesplegableExpediente>
   );
 };

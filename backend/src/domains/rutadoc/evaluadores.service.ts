@@ -7,6 +7,7 @@ import {
   ValidationError,
 } from '../../shared/domain/errors/index.js';
 import { insertarEvento } from '../../audit/evento-outbox.repository.js';
+import { exigirNoAutoActuacionSobreExpedientePropio } from '../identicore/identidadInstitucional.service.js';
 import type { ActorRutaDoc } from './rutadoc.types.js';
 import type {
   AsignarEvaluadorDTO,
@@ -106,22 +107,41 @@ function validarPermisoActor(
 async function obtenerAreaActualExpediente(
   cliente: PoolClient,
   expedienteId: string,
+  actorId?: string,
 ): Promise<{ areaId: string; codigoExpediente: string; solicitanteId: string }> {
   const query = await cliente.query<{
     area_actual: string | null;
     codigo_expediente: string;
     solicitante_id: string;
+    es_propio_actor?: boolean;
   }>(
     `SELECT COALESCE(
               NULLIF(ultimo.area_actual_id, ''),
               (SELECT area_id::text FROM sigd_org.area WHERE codigo = 'SEC')
             ) AS area_actual,
             e.codigo_expediente,
-            e.solicitante_id::text
+            e.solicitante_id::text,
+            ($2::uuid IS NOT NULL AND EXISTS (
+              SELECT 1
+                FROM sigd_auth.cuenta_usuario cu
+                LEFT JOIN sigd_doc.expediente de ON de.expediente_id = e.expediente_id
+               WHERE cu.id_usuario = $2::uuid
+                 AND (
+                   cu.id_persona = e.solicitante_id
+                   OR cu.id_persona = de.solicitante_id
+                   OR EXISTS (
+                     SELECT 1
+                       FROM sigd_tra.vinculacion_expediente_cuenta vec
+                      WHERE vec.expediente_id = e.expediente_id
+                        AND vec.id_usuario = cu.id_usuario
+                        AND vec.estado = 'APROBADA'
+                   )
+                 )
+            )) AS es_propio_actor
        FROM sigd_tra.expediente e
        LEFT JOIN sigd_rut.estado_actual_expediente ultimo ON ultimo.expediente_id = e.expediente_id
       WHERE e.expediente_id = $1::uuid`,
-    [expedienteId],
+    [expedienteId, actorId ?? null],
   );
 
   if (query.rowCount === 0) {
@@ -129,6 +149,11 @@ async function obtenerAreaActualExpediente(
   }
 
   const fila = query.rows[0];
+  if (fila.es_propio_actor === true) {
+    throw new ForbiddenError({
+      message: 'Conflicto de interés: no está autorizado a dictaminar sobre su propio expediente.',
+    });
+  }
   const areaId = fila.area_actual;
   if (!areaId) {
     throw new ValidationError({
@@ -599,16 +624,159 @@ export async function listarHistorialEvaluadores(
 }
 
 /**
- * Lista los docentes elegibles para recibir asignaciones en el área académica.
+ * Lista los docentes elegibles para recibir asignaciones académicas.
+ * Cuando se identifica un programa de estudios o una coordinación de carrera (COORD_*),
+ * devuelve EXCLUSIVAMENTE docentes autorizados de esa carrera (DSI -> DSI, CONT -> CONT, etc.).
  */
 export async function listarDocentesElegibles(
   pool: Pool,
   areaId?: string | null,
+  opciones?: { expedienteId?: string | null; programaCodigo?: string | null },
 ): Promise<DocenteElegible[]> {
+  let targetAreaId: string | null = areaId ?? null;
+  let targetProgramaCodigo: string | null = opciones?.programaCodigo?.trim().toUpperCase() || null;
+
+  // 1. Si se proporciona expedienteId, priorizar la carrera/coordinación vinculada al expediente
+  if (opciones?.expedienteId) {
+    try {
+      const expRes = await pool.query<{
+        programa_codigo: string | null;
+        coord_area_id: string | null;
+        area_actual_id: string | null;
+        area_actual_codigo: string | null;
+      }>(
+        `SELECT pe.codigo AS programa_codigo,
+                a_coord.area_id::text AS coord_area_id,
+                COALESCE(ultimo.area_actual_id::text, e.area_actual_id::text) AS area_actual_id,
+                a_act.codigo AS area_actual_codigo
+           FROM sigd_doc.expediente e
+           LEFT JOIN sigd_tra.expediente te ON te.expediente_id = e.expediente_id
+           LEFT JOIN sigd_rut.estado_actual_expediente ultimo ON ultimo.expediente_id::text = e.expediente_id::text
+           LEFT JOIN sigd_org.area a_act ON a_act.area_id::text = COALESCE(ultimo.area_actual_id::text, e.area_actual_id::text)
+           LEFT JOIN sigd_org.programa_estudio pe ON pe.programa_id = COALESCE(e.programa_id, te.programa_id, a_act.programa_id) AND pe.vigente = TRUE
+           LEFT JOIN sigd_org.area a_coord ON a_coord.programa_id = pe.programa_id AND a_coord.vigente = TRUE
+          WHERE e.expediente_id = $1::uuid
+          LIMIT 1`,
+        [opciones.expedienteId],
+      );
+      const fila = expRes.rows[0];
+      if (fila?.programa_codigo) {
+        targetProgramaCodigo = fila.programa_codigo.toUpperCase();
+        if (fila.coord_area_id) targetAreaId = fila.coord_area_id;
+      } else if (!targetAreaId && fila?.area_actual_id) {
+        targetAreaId = fila.area_actual_id;
+      }
+    } catch {
+      // continuar con areaId provisto
+    }
+  }
+
+  // 2. Si se indicó programaCodigo (desde query o expediente), SIEMPRE resolver el área exacta COORD_<PROG>
+  if (targetProgramaCodigo) {
+    try {
+      const pRes = await pool.query<{ area_id: string | null; codigo: string }>(
+        `SELECT a.area_id::text, pe.codigo
+           FROM sigd_org.programa_estudio pe
+           LEFT JOIN sigd_org.area a ON a.programa_id = pe.programa_id AND a.vigente = TRUE
+          WHERE pe.vigente = TRUE
+            AND (UPPER(pe.codigo) = $1 OR ($1 = 'ADE' AND UPPER(pe.codigo) = 'GAD') OR ($1 = 'GAD' AND UPPER(pe.codigo) = 'ADE'))
+          LIMIT 1`,
+        [targetProgramaCodigo],
+      );
+      if (pRes.rows[0]) {
+        targetProgramaCodigo = pRes.rows[0].codigo.toUpperCase();
+        targetAreaId = pRes.rows[0].area_id ?? null;
+      }
+    } catch {
+      // continuar
+    }
+  }
+
+  // 3. Si areaId corresponde a una Coordinación de Programa (COORD_*), extraer su programa_codigo
+  if (targetAreaId && !targetProgramaCodigo) {
+    try {
+      const aRes = await pool.query<{ codigo: string; programa_codigo: string | null }>(
+        `SELECT a.codigo, pe.codigo AS programa_codigo
+           FROM sigd_org.area a
+           LEFT JOIN sigd_org.programa_estudio pe ON pe.programa_id = a.programa_id AND pe.vigente = TRUE
+          WHERE a.area_id = $1::uuid
+          LIMIT 1`,
+        [targetAreaId],
+      );
+      if (aRes.rows[0]?.programa_codigo) {
+        targetProgramaCodigo = aRes.rows[0].programa_codigo.toUpperCase();
+      } else if (aRes.rows[0]?.codigo?.startsWith('COORD_')) {
+        targetProgramaCodigo = aRes.rows[0].codigo.replace(/^COORD_/, '').toUpperCase();
+      }
+    } catch {
+      // continuar
+    }
+  }
+
+  // 4. Modo estricto por programa/carrera (DSI -> solo docentes DSI, CONT -> solo docentes CONT, etc.)
+  if (targetProgramaCodigo) {
+    const codigosEquiv =
+      targetProgramaCodigo === 'ADE' || targetProgramaCodigo === 'GAD'
+        ? ['GAD', 'ADE']
+        : [targetProgramaCodigo];
+
+    const res = await pool.query<{
+      id_usuario: string;
+      nombre_completo: string;
+      correo: string;
+      rol: string;
+      area_id: string | null;
+      area_nombre: string | null;
+    }>(
+      `SELECT DISTINCT cu.id_usuario::text,
+              COALESCE(pn.nombre_completo, cu.usuario, cu.correo) AS nombre_completo,
+              cu.correo,
+              r.codigo AS rol,
+              COALESCE(ur.area_id, ap.area_id)::text AS area_id,
+              COALESCE(a_ur.nombre, a_ap.nombre) AS area_nombre
+         FROM sigd_auth.cuenta_usuario cu
+         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = cu.id_persona
+         JOIN sigd_org.usuario_rol ur ON ur.id_usuario = cu.id_usuario
+          AND ur.vigente_desde <= now()
+          AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+         JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id AND r.vigente = TRUE
+         LEFT JOIN sigd_org.area a_ur ON a_ur.area_id = ur.area_id
+         LEFT JOIN sigd_org.asignacion_personal ap ON ap.id_usuario = cu.id_usuario
+          AND ap.vigente_desde <= now()
+          AND (ap.vigente_hasta IS NULL OR ap.vigente_hasta > now())
+         LEFT JOIN sigd_org.area a_ap ON a_ap.area_id = ap.area_id
+        WHERE cu.activo = TRUE
+          AND r.codigo = 'DOCENTE'
+          AND (
+            ($1::uuid IS NOT NULL AND (ur.area_id = $1::uuid OR ap.area_id = $1::uuid))
+            OR EXISTS (
+              SELECT 1
+                FROM sigd_auth.vinculo_institucional v
+               WHERE v.id_persona = cu.id_persona
+                 AND v.estado = 'ACTIVO'
+                 AND v.tipo_vinculo IN ('DOCENTE_NOMBRADO', 'DOCENTE_CONTRATADO')
+                 AND UPPER(COALESCE(v.programa_codigo, '')) = ANY($2::text[])
+            )
+          )
+        ORDER BY nombre_completo ASC`,
+      [targetAreaId, codigosEquiv],
+    );
+
+    return res.rows.map((f) => ({
+      idUsuario: f.id_usuario,
+      nombreCompleto: f.nombre_completo,
+      correo: f.correo,
+      rol: f.rol,
+      areaId: f.area_id,
+      areaNombre: f.area_nombre,
+    }));
+  }
+
+  // 5. Fallback para áreas administrativas/académicas generales sin programa específico
   const params: unknown[] = [];
   let filtroArea = '';
-  if (areaId) {
-    params.push(areaId);
+  if (targetAreaId) {
+    params.push(targetAreaId);
     filtroArea = `AND (ur.area_id = $1::uuid OR ur.area_id IS NULL)`;
   }
 
@@ -621,12 +789,13 @@ export async function listarDocentesElegibles(
     area_nombre: string | null;
   }>(
     `SELECT DISTINCT cu.id_usuario::text,
-            COALESCE(cu.usuario, cu.correo) AS nombre_completo,
+            COALESCE(pn.nombre_completo, cu.usuario, cu.correo) AS nombre_completo,
             cu.correo,
             r.codigo AS rol,
             ur.area_id::text,
             a.nombre AS area_nombre
        FROM sigd_auth.cuenta_usuario cu
+       LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = cu.id_persona
        JOIN sigd_org.usuario_rol ur ON ur.id_usuario = cu.id_usuario
         AND ur.vigente_desde <= now()
         AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
@@ -929,11 +1098,34 @@ export async function iniciarEvaluacion(
     confirmado_recepcion_en: Date | null;
     estado_evaluacion: string;
     area_id: string;
+    es_propio_actor?: boolean;
   }>(
-    `SELECT id_asignacion, id_usuario_docente, confirmado_recepcion_en, estado_evaluacion, area_id
-       FROM sigd_rut.expediente_evaluador
-      WHERE expediente_id = $1::uuid AND activo = TRUE`,
-    [expedienteId],
+    `SELECT ee.id_asignacion,
+            ee.id_usuario_docente,
+            ee.confirmado_recepcion_en,
+            ee.estado_evaluacion,
+            ee.area_id,
+            EXISTS (
+              SELECT 1
+                FROM sigd_auth.cuenta_usuario cu
+                LEFT JOIN sigd_tra.expediente te ON te.expediente_id = ee.expediente_id
+                LEFT JOIN sigd_doc.expediente de ON de.expediente_id = ee.expediente_id
+               WHERE cu.id_usuario = $2::uuid
+                 AND (
+                   cu.id_persona = te.solicitante_id
+                   OR cu.id_persona = de.solicitante_id
+                   OR EXISTS (
+                     SELECT 1
+                       FROM sigd_tra.vinculacion_expediente_cuenta vec
+                      WHERE vec.expediente_id = ee.expediente_id
+                        AND vec.id_usuario = cu.id_usuario
+                        AND vec.estado = 'APROBADA'
+                   )
+                 )
+            ) AS es_propio_actor
+       FROM sigd_rut.expediente_evaluador ee
+      WHERE ee.expediente_id = $1::uuid AND ee.activo = TRUE`,
+    [expedienteId, actor.id],
   );
 
   if (asignacionRes.rowCount === 0) {
@@ -944,6 +1136,11 @@ export async function iniciarEvaluacion(
   if (asig.id_usuario_docente !== actor.id) {
     throw new ForbiddenError({
       message: 'Solo el docente evaluador asignado puede iniciar la evaluación de este expediente.',
+    });
+  }
+  if (asig.es_propio_actor === true) {
+    throw new ForbiddenError({
+      message: 'Conflicto de interés: no está autorizado a evaluar su propio expediente.',
     });
   }
 
@@ -1690,7 +1887,7 @@ export async function emitirDictamenDocente(
 ): Promise<{ ok: boolean; mensaje: string; resultado: string; estado: string; concluidoEn: string }> {
   validarFacultadDocente(actor);
 
-  const { areaId, codigoExpediente, solicitanteId } = await obtenerAreaActualExpediente(cliente, expedienteId);
+  const { areaId, codigoExpediente, solicitanteId } = await obtenerAreaActualExpediente(cliente, expedienteId, actor.id);
 
   const asigRes = await cliente.query<{ id_asignacion: string; id_usuario_docente: string }>(
     `SELECT id_asignacion, id_usuario_docente FROM sigd_rut.expediente_evaluador WHERE expediente_id = $1::uuid AND activo = TRUE`,

@@ -6,6 +6,7 @@ import { ServicioObservacionesRutaDoc } from './observaciones.service.js';
 import { registrarMutacion } from '../../audit/bitacora-auditoria.repository.js';
 import { insertarEvento } from '../../audit/evento-outbox.repository.js';
 import { NotFoundError, ConflictError } from '../../shared/domain/errors/index.js';
+import { exigirNoAutoActuacionSobreExpedientePropio } from '../identicore/identidadInstitucional.service.js';
 
 export class CalificacionAdministrativaService {
   constructor(
@@ -62,11 +63,18 @@ export class CalificacionAdministrativaService {
           }
         }
 
-        return res.rows.map((row) =>
-          row.codigo === 'COMPROBANTE_PAGO' && pagoTesoreria
-            ? { ...row, pagoTesoreria }
-            : row,
-        );
+        return res.rows.map((row) => {
+          if (row.codigo === 'COMPROBANTE_PAGO') {
+            const estaVerificado = pagoTesoreria?.verificado === true;
+            return {
+              ...row,
+              cumplido: estaVerificado ? true : (row.cumplido ?? false),
+              verificado_en: estaVerificado ? (row.verificado_en ?? new Date().toISOString()) : row.verificado_en,
+              pagoTesoreria,
+            };
+          }
+          return row;
+        });
     } finally { client.release(); }
   }
 
@@ -74,47 +82,19 @@ export class CalificacionAdministrativaService {
     const client = await this.pool.connect();
     try {
         await client.query('BEGIN');
+        await exigirNoAutoActuacionSobreExpedientePropio(client, actor.id, expedienteId, 'calificar requisitos de');
 
-        if (datos.cumplido === true) {
-          const reqInfo = await client.query<{ codigo: string; tipo_tramite_id: string }>(
-            `SELECT r.codigo, r.tipo_tramite_id::text
-               FROM sigd_doc.requisito r
-              WHERE r.requisito_id = $1::uuid`,
-            [requisitoId],
-          );
-          if (reqInfo.rows[0]?.codigo === 'COMPROBANTE_PAGO') {
-            const tieneTarifa = await client.query<{ existe: boolean }>(
-              `SELECT EXISTS (
-                 SELECT 1 FROM sigd_tes.tarifa f
-                  WHERE f.tipo_tramite_id = $1::uuid
-                    AND f.estado = 'VALIDADA'
-                    AND f.importe > 0
-                    AND f.vigente_desde <= (now() AT TIME ZONE 'America/Lima')::date
-                    AND (f.vigente_hasta IS NULL OR f.vigente_hasta >= (now() AT TIME ZONE 'America/Lima')::date)
-               ) AS existe`,
-              [reqInfo.rows[0].tipo_tramite_id],
-            );
-            if (tieneTarifa.rows[0]?.existe) {
-              const pagoVerif = await client.query<{ verificado: boolean }>(
-                `SELECT EXISTS (
-                   SELECT 1
-                     FROM sigd_tes.aplicacion_pago a
-                     JOIN sigd_tes.pago p ON p.orden_id = a.orden_id
-                    WHERE a.expediente_id = $1::uuid
-                      AND p.estado = 'VERIFICADO'
-                      AND NOT EXISTS (SELECT 1 FROM sigd_tes.devolucion d WHERE d.pago_id = p.id AND d.estado <> 'RECHAZADA')
-                 ) AS verificado`,
-                [expedienteId],
-              );
-              if (!pagoVerif.rows[0]?.verificado) {
-                const { ConflictError } = await import('../../shared/domain/errors/index.js');
-                throw new ConflictError({
-                  code: 'PAGO_TESORERIA_NO_VERIFICADO',
-                  message: 'No se puede aprobar el requisito de pago mientras Tesorería no haya verificado el abono correspondiente.',
-                });
-              }
-            }
-          }
+        const reqInfo = await client.query<{ codigo: string; tipo_tramite_id: string }>(
+          `SELECT r.codigo, r.tipo_tramite_id::text
+             FROM sigd_doc.requisito r
+            WHERE r.requisito_id = $1::uuid`,
+          [requisitoId],
+        );
+        if (reqInfo.rows[0]?.codigo === 'COMPROBANTE_PAGO') {
+          throw new ConflictError({
+            code: 'REQUISITO_EXCLUSIVO_TESORERIA',
+            message: 'El requisito COMPROBANTE_PAGO no admite calificación manual por Mesa de Partes. Es gobernado y acreditado automáticamente por Tesorería.',
+          });
         }
         
         const oldRes = await client.query(
@@ -163,6 +143,7 @@ export class CalificacionAdministrativaService {
     const client = await this.pool.connect();
     try {
         await client.query('BEGIN');
+        await exigirNoAutoActuacionSobreExpedientePropio(client, actor.id, expedienteId, 'observar administrativamente');
         const res = await this.observaciones.crearObservacion(client, expedienteId, actor, {
             motivo: datos.motivo,
             plazoDias: datos.plazoDias,
@@ -188,6 +169,7 @@ export class CalificacionAdministrativaService {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+      await exigirNoAutoActuacionSobreExpedientePropio(client, actor.id, expedienteId, 'declarar conformidad documental de');
 
       const reqs = await client.query<{
         codigo: string;

@@ -17,23 +17,41 @@ export function crearRouterMesaPartes(pool: Pool, proveedorActor?: ActorProvider
     return null;
   }
 
-  // Middleware de autorización para Mesa de Partes
+  // Middleware de autorización estricta para las 12 bandejas especializadas de Mesa de Partes (LPAG).
+  // Solo el rol operativo MESA_PARTES puede consultar los contadores globales, el listado con datos
+  // de solicitantes y los cargos de recepción. La facultad aislada TRAMICORE_DEVOLUCION_EVALUAR no
+  // concede acceso general a las bandejas de recepción documentaria.
   router.use(async (req: Request, _res: Response, next: NextFunction) => {
     try {
       const actor = await resolverActor(req);
       if (!actor) throw new UnauthorizedError();
-      const roles = Array.isArray(actor.roles) ? actor.roles : [actor.rol];
-      const permitido = roles.some((r: string) =>
-        ['MESA_PARTES', 'SECRETARIO', 'JEFE_UNIDAD_ACADEMICA', 'COORDINADOR_AREA', 'DIRECTOR', 'ADMINISTRADOR'].includes(r)
-      );
-      if (!permitido) {
-        throw new ForbiddenError({ detail: 'No cuenta con facultades operativas de Mesa de Partes.' });
+      const roles = (Array.isArray(actor.roles) ? actor.roles : [actor.rol]).filter(Boolean);
+      const permisos = Array.isArray(actor.permisos) ? actor.permisos : [];
+      const esContextoPersonal = roles.includes('PERSONAL');
+      const tieneRolMesaPartes =
+        roles.includes('MESA_PARTES') ||
+        permisos.some((p: any) => p && (p.codigo === 'EXPEDIENTE_REGISTRAR' || p.codigo === 'EXPEDIENTE_RECEPCIONAR'));
+      if (esContextoPersonal || !tieneRolMesaPartes) {
+        throw new ForbiddenError({
+          detail: 'Acceso restringido a Mesa de Partes: su rol o contexto activo no posee facultad operativa sobre las bandejas especializadas de recepción LPAG.',
+        });
       }
+      (req as Request & { actorMesaPartes?: typeof actor }).actorMesaPartes = actor;
       next();
     } catch (err) {
       next(err);
     }
   });
+
+  const excluirLimpiezaAcademica = process.env.SIGD_ENTORNO_OFICIAL !== 'true';
+  const filtroTestCleanupSql = excluirLimpiezaAcademica
+    ? `AND NOT EXISTS (
+         SELECT 1 FROM sigd_tra.asiento_registro ar_tc
+          WHERE ar_tc.expediente_id = e.expediente_id
+            AND ar_tc.anulado = TRUE
+            AND ar_tc.motivo_anulacion = 'TEST_CLEANUP'
+       )`
+    : '';
 
   // GET /api/v1/mesa-partes/contadores - 12 Bandejas especializadas
   router.get('/contadores', async (_req: Request, res: Response, next: NextFunction) => {
@@ -55,6 +73,8 @@ export function crearRouterMesaPartes(pool: Pool, proveedorActor?: ActorProvider
         FROM sigd_tra.expediente e
         LEFT JOIN sigd_rut.estado_actual_expediente ultimo ON ultimo.expediente_id = e.expediente_id
         LEFT JOIN sigd_doc.expediente doc ON doc.expediente_id = e.expediente_id
+        WHERE 1=1
+          ${filtroTestCleanupSql}
       `;
       const { rows } = await pool.query(sql);
       res.json({
@@ -113,9 +133,11 @@ export function crearRouterMesaPartes(pool: Pool, proveedorActor?: ActorProvider
 
       const params: any[] = [limite, offset];
       let filtroBusquedaSql = '';
+      let filtroBusquedaCountSql = '';
       if (busqueda) {
         params.push(busqueda);
-        filtroBusquedaSql = `AND (e.codigo_expediente ILIKE $3 OR COALESCE(doc.asunto, ar.asunto) ILIKE $3 OR pn.nombre_completo ILIKE $3 OR e.dni_solicitante ILIKE $3)`;
+        filtroBusquedaSql = `AND (e.codigo_expediente ILIKE $3::text OR COALESCE(doc.asunto, ar.asunto) ILIKE $3::text OR pn.nombre_completo ILIKE $3::text OR e.dni_solicitante ILIKE $3::text)`;
+        filtroBusquedaCountSql = `AND (e.codigo_expediente ILIKE $1::text OR COALESCE(doc.asunto, ar.asunto) ILIKE $1::text OR pn.nombre_completo ILIKE $1::text OR e.dni_solicitante ILIKE $1::text)`;
       }
 
       const querySql = `
@@ -131,7 +153,25 @@ export function crearRouterMesaPartes(pool: Pool, proveedorActor?: ActorProvider
           a.nombre AS "areaDestino",
           COALESCE(pn.nombre_completo, CONCAT(pn.nombres, ' ', pn.apellidos), 'Ciudadano') AS "solicitanteNombre",
           COALESCE(e.dni_solicitante, '—') AS "solicitanteDni",
-          m.datos->'cargo' AS cargo
+          m.datos->'cargo' AS cargo,
+          COALESCE(hab.requiere_pago, op.importe > 0, FALSE) AS "requierePago",
+          CASE
+            WHEN COALESCE(hab.requiere_pago, op.importe > 0, FALSE) IS FALSE THEN 'NO_REQUIERE'
+            WHEN (ult_pago.pago_id IS NOT NULL AND ult_pago.estado = 'VERIFICADO' AND ult_pago.devolucion_activa IS FALSE) OR hab.estado_pago = 'PAGADO' THEN 'PAGADO'
+            ELSE 'PAGO_PENDIENTE'
+          END AS "estadoEconomico",
+          CASE
+            WHEN (ult_pago.pago_id IS NOT NULL AND ult_pago.estado = 'VERIFICADO' AND ult_pago.devolucion_activa IS FALSE) OR hab.estado_pago = 'PAGADO' THEN TRUE
+            ELSE FALSE
+          END AS "pagoVerificado",
+          COALESCE(ult_pago.importe_aplicado, op.importe, 0)::float AS importe,
+          ult_pago.numero_recibo::text AS "numeroRecibo",
+          ult_pago.fecha_operacion AS "fechaPago",
+          CASE
+            WHEN (ult_pago.pago_id IS NOT NULL AND ult_pago.estado = 'VERIFICADO' AND ult_pago.devolucion_activa IS FALSE) OR hab.estado_pago = 'PAGADO'
+            THEN CONCAT('/api/v1/tesoreria/pasarela/expedientes/', e.codigo_expediente, '/comprobante/pdf')
+            ELSE NULL
+          END AS "comprobantePdfUrl"
         FROM sigd_tra.expediente e
         LEFT JOIN sigd_rut.estado_actual_expediente ultimo ON ultimo.expediente_id = e.expediente_id
         LEFT JOIN sigd_rut.movimiento_tramite m ON m.id_movimiento = ultimo.id_movimiento
@@ -145,7 +185,25 @@ export function crearRouterMesaPartes(pool: Pool, proveedorActor?: ActorProvider
         LEFT JOIN sigd_doc.tipo_tramite_tupa tt ON tt.tipo_tramite_id = doc.tipo_tramite_id
         LEFT JOIN sigd_org.area a ON a.area_id = e.area_destino_id
         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = e.solicitante_id
+        LEFT JOIN sigd_tra.expediente_habilitacion hab ON hab.expediente_id = e.expediente_id
+        LEFT JOIN sigd_tes.aplicacion_pago ap ON ap.expediente_id = e.expediente_id
+        LEFT JOIN sigd_tes.orden_pago op ON op.id = ap.orden_id
+        LEFT JOIN LATERAL (
+          SELECT
+            p.id AS pago_id,
+            p.numero_recibo,
+            p.importe_aplicado,
+            p.fecha_operacion,
+            p.documento_id,
+            p.estado,
+            EXISTS (SELECT 1 FROM sigd_tes.devolucion d WHERE d.pago_id = p.id AND d.estado <> 'RECHAZADA') AS devolucion_activa
+          FROM sigd_tes.pago p
+          WHERE p.orden_id = op.id
+          ORDER BY (p.estado = 'VERIFICADO') DESC, p.fecha_operacion DESC
+          LIMIT 1
+        ) ult_pago ON TRUE
         WHERE ${filtroBandejaSql}
+          ${filtroTestCleanupSql}
           ${filtroBusquedaSql}
         ORDER BY e.fecha_radicacion DESC
         LIMIT $1 OFFSET $2
@@ -166,7 +224,8 @@ export function crearRouterMesaPartes(pool: Pool, proveedorActor?: ActorProvider
         ) ar ON ar.expediente_id = e.expediente_id
         LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = e.solicitante_id
         WHERE ${filtroBandejaSql}
-          ${filtroBusquedaSql}
+          ${filtroTestCleanupSql}
+          ${filtroBusquedaCountSql}
       `;
       const countRes = await pool.query(countSql, busqueda ? [busqueda] : []);
       const total = countRes.rows[0]?.total || 0;
@@ -192,16 +251,23 @@ export function crearRouterMesaPartes(pool: Pool, proveedorActor?: ActorProvider
       const query = `
         SELECT
           e.codigo_expediente AS cut,
-          e.asunto,
+          COALESCE(doc.asunto, ar.asunto, 'Trámite Institucional') AS asunto,
           e.fecha_radicacion,
-          TRIM(CONCAT(p.nombres, ' ', p.apellido_paterno, ' ', COALESCE(p.apellido_materno, ''))) AS solicitante,
-          p.numero_documento AS dni,
+          COALESCE(pn.nombre_completo, CONCAT(pn.nombres, ' ', pn.apellidos), 'Ciudadano') AS solicitante,
+          COALESCE(e.dni_solicitante, '—') AS dni,
           m.fecha_hora AS "fechaRecepcion",
           m.datos->'cargo' AS cargo,
           m.datos->>'observaciones' AS observaciones
         FROM sigd_tra.expediente e
         JOIN sigd_rut.movimiento_tramite m ON m.expediente_id = e.expediente_id AND m.evento = 'RECEPCION'
-        LEFT JOIN sigd_auth.persona p ON p.id_persona = e.solicitante_id
+        LEFT JOIN sigd_doc.expediente doc ON doc.expediente_id = e.expediente_id
+        LEFT JOIN (
+          SELECT DISTINCT ON (expediente_id) expediente_id, asunto
+          FROM sigd_tra.asiento_registro
+          WHERE anulado = FALSE
+          ORDER BY expediente_id, numero_registro ASC
+        ) ar ON ar.expediente_id = e.expediente_id
+        LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = e.solicitante_id
         WHERE e.expediente_id = $1::uuid
         ORDER BY m.secuencia DESC
         LIMIT 1

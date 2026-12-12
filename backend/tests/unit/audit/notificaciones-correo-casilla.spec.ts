@@ -163,7 +163,7 @@ describe('SISTEMA INTEGRAL DE NOTIFICACIONES AUTOMÁTICAS, CORREO ELECTRÓNICO Y
     expect(enviados[0].subject).toContain(`[SIGD] Trámite Radicado Exitosamente — CUT: ${CUT_TEST}`);
     expect(enviados[0].html).toContain(CUT_TEST);
     expect(enviados[0].html).toContain('Folios Registrados:');
-    expect(enviados[0].html).toContain('http://localhost:5178/tramites/mis-expedientes');
+    expect(enviados[0].html).toContain(`http://localhost:5178/tramites/consulta-publica/${CUT_TEST}`);
   });
 
   // CASO 2: Notificación de Tesorería

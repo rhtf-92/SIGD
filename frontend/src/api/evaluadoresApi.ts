@@ -136,8 +136,13 @@ export async function listarHistorialEvaluadores(expedienteId: string): Promise<
 /**
  * Lista los docentes elegibles para recibir asignaciones académicas.
  */
-export async function listarDocentesElegibles(areaId?: string | null): Promise<DocenteElegible[]> {
-  const params = areaId ? { areaId } : {};
+export async function listarDocentesElegibles(
+  areaId?: string | null,
+  expedienteId?: string | null,
+): Promise<DocenteElegible[]> {
+  const params: Record<string, string> = {};
+  if (areaId) params.areaId = areaId;
+  if (expedienteId) params.expedienteId = expedienteId;
   const res = await apiClient.get<{ ok: boolean; total: number; docentes: DocenteElegible[] }>(
     '/api/v1/expedientes/docentes-elegibles',
     { params },

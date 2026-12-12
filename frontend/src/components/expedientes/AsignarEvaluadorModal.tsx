@@ -39,7 +39,7 @@ export default function AsignarEvaluadorModal({
     async function cargar() {
       setCargandoDocentes(true);
       try {
-        const lista = await listarDocentesElegibles(areaId);
+        const lista = await listarDocentesElegibles(areaId, expedienteId);
         if (!cancelado) {
           // Filtrar el docente actual si es reasignación
           const elegibles = esReasignacion

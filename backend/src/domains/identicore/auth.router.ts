@@ -29,8 +29,11 @@ import {
   listarContextosDisponibles,
   cambiarContexto,
   validarYResolverContexto,
+  construirContextoPersonal,
+  esDireccionGeneralEnEjercicio,
 } from '../../core/auth/contexto.service.js';
 import type { ContextoUsuario } from '../../core/auth/contexto.types.js';
+import { obtenerResumenIdentidadParaAuth } from './identidadInstitucional.service.js';
 
 const loginSchema = z.object({
   identificador: z.string().min(3).max(100),
@@ -60,6 +63,7 @@ export function crearRouterAuth(pool: Pool): Router {
     const query = `
       SELECT c.id_usuario, c.id_persona, c.usuario, c.correo,
              c.password_hash, c.activo,
+             to_jsonb(c)->>'token_version' AS token_version,
              COALESCE(pn.nombre_completo, pj.razon_social, c.usuario) AS nombre_completo,
              r.codigo AS rol_codigo,
              p.area_id
@@ -70,7 +74,7 @@ export function crearRouterAuth(pool: Pool): Router {
         LEFT JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id
         LEFT JOIN sigd_auth.perfil_usuario p ON p.id_usuario = c.id_usuario
         LEFT JOIN sigd_auth.correos_adicionales ca ON c.id_usuario = ca.id_usuario AND LOWER(ca.correo) = LOWER($1) AND ca.verificado = TRUE
-       WHERE (c.usuario = $1 OR LOWER(c.correo) = LOWER($1) OR ca.id_correo_adicional IS NOT NULL)
+       WHERE (LOWER(c.usuario) = LOWER($1) OR LOWER(c.correo) = LOWER($1) OR ca.id_correo_adicional IS NOT NULL)
        LIMIT 1;
     `;
 
@@ -99,7 +103,18 @@ export function crearRouterAuth(pool: Pool): Router {
       });
     }
 
-    const autorizacion = await obtenerAutorizacionCuenta(pool, usuario.id_usuario);
+    const tokenVersionCuenta =
+      usuario.token_version !== undefined && usuario.token_version !== null
+        ? Number(usuario.token_version)
+        : undefined;
+
+    const autorizacion = await obtenerAutorizacionCuenta(
+      pool,
+      usuario.id_usuario,
+      null,
+      null,
+      tokenVersionCuenta ?? null,
+    );
     if (!autorizacion || (autorizacion.roles.length === 0 && !autorizacion.requiereSeleccionContexto)) {
       throw new AppError({
         status: 403,
@@ -130,29 +145,44 @@ export function crearRouterAuth(pool: Pool): Router {
       : (contextos.length <= 1
           ? (autorizacion.roles.length > 0 ? autorizacion.roles : (rolFallback ? [rolFallback] : []))
           : []);
-    const accessToken = firmarTokenAcceso({
-      sub: usuario.id_usuario,
-      roles: rolesToken,
-      ctx: contextoActivo?.idAsignacion,
-      rol: contextoActivo?.codigo,
-      expiraSegundos: 1140, // 19 minutos normativos
-    });
 
     const refreshToken = crypto.randomBytes(32).toString('hex');
     const expiraEn = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 días normativos B_JACOBO
 
     // Registrar sesión en base de datos con propagación y registro explícito de errores
+    let sesionIdPersistida: string | undefined;
     try {
-      await pool.query(
+      const sesInsert = await pool.query<{ id_sesion?: string }>(
         `INSERT INTO sigd_auth.sesion_usuario (id_usuario, refresh_token, ip_origen, user_agent, expira_en)
          VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (refresh_token) DO NOTHING;`,
+         ON CONFLICT (refresh_token) DO NOTHING
+         RETURNING id_sesion::text;`,
         [usuario.id_usuario, refreshToken, req.ip ?? null, req.get('user-agent') ?? null, expiraEn],
       );
+      sesionIdPersistida = sesInsert.rows[0]?.id_sesion;
     } catch (error) {
       console.error('[AUTH] Error al persistir sesión de usuario en sigd_auth.sesion_usuario:', error);
       throw error;
     }
+
+    const accessToken = firmarTokenAcceso({
+      sub: usuario.id_usuario,
+      roles: rolesToken,
+      ctx: contextoActivo?.idAsignacion,
+      rol: contextoActivo?.codigo,
+      sid: sesionIdPersistida,
+      tv: tokenVersionCuenta,
+      expiraSegundos: 1140, // 19 minutos normativos
+    });
+
+    const identidadInstitucional = await obtenerResumenIdentidadParaAuth(
+      pool,
+      usuario.id_usuario,
+      rolesToken.length > 0 ? rolesToken : autorizacion.roles,
+      contextoActivo?.tipo === 'CAPACIDAD' || contextos.some((c) => c.tipo === 'CAPACIDAD'),
+    );
+
+    const esDG = await esDireccionGeneralEnEjercicio(pool, usuario.id_usuario, contextos);
 
     res.status(200).json({
       accessToken,
@@ -168,6 +198,8 @@ export function crearRouterAuth(pool: Pool): Router {
         areaId: contextoActivo?.areaId ?? usuario.area_id ?? undefined,
         contextoActivo: contextoActivo ?? undefined,
         contextosDisponibles: contextos.length > 0 ? contextos : undefined,
+        contextoPersonalDisponible: esDG ? null : construirContextoPersonal(usuario.id_usuario),
+        identidadInstitucional,
       },
     });
   });
@@ -196,9 +228,11 @@ export function crearRouterAuth(pool: Pool): Router {
     const { refreshToken, contextoId } = refreshSchema.parse(req.body);
 
     const query = `
-      SELECT s.id_usuario, s.expira_en, s.revocado_en,
-             r.codigo AS rol_codigo
+      SELECT s.id_sesion::text AS id_sesion, s.id_usuario, s.expira_en, s.revocado_en,
+             r.codigo AS rol_codigo,
+             to_jsonb(cu)->>'token_version' AS token_version
         FROM sigd_auth.sesion_usuario s
+        LEFT JOIN sigd_auth.cuenta_usuario cu ON cu.id_usuario = s.id_usuario
         LEFT JOIN sigd_org.usuario_rol ur ON ur.id_usuario = s.id_usuario AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
         LEFT JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id
        WHERE s.refresh_token = $1
@@ -220,10 +254,10 @@ export function crearRouterAuth(pool: Pool): Router {
       const headerAuth = extraerTokenBearer(req.get('authorization'));
       if (headerAuth) {
         try {
-          const claimsPrevias = verificarTokenAcceso(headerAuth);
+          const claimsPrevias = verificarTokenAcceso(headerAuth, { ahora: 1000 });
           if (claimsPrevias.ctx) idContexto = claimsPrevias.ctx;
         } catch {
-          // Si el token expiró antes del refresh, es normal
+          // Token previo ausente o con firma inválida: se conserva contextoId del body si existiera
         }
       }
     }
@@ -233,14 +267,94 @@ export function crearRouterAuth(pool: Pool): Router {
       try {
         contextoValido = await validarYResolverContexto(pool, sesion.id_usuario, idContexto);
       } catch {
-        contextoValido = null;
+        throw new AppError({
+          status: 403,
+          code: 'CONTEXT_REVOKED',
+          message: 'El contexto solicitado o activo ha sido revocado o no se encuentra vigente.',
+        });
+      }
+      if (!contextoValido || !contextoValido.activo) {
+        throw new AppError({
+          status: 403,
+          code: 'CONTEXT_REVOKED',
+          message: 'El contexto solicitado o activo ha sido revocado o no se encuentra vigente.',
+        });
       }
     }
 
-    const autorizacion = await obtenerAutorizacionCuenta(pool, sesion.id_usuario, contextoValido?.idAsignacion ?? null);
+    const tokenVersionInicial =
+      sesion.token_version !== undefined && sesion.token_version !== null
+        ? Number(sesion.token_version)
+        : null;
+
+    const autorizacion = await obtenerAutorizacionCuenta(
+      pool,
+      sesion.id_usuario,
+      contextoValido?.idAsignacion ?? null,
+      sesion.id_sesion ?? null,
+      tokenVersionInicial,
+    );
     if (!autorizacion) {
       throw new UnauthorizedError({
         detail: 'No se pudo obtener la autorización de la cuenta. Inicie sesión nuevamente.',
+      });
+    }
+    if (autorizacion.contextoRevocado) {
+      throw new AppError({
+        status: 403,
+        code: 'CONTEXT_REVOKED',
+        message: 'El contexto solicitado o activo ha sido revocado o no se encuentra vigente.',
+      });
+    }
+
+    const nuevoRefreshToken = crypto.randomBytes(32).toString('hex');
+    const nuevaExpira = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 días normativos B_JACOBO
+
+    // Rotación atómica de refresh token exigiendo cuenta activa y capturando token_version en la misma instantánea
+    const rotacion = await pool.query<{
+      id_usuario?: string;
+      id_sesion?: string;
+      token_version?: number | string | null;
+    }>(
+      `WITH anterior AS (
+         UPDATE sigd_auth.sesion_usuario SET revocado_en = now()
+          WHERE refresh_token = $1 AND id_usuario = $2::uuid
+            AND revocado_en IS NULL AND expira_en > now()
+            AND EXISTS (SELECT 1 FROM sigd_auth.cuenta_usuario cu WHERE cu.id_usuario = $2::uuid AND cu.activo = TRUE)
+          RETURNING id_usuario
+       ),
+       nueva AS (
+         INSERT INTO sigd_auth.sesion_usuario (id_usuario, refresh_token, ip_origen, user_agent, expira_en)
+         SELECT id_usuario, $3, $4, $5, $6 FROM anterior RETURNING id_usuario, id_sesion::text
+       )
+       SELECT n.id_usuario, n.id_sesion, to_jsonb(cu)->>'token_version' AS token_version
+         FROM nueva n
+         JOIN sigd_auth.cuenta_usuario cu ON cu.id_usuario = n.id_usuario AND cu.activo = TRUE;`,
+      [refreshToken, sesion.id_usuario, nuevoRefreshToken, req.ip ?? null, req.get('user-agent') ?? null, nuevaExpira]);
+    if (rotacion.rowCount !== 1) throw new UnauthorizedError();
+
+    let tokenVersionRefresh: number | undefined;
+    const rawTvRotacion = rotacion.rows[0]?.token_version;
+    if (rawTvRotacion !== undefined && rawTvRotacion !== null) {
+      tokenVersionRefresh = Number(rawTvRotacion);
+    } else if (autorizacion.versionToken !== undefined && autorizacion.versionToken !== null) {
+      tokenVersionRefresh = autorizacion.versionToken;
+    }
+
+    if (
+      autorizacion.versionToken !== undefined &&
+      autorizacion.versionToken !== null &&
+      tokenVersionRefresh !== undefined &&
+      tokenVersionRefresh !== autorizacion.versionToken
+    ) {
+      if (rotacion.rows[0]?.id_sesion) {
+        await pool.query(
+          `UPDATE sigd_auth.sesion_usuario SET revocado_en = now() WHERE id_sesion = $1::uuid`,
+          [rotacion.rows[0].id_sesion],
+        );
+      }
+      throw new UnauthorizedError({
+        detail: 'La sesión fue revocada de forma concurrente durante la renovación.',
       });
     }
 
@@ -249,24 +363,10 @@ export function crearRouterAuth(pool: Pool): Router {
       roles: contextoValido ? [contextoValido.codigo] : (autorizacion.requiereSeleccionContexto ? [] : autorizacion.roles),
       ctx: contextoValido?.idAsignacion,
       rol: contextoValido?.codigo,
+      sid: rotacion.rows[0]?.id_sesion,
+      tv: tokenVersionRefresh,
       expiraSegundos: 1140, // 19 minutos normativos
     });
-
-    const nuevoRefreshToken = crypto.randomBytes(32).toString('hex');
-    const nuevaExpira = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 días normativos B_JACOBO
-
-    // Rotación atómica de refresh token
-    const rotacion = await pool.query(
-      `WITH anterior AS (
-         UPDATE sigd_auth.sesion_usuario SET revocado_en = now()
-          WHERE refresh_token = $1 AND id_usuario = $2::uuid
-            AND revocado_en IS NULL AND expira_en > now()
-          RETURNING id_usuario
-       )
-       INSERT INTO sigd_auth.sesion_usuario (id_usuario, refresh_token, ip_origen, user_agent, expira_en)
-       SELECT id_usuario, $3, $4, $5, $6 FROM anterior RETURNING id_usuario;`,
-      [refreshToken, sesion.id_usuario, nuevoRefreshToken, req.ip ?? null, req.get('user-agent') ?? null, nuevaExpira]);
-    if (rotacion.rowCount !== 1) throw new UnauthorizedError();
 
     res.status(200).json({
       accessToken: nuevoAccessToken,
@@ -295,27 +395,37 @@ export function crearRouterAuth(pool: Pool): Router {
     }
 
     const idContextoActivo = claims.ctx || null;
-    const autorizacion = await obtenerAutorizacionCuenta(pool, claims.sub, idContextoActivo);
+    const esContextoPersonal = idContextoActivo === claims.sub;
+    const autorizacion = await obtenerAutorizacionCuenta(pool, claims.sub, idContextoActivo, claims.sid, claims.tv);
     if (!autorizacion) {
       throw new UnauthorizedError({ detail: 'Cuenta institucional inactiva o sesión caducada.' });
     }
     const contextos = await listarContextosDisponibles(pool, claims.sub);
+    const esDG = await esDireccionGeneralEnEjercicio(pool, claims.sub, contextos);
+    const contextoPersonalDisponible = esDG ? null : construirContextoPersonal(claims.sub);
     const contextoActivo = autorizacion.contextoRevocado
       ? null
-      : (contextos.find((c) => c.idAsignacion === idContextoActivo) ??
-         (contextos.length === 1 ? contextos[0] : null));
+      : (esContextoPersonal
+          ? contextoPersonalDisponible
+          : (contextos.find((c) => c.idAsignacion === idContextoActivo) ??
+             (contextos.length === 1 ? contextos[0] : null)));
 
     const query = `
       SELECT c.id_usuario, c.id_persona, c.usuario, c.correo,
              COALESCE(pn.nombre_completo, pj.razon_social, c.usuario) AS nombre_completo,
              r.codigo AS rol_codigo,
-             p.area_id, p.cargo_id, p.telefono,
+             p.area_id, p.cargo_id,
+             COALESCE(NULLIF(TRIM(p.telefono), ''), NULLIF(TRIM(pn.telefono), '')) AS telefono,
              persona.tipo AS tipo_persona, persona.id_documento,
              documento.codigo AS tipo_documento,
              pn.nombres, pn.apellidos, pj.razon_social,
              COALESCE(to_jsonb(p)->>'direccion', pj.direccion) AS direccion_persona,
-             to_jsonb(p)->>'ubigeo_distrito' AS ubigeo_distrito,
-             to_jsonb(p)->>'referencia' AS referencia_persona,
+             NULLIF(TRIM(to_jsonb(pn)->>'direccion'), '') AS direccion_pn,
+             COALESCE(NULLIF(TRIM(to_jsonb(p)->>'ubigeo_distrito'), ''), NULLIF(TRIM(to_jsonb(pn)->>'ubigeo_distrito'), '')) AS ubigeo_distrito,
+             COALESCE(NULLIF(TRIM(to_jsonb(p)->>'referencia'), ''), NULLIF(TRIM(to_jsonb(pn)->>'referencia'), '')) AS referencia_persona,
+             ub.departamento AS departamento_persona,
+             ub.provincia AS provincia_persona,
+             ub.distrito AS distrito_persona,
              pn.fecha_nacimiento::text AS fecha_nacimiento,
              pn.correo AS correo_persona, pn.telefono AS telefono_persona
         FROM sigd_auth.cuenta_usuario c
@@ -334,6 +444,8 @@ export function crearRouterAuth(pool: Pool): Router {
         LEFT JOIN sigd_org.usuario_rol ur ON ur.id_usuario = c.id_usuario AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
         LEFT JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id
         LEFT JOIN sigd_auth.perfil_usuario p ON p.id_usuario = c.id_usuario
+        LEFT JOIN sigd_auth.v_ubigeo_peru ub
+          ON ub.codigo_distrito = COALESCE(NULLIF(TRIM(to_jsonb(p)->>'ubigeo_distrito'), ''), NULLIF(TRIM(to_jsonb(pn)->>'ubigeo_distrito'), ''))
        WHERE c.id_usuario = $1 AND c.activo = TRUE
        LIMIT 1;
     `;
@@ -347,6 +459,106 @@ export function crearRouterAuth(pool: Pool): Router {
 
     const requiereSeleccion = !contextoActivo && contextos.length > 1;
     const rolFallback = usuario.rol_codigo ?? '';
+    const rolesResueltos = contextoActivo?.codigo
+      ? [contextoActivo.codigo]
+      : (requiereSeleccion
+          ? []
+          : (autorizacion?.roles && autorizacion.roles.length > 0 ? autorizacion.roles : (rolFallback ? [rolFallback] : [])));
+    const identidadInstitucional = await obtenerResumenIdentidadParaAuth(
+      pool,
+      usuario.id_usuario,
+      rolesResueltos.length > 0 ? rolesResueltos : autorizacion.roles,
+      contextoActivo?.tipo === 'CAPACIDAD' || contextos.some((c) => c.tipo === 'CAPACIDAD'),
+    );
+
+    // Enriquecer programas académicos vinculados desde vinculo_institucional y asignaciones orgánicas
+    let vinculosAcademicos: Array<{
+      programaId: string;
+      programaCodigo: string;
+      programaNombre: string;
+      tipoVinculo: string;
+      estado: string;
+      codigoMatricula: string | null;
+      cicloAcademico: string | null;
+    }> = [];
+    try {
+      const progRes = await pool.query<{
+        programa_id: string;
+        programa_codigo: string;
+        programa_nombre: string;
+        tipo_vinculo: string;
+        estado: string;
+        codigo_matricula: string | null;
+        ciclo_academico: string | null;
+      }>(
+        `SELECT DISTINCT ON (pe.programa_id)
+                pe.programa_id::text,
+                CASE WHEN pe.codigo = 'GAD' THEN 'ADE' ELSE pe.codigo END AS programa_codigo,
+                pe.nombre AS programa_nombre,
+                v.tipo_vinculo,
+                v.estado,
+                v.codigo_matricula_o_modular AS codigo_matricula,
+                to_jsonb(v)->>'ciclo_academico' AS ciclo_academico
+           FROM sigd_auth.vinculo_institucional v
+           JOIN sigd_org.programa_estudio pe
+             ON pe.vigente = TRUE
+            AND (UPPER(pe.codigo) = UPPER(v.programa_codigo)
+                 OR (UPPER(v.programa_codigo) = 'ADE' AND UPPER(pe.codigo) = 'GAD')
+                 OR (UPPER(v.programa_codigo) = 'GAD' AND UPPER(pe.codigo) = 'ADE'))
+          WHERE v.id_persona = $1::uuid
+            AND v.estado IN ('ACTIVO', 'PENDIENTE_VALIDACION')
+          ORDER BY pe.programa_id, (v.estado = 'ACTIVO') DESC, v.creado_en DESC`,
+        [usuario.id_persona],
+      );
+      vinculosAcademicos = progRes.rows.map((row) => ({
+        programaId: row.programa_id,
+        programaCodigo: row.programa_codigo,
+        programaNombre: row.programa_nombre,
+        tipoVinculo: row.tipo_vinculo,
+        estado: row.estado,
+        codigoMatricula: row.codigo_matricula,
+        cicloAcademico: row.ciclo_academico,
+      }));
+      if (vinculosAcademicos.length === 0) {
+        const areaProgRes = await pool.query<{
+          programa_id: string;
+          programa_codigo: string;
+          programa_nombre: string;
+        }>(
+          `SELECT DISTINCT pe.programa_id::text,
+                  CASE WHEN pe.codigo = 'GAD' THEN 'ADE' ELSE pe.codigo END AS programa_codigo,
+                  pe.nombre AS programa_nombre
+             FROM sigd_org.programa_estudio pe
+             JOIN sigd_org.area a ON a.programa_id = pe.programa_id AND a.vigente = TRUE
+            WHERE pe.vigente = TRUE
+              AND (
+                a.area_id = $2::uuid
+                OR EXISTS (
+                  SELECT 1 FROM sigd_org.asignacion_personal ap
+                   WHERE ap.id_usuario = $1::uuid AND ap.area_id = a.area_id
+                     AND ap.vigente_desde <= now() AND (ap.vigente_hasta IS NULL OR ap.vigente_hasta > now())
+                )
+                OR EXISTS (
+                  SELECT 1 FROM sigd_org.usuario_rol ur
+                   WHERE ur.id_usuario = $1::uuid AND ur.area_id = a.area_id
+                     AND ur.vigente_desde <= now() AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+                )
+              )`,
+          [usuario.id_usuario, contextoActivo?.areaId ?? usuario.area_id ?? null],
+        );
+        vinculosAcademicos = areaProgRes.rows.map((row) => ({
+          programaId: row.programa_id,
+          programaCodigo: row.programa_codigo,
+          programaNombre: row.programa_nombre,
+          tipoVinculo: rolesResueltos[0] || 'INTERNO',
+          estado: 'ACTIVO',
+          codigoMatricula: null,
+          cicloAcademico: null,
+        }));
+      }
+    } catch {
+      vinculosAcademicos = [];
+    }
 
     res.status(200).json({
       id: usuario.id_usuario,
@@ -355,11 +567,7 @@ export function crearRouterAuth(pool: Pool): Router {
       nombreCompleto: usuario.nombre_completo,
       correo: usuario.correo,
       rol: contextoActivo?.codigo || (requiereSeleccion ? '' : (autorizacion?.roles[0] ?? rolFallback)),
-      roles: contextoActivo?.codigo
-        ? [contextoActivo.codigo]
-        : (requiereSeleccion
-            ? []
-            : (autorizacion?.roles && autorizacion.roles.length > 0 ? autorizacion.roles : (rolFallback ? [rolFallback] : []))),
+      roles: rolesResueltos,
       permisos: contextoActivo?.permisos ?? (requiereSeleccion ? [] : autorizacion?.permisos ?? []),
       areaId: contextoActivo?.areaId ?? usuario.area_id,
       cargoId: usuario.cargo_id,
@@ -368,6 +576,8 @@ export function crearRouterAuth(pool: Pool): Router {
       contextoRevocado: autorizacion.contextoRevocado === true,
       contextoActivo: contextoActivo ?? undefined,
       contextosDisponibles: contextos.length > 0 ? contextos : undefined,
+      contextoPersonalDisponible,
+      identidadInstitucional,
       identidad: {
         tipoPersona: usuario.tipo_persona,
         tipoDocumento: usuario.tipo_documento ?? (usuario.id_documento && usuario.id_documento.length === 11 ? 'RUC' : (usuario.tipo_persona === 'JURIDICA' ? 'RUC' : 'DNI')),
@@ -375,12 +585,16 @@ export function crearRouterAuth(pool: Pool): Router {
         nombres: usuario.nombres,
         apellidos: usuario.apellidos,
         razonSocial: usuario.razon_social,
-        direccion: usuario.direccion_persona,
+        direccion: (usuario.direccion_persona && String(usuario.direccion_persona).trim()) || usuario.direccion_pn || null,
         ubigeoDistrito: usuario.ubigeo_distrito,
+        departamento: usuario.departamento_persona ?? null,
+        provincia: usuario.provincia_persona ?? null,
+        distrito: usuario.distrito_persona ?? null,
         referencia: usuario.referencia_persona,
         fechaNacimiento: usuario.fecha_nacimiento,
         correo: usuario.correo ?? usuario.correo_persona,
         telefono: usuario.telefono ?? usuario.telefono_persona,
+        vinculosAcademicos,
       },
     });
   };
@@ -393,10 +607,17 @@ export function crearRouterAuth(pool: Pool): Router {
     const token = extraerTokenBearer(req.get('authorization'));
     if (!token) throw new UnauthorizedError({ detail: 'Token de acceso no proporcionado.' });
     const claims = verificarTokenAcceso(token);
+    const autorizacion = await obtenerAutorizacionCuenta(pool, claims.sub, claims.ctx, claims.sid, claims.tv);
+    if (!autorizacion) {
+      throw new UnauthorizedError({ detail: 'Cuenta institucional inactiva o sesión caducada.' });
+    }
     const contextos = await listarContextosDisponibles(pool, claims.sub);
+    const esDG = await esDireccionGeneralEnEjercicio(pool, claims.sub, contextos);
+    const contextoPersonal = esDG ? null : construirContextoPersonal(claims.sub);
     const contextoActivoId = claims.ctx ?? (contextos.length === 1 ? contextos[0]?.idAsignacion : null);
     res.status(200).json({
       contextos,
+      contextoPersonal,
       contextoActivoId,
       requiereSeleccionContexto: !claims.ctx && contextos.length > 1,
     });
@@ -415,6 +636,7 @@ export function crearRouterAuth(pool: Pool): Router {
       idAsignacion,
       req.ip ?? undefined,
       req.get('user-agent') ?? undefined,
+      { sid: claims.sid, tv: claims.tv },
     );
 
     res.status(200).json(resultado);

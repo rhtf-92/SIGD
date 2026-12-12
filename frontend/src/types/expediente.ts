@@ -139,14 +139,30 @@ export interface DetalleDerivacion {
   observacionDevolucion?: string;
 }
 
-/** Etiquetas legibles en español para cada estado, usadas en la UI de la bandeja. */
-export const ETIQUETAS_ESTADO_FLUJO: Record<EstadoFlujoExpediente, string> = {
+/** Etiquetas legibles en español para cada estado, usadas en la UI de la bandeja y detalle. */
+export const ETIQUETAS_ESTADO_FLUJO: Record<string, string> = {
   PENDIENTE: "Pendientes",
   EN_PROCESO: "En Proceso",
-  OBSERVADO: "Observados",
-  DERIVADO: "Derivados",
-  NOTIFICADO: "Notificados",
-  ARCHIVADO: "Archivados",
+  REGISTRADO: "Registrado",
+  PENDIENTE_PAGO: "Pendiente de pago",
+  PENDIENTE_DISPONIBILIDAD: "Pendiente de disponibilidad",
+  RECEPCIONADO: "Recepcionado",
+  EN_CALIFICACION: "En calificación",
+  DERIVADO: "Derivado",
+  EN_REVISION: "En revisión",
+  OBSERVADO: "Observado",
+  SUBSANADO: "Subsanado",
+  ATENDIDO: "Atendido",
+  EN_FIRMA: "En firma digital",
+  RESERVADO_PARA_FIRMA: "Reservado para firma",
+  ENVIAR_A_FIRMA: "Enviado a firma",
+  FIRMADO: "Firmado",
+  FIRMADA: "Firmada",
+  RESUELTO: "Resuelto",
+  NOTIFICADO: "Notificado",
+  ARCHIVADO: "Archivado",
+  RECHAZADO: "Rechazado",
+  ANULADO: "Anulado",
 };
 
 /** Orden canónico de las 6 pestañas de la Bandeja Operativa (ENT-M03-01). */
@@ -170,6 +186,7 @@ export interface HabilitacionInfoRutaDoc {
   habilitado: boolean;
   estadoPago: string;
   requierePago?: boolean;
+  pagoVerificado?: boolean;
   fechaHabilitacion?: string | null;
   fechaInicioComputo?: string | null;
   fechaConfirmacionPago?: string | null;
@@ -186,6 +203,11 @@ export interface ExpedienteResumenRutaDoc {
   fechaIngreso?: string | null;
   estadoActual: string;
   areaActualId: string | null;
+  areaActualNombre?: string | null;
+  solicitanteNombre?: string | null;
+  totalFolios?: number | null;
+  cantidadDocumentos?: number | null;
+  tipoTramitePlazoDias?: number | null;
   habilitacionInfo?: HabilitacionInfoRutaDoc | null;
 }
 export interface DocumentoAdjuntoRutaDoc {
@@ -288,12 +310,32 @@ export interface OrdenPagoInfoRutaDoc {
   pagoVerificado: boolean;
   reciboNumero: string | null;
   pendienteVerificacion: boolean;
+  fechaPago?: string | null;
+  comprobantePdfUrl?: string | null;
+}
+
+export interface SlaResumenRutaDoc {
+  fechaInicio: string;
+  fechaCalculo: string;
+  fechaLimite: string;
+  diasHabilesLimite: number;
+  plazoFuente: 'TUPA' | 'REFERENCIAL_LPAG';
+  diasHabilesTranscurridos: number;
+  diasHabilesSuspendidos: number;
+  diasHabilesConsumidos: number;
+  diasHabilesRestantes: number;
+  porcentaje: number;
+  estado: 'VERDE' | 'AMARILLO' | 'ROJO';
+  suspendidoActualmente: boolean;
 }
 
 export interface ExpedienteDetalleRutaDoc extends ExpedienteResumenRutaDoc {
   tipoTramiteCodigo?: string | null;
   tipoTramiteDenominacion?: string | null;
+  tipoTramitePlazoDias?: number | null;
   solicitanteId: string | null;
+  solicitanteNombre?: string | null;
+  solicitanteDocumento?: string | null;
   resumenDocumentos: { cantidadDocumentos: number; totalFolios: number } | null;
   documentos?: DocumentoAdjuntoRutaDoc[];
   acumulacionInfo?: AcumulacionInfoRutaDoc | null;
@@ -301,8 +343,8 @@ export interface ExpedienteDetalleRutaDoc extends ExpedienteResumenRutaDoc {
   certificadoInglesInfo?: CertificadoInglesInfoRutaDoc | null;
   ordenPagoInfo?: OrdenPagoInfoRutaDoc | null;
   ultimoMovimiento: { idMovimiento: string; evento: string; estadoNuevo: string;
-    fechaHora: string; usuarioOperadorId: string } | null;
-  sla: null;
+    fechaHora: string; usuarioOperadorId: string; usuarioOperadorNombre?: string | null } | null;
+  sla: SlaResumenRutaDoc | null;
 }
 export interface ResultadoBandejaRutaDoc {
   elementos: ExpedienteResumenRutaDoc[];

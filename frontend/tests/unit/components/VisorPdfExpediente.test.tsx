@@ -218,7 +218,7 @@ describe("VisorPdfExpediente (TramiCore → DocuCore → Storage)", () => {
     render(<VisorPdfExpediente documentos={[docMock]} abiertoInicial={true} />);
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("El enlace de descarga ha expirado o no es válido. Reintente para generar uno nuevo.");
+    expect(alert).toHaveTextContent("El enlace temporal de descarga ha expirado o fue rechazado por el almacenamiento. Reintente para generar uno nuevo.");
   });
 
   it("rechaza archivos con contenido binario que no corresponde a PDF (magic bytes inválidos)", async () => {

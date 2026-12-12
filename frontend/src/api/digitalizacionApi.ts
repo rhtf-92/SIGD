@@ -1,5 +1,16 @@
 import { apiClient } from './client';
 
+export type CategoriaDocumentoFisicoUI =
+  | 'REGISTRO_NOTAS'
+  | 'EXAMEN_CORREGIDO'
+  | 'ACTA_ACADEMICA'
+  | 'CERTIFICADO'
+  | 'CONSTANCIA'
+  | 'MEMORANDO'
+  | 'INFORME'
+  | 'DOCUMENTO_FIRMADO_SELLADO'
+  | 'OTRO';
+
 export interface AdjuntarDocumentoPayload {
   nombreArchivo: string;
   tamanoBytes: number;
@@ -9,6 +20,12 @@ export interface AdjuntarDocumentoPayload {
   tipoDocumentalId?: string;
   tipoDocumentalCodigo?: string;
   folios: number;
+  modalidadOrigen?: 'FISICO_DIGITALIZADO' | 'COPIA_DIGITALIZADA' | 'ELECTRONICO_SIGD';
+  categoriaFisica?: CategoriaDocumentoFisicoUI;
+  procedencia?: string;
+  contieneFirmaManuscritaFisica?: boolean;
+  esSustentoObligatorio?: boolean;
+  documentoSubsanacionDeId?: string | null;
 }
 
 export interface DigitalizacionResponse {

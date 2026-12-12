@@ -242,6 +242,8 @@ function renderConQueryClient(ui: ReactElement) {
 describe("Suite de Pruebas de Casilla Electrónica Ciudadana y Acuse Legal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(casillaService.descargarDocumento).mockReset();
+    vi.mocked(casillaService.descargarAcuse).mockReset();
     vi.mocked(casillaService.getEstadisticas).mockResolvedValue(mockEstadisticasBase);
     vi.mocked(casillaService.getNotificacionById).mockImplementation(async (id) => {
       const notificacion = listaNotificacionesCompleta.find((item) => item.id === id);
@@ -750,7 +752,7 @@ describe("Suite de Pruebas de Casilla Electrónica Ciudadana y Acuse Legal", () 
     const modal = await screen.findByRole('dialog');
     const descargar = within(modal).getByRole('button', { name: /Descargar Acto Administrativo/i });
     await user.click(descargar);
-    expect(await within(modal).findByRole('alert')).toHaveTextContent('No se pudo descargar el archivo');
+    expect(await within(modal).findByRole('alert')).toHaveTextContent('Acceso denegado');
     expect(descargar).not.toBeDisabled();
     await user.click(descargar);
     await waitFor(() => expect(within(modal).queryByRole('alert')).not.toBeInTheDocument());

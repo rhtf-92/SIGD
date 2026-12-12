@@ -224,6 +224,7 @@ describe('AF-24 — Sección 6: CoreLink Pipeline E2E & Evidencia de Integració
       mockPool.query
         .mockResolvedValueOnce({ rows: [{ existe: 'sigd_auth.notificacion_casilla' }] }) // to_regclass
         .mockResolvedValueOnce({ rows: [] }) // referencia no duplicada
+        .mockResolvedValueOnce({ rows: [{ tabla_vinculo: null, col_membresia: false, col_persona: false }] }) // detectarEsquemaIdentidadM41 (sin tabla M41 en prueba aislada)
         .mockResolvedValueOnce({ rows: [{ existe: true }] }) // titular activo verificado
         .mockResolvedValueOnce({ rows: [{ id: 'notif-uuid-001' }] }); // INSERT
 

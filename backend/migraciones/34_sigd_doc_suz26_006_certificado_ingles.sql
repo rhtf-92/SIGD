@@ -187,7 +187,7 @@ VALUES
     'a3400001-0000-4000-8000-000000000050',
     'DNI',
     '00000050',
-    '00000000-0000-0000-0000-000000000050',
+    (SELECT id_persona FROM sigd_auth.persona WHERE id_persona = '00000000-0000-0000-0000-000000000050'::uuid LIMIT 1),
     'Sr. Ciudadano Administrado Demo',
     'EST-IDI-2024-0050',
     'Centro de Idiomas / Plan de Estudios Institucional IESTP Suiza',

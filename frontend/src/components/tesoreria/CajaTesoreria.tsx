@@ -13,8 +13,14 @@ export function vueltoVisual(importe:string,recibido:string):string|null{
 export function CobroEfectivo({importe,busy,onConfirmar}:{importe:string;busy:boolean;onConfirmar:(recibido:string)=>void}){
  const [recibido,setRecibido]=useState('');const vuelto=vueltoVisual(importe,recibido);
  return <form className="grid gap-3 rounded-lg border bg-slate-50 p-4 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();onConfirmar(recibido);}}>
-  <h3 className="font-semibold sm:col-span-2">Recepción de efectivo en caja</h3><p>Tarifa oficial: S/ {importe}</p>
-  <label className="text-sm">Efectivo recibido (dos decimales)<input className={input} name="efectivoRecibido" inputMode="decimal" value={recibido} onChange={e=>setRecibido(e.target.value)} required/></label>
+  <h3 className="font-semibold sm:col-span-2">Recepción de efectivo en caja</h3>
+  <div className="flex items-center justify-between sm:col-span-2">
+    <p className="font-semibold text-slate-800">Tarifa oficial: S/ {importe}</p>
+    <button type="button" onClick={()=>setRecibido(importe)} className="text-xs font-bold text-[#006EC7] underline hover:text-[#0047AB] cursor-pointer">
+      Cobrar importe exacto (S/ {importe})
+    </button>
+  </div>
+  <label className="text-sm">Efectivo recibido (dos decimales)<input className={input} name="efectivoRecibido" inputMode="decimal" placeholder={importe} value={recibido} onChange={e=>setRecibido(e.target.value)} required/></label>
   <p aria-live="polite">Vuelto: {vuelto===null?'Ingrese un importe suficiente con dos decimales.':'S/ '+vuelto}</p>
   <label className="text-sm"><input type="checkbox" required/> Confirmo la recepción efectiva del dinero. En demostración, este registro es un ensayo sin dinero real.</label>
   <button className={boton} disabled={busy||vuelto===null}>Confirmar recepción de efectivo</button>

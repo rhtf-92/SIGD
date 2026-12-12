@@ -111,7 +111,7 @@ describe('Subsanación y Validación Integral del Enlace Público Pre-Migración
       );
 
       const frontendUrl = obtenerFrontendUrl();
-      expect(plantilla.html).toContain(`${frontendUrl}/tramites/mis-expedientes`);
+      expect(plantilla.html).toContain(`${frontendUrl}/tramites/consulta-publica/${CUT_PRUEBA}`);
     });
 
     it('5. Ciudadano público sin token: aplica FALLO SEGURO (lanza TOKEN_SEGUIMIENTO_REQUERIDO) y no emite URL desprovista de autenticación', () => {
@@ -250,7 +250,7 @@ describe('Subsanación y Validación Integral del Enlace Público Pre-Migración
   });
 
   describe('Brecha 2: Verificación Rigurosa de Reversión SQL', () => {
-    const rutaScript = resolve(__dirname, '../../../migraciones_reversion/reversion_31_sigd_tra_token_seguimiento_publico.sql');
+    const rutaScript = resolve(__dirname, '../../../migraciones_reversion/reversion_38_sigd_tra_token_seguimiento_publico.sql');
     let contenidoSql: string;
 
     beforeEach(() => {

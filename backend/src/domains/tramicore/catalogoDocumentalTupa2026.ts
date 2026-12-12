@@ -311,10 +311,10 @@ export const CATALOGO_DOCUMENTAL_TUPA_2026: readonly ConfiguracionDocumentalProc
     "costoFuente": "S/ 100.00",
     "estadoValidacion": "VALIDADO",
     "sinAnexosEspecificos": true,
-    "observacionInstitucional": "Opción A — Emisión de certificado por estudios de inglés culminados y aprobados en el propio IESTP Suiza. El ciudadano radica FUT en Mesa de Partes y cancela el derecho en Tesorería (S/ 100.00 — B/V). Secretaría Académica verifica internamente los antecedentes académicos institucionales y Dirección General aprueba y suscribe digitalmente el certificado. Parámetro operativo: plazo referencial 5 días hábiles y silencio positivo (el TUPA 2026 pág. 1 consigna derecho de pago S/ 100.00 en Tesorería y emisión de B/V).",
+    "observacionInstitucional": "Procedimiento SUZ26-006 conforme al TUPA 2026 (Página 1). Certificado de Inglés, derecho de tramitación S/ 100.00 en Tesorería (B/V). En SIGD se gestiona como documento físico elaborado, firmado manuscritamente y sellado en el Centro de Idiomas (CI) fuera de SIGD, incorporado en formato PDF digitalizado para revisión documental y entrega formal por Secretaría Académica (SEC), sin generar notas internas, sin exigir examen adicional ni requerir firma DNIe o intervención de Dirección General dentro de SIGD.",
     "unidadRecepcion": "Mesa de Partes (MP)",
     "unidadResponsable": "Secretaría Académica (SEC)",
-    "autoridadResolutiva": "Dirección General (DG)",
+    "autoridadResolutiva": "Secretaría Académica (SEC)",
     "plazoDias": 5,
     "silencioAdministrativo": "POSITIVO",
     "versionTupa": "TUPA-2026-V1",
@@ -1392,10 +1392,10 @@ export const CATALOGO_DOCUMENTAL_TUPA_2026: readonly ConfiguracionDocumentalProc
     "costoFuente": "S/ 124.00 (2.24 % UIT vigente)",
     "estadoValidacion": "VALIDADO",
     "sinAnexosEspecificos": true,
-    "observacionInstitucional": "Procedimiento institucional SUZ26-034 conforme al TUPA 2026 (Página 4). Certificado de Estudios Superiores (6 semestres), derecho de tramitación S/ 124.00, calificación por Secretaría Académica y suscripción digital por Dirección General.",
+    "observacionInstitucional": "Procedimiento institucional SUZ26-034 conforme al TUPA 2026 (Página 4). Certificado de Estudios Superiores (6 semestres), derecho de tramitación S/ 124.00. En SIGD se gestiona como documento físico previamente elaborado, firmado manuscritamente y sellado en papel por las autoridades académicas competentes, incorporado en formato PDF digitalizado con revisión y entrega por Secretaría Académica (SEC), sin firma DNIe ni intervención de Dirección General dentro de SIGD.",
     "unidadRecepcion": "Mesa de Partes (MP)",
     "unidadResponsable": "Secretaría Académica (SEC)",
-    "autoridadResolutiva": "Dirección General (DG)",
+    "autoridadResolutiva": "Secretaría Académica (SEC)",
     "plazoDias": 30,
     "silencioAdministrativo": "NEGATIVO",
     "versionTupa": "TUPA-2026-V1",
@@ -1417,19 +1417,17 @@ export const CATALOGO_DOCUMENTAL_TUPA_2026: readonly ConfiguracionDocumentalProc
         "tipoOrigen": "ESTANDAR_GENERAL"
       },
       {
-        "id": "REQ-SUZ26-035-COMPROBANTE",
-        "codigo": "COMPROBANTE_PAGO",
-        "nombre": "Comprobante de Pago por Derecho de Trámite",
-        "descripcion": "Comprobante emitido por Tesorería o entidad recaudadora autorizada (S/ 124.00 · 2.24% UIT).",
-        "obligatorio": false,
+        "id": "REQ-SUZ26-035-DNI",
+        "codigo": "DNI_AMBAS_CARAS",
+        "nombre": "Documento Nacional de Identidad (DNI) — ambas caras",
+        "descripcion": "Un único archivo PDF que contenga la cara frontal y posterior del DNI (en una misma página o en páginas diferentes).",
+        "obligatorio": true,
         "clasificacion": "EXPEDIENTE",
         "formatosAdmitidos": [
-          "application/pdf",
-          "image/jpeg",
-          "image/png"
+          "application/pdf"
         ],
-        "observaciones": "Verificación y conciliación de pago a cargo de Tesorería del IESTP Suiza.",
-        "fuente": "TUPA 2026 IESTP Suiza, Página 4",
+        "observaciones": "Requisito identificado como configuración DEMO (sin sustento institucional expreso en el texto resumido del TUPA). Documento protegido para uso exclusivo del titular y funcionarios autorizados.",
+        "fuente": "Configuración DEMO SIGD",
         "estadoValidacion": "VALIDADO_OFICIAL",
         "versionTupa": "TUPA-2026-V1",
         "tipoOrigen": "ESTANDAR_GENERAL"
@@ -3037,10 +3035,87 @@ export const CATALOGO_DOCUMENTAL_TUPA_2026: readonly ConfiguracionDocumentalProc
   }
 ] as const;
 
-export const CATALOGO_DOCUMENTAL_POR_CODIGO: ReadonlyMap<string, ConfiguracionDocumentalProcedimiento> = new Map(
-  CATALOGO_DOCUMENTAL_TUPA_2026.flatMap(c => [
-    [c.codigoInterno, c],
-    [c.codigoVisible, c],
-    [c.numeroVisible, c],
-  ])
-);
+export interface ReferenciaAgrupadaTupa {
+  codigoReferencia: string;
+  codigoInternoDestino: string;
+  motivo: string;
+}
+
+/**
+ * Referencias agrupadas del TUPA 2026 original que se consolidan en un código interno único
+ * sin duplicar procedimientos ni provocar colisiones entre códigos visibles e internos.
+ */
+export const REFERENCIAS_AGRUPADAS_TUPA: Readonly<Record<string, ReferenciaAgrupadaTupa>> = {
+  'SUZ26-022': {
+    codigoReferencia: 'SUZ26-022',
+    codigoInternoDestino: 'SUZ26-021',
+    motivo: 'Venta de Patos Pichones agrupa variantes Hembra (S/ 30.00) y Macho (S/ 40.00) bajo SUZ26-021.',
+  },
+  'SUZ26-070': {
+    codigoReferencia: 'SUZ26-070',
+    codigoInternoDestino: 'SUZ26-069',
+    motivo: 'Duplicado de sílabo consolidado bajo Búsqueda y Duplicados de Boletas, Síllabus y Otros Trámites (SUZ26-069).',
+  },
+  'SUZ26-071': {
+    codigoReferencia: 'SUZ26-071',
+    codigoInternoDestino: 'SUZ26-069',
+    motivo: 'Duplicado de otros documentos consolidado bajo Búsqueda y Duplicados de Boletas, Síllabus y Otros Trámites (SUZ26-069).',
+  },
+} as const;
+
+/** Índice autoritativo e inequívoco de negocio: estrictamente 72 entradas por codigoInterno. */
+export const CATALOGO_DOCUMENTAL_POR_CODIGO_INTERNO: ReadonlyMap<string, ConfiguracionDocumentalProcedimiento> =
+  new Map(CATALOGO_DOCUMENTAL_TUPA_2026.map((c) => [c.codigoInterno.toUpperCase(), c]));
+
+/** Índice estrictamente por código visible (SUZ26-001..SUZ26-072), separado del código interno. */
+export const CATALOGO_DOCUMENTAL_POR_CODIGO_VISIBLE: ReadonlyMap<string, ConfiguracionDocumentalProcedimiento> =
+  new Map(CATALOGO_DOCUMENTAL_TUPA_2026.map((c) => [c.codigoVisible.toUpperCase(), c]));
+
+/** Índice estrictamente por número correlativo de ítem visible del TUPA (001..072). */
+export const CATALOGO_DOCUMENTAL_POR_NUMERO_ITEM: ReadonlyMap<string, ConfiguracionDocumentalProcedimiento> =
+  new Map(CATALOGO_DOCUMENTAL_TUPA_2026.map((c) => [c.numeroVisible, c]));
+
+/** Resuelve exclusivamente por código interno (identificador canónico de negocio). */
+export function obtenerConfiguracionDocumentalPorCodigoInterno(
+  codigoInterno: string | null | undefined,
+): ConfiguracionDocumentalProcedimiento | undefined {
+  if (!codigoInterno) return undefined;
+  return CATALOGO_DOCUMENTAL_POR_CODIGO_INTERNO.get(codigoInterno.trim().toUpperCase());
+}
+
+/** Resuelve exclusivamente por código visible (presentación TUPA). */
+export function obtenerConfiguracionDocumentalPorCodigoVisible(
+  codigoVisible: string | null | undefined,
+): ConfiguracionDocumentalProcedimiento | undefined {
+  if (!codigoVisible) return undefined;
+  return CATALOGO_DOCUMENTAL_POR_CODIGO_VISIBLE.get(codigoVisible.trim().toUpperCase());
+}
+
+/** Resuelve una referencia agrupada (022, 070, 071) hacia su código interno canónico. */
+export function resolverCodigoInternoDesdeReferencia(codigo: string): string {
+  const norm = codigo.trim().toUpperCase();
+  return REFERENCIAS_AGRUPADAS_TUPA[norm]?.codigoInternoDestino ?? norm;
+}
+
+/**
+ * Mapa de compatibilidad libre de colisiones:
+ * - Prioridad absoluta a `codigoInterno` (jamás puede ser sobrescrito por un `codigoVisible`).
+ * - Indexa `numeroVisible` (3 dígitos: "001".."072") sin colisionar con códigos "SUZ26-*".
+ * - Solo agrega un `codigoVisible` si no existe un `codigoInterno` homónimo.
+ */
+export const CATALOGO_DOCUMENTAL_POR_CODIGO: ReadonlyMap<string, ConfiguracionDocumentalProcedimiento> = (() => {
+  const map = new Map<string, ConfiguracionDocumentalProcedimiento>();
+  for (const c of CATALOGO_DOCUMENTAL_TUPA_2026) {
+    map.set(c.codigoInterno.toUpperCase(), c);
+  }
+  for (const c of CATALOGO_DOCUMENTAL_TUPA_2026) {
+    if (!map.has(c.numeroVisible)) {
+      map.set(c.numeroVisible, c);
+    }
+    const vis = c.codigoVisible.toUpperCase();
+    if (!map.has(vis)) {
+      map.set(vis, c);
+    }
+  }
+  return map;
+})();

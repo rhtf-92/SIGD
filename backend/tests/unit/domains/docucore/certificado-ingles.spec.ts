@@ -48,7 +48,7 @@ describe('SUZ26-006 — Certificado de Inglés (Opción A: estudios culminados y
     expect(proc?.costoFuente).toBe('S/ 100.00');
     expect(proc?.unidadRecepcion).toBe('Mesa de Partes (MP)');
     expect(proc?.unidadResponsable).toBe('Secretaría Académica (SEC)');
-    expect(proc?.autoridadResolutiva).toBe('Dirección General (DG)');
+    expect(proc?.autoridadResolutiva).toBe('Secretaría Académica (SEC)');
     expect(proc?.plazoDias).toBe(5);
     expect(proc?.silencioAdministrativo).toBe('POSITIVO');
     expect(proc?.requisitos).toHaveLength(1);
@@ -56,8 +56,15 @@ describe('SUZ26-006 — Certificado de Inglés (Opción A: estudios culminados y
     expect(proc?.anexos).toHaveLength(0);
   });
 
-  it('2. Bloquea verificación académica FAVORABLE cuando el rol no corresponde a Secretaría Académica', async () => {
-    const cliente = { query: vi.fn() } as unknown as PoolClient;
+  it('2. Bloquea verificación académica FAVORABLE histórica cuando el rol no corresponde a Secretaría Académica', async () => {
+    const cliente = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('modalidad_certificado') && sql.includes('sigd_tra.expediente')) {
+          return { rowCount: 1, rows: [{ modalidad_certificado: 'ELECTRONICO_PADES_HISTORICO' }] };
+        }
+        return { rowCount: 0, rows: [] };
+      }),
+    } as unknown as PoolClient;
     await expect(
       registrarVerificacionAcademicaIngles(cliente, EXP_ID, USUARIO_DG_ID, ['DIRECTOR'], {
         registroEstudioId: REGISTRO_APTO_ID,
@@ -67,8 +74,14 @@ describe('SUZ26-006 — Certificado de Inglés (Opción A: estudios culminados y
     ).rejects.toMatchObject({ status: 403 });
   });
 
-  it('3. Bloquea verificación académica FAVORABLE si el pago en Tesorería aún está pendiente', async () => {
+  it('3. Bloquea verificación académica FAVORABLE histórica si el pago en Tesorería aún está pendiente', async () => {
     const query = vi.fn().mockImplementation(async (sql: string) => {
+      if (sql.includes('modalidad_certificado') && sql.includes('sigd_tra.expediente')) {
+        return { rowCount: 1, rows: [{ modalidad_certificado: 'ELECTRONICO_PADES_HISTORICO' }] };
+      }
+      if (sql.includes('AS cuenta_valida') || sql.includes('AS es_propio')) {
+        return { rowCount: 1, rows: [{ cuenta_valida: true, expediente_existe: true, es_propio: false }] };
+      }
       if (sql.includes('FOR UPDATE OF e')) {
         return {
           rowCount: 1,
@@ -141,8 +154,14 @@ describe('SUZ26-006 — Certificado de Inglés (Opción A: estudios culminados y
     ).rejects.toMatchObject({ status: 409, code: 'PAGO_TESORERIA_REQUERIDO' });
   });
 
-  it('4. Rechaza dictamen FAVORABLE cuando el antecedente académico está INCOMPLETO en Opción A', async () => {
+  it('4. Rechaza dictamen FAVORABLE cuando el antecedente académico está INCOMPLETO en Opción A histórica', async () => {
     const query = vi.fn().mockImplementation(async (sql: string) => {
+      if (sql.includes('modalidad_certificado') && sql.includes('sigd_tra.expediente')) {
+        return { rowCount: 1, rows: [{ modalidad_certificado: 'ELECTRONICO_PADES_HISTORICO' }] };
+      }
+      if (sql.includes('AS cuenta_valida') || sql.includes('AS es_propio')) {
+        return { rowCount: 1, rows: [{ cuenta_valida: true, expediente_existe: true, es_propio: false }] };
+      }
       if (sql.includes('FOR UPDATE OF e')) {
         return {
           rowCount: 1,
@@ -232,6 +251,12 @@ describe('SUZ26-006 — Certificado de Inglés (Opción A: estudios culminados y
     const adjId = randomUUID();
 
     const queryProj = vi.fn().mockImplementation(async (sql: string) => {
+      if (sql.includes('modalidad_certificado') && sql.includes('sigd_tra.expediente')) {
+        return { rowCount: 1, rows: [{ modalidad_certificado: 'ELECTRONICO_PADES_HISTORICO' }] };
+      }
+      if (sql.includes('AS cuenta_valida') || sql.includes('AS es_propio')) {
+        return { rowCount: 1, rows: [{ cuenta_valida: true, expediente_existe: true, es_propio: false }] };
+      }
       if (sql.includes('FOR UPDATE OF e')) {
         return {
           rowCount: 1,

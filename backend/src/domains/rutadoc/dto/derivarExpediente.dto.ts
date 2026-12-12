@@ -14,7 +14,21 @@ const DestinoDerivacionSchema = z.object({
   usuario_asignado_id: z.string().uuid({ message: 'El ID del usuario asignado debe ser un UUID vǭlido.' }).optional(),
 });
 
-export const TipoDocumentoSustentoEnum = z.enum(['PROVEIDO', 'MEMORANDO', 'OFICIO', 'INFORME']);
+export const TipoDocumentoSustentoEnum = z.enum([
+  'PROVEIDO',
+  'MEMORANDO',
+  'OFICIO',
+  'INFORME',
+  'DICTAMEN',
+  'ACTA',
+  'AUTORIZACION',
+  'CONSTANCIA',
+  'RESOLUCION',
+  'OBSERVACION',
+  'SUBSANACION',
+  'DOCUMENTO_DIGITALIZADO',
+  'DOCUMENTO_CIERRE',
+]);
 export type TipoDocumentoSustento = z.infer<typeof TipoDocumentoSustentoEnum>;
 
 export const PrioridadDerivacionEnum = z.enum(['NORMAL', 'URGENTE', 'MUY_URGENTE']);
@@ -29,11 +43,16 @@ export const DerivarExpedienteSchema = z.object({
 
   // Representa el requerimiento de "Proveído de atención" (T-BE-RD-06).
   // Se mapeará funcionalmente a la columna 'motivo' de la tabla derivacion_tramite.
-  proveido: z.string().min(1, { message: 'El proveído o motivo de la derivación es obligatorio.' }),
+  proveido: z.string().trim().min(5, { message: 'El proveído o sustento de la derivación es obligatorio (mínimo 5 caracteres).' }),
 
   // Enriquecimiento institucional para trámites y despachos (Dirección General, Subdirección y Jefaturas)
   tipo_documento_sustento: TipoDocumentoSustentoEnum.default('PROVEIDO'),
-  numero_documento_sustento: z.string().max(100).optional(),
+  numero_documento_sustento: z.string().trim().max(100).optional(),
+  documento_sustento_id: z.string().uuid({ message: 'El ID del documento de sustento debe ser un UUID válido.' }).optional().nullable(),
+  comunicacion_sustento_id: z.string().uuid({ message: 'El ID de la comunicación de sustento debe ser un UUID válido.' }).optional().nullable(),
+  generar_proveido_automatico: z.boolean().optional().default(false),
+  requiere_conformidad_sustento_fisico: z.boolean().optional().default(false),
+  idempotency_key: z.string().trim().min(6).max(120).optional(),
   prioridad: PrioridadDerivacionEnum.default('NORMAL'),
   plazo_dias: z.number().int().min(1).max(120).optional(),
   instrucciones: z.string().max(1000).optional(),

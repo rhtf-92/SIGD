@@ -235,7 +235,21 @@ export class TesoreriaService {
   }
   async listar(actor:ActorTesoreria,b:z.infer<typeof busquedaSchema>){
     const institucional=actor.permisos.includes('TESORERIA_LEER');if(!institucional&&!actor.ciudadano)fallo('TESORERIA_NO_AUTORIZADO','No tiene acceso a operaciones financieras.',403);
+    const excluirLimpiezaAcademica = process.env.SIGD_ENTORNO_OFICIAL !== 'true';
+    const filtroLimpiezaSql = excluirLimpiezaAcademica
+      ? ` AND NOT EXISTS (
+          SELECT 1 FROM sigd_tes.historial hx
+           WHERE hx.orden_id = o.id AND hx.accion = 'EXCLUIDO_BANDEJA_LIMPIEZA_ACADEMICA'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM sigd_tra.asiento_registro ar_tc
+           WHERE ar_tc.expediente_id = e.expediente_id
+             AND ar_tc.anulado = TRUE
+             AND ar_tc.motivo_anulacion = 'TEST_CLEANUP'
+        )`
+      : '';
     return(await this.repo.pool.query(`SELECT o.*,t.codigo procedimiento,t.denominacion,p.id pago_id,p.estado estado_pago,p.medio,p.entidad,p.referencia,p.fecha_operacion,p.documento_id,persona.id_documento documento_solicitante,
+      COALESCE(pn.nombre_completo, pj.razon_social) nombre_solicitante,
       e.codigo_expediente cut,COALESCE(pa.pagos,'[]'::json) pagos,COALESCE(da.devoluciones,'[]'::json) devoluciones
       FROM sigd_tes.orden_pago o JOIN sigd_doc.tipo_tramite_tupa t USING(tipo_tramite_id)
       LEFT JOIN LATERAL (SELECT px.* FROM sigd_tes.pago px WHERE px.orden_id=o.id ORDER BY px.creado_en DESC,px.id DESC LIMIT 1) p ON TRUE
@@ -243,9 +257,12 @@ export class TesoreriaService {
         FROM sigd_tes.pago px WHERE px.orden_id=o.id) pa ON TRUE
       LEFT JOIN LATERAL (SELECT json_agg(to_jsonb(d)||jsonb_build_object('importe',d.importe::text,'pago_id',d.pago_id) ORDER BY d.creada_en,d.id) devoluciones
         FROM sigd_tes.devolucion d JOIN sigd_tes.pago pd ON pd.id=d.pago_id WHERE pd.orden_id=o.id) da ON TRUE
-      LEFT JOIN sigd_tes.aplicacion_pago a ON a.orden_id=o.id LEFT JOIN sigd_doc.expediente e ON e.expediente_id=a.expediente_id
+      LEFT JOIN sigd_tes.aplicacion_pago a ON a.orden_id=o.id LEFT JOIN sigd_doc.expediente e ON (e.expediente_id=a.expediente_id OR e.expediente_id=o.clave_solicitud)
       JOIN sigd_auth.persona persona ON persona.id_persona=o.persona_id
-      WHERE ($1::boolean OR o.ciudadano_id=$2) AND ($3='' OR o.codigo ILIKE '%'||$3||'%' OR t.codigo ILIKE '%'||$3||'%'
+      LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona=o.persona_id
+      LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona=o.persona_id
+      WHERE ($1::boolean OR o.ciudadano_id=$2)${filtroLimpiezaSql}
+        AND ($3='' OR o.codigo ILIKE '%'||$3||'%' OR t.codigo ILIKE '%'||$3||'%'
         OR EXISTS(SELECT 1 FROM sigd_tes.pago ps WHERE ps.orden_id=o.id AND ps.referencia ILIKE '%'||$3||'%')
         OR e.codigo_expediente ILIKE '%'||$3||'%' OR ($1 AND (persona.id_documento=$3 OR persona.id_documento ILIKE '%'||$3||'%')))
         AND ($4::text IS NULL OR EXISTS(SELECT 1 FROM sigd_tes.pago pf WHERE pf.orden_id=o.id AND pf.estado=$4)
@@ -259,7 +276,7 @@ export class TesoreriaService {
       LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona=o.persona_id
       LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona=o.persona_id
       LEFT JOIN sigd_tes.aplicacion_pago a ON a.orden_id=o.id
-      LEFT JOIN sigd_doc.expediente e ON e.expediente_id=a.expediente_id
+      LEFT JOIN sigd_doc.expediente e ON (e.expediente_id=a.expediente_id OR e.expediente_id=o.clave_solicitud)
       JOIN sigd_doc.tipo_tramite_tupa t ON t.tipo_tramite_id=o.tipo_tramite_id WHERE o.id=$1`,[id])).rows[0];
     if(!orden||(!actor.permisos.includes('TESORERIA_LEER')&&orden.ciudadano_id!==actor.usuario))fallo('NO_ENCONTRADO','No se encontró la operación.',404);
     const devoluciones=(await this.repo.pool.query(`SELECT d.*,e.referencia referencia_ejecucion,e.documento_id constancia_id,

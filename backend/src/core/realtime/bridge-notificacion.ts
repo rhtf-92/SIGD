@@ -1,4 +1,5 @@
 import { Client, type Notification } from 'pg';
+import { crearOpcionesPg } from '../../database.js';
 import type { BusSse } from '../../modules/corelink/sseStream.service.js';
 import { reintentar, esperarConJitter } from '../../utils/backoff.util.js';
 
@@ -57,7 +58,7 @@ export class BridgeNotificacion {
 
     await reintentar(
       async () => {
-        const cliente = new Client({ connectionString: this.databaseUrl });
+        const cliente = new Client(crearOpcionesPg(this.databaseUrl));
         cliente.on('notification', (aviso: Notification) => this.recibir(aviso));
         cliente.on('error', (error: Error) => {
           this.conectado = false;

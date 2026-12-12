@@ -156,6 +156,47 @@ export function useRbacConfig() {
     setError("");
   }, [rolSeleccionado, rolActualObj, permisosOriginalesIds]);
 
+  async function crearRol(nuevo: {
+    codigo: string;
+    nombre: string;
+    descripcion?: string;
+    permisos: string[];
+  }): Promise<RolInstitucional> {
+    if (enviando.current) {
+      throw new Error("Hay otra operación RBAC en curso. Espere un momento.");
+    }
+    enviando.current = true;
+    setGuardando(true);
+    setError("");
+    setMensaje("");
+    try {
+      const respuesta = await apiClient.post<RolInstitucional>("/api/v1/admin/roles", {
+        codigo: nuevo.codigo.trim().toUpperCase(),
+        nombre: nuevo.nombre.trim(),
+        descripcion: nuevo.descripcion?.trim() || undefined,
+        permisos: nuevo.permisos,
+      });
+      const rolCreado = respuesta.data;
+      const { data } = await apiClient.get<ConfiguracionRbac>("/api/v1/admin/roles-permisos");
+      aplicar(data);
+      if (rolCreado?.id) {
+        setRolSeleccionado(rolCreado.id);
+      }
+      setMensaje(`Rol institucional "${rolCreado.nombre}" (${rolCreado.codigo}) creado y persistido en el catálogo RBAC.`);
+      return rolCreado;
+    } catch (e: any) {
+      const mensajeServidor =
+        e?.response?.data?.message ||
+        e?.problemDetails?.detail ||
+        (e instanceof Error ? e.message : "No se pudo crear el rol institucional.");
+      setError(mensajeServidor);
+      throw new Error(mensajeServidor);
+    } finally {
+      enviando.current = false;
+      setGuardando(false);
+    }
+  }
+
   return {
     roles: config.roles,
     catalogoPermisos: config.catalogoPermisos,
@@ -165,6 +206,7 @@ export function useRbacConfig() {
     permisosSeleccionados,
     alternarPermiso,
     guardarPermisos,
+    crearRol,
     descartarCambios,
     hayCambios,
     mensaje,

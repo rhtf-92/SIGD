@@ -15,6 +15,12 @@ vi.mock("../../../src/pages/tramite/VentanillaPresencialPage", () => ({ default:
 vi.mock("../../../src/pages/casilla/CasillaElectronicaPage", () => ({ default: () => <p>Casilla electrónica</p> }));
 vi.mock("../../../src/pages/administracion/AdministracionPage", () => ({ default: () => <p>Panel administracion</p> }));
 vi.mock("../../../src/pages/tesoreria/TesoreriaPage", () => ({ default: () => <p>Panel Tesorería</p> }));
+vi.mock("../../../src/pages/flujos/WorkflowAcademicoPage", () => ({ default: () => <p>Workflow titulación</p> }));
+vi.mock("../../../src/pages/flujos/FlujoValidezLegalPage", () => ({ default: () => <p>Flujo validez legal</p> }));
+vi.mock("../../../src/pages/flujos/VisorCvdPage", () => ({ default: () => <p>Visor CVD interno</p> }));
+vi.mock("../../../src/pages/tramite/MisExpedientesPage", () => ({ default: () => <p>Mis expedientes</p> }));
+vi.mock("../../../src/pages/tramite/ConsultaPublicaPage", () => ({ default: () => <p>Consulta pública</p> }));
+vi.mock("../../../src/pages/validador/ValidadorPublicoCvdPage", () => ({ default: () => <p>Validador público CVD</p> }));
 
 function Ubicacion() {
   const location = useLocation();
@@ -122,10 +128,11 @@ describe("Matriz de Guardias de Rutas y Autorización por Rol (ENT-M05-01 / AppR
   });
 
   describe("Rol CIUDADANO", () => {
-    it("accede a /casilla y es rechazado de rutas internas de gestión", () => {
+    it("es rechazado de /casilla sin vínculo institucional verificado (IMP-01A.4)", () => {
       sesion("CIUDADANO");
       montar("/casilla");
-      expect(screen.getByText("Casilla electrónica")).toBeInTheDocument();
+      expect(screen.getByText("Acceso denegado")).toBeInTheDocument();
+      expect(screen.getByTestId("ruta-actual")).toHaveTextContent(/^\/acceso-denegado$/);
     });
 
     it.each([
@@ -143,23 +150,17 @@ describe("Matriz de Guardias de Rutas y Autorización por Rol (ENT-M05-01 / AppR
   });
 
   describe("Acceso a M10 Tesorería", () => {
-    it.each(["ADMINISTRADOR", "SUPER_ADMIN", "TESORERO", "CIUDADANO"])("permite la ruta autorizada a %s", (rol) => {
+    it.each(["TESORERO", "CIUDADANO"])("permite la ruta autorizada a %s", (rol) => {
       sesion(rol);
       montar("/tesoreria");
       expect(screen.getByText("Panel Tesorería")).toBeInTheDocument();
     });
 
-    it("deniega el acceso directo a un trabajador sin autorización M10", () => {
-      sesion("MESA_PARTES");
+    it.each(["MESA_PARTES", "ADMINISTRADOR", "SUPER_ADMIN"])("deniega el acceso operativo a %s en M10", (rol) => {
+      sesion(rol, [{ codigo: "ADMIN_USUARIOS", ambito: "GLOBAL", areaId: null }]);
       montar("/tesoreria");
       expect(screen.getByText("Acceso denegado")).toBeInTheDocument();
     });
-  });
-
-  it("permite la ruta M10 al usuario con facultad global de administrador", () => {
-    sesion("MESA_PARTES", [{ codigo: "ADMIN_USUARIOS", ambito: "GLOBAL", areaId: null }]);
-    montar("/tesoreria");
-    expect(screen.getByText("Panel Tesorería")).toBeInTheDocument();
   });
 
   describe("Rol MESA_PARTES", () => {
@@ -256,19 +257,60 @@ describe("Matriz de Guardias de Rutas y Autorización por Rol (ENT-M05-01 / AppR
       expect(screen.getByText("Panel administracion")).toBeInTheDocument();
     });
 
-    it("accede a Ventanilla Presencial como administrador general", () => {
+    it.each([
+      "/tramite/ventanilla-presencial",
+      "/ventanilla",
+      "/flujos/proyector-resoluciones",
+      "/flujo-validez-legal/firma",
+      "/flujo-validez-legal",
+      "/flujo-validez-legal/visor-cvd",
+      "/flujos/titulacion",
+      "/expedientes",
+      "/tesoreria",
+      "/mis-expedientes",
+    ])("retira acceso a ADMINISTRADOR en ruta operativa %s", (ruta) => {
       sesion("ADMINISTRADOR", [{ codigo: "ADMIN_USUARIOS", ambito: "GLOBAL", areaId: null }]);
-      montar("/tramite/ventanilla-presencial");
-      expect(screen.getByText("Ventanilla presencial")).toBeInTheDocument();
+      montar(ruta);
+      expect(screen.getByText("Acceso denegado")).toBeInTheDocument();
+    });
+  });
+
+  describe("Bloqueo explícito de flujos protegidos y anti-tampering de localStorage", () => {
+    it.each([
+      "/flujos/titulacion",
+      "/flujo-validez-legal",
+      "/flujo-validez-legal/visor-cvd",
+      "/mis-expedientes",
+    ])("rechaza acceso sin sesión en %s", (ruta) => {
+      montar(ruta);
+      expect(screen.getByText("Login requerido")).toBeInTheDocument();
     });
 
-    it("accede a firma y bandeja", () => {
-      sesion("ADMINISTRADOR", [{ codigo: "ADMIN_USUARIOS", ambito: "GLOBAL", areaId: null }]);
-      montar("/flujo-validez-legal/firma");
-      expect(screen.getByText("Pasarela firma digital")).toBeInTheDocument();
+    it.each([
+      "/flujos/titulacion",
+      "/flujo-validez-legal",
+      "/flujo-validez-legal/visor-cvd",
+    ])("rechaza a CIUDADANO en flujo interno %s", (ruta) => {
+      sesion("CIUDADANO");
+      montar(ruta);
+      expect(screen.getByText("Acceso denegado")).toBeInTheDocument();
+    });
 
-      montar("/expedientes");
-      expect(screen.getByText("Bandeja expedientes")).toBeInTheDocument();
+    it("rechaza escalación manipulada en localStorage sin sesión verificada por /auth/me", () => {
+      localStorage.setItem("sigd_token", "jwt-ciudadano");
+      localStorage.setItem("sigd_rol", "ADMINISTRADOR");
+      localStorage.setItem("sigd_roles", JSON.stringify(["ADMINISTRADOR", "DIRECTOR"]));
+      localStorage.setItem("sigd_facultades", JSON.stringify([{ codigo: "ADMIN_USUARIOS", ambito: "GLOBAL", areaId: null }]));
+      montar("/administracion");
+      expect(screen.queryByText("Panel administracion")).not.toBeInTheDocument();
+      expect(screen.getByText("Login requerido")).toBeInTheDocument();
+    });
+
+    it("mantiene públicas únicamente las rutas ciudadanas de consulta pública y validador público de CVD", () => {
+      montar("/consulta");
+      expect(screen.getByText("Consulta pública")).toBeInTheDocument();
+      montar("/validador-cvd");
+      expect(screen.getByText("Validador público CVD")).toBeInTheDocument();
     });
   });
 

@@ -1,8 +1,11 @@
 import { useState } from "react";
 import AdminPageHeader from "../../components/administracion/AdminPageHeader";
 import OrganigramaTreeView from "../../components/administracion/OrganigramaTreeView";
+import DetalleAreaModal from "../../components/administracion/DetalleAreaModal";
+import ResponsablesEncargaturasModal from "../../components/administracion/ResponsablesEncargaturasModal";
 import { useTablasMaestras } from "../../hooks/useTablasMaestras";
 import { useAuthStore } from "../../stores/authStore";
+import type { AreaOrganica, ProgramaEstudioMaestro } from "../../types/tablasMaestras";
 
 export default function TablasMaestrasPage() {
   const usuario = useAuthStore((s) => s.usuario);
@@ -15,6 +18,17 @@ export default function TablasMaestrasPage() {
     tipos,
     registros,
     areasOrganicas,
+    cargandoAreas,
+    errorAreas,
+    refrescarAreas,
+    crearAreaReal,
+    actualizarAreaReal,
+    programasEstudio,
+    cargandoProgramas,
+    errorProgramas,
+    crearProgramaEstudio,
+    actualizarProgramaEstudio,
+    agregarAliasHistoricoPrograma,
     tipoActivo,
     cambiarTipo,
     busqueda,
@@ -47,6 +61,14 @@ export default function TablasMaestrasPage() {
     publicarVersionTupa,
   } = useTablasMaestras();
 
+  const [errorAccion, setErrorAccion] = useState("");
+  const [areaPadreSeleccionada, setAreaPadreSeleccionada] = useState("");
+  const [areaGestionResponsable, setAreaGestionResponsable] = useState<AreaOrganica | null>(null);
+  const [areaDetalleTarget, setAreaDetalleTarget] = useState<AreaOrganica | null>(null);
+  const [aliasProgramaTarget, setAliasProgramaTarget] = useState<ProgramaEstudioMaestro | null>(null);
+  const [aliasCodigoHist, setAliasCodigoHist] = useState("");
+  const [aliasNombreHist, setAliasNombreHist] = useState("");
+
   const [modalCrearBorrador, setModalCrearBorrador] = useState(false);
   const [nuevoCodigoVersion, setNuevoCodigoVersion] = useState("");
   const [nuevaDenominacion, setNuevaDenominacion] = useState("");
@@ -62,8 +84,24 @@ export default function TablasMaestrasPage() {
   const [editAutoridadResol, setEditAutoridadResol] = useState("");
 
   const esModoTupa = tipoActivo === "Catálogo TUPA (Versiones y Requisitos)";
+  const esModoAreas = tipoActivo === "Áreas";
+  const esModoProgramas = tipoActivo === "Programas de Estudio";
   const versionActualObj = versionesTupa.find((v) => v.codigoVersion === versionSeleccionada);
   const esVersionBorrador = versionActualObj?.estado === "BORRADOR" || versionSeleccionada.includes("BORRADOR") || versionSeleccionada.includes("DRAFT");
+
+  const areasFiltradas = areasOrganicas.filter((a) => {
+    const q = busqueda.trim().toLowerCase();
+    return !q || a.codigo.toLowerCase().includes(q) || a.nombre.toLowerCase().includes(q) || a.ruta.toLowerCase().includes(q);
+  });
+
+  const programasFiltrados = programasEstudio.filter((p) => {
+    const q = busqueda.trim().toLowerCase();
+    if (!q) return true;
+    const enHist = p.denominacionesHistoricas.some(
+      (h) => h.nombreHistorico.toLowerCase().includes(q) || (h.codigoHistorico ?? "").toLowerCase().includes(q)
+    );
+    return p.codigo.toLowerCase().includes(q) || p.nombre.toLowerCase().includes(q) || enHist;
+  });
 
   return (
     <main className="min-h-screen bg-slate-100 text-slate-900">
@@ -74,8 +112,13 @@ export default function TablasMaestrasPage() {
 
       <section className="mx-auto max-w-7xl px-6 py-8">
         {mensaje && (
-          <div className="mb-5 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+          <div className="mb-5 rounded-lg border border-slate-300 bg-slate-50 px-4 py-3 text-sm text-slate-800">
             {mensaje}
+          </div>
+        )}
+        {errorAccion && (
+          <div className="mb-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            {errorAccion}
           </div>
         )}
 
@@ -84,10 +127,13 @@ export default function TablasMaestrasPage() {
             <button
               key={tipo}
               type="button"
-              onClick={() => cambiarTipo(tipo)}
+              onClick={() => {
+                setErrorAccion("");
+                cambiarTipo(tipo);
+              }}
               className={`rounded-lg px-4 py-2 text-sm font-semibold transition cursor-pointer ${
                 tipoActivo === tipo
-                  ? "bg-blue-700 text-white shadow-sm"
+                  ? "bg-[#004D9E] text-white shadow-sm"
                   : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
               }`}
             >
@@ -96,20 +142,503 @@ export default function TablasMaestrasPage() {
           ))}
         </div>
 
-        {tipoActivo === "Áreas" && (
-          <section className="mb-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h2 className="text-lg font-bold">Organigrama institucional</h2>
-            <p className="mt-1 text-sm text-slate-500">
-              Jerarquía bajo el modelo Materialized Path (formato{" "}
-              <code className="rounded bg-slate-100 px-1 font-mono text-xs">
-                01.03.02
-              </code>
-              ).
-            </p>
-            <div className="mt-4">
-              <OrganigramaTreeView areas={areasOrganicas} />
-            </div>
-          </section>
+        {esModoAreas && (
+          <div className="space-y-6">
+            <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+              <h2 className="text-lg font-bold">Organigrama institucional</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Árbol jerárquico real persistido en PostgreSQL (modelo{" "}
+                <code className="rounded bg-slate-100 px-1 font-mono text-xs">ltree</code>).
+              </p>
+              {errorAreas && (
+                <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  Error al consultar organigrama en PostgreSQL: {errorAreas}
+                </div>
+              )}
+              <div className="mt-4">
+                {cargandoAreas ? (
+                  <p className="text-sm text-slate-500">Cargando unidades orgánicas desde PostgreSQL...</p>
+                ) : (
+                  <OrganigramaTreeView areas={areasOrganicas} onVerDetalle={setAreaDetalleTarget} />
+                )}
+              </div>
+            </section>
+
+            <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+                <div className="w-full md:max-w-xl">
+                  <label className="mb-2 block text-sm font-semibold">Buscar unidad orgánica</label>
+                  <input
+                    value={busqueda}
+                    onChange={(event) => setBusqueda(event.target.value)}
+                    placeholder="Sigla, nombre o ruta"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-blue-600"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorAccion("");
+                    setMostrarFormulario((actual) => !actual);
+                  }}
+                  className="rounded-lg bg-[#004D9E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#003B7A] cursor-pointer"
+                >
+                  + Nueva área
+                </button>
+              </div>
+
+              {mostrarFormulario && (
+                <div className="mt-5 grid gap-4 border-t border-slate-200 pt-5 md:grid-cols-3">
+                  <div>
+                    <label className="mb-1.5 block text-sm font-semibold">Sigla / Código</label>
+                    <input
+                      value={codigo}
+                      onChange={(event) => setCodigo(event.target.value)}
+                      placeholder="Ej. UA"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-sm font-semibold">Nombre de unidad</label>
+                    <input
+                      value={nombre}
+                      onChange={(event) => setNombre(event.target.value)}
+                      placeholder="Nombre institucional"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-sm font-semibold">Unidad padre</label>
+                    <select
+                      value={areaPadreSeleccionada}
+                      onChange={(event) => setAreaPadreSeleccionada(event.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"
+                    >
+                      <option value="">Nivel raíz (sin padre)</option>
+                      {areasOrganicas.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.codigo} — {a.nombre}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex gap-3 md:col-span-3 md:justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setMostrarFormulario(false)}
+                      className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold hover:bg-slate-100"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setErrorAccion("");
+                        try {
+                          await crearAreaReal({
+                            sigla: codigo.trim().toUpperCase(),
+                            nombre: nombre.trim(),
+                            padre_id: areaPadreSeleccionada || null,
+                          });
+                          setCodigo("");
+                          setNombre("");
+                          setAreaPadreSeleccionada("");
+                          setMostrarFormulario(false);
+                        } catch (err: any) {
+                          setErrorAccion(err?.response?.data?.message || err?.message || "No se pudo registrar el área.");
+                        }
+                      }}
+                      className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
+                    >
+                      Guardar área en BD
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+
+            <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+              <div className="border-b border-slate-200 px-6 py-4">
+                <h2 className="font-bold">Unidades Orgánicas ({areasFiltradas.length})</h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  Operaciones directas sobre PostgreSQL (<code className="font-mono">sigd_org.area</code>). No se permite eliminación física.
+                </p>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[780px] text-left">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-6 py-3">Código</th>
+                      <th className="px-6 py-3">Nombre</th>
+                      <th className="px-6 py-3">Programa / Responsable</th>
+                      <th className="px-6 py-3">Ruta ltree</th>
+                      <th className="px-6 py-3">Estado</th>
+                      <th className="px-6 py-3">Acción</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {areasFiltradas.map((area) => (
+                      <tr key={area.id} className="hover:bg-slate-50">
+                        <td className="px-6 py-4 text-sm font-mono font-semibold">{area.codigo}</td>
+                        <td className="px-6 py-4 text-sm">{area.nombre}</td>
+                        <td className="px-6 py-4 text-xs space-y-1">
+                          {area.programaCodigo && (
+                            <div className="font-semibold text-indigo-800">
+                              {area.programaCodigo} — {area.programaNombre}
+                            </div>
+                          )}
+                          {area.responsables && area.responsables.length > 0 ? (
+                            <div className="font-medium text-emerald-800">
+                              {area.responsables.map((r) => `${r.nombreCompleto} (${r.cargo})`).join(", ")}
+                            </div>
+                          ) : (
+                            <div className="text-amber-800 font-medium">Área sin responsable designado</div>
+                          )}
+                          {(area.personalAsignadoCount ?? 0) > 0 && (
+                            <div className="text-[11px] text-slate-500">
+                              Personal asignado en área: {area.personalAsignadoCount}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-6 py-4 text-xs font-mono text-slate-600">{area.ruta}</td>
+                        <td className="px-6 py-4">
+                          <span
+                            className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                              area.estado === "Activo" ? "border border-slate-300 bg-slate-100 text-slate-800" : "bg-slate-200 text-slate-600"
+                            }`}
+                          >
+                            {area.estado}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4">
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setAreaDetalleTarget(area)}
+                              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer"
+                            >
+                              Ver detalle
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setAreaGestionResponsable(area)}
+                              className="rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
+                            >
+                              Responsable / Encargatura
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setErrorAccion("");
+                                try {
+                                  await actualizarAreaReal(area.id, { vigente: area.estado !== "Activo" });
+                                } catch (err: any) {
+                                  setErrorAccion(err?.response?.data?.message || err?.message || "Error al actualizar vigencia del área.");
+                                }
+                              }}
+                              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
+                            >
+                              {area.estado === "Activo" ? "Inactivar" : "Activar"}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+            {areaGestionResponsable && (
+              <ResponsablesEncargaturasModal
+                area={areaGestionResponsable}
+                onClose={() => setAreaGestionResponsable(null)}
+                onChanged={refrescarAreas}
+              />
+            )}
+            {areaDetalleTarget && (
+              <DetalleAreaModal
+                area={areaDetalleTarget}
+                onClose={() => setAreaDetalleTarget(null)}
+                onAbrirResponsables={setAreaGestionResponsable}
+              />
+            )}
+          </div>
+        )}
+
+        {esModoProgramas && (
+          <div className="space-y-6">
+            <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+                <div className="w-full md:max-w-xl">
+                  <label className="mb-2 block text-sm font-semibold">Buscar programa o denominación histórica</label>
+                  <input
+                    value={busqueda}
+                    onChange={(event) => setBusqueda(event.target.value)}
+                    placeholder="Código, denominación actual o histórica (ej. DSI, Computación, ADE)"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-blue-600"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorAccion("");
+                    setMostrarFormulario((actual) => !actual);
+                  }}
+                  className="rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
+                >
+                  + Nuevo programa
+                </button>
+              </div>
+
+              {errorProgramas && (
+                <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  Error al consultar programas en PostgreSQL: {errorProgramas}
+                </div>
+              )}
+
+              {mostrarFormulario && (
+                <div className="mt-5 grid gap-4 border-t border-slate-200 pt-5 md:grid-cols-3">
+                  <div>
+                    <label className="mb-1.5 block text-sm font-semibold">Código técnico</label>
+                    <input
+                      value={codigo}
+                      onChange={(event) => setCodigo(event.target.value)}
+                      placeholder="Ej. DSI"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-mono uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-sm font-semibold">Denominación vigente</label>
+                    <input
+                      value={nombre}
+                      onChange={(event) => setNombre(event.target.value)}
+                      placeholder="Nombre del programa de estudio"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-sm font-semibold">Descripción</label>
+                    <input
+                      value={detalle}
+                      onChange={(event) => setDetalle(event.target.value)}
+                      placeholder="Alcance o descripción"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div className="flex gap-3 md:col-span-3 md:justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setMostrarFormulario(false)}
+                      className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold hover:bg-slate-100"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setErrorAccion("");
+                        try {
+                          await crearProgramaEstudio({
+                            codigo: codigo.trim().toUpperCase(),
+                            nombre: nombre.trim(),
+                            descripcion: detalle.trim() || null,
+                          });
+                          setCodigo("");
+                          setNombre("");
+                          setDetalle("");
+                          setMostrarFormulario(false);
+                        } catch (err: any) {
+                          setErrorAccion(err?.response?.data?.message || err?.message || "No se pudo registrar el programa.");
+                        }
+                      }}
+                      className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
+                    >
+                      Guardar programa
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+
+            <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+              <div className="border-b border-slate-200 px-6 py-4">
+                <h2 className="font-bold">Programas de Estudio ({programasFiltrados.length})</h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  Catálogo persistido en <code className="font-mono">sigd_org.programa_estudio</code> con preservación de denominaciones históricas.
+                </p>
+              </div>
+              {cargandoProgramas ? (
+                <p className="p-6 text-sm text-slate-500">Cargando catálogo de programas desde PostgreSQL...</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[840px] text-left">
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="px-6 py-3">Código</th>
+                        <th className="px-6 py-3">Denominación</th>
+                        <th className="px-6 py-3">Coordinación / Responsable</th>
+                        <th className="px-6 py-3">Denominaciones históricas</th>
+                        <th className="px-6 py-3">Vigencia</th>
+                        <th className="px-6 py-3">Acciones</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {programasFiltrados.map((prog) => (
+                        <tr key={prog.programaId} className="hover:bg-slate-50">
+                          <td className="px-6 py-4 text-sm font-mono font-bold text-blue-800">{prog.codigo}</td>
+                          <td className="px-6 py-4 text-sm font-semibold">
+                            <div>{prog.nombre}</div>
+                            {prog.descripcion && <div className="text-xs font-normal text-slate-500">{prog.descripcion}</div>}
+                          </td>
+                          <td className="px-6 py-4 text-xs space-y-1">
+                            {prog.areaCoordinacion ? (
+                              <div className="font-semibold text-indigo-800">
+                                {prog.areaCoordinacion.codigo} — {prog.areaCoordinacion.nombre}
+                              </div>
+                            ) : (
+                              <div className="text-slate-400">Sin coordinación vinculada</div>
+                            )}
+                            {prog.responsableVigente ? (
+                              <div className="font-medium text-emerald-800">
+                                {prog.responsableVigente.nombreCompleto} ({prog.responsableVigente.cargo})
+                              </div>
+                            ) : (
+                              <div className="text-amber-800">Área sin responsable designado</div>
+                            )}
+                            <div className="text-[11px] text-slate-500">
+                              Personal asignado: {prog.personalAsignadoCount ?? 0}
+                            </div>
+                          </td>
+                          <td className="px-6 py-4 text-xs">
+                            {prog.denominacionesHistoricas.length === 0 ? (
+                              <span className="text-slate-400">Sin alias históricos</span>
+                            ) : (
+                              <div className="flex flex-wrap gap-1.5">
+                                {prog.denominacionesHistoricas.map((h) => (
+                                  <span
+                                    key={h.denominacionHistoricaId}
+                                    className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 font-medium text-amber-900"
+                                  >
+                                    {h.nombreHistorico}
+                                    {h.codigoHistorico ? ` (${h.codigoHistorico})` : ""}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-6 py-4">
+                            <span
+                              className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                                prog.vigente ? "border border-slate-300 bg-slate-100 text-slate-800" : "bg-slate-200 text-slate-600"
+                              }`}
+                            >
+                              {prog.vigente ? "Vigente" : "Inactivo"}
+                            </span>
+                          </td>
+                          <td className="px-6 py-4">
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setErrorAccion("");
+                                  try {
+                                    await actualizarProgramaEstudio(prog.programaId, { vigente: !prog.vigente });
+                                  } catch (err: any) {
+                                    setErrorAccion(err?.response?.data?.message || err?.message || "No se pudo actualizar la vigencia.");
+                                  }
+                                }}
+                                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold hover:bg-slate-100"
+                              >
+                                {prog.vigente ? "Inactivar" : "Activar"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAliasCodigoHist("");
+                                  setAliasNombreHist("");
+                                  setAliasProgramaTarget(prog);
+                                }}
+                                className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                              >
+                                + Alias histórico
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {aliasProgramaTarget && (
+              <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+                <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-2xl space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                    <h3 className="text-base font-bold text-slate-900">
+                      Agregar denominación histórica — {aliasProgramaTarget.codigo}
+                    </h3>
+                    <button type="button" onClick={() => setAliasProgramaTarget(null)} className="text-slate-400 hover:text-slate-700">
+                      ✕
+                    </button>
+                  </div>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setErrorAccion("");
+                      try {
+                        await agregarAliasHistoricoPrograma(aliasProgramaTarget.programaId, {
+                          codigoHistorico: aliasCodigoHist.trim() ? aliasCodigoHist.trim().toUpperCase() : null,
+                          nombreHistorico: aliasNombreHist.trim(),
+                        });
+                        setAliasProgramaTarget(null);
+                      } catch (err: any) {
+                        setErrorAccion(err?.response?.data?.message || err?.message || "No se pudo registrar el alias histórico.");
+                      }
+                    }}
+                    className="space-y-3 text-xs"
+                  >
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Denominación histórica:</label>
+                      <input
+                        value={aliasNombreHist}
+                        onChange={(e) => setAliasNombreHist(e.target.value)}
+                        required
+                        minLength={3}
+                        placeholder="Ej. Secretariado Ejecutivo"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Código histórico (opcional):</label>
+                      <input
+                        value={aliasCodigoHist}
+                        onChange={(e) => setAliasCodigoHist(e.target.value)}
+                        placeholder="Ej. ADE"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono uppercase"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => setAliasProgramaTarget(null)}
+                        className="rounded-lg border border-slate-300 px-4 py-2 font-bold text-slate-700"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-blue-700 px-4 py-2 font-bold text-white hover:bg-blue-800"
+                      >
+                        Registrar alias
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            )}
+          </div>
         )}
 
         {/* ============================================================ */}
@@ -161,7 +690,7 @@ export default function TablasMaestrasPage() {
                           setErrorPublicar("");
                           setModalPublicar(true);
                         }}
-                        className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 transition cursor-pointer"
+                        className="rounded-lg bg-[#004D9E] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#003B7A] transition cursor-pointer"
                       >
                         Publicar Versión Oficial
                       </button>
@@ -172,22 +701,22 @@ export default function TablasMaestrasPage() {
 
               {/* Tarjeta de Certificación y Auditoría de los 197 Expedientes */}
               {auditoriaTupa && (
-                <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs space-y-1.5">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-emerald-950 flex items-center gap-1.5">
-                      <svg className="w-4 h-4 text-emerald-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <span className="font-bold text-slate-900 flex items-center gap-1.5">
+                      <svg className="w-4 h-4 text-[#004D9E]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                       </svg>
                       Auditoría de Integridad: {auditoriaTupa.estadoIntegridad}
                     </span>
-                    <span className="rounded bg-emerald-100 px-2 py-0.5 font-bold text-emerald-800 text-[11px]">
+                    <span className="rounded bg-slate-200 px-2 py-0.5 font-semibold text-slate-800 text-[11px]">
                       0 reasignaciones arbitrarias • 0 costos alterados
                     </span>
                   </div>
-                  <p className="text-emerald-900 text-[11px] leading-relaxed">
+                  <p className="text-slate-700 text-[11px] leading-relaxed">
                     {auditoriaTupa.detalle}
                   </p>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-[11px] text-emerald-900">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-[11px] text-slate-800">
                     <div>Doc: <strong>{auditoriaTupa.totalExpedientesDoc}</strong> expedientes</div>
                     <div>TUPA 2026: <strong>{auditoriaTupa.expedientesTupaVigente2026}</strong></div>
                     <div>Históricos: <strong>{auditoriaTupa.expedientesAuditoriaHistoricaPre2026}</strong></div>
@@ -204,7 +733,7 @@ export default function TablasMaestrasPage() {
                     onClick={() => setFiltroValidacion("TODOS")}
                     className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                       filtroValidacion === "TODOS"
-                        ? "bg-slate-900 text-white"
+                        ? "bg-[#004D9E] text-white"
                         : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                     }`}
                   >
@@ -215,8 +744,8 @@ export default function TablasMaestrasPage() {
                     onClick={() => setFiltroValidacion("VALIDADOS")}
                     className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                       filtroValidacion === "VALIDADOS"
-                        ? "bg-emerald-700 text-white"
-                        : "border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                        ? "bg-[#004D9E] text-white"
+                        : "border border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
                     }`}
                   >
                     Validados oficial (36)
@@ -226,8 +755,8 @@ export default function TablasMaestrasPage() {
                     onClick={() => setFiltroValidacion("PENDIENTES")}
                     className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                       filtroValidacion === "PENDIENTES"
-                        ? "bg-amber-700 text-white"
-                        : "border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                        ? "bg-[#004D9E] text-white"
+                        : "border border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
                     }`}
                   >
                     Pendientes de validación institucional (36)
@@ -276,7 +805,7 @@ export default function TablasMaestrasPage() {
                     {tramitesTupa.map((t) => (
                       <tr key={t.codigoInterno} className="hover:bg-slate-50/80 transition">
                         <td className="px-4 py-3 font-mono font-bold text-blue-900 whitespace-nowrap">
-                          {t.numeroVisible} — {t.codigoVisible}
+                          {t.codigoInterno} <span className="text-[10px] font-normal text-slate-500">(Ítem {t.numeroVisible})</span>
                         </td>
                         <td className="px-4 py-3 font-medium text-slate-900 max-w-xs">
                           <p className="truncate font-semibold">{t.nombre}</p>
@@ -334,7 +863,7 @@ export default function TablasMaestrasPage() {
                   <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
                     <div>
                       <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 font-mono">
-                        {tramiteModalDetalle.numeroVisible} — {tramiteModalDetalle.codigoVisible}
+                        {tramiteModalDetalle.codigoInterno} · Ítem TUPA {tramiteModalDetalle.numeroVisible}
                       </span>
                       <h3 id="modal-tramite-title" className="text-base font-bold text-slate-900">
                         {tramiteModalDetalle.nombre}
@@ -702,7 +1231,7 @@ export default function TablasMaestrasPage() {
                       </button>
                       <button
                         type="submit"
-                        className="rounded-lg bg-emerald-700 px-4 py-2 font-bold text-white hover:bg-emerald-800 cursor-pointer"
+                        className="rounded-lg bg-[#004D9E] px-4 py-2 font-bold text-white hover:bg-[#003B7A] cursor-pointer"
                       >
                         Confirmar y Publicar
                       </button>
@@ -712,7 +1241,7 @@ export default function TablasMaestrasPage() {
               </div>
             )}
           </div>
-        ) : (
+        ) : (!esModoAreas && !esModoProgramas) ? (
           /* ============================================================ */
           /* MODO ESTÁNDAR: SEDES, ÁREAS, TIPOS DOCUMENTALES               */
           /* ============================================================ */
@@ -734,7 +1263,7 @@ export default function TablasMaestrasPage() {
                 <button
                   type="button"
                   onClick={() => setMostrarFormulario((actual) => !actual)}
-                  className="rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
+                  className="rounded-lg bg-[#004D9E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#003B7A] cursor-pointer"
                 >
                   + Nuevo registro
                 </button>
@@ -781,7 +1310,7 @@ export default function TablasMaestrasPage() {
                     <button
                       type="button"
                       onClick={crearRegistro}
-                      className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
+                      className="rounded-lg bg-[#004D9E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#003B7A] cursor-pointer"
                     >
                       Guardar registro
                     </button>
@@ -824,8 +1353,8 @@ export default function TablasMaestrasPage() {
                           <span
                             className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
                               registro.estado === "Activo"
-                                ? "bg-emerald-100 text-emerald-700"
-                                : "bg-slate-200 text-slate-700"
+                                ? "border border-slate-300 bg-slate-100 text-slate-800"
+                                : "bg-slate-200 text-slate-600"
                             }`}
                           >
                             {registro.estado}
@@ -850,7 +1379,7 @@ export default function TablasMaestrasPage() {
               </div>
             </section>
           </>
-        )}
+        ) : null}
       </section>
     </main>
   );

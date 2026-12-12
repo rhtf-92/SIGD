@@ -35,9 +35,17 @@ export interface OpcionesTipograficas {
   estilo?: EstiloFuente;
 }
 
+export interface TramoTextoPdf {
+  texto: string;
+  estilo: EstiloFuente;
+  subrayado?: boolean;
+}
+
 export interface BloqueParrafo extends OpcionesTipograficas {
   tipo: "parrafo";
   texto: string;
+  /** Tramos enriquecidos opcionales (negrita, cursiva, subrayado inline). */
+  tramos?: readonly TramoTextoPdf[];
 }
 
 export interface BloqueEncabezado {
@@ -121,6 +129,30 @@ export interface MembreteInstitucional {
   correlativo?: string;
   /** Texto breve que se repite en las hojas de continuacion. */
   sigla?: string;
+  /** Nota técnica / normativa opcional en pie de página. */
+  pieNota?: string;
+  /** Insignia / logo PNG institucional opcional incrustado en el membrete. */
+  logoPngBytes?: Uint8Array;
+  /** Estilo de encabezado: centrado institucional (predeterminado con insignia) o compacto estándar. */
+  estiloEncabezado?: 'ESTANDAR' | 'CENTRADO_INSTITUCIONAL';
+  /** Indicación discreta de carácter académico o subtítulo de cabecera. */
+  subtituloAcademico?: string;
+  /** Modalidad técnica de demostración aislada (sin validez legal). */
+  esModoDemoDnie?: boolean;
+  etiquetaDemostracion?: string;
+  /** Bloque opcional de verificación pública QR + CVD impreso al cierre de la última hoja antes de la firma. */
+  verificacionCvd?: {
+    cvd: string;
+    urlPublica: string;
+    qrPngBytes: Uint8Array;
+  };
+}
+
+export interface MargenesDocumentoMm {
+  superior?: number;
+  inferior?: number;
+  izquierdo?: number;
+  derecho?: number;
 }
 
 /** Contenido completo de una resolucion directional. */

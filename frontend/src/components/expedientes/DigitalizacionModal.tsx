@@ -4,6 +4,7 @@ import FileUploadDropzone from "../common/FileUploadDropzone";
 import type { UploadedFile, UploadStatus } from "../../hooks/usePresignedUpload";
 import {
   adjuntarDocumentoDigitalizado,
+  type CategoriaDocumentoFisicoUI,
   type DigitalizacionResponse,
 } from "../../api/digitalizacionApi";
 import type {
@@ -17,6 +18,12 @@ export interface DigitalizacionModalProps {
   abierto: boolean;
   onCerrar: () => void;
   onExito?: (resultado: DigitalizacionResponse) => void;
+  defaultCategoriaFisica?: CategoriaDocumentoFisicoUI;
+  defaultContieneFirmaManuscrita?: boolean;
+  defaultEsSustentoObligatorio?: boolean;
+  documentoSubsanacionDeId?: string | null;
+  tituloPersonalizado?: string;
+  procedenciaPorDefecto?: string;
 }
 
 export default function DigitalizacionModal({
@@ -24,6 +31,12 @@ export default function DigitalizacionModal({
   abierto,
   onCerrar,
   onExito,
+  defaultCategoriaFisica,
+  defaultContieneFirmaManuscrita,
+  defaultEsSustentoObligatorio,
+  documentoSubsanacionDeId,
+  tituloPersonalizado,
+  procedenciaPorDefecto,
 }: DigitalizacionModalProps) {
   if (!abierto) return null;
   return (
@@ -31,6 +44,12 @@ export default function DigitalizacionModal({
       expediente={expediente}
       onCerrar={onCerrar}
       onExito={onExito}
+      defaultCategoriaFisica={defaultCategoriaFisica}
+      defaultContieneFirmaManuscrita={defaultContieneFirmaManuscrita}
+      defaultEsSustentoObligatorio={defaultEsSustentoObligatorio}
+      documentoSubsanacionDeId={documentoSubsanacionDeId}
+      tituloPersonalizado={tituloPersonalizado}
+      procedenciaPorDefecto={procedenciaPorDefecto}
     />
   );
 }
@@ -39,6 +58,12 @@ function FormularioDigitalizacion({
   expediente,
   onCerrar,
   onExito,
+  defaultCategoriaFisica = "DOCUMENTO_FIRMADO_SELLADO",
+  defaultContieneFirmaManuscrita = true,
+  defaultEsSustentoObligatorio = false,
+  documentoSubsanacionDeId = null,
+  tituloPersonalizado,
+  procedenciaPorDefecto = "",
 }: Omit<DigitalizacionModalProps, "abierto">) {
   const id = useId();
   const queryClient = useQueryClient();
@@ -50,6 +75,10 @@ function FormularioDigitalizacion({
   const asunto = expediente.asunto;
 
   const [folios, setFolios] = useState<number>(1);
+  const [categoriaFisica, setCategoriaFisica] = useState<CategoriaDocumentoFisicoUI>(defaultCategoriaFisica);
+  const [procedencia, setProcedencia] = useState<string>(procedenciaPorDefecto);
+  const [contieneFirmaManuscritaFisica, setContieneFirmaManuscritaFisica] = useState<boolean>(defaultContieneFirmaManuscrita);
+  const [esSustentoObligatorio, setEsSustentoObligatorio] = useState<boolean>(defaultEsSustentoObligatorio);
   const [uploadedFile, setUploadedFile] = useState<UploadedFile | null>(null);
   const [uploadStatus, setUploadStatus] = useState<UploadStatus>("idle");
   const [procesando, setProcesando] = useState(false);
@@ -78,14 +107,22 @@ function FormularioDigitalizacion({
         sha256Hash: uploadedFile.sha256,
         storagePath: uploadedFile.s3Key,
         folios,
+        modalidadOrigen: "FISICO_DIGITALIZADO",
+        categoriaFisica,
+        procedencia: procedencia.trim() || "Documento físico escaneado e incorporado en dependencia",
+        contieneFirmaManuscritaFisica,
+        esSustentoObligatorio,
+        ...(documentoSubsanacionDeId ? { documentoSubsanacionDeId } : {}),
       });
 
       setResultadoExitoso(res);
 
       // Invalidar caché del expediente para refrescar Visor y Secciones
-      await queryClient.invalidateQueries({
-        queryKey: ["expediente", idExpediente],
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["expediente", idExpediente] }),
+        queryClient.invalidateQueries({ queryKey: ["docucore-expediente-digitalizados", idExpediente] }),
+        queryClient.invalidateQueries({ queryKey: ["certificado-estudios", idExpediente] }),
+      ]);
 
       onExito?.(res);
     } catch (err: unknown) {
@@ -136,7 +173,7 @@ function FormularioDigitalizacion({
               id={`${id}-titulo`}
               className="mt-1 text-xl font-bold text-slate-900"
             >
-              Digitalización y Foliación Documental
+              {tituloPersonalizado || "Digitalización y Foliación Documental"}
             </h2>
             <p id={`${id}-descripcion`} className="mt-1 text-sm text-slate-600">
               Vincule el documento PDF escaneado al expediente físico existente{" "}
@@ -230,6 +267,80 @@ function FormularioDigitalizacion({
               </div>
             )}
 
+            {/* Clasificación y procedencia del documento físico */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor={`${id}-categoria`}
+                  className="block text-xs font-bold text-slate-700 uppercase"
+                >
+                  Tipo de documento físico
+                </label>
+                <select
+                  id={`${id}-categoria`}
+                  value={categoriaFisica}
+                  onChange={(e) => setCategoriaFisica(e.target.value as CategoriaDocumentoFisicoUI)}
+                  disabled={procesando}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800"
+                >
+                  <option value="REGISTRO_NOTAS">Registro de notas</option>
+                  <option value="EXAMEN_CORREGIDO">Examen corregido</option>
+                  <option value="ACTA_ACADEMICA">Acta académica</option>
+                  <option value="CERTIFICADO">Certificado físico</option>
+                  <option value="CONSTANCIA">Constancia física</option>
+                  <option value="MEMORANDO">Memorando físico</option>
+                  <option value="INFORME">Informe físico</option>
+                  <option value="DOCUMENTO_FIRMADO_SELLADO">Documento físico firmado y sellado</option>
+                  <option value="OTRO">Otro documento físico digitalizado</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor={`${id}-procedencia`}
+                  className="block text-xs font-bold text-slate-700 uppercase"
+                >
+                  Procedencia del documento
+                </label>
+                <input
+                  id={`${id}-procedencia`}
+                  type="text"
+                  value={procedencia}
+                  onChange={(e) => setProcedencia(e.target.value)}
+                  disabled={procesando}
+                  maxLength={240}
+                  placeholder="Ej. Coordinación DSI / Archivo físico / Centro de Idiomas"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-4 text-xs text-slate-700">
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={contieneFirmaManuscritaFisica}
+                  onChange={(e) => setContieneFirmaManuscritaFisica(e.target.checked)}
+                  disabled={procesando}
+                  className="accent-blue-600"
+                />
+                Contiene firma manuscrita y/o sello físico original
+              </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={esSustentoObligatorio}
+                  onChange={(e) => setEsSustentoObligatorio(e.target.checked)}
+                  disabled={procesando}
+                  className="accent-blue-600"
+                />
+                Sustento obligatorio (exige conformidad del receptor)
+              </label>
+            </div>
+
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+              Aviso: Este archivo quedará identificado como <strong>documento físico digitalizado</strong> (NO constituye firma digital criptográfica ni simula sellos).
+            </p>
+
             {/* Selector de Folios Físicos */}
             <div>
               <label
@@ -262,8 +373,14 @@ function FormularioDigitalizacion({
               </label>
               <FileUploadDropzone
                 categoria="expedientes"
+                diferirRegistroAdjunto
                 onStatusChange={setUploadStatus}
-                onUploaded={(f) => setUploadedFile(f)}
+                onUploaded={(f) => {
+                  setUploadedFile(f);
+                  if (typeof f.paginas === "number" && f.paginas > 0) {
+                    setFolios(f.paginas);
+                  }
+                }}
               />
             </div>
 

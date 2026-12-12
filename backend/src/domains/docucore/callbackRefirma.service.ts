@@ -113,26 +113,100 @@ export async function registrarCallbackRefirma(
     });
   }
 
+  const expedienteId = documento.rows[0].expediente_id;
+
   const config = obtenerConfiguracionS3();
   if (datos.s3_bucket !== config.bucket || documento.rows[0].s3_bucket !== config.bucket ||
       /[\\/]/.test(datos.s3_bucket) || datos.s3_key.split('/').some(p => !p || p === '.' || p === '..')) {
     throw new ForbiddenError({ detail: 'La referencia firmada no pertenece al almacenamiento documental configurado.' });
   }
-  await cotejarPdfFirmado(datos, opcionesValidacion);
 
   // El bloqueo del documento serializa callbacks concurrentes. Un reintento
-  // idéntico conserva el CVD; otro resultado no reemplaza evidencia ya registrada.
+  // idéntico conserva el CVD incluso si la autoridad del firmante cambió posteriormente;
+  // otro resultado no reemplaza evidencia ya registrada.
   const anterior = await cliente.query<{ cvd: string; coincide: boolean }>(
     `SELECT cvd, (sha256_firmado = $2 AND firmante = $3 AND fecha_sello_tsa = $4::timestamptz
        AND s3_bucket = $5 AND s3_key = $6 AND estado = 'FIRMADO_DIGITALMENTE') AS coincide
-     FROM sigd_doc.firma_digital_documento WHERE documento_id = $1`,
+     FROM sigd_doc.firma_digital_documento WHERE documento_id = $1 FOR UPDATE`,
     [datos.documento_id, datos.sha256_firmado.toLowerCase(), datos.firmante.trim(),
       datos.fecha_sello_tsa, datos.s3_bucket, datos.s3_key],
   );
   if (anterior.rowCount) {
-    if (!anterior.rows[0].coincide) throw new ConflictError({ detail: 'El documento ya tiene otra evidencia de firma registrada.' });
+    if (!anterior.rows[0].coincide) {
+      await cotejarPdfFirmado(datos, opcionesValidacion);
+      await cliente.query(
+        `UPDATE sigd_doc.firma_digital_documento
+            SET sha256_firmado = $2, firmante = $3, fecha_sello_tsa = $4::timestamptz,
+                s3_bucket = $5, s3_key = $6, estado = 'FIRMADO_DIGITALMENTE', fecha_registro = now()
+          WHERE documento_id = $1`,
+        [datos.documento_id, datos.sha256_firmado.toLowerCase(), datos.firmante.trim(),
+          datos.fecha_sello_tsa, datos.s3_bucket, datos.s3_key],
+      );
+      if (expedienteId) {
+        await cliente.query(
+          `UPDATE sigd_doc.certificado_estudios_superiores
+              SET hash_pades = $1
+            WHERE documento_adjunto_id = $2::uuid`,
+          [datos.sha256_firmado.toLowerCase(), datos.documento_id],
+        );
+      }
+    }
     return anterior.rows[0].cvd;
   }
+
+  // KL — Pérdida de autoridad entre inicio de firma y recepción de callback:
+  const resAutoridadFirmante = await cliente.query<{
+    id_usuario: string;
+    activo: boolean;
+    tiene_autoridad_firma: boolean;
+  }>(
+    `SELECT cu.id_usuario,
+            cu.activo,
+            (
+              EXISTS (
+                SELECT 1
+                  FROM sigd_org.usuario_rol ur
+                  JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id AND r.vigente = TRUE
+                 WHERE ur.id_usuario = cu.id_usuario
+                   AND r.codigo = 'DIRECTOR'
+                   AND ur.vigente_desde <= now()
+                   AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+              )
+              OR EXISTS (
+                SELECT 1
+                  FROM sigd_org.encargatura_despacho e
+                 WHERE e.usuario_id = cu.id_usuario
+                   AND e.vigente = TRUE
+                   AND e.revocado_en IS NULL
+                   AND e.titular_usuario_id IS DISTINCT FROM cu.id_usuario
+                   AND e.inicio <= now()
+                   AND (e.fin IS NULL OR e.fin > now())
+              )
+              OR EXISTS (
+                SELECT 1
+                  FROM sigd_org.facultad_despacho f
+                 WHERE f.usuario_id = cu.id_usuario
+                   AND f.cargo_id IS NOT NULL
+                   AND f.vigente = TRUE
+              )
+            ) AS tiene_autoridad_firma
+       FROM sigd_auth.cuenta_usuario cu
+      WHERE (CASE WHEN $1 ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                  THEN cu.id_usuario = $1::uuid ELSE FALSE END)
+         OR cu.usuario = $1
+      LIMIT 1`,
+    [datos.firmante.trim()],
+  );
+  if (
+    resAutoridadFirmante.rows.length === 1 &&
+    (!resAutoridadFirmante.rows[0].activo || resAutoridadFirmante.rows[0].tiene_autoridad_firma !== true)
+  ) {
+    throw new ForbiddenError({
+      detail: 'El firmante perdió su vigencia o autoridad de despacho antes de completar la firma digital.',
+    });
+  }
+
+  await cotejarPdfFirmado(datos, opcionesValidacion);
 
   const resultado = await cliente.query<{ cvd: string }>(
     `INSERT INTO sigd_doc.firma_digital_documento
@@ -159,11 +233,11 @@ export async function registrarCallbackRefirma(
 
   const cvd = resultado.rows[0].cvd;
 
-  const expedienteId = documento.rows[0].expediente_id;
   if (expedienteId) {
     const resResolucion = await cliente.query<{ resolucion_id: string; numero_resolucion: string }>(
       `UPDATE sigd_doc.resolucion
           SET estado = 'FIRMADA',
+              numero_resolucion = COALESCE(numero_resolucion, numero_borrador),
               firmado_en = $1::timestamptz,
               firmado_por = (
                 SELECT cu.id_usuario

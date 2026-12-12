@@ -3,7 +3,9 @@ import { AppError, NotFoundError, UnauthorizedError } from "../../shared/domain/
 import { getRequestContext } from "../../shared/request-context/request-context.js";
 import { Argon2Service } from "../identicore/argon2.service.js";
 import { registrarMutacion } from "../../audit/bitacora-auditoria.repository.js";
-import type { ListarUsuariosQuery, CrearUsuarioAdminDTO, ActualizarUsuarioAdminDTO } from "./dto/usuarioAdmin.dto.js";
+import { revocarSesionesYRotarTokenVersion } from "../../core/auth/auth.guard.js";
+import { tieneVinculoInternoActivo } from "../identicore/identidadInstitucional.service.js";
+import type { ListarUsuariosQuery, CrearUsuarioAdminDTO, ActualizarUsuarioAdminDTO, CrearRolAdminDTO } from "./dto/usuarioAdmin.dto.js";
 
 type Conexion = Pick<Pool, "query">;
 export interface OpcionDirectorio { id: string; nombre: string }
@@ -27,10 +29,18 @@ export interface UsuarioDirectorio {
   area: string | null; cargo: string | null; rol: string | null;
   estado: "ACTIVO" | "INACTIVO"; ultimoAcceso: Date | null;
   asignaciones: AsignacionDirectorio[]; roles: RolDirectorio[];
+  tipoMembresia?: "SIN_CLASIFICAR" | "EXTERNO_PORTAL" | "INTERNO_VALIDADO" | null;
+  vinculosActivos?: string[];
+}
+export interface ProgramaDirectorio {
+  id: string;
+  codigo: string;
+  nombre: string;
 }
 export interface CatalogosDirectorio {
   areas: OpcionDirectorio[]; cargos: OpcionDirectorio[]; roles: OpcionDirectorio[];
   tiposDocumento: Array<OpcionDirectorio & { codigo: string }>;
+  programas?: ProgramaDirectorio[];
 }
 export interface ResultadoUsuariosPaginado {
   datos: UsuarioDirectorio[];
@@ -44,6 +54,13 @@ const BASE = `FROM sigd_auth.cuenta_usuario cu
   LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = p.id_persona`;
 const VIGENCIA_AP = "ap.vigente_desde <= now() AND (ap.vigente_hasta IS NULL OR ap.vigente_hasta > now())";
 const VIGENCIA_UR = "ur.vigente_desde <= now() AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())";
+const VIGENCIA_VINCULO = "v.estado = 'ACTIVO' AND v.fecha_inicio <= now() AND (v.fecha_fin IS NULL OR v.fecha_fin > now())";
+const CONDICION_PERSONAL_INSTITUCIONAL = `(EXISTS (SELECT 1 FROM sigd_org.asignacion_personal ap WHERE ap.id_usuario=cu.id_usuario AND ${VIGENCIA_AP})
+        OR EXISTS (SELECT 1 FROM sigd_org.usuario_rol ur JOIN sigd_org.rol_sistema r ON r.rol_id=ur.rol_id AND r.vigente=TRUE
+          WHERE ur.id_usuario=cu.id_usuario AND ${VIGENCIA_UR} AND r.codigo NOT IN ('CIUDADANO', 'ESTUDIANTE')))`;
+const CONDICION_AMBITO_INSTITUCIONAL = `(NOT EXISTS (SELECT 1 FROM sigd_auth.usuario_institucion ui_any WHERE ui_any.id_usuario = cu.id_usuario AND ui_any.activo = TRUE)
+        OR EXISTS (SELECT 1 FROM sigd_auth.usuario_institucion ui_act JOIN sigd_org.institucion inst ON inst.institucion_id = ui_act.institucion_id AND inst.activo = TRUE WHERE ui_act.id_usuario = cu.id_usuario AND ui_act.activo = TRUE))`;
+const CONDICION_CON_VINCULO_VALIDADO = `EXISTS (SELECT 1 FROM sigd_auth.vinculo_institucional v WHERE v.id_persona = cu.id_persona AND ${VIGENCIA_VINCULO})`;
 // Los agregados conservan todas las asignaciones. Nunca se elige un cargo o rol arbitrario.
 const SELECT_USUARIOS = `SELECT cu.id_usuario::text AS id,
   cu.usuario AS username,
@@ -53,8 +70,22 @@ const SELECT_USUARIOS = `SELECT cu.id_usuario::text AS id,
   CASE WHEN cu.activo THEN 'ACTIVO' ELSE 'INACTIVO' END AS estado,
   cu.ultimo_acceso AS "ultimoAcceso",
   COALESCE(personal.asignaciones, '[]'::jsonb) AS asignaciones,
-  COALESCE(permisos.roles, '[]'::jsonb) AS roles
+  COALESCE(permisos.roles, '[]'::jsonb) AS roles,
+  mem.tipo_membresia AS "tipoMembresia",
+  COALESCE(vinc.vinculos_activos, '[]'::jsonb) AS "vinculosActivos"
   ${BASE}
+  LEFT JOIN LATERAL (
+    SELECT ui.tipo_membresia
+      FROM sigd_auth.usuario_institucion ui
+     WHERE ui.id_usuario = cu.id_usuario AND ui.activo = TRUE
+     ORDER BY ui.creado_en DESC
+     LIMIT 1
+  ) mem ON TRUE
+  LEFT JOIN LATERAL (
+    SELECT COALESCE(jsonb_agg(DISTINCT v.tipo_vinculo ORDER BY v.tipo_vinculo), '[]'::jsonb) AS vinculos_activos
+      FROM sigd_auth.vinculo_institucional v
+     WHERE v.id_persona = cu.id_persona AND ${VIGENCIA_VINCULO}
+  ) vinc ON TRUE
   LEFT JOIN LATERAL (
     SELECT string_agg(DISTINCT a.nombre, ', ' ORDER BY a.nombre) AS area,
       string_agg(DISTINCT c.nombre, ', ' ORDER BY c.nombre) AS cargo,
@@ -116,9 +147,7 @@ async function validarRolInterno(db: Conexion, rolId: string): Promise<string> {
   return codigo;
 }
 async function revocarSesiones(db: Conexion, id: string): Promise<number> {
-  const r = await db.query(`UPDATE sigd_auth.sesion_usuario SET revocado_en = now()
-    WHERE id_usuario = $1::uuid AND revocado_en IS NULL`, [id]);
-  return r.rowCount ?? 0;
+  return revocarSesionesYRotarTokenVersion(db, id);
 }
 
 const INSTITUCION_ID_CANONICA_SUIZA = "018f9805-51aa-7000-8111-2b00c3f00001";
@@ -147,11 +176,23 @@ export function crearUsuariosAdminService(pool: Pool) {
     if (f.sedeId) noDisponible("sedeId", "El modelo original no dispone de sedes asociadas a estas cuentas.");
     if (f.estado === "BLOQUEADO") noDisponible("estado", "El modelo de cuenta dispone de activo/inactivo, sin un estado de bloqueo independiente.");
     const parametros: unknown[] = [];
-    const condiciones: string[] = [
-      `(EXISTS (SELECT 1 FROM sigd_org.asignacion_personal ap WHERE ap.id_usuario=cu.id_usuario AND ${VIGENCIA_AP})
-        OR EXISTS (SELECT 1 FROM sigd_org.usuario_rol ur JOIN sigd_org.rol_sistema r ON r.rol_id=ur.rol_id AND r.vigente=TRUE
-          WHERE ur.id_usuario=cu.id_usuario AND ${VIGENCIA_UR} AND r.codigo NOT IN ('CIUDADANO', 'ESTUDIANTE')))`
-    ];
+    const alcance = f.alcance ?? "PERSONAL_INSTITUCIONAL";
+    const condiciones: string[] = [];
+    if (alcance === "PERSONAL_INSTITUCIONAL") {
+      condiciones.push(CONDICION_PERSONAL_INSTITUCIONAL);
+    } else if (alcance === "TODOS") {
+      condiciones.push(CONDICION_AMBITO_INSTITUCIONAL);
+    } else if (alcance === "CON_VINCULO_VALIDADO") {
+      condiciones.push(CONDICION_AMBITO_INSTITUCIONAL, CONDICION_CON_VINCULO_VALIDADO);
+    } else if (alcance === "CIUDADANOS_EXTERNOS") {
+      // No se utiliza únicamente el rol CIUDADANO como indicador de persona externa:
+      // una cuenta con rol CIUDADANO y vínculo institucional validado vigente NO es externa.
+      condiciones.push(
+        CONDICION_AMBITO_INSTITUCIONAL,
+        `NOT ${CONDICION_PERSONAL_INSTITUCIONAL}`,
+        `NOT ${CONDICION_CON_VINCULO_VALIDADO}`,
+      );
+    }
     const valor = (v: unknown) => { parametros.push(v); return "$" + parametros.length; };
     if (f.busqueda?.trim()) {
       const n = valor(f.busqueda.trim());
@@ -178,7 +219,8 @@ export function crearUsuariosAdminService(pool: Pool) {
         'areas', COALESCE((SELECT jsonb_agg(jsonb_build_object('id',area_id,'nombre',nombre) ORDER BY nombre,area_id) FROM sigd_org.area WHERE vigente=TRUE),'[]'::jsonb),
         'cargos', COALESCE((SELECT jsonb_agg(jsonb_build_object('id',cargo_id,'nombre',nombre) ORDER BY nombre,cargo_id) FROM sigd_org.cargo WHERE vigente=TRUE),'[]'::jsonb),
         'roles', COALESCE((SELECT jsonb_agg(jsonb_build_object('id',rol_id,'nombre',nombre) ORDER BY nombre,rol_id) FROM sigd_org.rol_sistema WHERE vigente=TRUE AND codigo NOT IN ('CIUDADANO', 'ESTUDIANTE')),'[]'::jsonb),
-        'tiposDocumento', COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id_tipo_documento::text,'codigo',codigo,'nombre',descripcion) ORDER BY codigo) FROM sigd_auth.tipos_documento WHERE vigente=TRUE),'[]'::jsonb)) AS catalogos`),
+        'tiposDocumento', COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id_tipo_documento::text,'codigo',codigo,'nombre',descripcion) ORDER BY codigo) FROM sigd_auth.tipos_documento WHERE vigente=TRUE),'[]'::jsonb),
+        'programas', COALESCE((SELECT jsonb_agg(jsonb_build_object('id',programa_id,'codigo',codigo,'nombre',nombre) ORDER BY codigo,programa_id) FROM sigd_org.programa_estudio WHERE vigente=TRUE),'[]'::jsonb)) AS catalogos`),
     ]);
     const total = conteo.rows[0].total;
     return { datos: datos.rows, paginacion: { pagina: f.pagina, limite: f.limite, total,
@@ -202,38 +244,231 @@ export function crearUsuariosAdminService(pool: Pool) {
   }
   async function crearUsuario(d: CrearUsuarioAdminDTO): Promise<UsuarioDirectorio> {
     if (d.puestoLaboralId) return validarPuestoLaboralActivo(d.puestoLaboralId);
-    if (!d.cargoId || !d.areaId) noDisponible("cargoId", "Seleccione cargo y área existentes.");
+    const tipoVinculo = d.tipoVinculoInstitucional;
+    const esPerfilNoLaboral =
+      tipoVinculo === "ESTUDIANTE" ||
+      tipoVinculo === "EGRESADO" ||
+      tipoVinculo === "TITULADO";
+
+    if (!esPerfilNoLaboral && (!d.cargoId || !d.areaId)) {
+      noDisponible("cargoId", "Seleccione cargo y área existentes.");
+    }
+    if (tipoVinculo === "ESTUDIANTE" && !d.programaCodigo?.trim()) {
+      noDisponible("programaCodigo", "Seleccione el programa de estudios oficial del estudiante.");
+    }
+    const rolesSolicitados = Array.from(new Set([...(d.rolIds ?? []), ...(d.rolId ? [d.rolId] : [])]));
+    if (esPerfilNoLaboral && rolesSolicitados.length > 0) {
+      noDisponible("rolIds", "Las cuentas de estudiantes, egresados o titulados no admiten roles administrativos.");
+    }
+    const activarInicialmente = esPerfilNoLaboral
+      ? d.estado !== "INACTIVO"
+      : rolesSolicitados.length > 0 && d.estado !== "INACTIVO";
     const hash = await Argon2Service.hash(d.passwordInicial);
     return transaccion(async c => {
-      await validarCatalogo(c, "cargo", d.cargoId!);
-      await validarCatalogo(c, "area", d.areaId!);
+      if (!esPerfilNoLaboral) {
+        await validarCatalogo(c, "cargo", d.cargoId!);
+        await validarCatalogo(c, "area", d.areaId!);
+      }
+
+      let programaCodigoCanonico: string | null = null;
+      if (d.programaCodigo?.trim()) {
+        const progNorm = d.programaCodigo.trim().toUpperCase();
+        const progRes = await c.query<{ codigo: string }>(
+          `SELECT codigo FROM sigd_org.programa_estudio
+            WHERE vigente = TRUE
+              AND (UPPER(codigo) = $1 OR ($1 = 'ADE' AND UPPER(codigo) = 'GAD') OR ($1 = 'GAD' AND UPPER(codigo) = 'ADE'))
+            LIMIT 1`,
+          [progNorm],
+        );
+        if (progRes.rows.length !== 1) {
+          noDisponible("programaCodigo", "Seleccione un programa de estudios vigente del catálogo institucional.");
+        }
+        programaCodigoCanonico = progRes.rows[0].codigo;
+      }
+
+      const rolesValidados: Array<{ rolId: string; codigo: string }> = [];
+      if (esPerfilNoLaboral) {
+        const codigoRolAuto = tipoVinculo === "ESTUDIANTE" ? "ESTUDIANTE" : "CIUDADANO";
+        const rolAutoRes = await c.query<{ rol_id: string; codigo: string }>(
+          `SELECT rol_id::text, codigo FROM sigd_org.rol_sistema WHERE codigo = $1 AND vigente = TRUE LIMIT 1`,
+          [codigoRolAuto],
+        );
+        if (rolAutoRes.rows.length !== 1) {
+          noDisponible("tipoVinculoInstitucional", `El rol institucional ${codigoRolAuto} no está configurado como vigente.`);
+        }
+        rolesValidados.push({ rolId: rolAutoRes.rows[0].rol_id, codigo: rolAutoRes.rows[0].codigo });
+      } else {
+        for (const rId of rolesSolicitados) {
+          const codigo = await validarRolInterno(c, rId);
+          rolesValidados.push({ rolId: rId, codigo });
+        }
+      }
 
       const td = await c.query<{ codigo: string }>("SELECT codigo FROM sigd_auth.tipos_documento WHERE id_tipo_documento=$1 AND vigente=TRUE", [d.tipoDocumentoId]);
       if (td.rows.length !== 1) noDisponible("tipoDocumentoId", "Seleccione un tipo de documento existente y vigente.");
-      const persona = await c.query<{ id_persona: string }>(`INSERT INTO sigd_auth.persona(tipo,id_documento)
-        VALUES('NATURAL',$1) RETURNING id_persona`, [d.numeroDocumento]);
-      const idPersona = persona.rows[0].id_persona;
+      const persona = await c.query<{ id_persona: string }>(
+        `INSERT INTO sigd_auth.persona(tipo,id_documento)
+         VALUES('NATURAL',$1)
+         ON CONFLICT (tipo, id_documento) DO NOTHING
+         RETURNING id_persona`,
+        [d.numeroDocumento]
+      );
+      let idPersona = persona.rows[0]?.id_persona;
       const apellidos = [d.apellidoPaterno, d.apellidoMaterno].filter(Boolean).join(" ");
-      await c.query(`INSERT INTO sigd_auth.persona_natural(id_persona,nombres,apellidos,nombre_completo,correo,telefono)
-        VALUES($1::uuid,$2,$3,$4,$5,$6)`, [idPersona,d.nombres,apellidos,d.nombres+" "+apellidos,d.correo,d.telefono??null]);
-      await c.query(`INSERT INTO sigd_auth.persona_documento_historial(id_persona,id_documento,tipo_documento,origen)
-        VALUES($1::uuid,$2,$3,'MANUAL')`, [idPersona,d.numeroDocumento,d.tipoDocumentoId]);
+      if (!idPersona) {
+        const previa = await c.query<{ id_persona: string; tiene_cuenta: boolean }>(
+          `SELECT p.id_persona::text,
+                  EXISTS (SELECT 1 FROM sigd_auth.cuenta_usuario cu WHERE cu.id_persona = p.id_persona) AS tiene_cuenta
+             FROM sigd_auth.persona p
+            WHERE p.tipo = 'NATURAL' AND p.id_documento = $1
+            FOR UPDATE OF p`,
+          [d.numeroDocumento]
+        );
+        if (!previa.rows[0]) {
+          noDisponible("numeroDocumento", "No fue posible recuperar o crear la identidad civil de persona.");
+        }
+        if (previa.rows[0].tiene_cuenta) {
+          throw new AppError({
+            status: 409,
+            code: "CONFLICTO_DATO_UNICO",
+            message: "Conflicto con un registro único existente.",
+            detail: "La persona indicada ya dispone de una cuenta de usuario asociada.",
+            invalidParams: [{ name: "numeroDocumento", reason: "El documento ya posee una cuenta de usuario registrada." }],
+          });
+        }
+        idPersona = previa.rows[0].id_persona;
+        await c.query(
+          `INSERT INTO sigd_auth.persona_natural(id_persona,nombres,apellidos,nombre_completo,correo,telefono)
+           VALUES($1::uuid,$2,$3,$4,$5,$6) ON CONFLICT (id_persona) DO NOTHING`,
+          [idPersona, d.nombres, apellidos, d.nombres + " " + apellidos, d.correo, d.telefono ?? null]
+        );
+        await c.query(
+          `INSERT INTO sigd_auth.persona_documento_historial(id_persona,id_documento,tipo_documento,origen)
+           VALUES($1::uuid,$2,$3,'MANUAL') ON CONFLICT DO NOTHING`,
+          [idPersona, d.numeroDocumento, d.tipoDocumentoId]
+        );
+      } else {
+        await c.query(`INSERT INTO sigd_auth.persona_natural(id_persona,nombres,apellidos,nombre_completo,correo,telefono)
+          VALUES($1::uuid,$2,$3,$4,$5,$6)`, [idPersona,d.nombres,apellidos,d.nombres+" "+apellidos,d.correo,d.telefono??null]);
+        await c.query(`INSERT INTO sigd_auth.persona_documento_historial(id_persona,id_documento,tipo_documento,origen)
+          VALUES($1::uuid,$2,$3,'MANUAL')`, [idPersona,d.numeroDocumento,d.tipoDocumentoId]);
+      }
+
+      if (d.direccion?.trim()) {
+        try {
+          await c.query("SAVEPOINT sp_direccion_pn");
+          await c.query(
+            `UPDATE sigd_auth.persona_natural SET direccion = COALESCE(NULLIF(TRIM(direccion), ''), $2) WHERE id_persona = $1::uuid`,
+            [idPersona, d.direccion.trim()],
+          );
+          await c.query("RELEASE SAVEPOINT sp_direccion_pn");
+        } catch {
+          await c.query("ROLLBACK TO SAVEPOINT sp_direccion_pn").catch(() => undefined);
+        }
+      }
+
       const cuenta = await c.query<{ id_usuario: string }>(`INSERT INTO sigd_auth.cuenta_usuario(id_persona,usuario,correo,password_hash,activo)
-        VALUES($1::uuid,$2,$3,$4,FALSE) RETURNING id_usuario`, [idPersona,d.username,d.correo,hash]);
+        VALUES($1::uuid,$2,$3,$4,$5) RETURNING id_usuario`, [idPersona,d.username,d.correo,hash,activarInicialmente]);
       const id = cuenta.rows[0].id_usuario;
-      await c.query(`INSERT INTO sigd_org.asignacion_personal(id_usuario,cargo_id,area_id) VALUES($1::uuid,$2::uuid,$3::uuid)`,[id,d.cargoId,d.areaId]);
-      const institucionId = await resolverInstitucionId(c, d.areaId);
+      if (!esPerfilNoLaboral && d.cargoId && d.areaId) {
+        await c.query(`INSERT INTO sigd_org.asignacion_personal(id_usuario,cargo_id,area_id) VALUES($1::uuid,$2::uuid,$3::uuid)`,[id,d.cargoId,d.areaId]);
+      }
+      const institucionId = await resolverInstitucionId(c, d.areaId ?? null);
       await c.query(
         `INSERT INTO sigd_auth.usuario_institucion (id_usuario, institucion_id, activo)
          VALUES ($1::uuid, $2::uuid, TRUE)
          ON CONFLICT (id_usuario, institucion_id) DO NOTHING`,
         [id, institucionId]
       );
-      const creado = await obtenerUsuario(c,id);
+
+      // Asignación atómica de roles seleccionados y registros operativos complementarios
+      for (const rol of rolesValidados) {
+        const areaRol =
+          esPerfilNoLaboral || rol.codigo === "ADMINISTRADOR"
+            ? null
+            : d.areaId!;
+        await c.query(
+          `INSERT INTO sigd_org.usuario_rol(id_usuario, rol_id, area_id, institucion_id)
+           VALUES($1::uuid, $2::uuid, $3::uuid, $4::uuid)`,
+          [id, rol.rolId, areaRol, institucionId],
+        );
+      }
+
       const actorAutenticado = getRequestContext()?.usuario_id;
+      if (tipoVinculo) {
+        try {
+          await c.query("SAVEPOINT sp_vinculo_institucional");
+          await c.query(
+            `INSERT INTO sigd_auth.vinculo_institucional (
+               id_persona, institucion_id, tipo_vinculo, estado,
+               programa_codigo, codigo_matricula_o_modular, ciclo_academico,
+               observaciones, creado_por
+             )
+             VALUES ($1::uuid, $2::uuid, $3, 'PENDIENTE_VALIDACION', $4, $5, $6, $7, $8::uuid)
+             ON CONFLICT DO NOTHING`,
+            [
+              idPersona,
+              institucionId,
+              tipoVinculo,
+              programaCodigoCanonico,
+              d.codigoMatricula?.trim() || null,
+              d.cicloAcademico?.trim() || null,
+              d.cicloAcademico?.trim()
+                ? `Registrado desde Gestión de Usuarios · Ciclo ${d.cicloAcademico.trim()}`
+                : "Registrado desde Gestión de Usuarios",
+              actorAutenticado ?? null,
+            ],
+          );
+          await c.query("RELEASE SAVEPOINT sp_vinculo_institucional");
+        } catch {
+          await c.query("ROLLBACK TO SAVEPOINT sp_vinculo_institucional").catch(() => undefined);
+        }
+      }
+
+      if (esPerfilNoLaboral) {
+        try {
+          await c.query("SAVEPOINT sp_perfil_estudiante");
+          await c.query(
+            `INSERT INTO sigd_auth.perfil_usuario (id_usuario, telefono, direccion, firma_electronica_habilitada)
+             VALUES ($1::uuid, $2, $3, FALSE)
+             ON CONFLICT (id_usuario) DO NOTHING`,
+            [id, d.telefono?.trim() || null, d.direccion?.trim() || null],
+          );
+          await c.query("RELEASE SAVEPOINT sp_perfil_estudiante");
+        } catch {
+          await c.query("ROLLBACK TO SAVEPOINT sp_perfil_estudiante").catch(() => undefined);
+        }
+      } else if (rolesValidados.length > 0) {
+        try {
+          await c.query("SAVEPOINT sp_meta_operativa");
+          await c.query(
+            `INSERT INTO sigd_auth.perfil_usuario (id_usuario, cargo_id, area_id, telefono, direccion, firma_electronica_habilitada)
+             VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, FALSE)
+             ON CONFLICT (id_usuario) DO NOTHING`,
+            [id, d.cargoId, d.areaId, d.telefono?.trim() || null, d.direccion?.trim() || null],
+          );
+          await c.query(
+            `INSERT INTO sigd_auth.operador_identidad (id_usuario, operador_id)
+             SELECT $1::uuid, COALESCE(MAX(operador_id), 990100000) + 1
+               FROM sigd_auth.operador_identidad
+             ON CONFLICT DO NOTHING`,
+            [id],
+          );
+          await c.query("RELEASE SAVEPOINT sp_meta_operativa");
+        } catch {
+          await c.query("ROLLBACK TO SAVEPOINT sp_meta_operativa").catch(() => undefined);
+        }
+      }
+
+      const creado = await obtenerUsuario(c,id);
       await registrarMutacion(c, { esquema: "sigd_auth", tabla: "cuenta_usuario", operacion: "INSERT",
-        datos_despues: { id_usuario: id, id_persona: idPersona, usuario: d.username, activo: false,
-          estado: "INACTIVO", asignacion: { areaId: d.areaId, cargoId: d.cargoId }, roles: [], actor_id: actorAutenticado ?? id } });
+        datos_despues: { id_usuario: id, id_persona: idPersona, usuario: d.username, activo: activarInicialmente,
+          estado: activarInicialmente ? "ACTIVO" : "INACTIVO",
+          tipoVinculoInstitucional: tipoVinculo ?? null,
+          programaCodigo: programaCodigoCanonico,
+          asignacion: esPerfilNoLaboral ? null : { areaId: d.areaId, cargoId: d.cargoId },
+          roles: rolesValidados.map(r => r.codigo),
+          actor_id: actorAutenticado ?? id } });
       return creado;
     });
   }
@@ -274,13 +509,23 @@ export function crearUsuariosAdminService(pool: Pool) {
             `SELECT COUNT(*)::int AS total FROM sigd_org.usuario_rol ur JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id AND r.vigente = TRUE WHERE ur.id_usuario = $1::uuid AND ${VIGENCIA_UR} AND r.codigo NOT IN ('CIUDADANO', 'ESTUDIANTE')`,
             [id]
           );
+          let habilitadoPorEstudianteValidado = false;
           if ((rolesValidos.rows[0]?.total ?? 0) === 0) {
+            const rolEstRes = await c.query<{ total: number }>(
+              `SELECT COUNT(*)::int AS total FROM sigd_org.usuario_rol ur JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id AND r.vigente = TRUE WHERE ur.id_usuario = $1::uuid AND ${VIGENCIA_UR} AND r.codigo = 'ESTUDIANTE'`,
+              [id]
+            );
+            if ((rolEstRes.rows[0]?.total ?? 0) > 0) {
+              habilitadoPorEstudianteValidado = await tieneVinculoInternoActivo(c, id, ['ESTUDIANTE']);
+            }
+          }
+          if ((rolesValidos.rows[0]?.total ?? 0) === 0 && !habilitadoPorEstudianteValidado) {
             throw new AppError({
               status: 422,
               code: "ACTIVACION_SIN_ROLES",
               message: "No se puede activar una cuenta sin roles institucionales válidos y vigentes asignados.",
-              detail: "Asigne al menos un rol antes de habilitar la cuenta institucional.",
-              invalidParams: [{ name: "estado", reason: "La cuenta requiere al menos un rol institucional vigente para ser activada." }],
+              detail: "Asigne al menos un rol institucional o valide un vínculo académico ACTIVO para activar una cuenta ESTUDIANTE.",
+              invalidParams: [{ name: "estado", reason: "La cuenta requiere al menos un rol institucional vigente o vínculo ESTUDIANTE validado ACTIVO para ser activada." }],
             });
           }
         }
@@ -397,6 +642,35 @@ export function crearUsuariosAdminService(pool: Pool) {
         noDisponible('permisos', 'Seleccione únicamente permisos del catálogo institucional.');
       }
 
+      // Bloque G2: Impedir que ADMIN_USUARIOS se autootorgue o inyecte IDENTIDAD_VINCULO_VALIDAR en roles técnicos o propios
+      if (existentes.rows.some((p) => p.codigo === 'IDENTIDAD_VINCULO_VALIDAR')) {
+        if (rolCodigo === 'ADMINISTRADOR' || rolCodigo === 'SUPER_ADMIN') {
+          throw new AppError({
+            status: 403,
+            code: 'ESCALAMIENTO_AUTORIDAD_VALIDACION_PROHIBIDO',
+            message: 'Operación denegada: el rol administrativo técnico no puede recibir la facultad IDENTIDAD_VINCULO_VALIDAR.',
+          });
+        }
+        const actorTieneRol = await c.query<{ asignado: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1
+               FROM sigd_org.usuario_rol
+              WHERE id_usuario = $1::uuid
+                AND rol_id = $2::uuid
+                AND vigente_desde <= now()
+                AND (vigente_hasta IS NULL OR vigente_hasta > now())
+           ) AS asignado`,
+          [actorAutenticado, id]
+        );
+        if (actorTieneRol.rows[0]?.asignado === true) {
+          throw new AppError({
+            status: 403,
+            code: 'ESCALAMIENTO_AUTORIDAD_VALIDACION_PROHIBIDO',
+            message: 'Operación denegada: el administrador técnico no puede autoconcederse IDENTIDAD_VINCULO_VALIDAR asignándolo a un rol propio.',
+          });
+        }
+      }
+
       // 5.3 Protección contra autobloqueo administrativo
       if (rolCodigo === 'ADMINISTRADOR') {
         const permisoAdmin = await c.query<{ permiso_id: string }>(
@@ -459,7 +733,7 @@ export function crearUsuariosAdminService(pool: Pool) {
         );
       }
 
-      // Revocar sesiones activas de los usuarios asignados al rol modificado para garantizar recarga inmediata de claims
+      // Revocar sesiones activas y rotar token_version de los usuarios asignados al rol modificado
       await c.query(
         `UPDATE sigd_auth.sesion_usuario
          SET revocado_en = now()
@@ -473,6 +747,34 @@ export function crearUsuariosAdminService(pool: Pool) {
            )`,
         [id]
       );
+      let existeColTv = false;
+      try {
+        const colTvRes = await c.query<{ existe: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'sigd_auth'
+                AND table_name = 'cuenta_usuario'
+                AND column_name = 'token_version'
+           ) AS existe`
+        );
+        existeColTv = colTvRes.rows[0]?.existe === true;
+      } catch (err: any) {
+        if (err?.code) throw err;
+      }
+      if (existeColTv) {
+        await c.query(
+          `UPDATE sigd_auth.cuenta_usuario
+              SET token_version = COALESCE(token_version, 1) + 1
+            WHERE id_usuario IN (
+              SELECT id_usuario
+              FROM sigd_org.usuario_rol
+              WHERE rol_id = $1::uuid
+                AND vigente_desde <= now()
+                AND (vigente_hasta IS NULL OR vigente_hasta > now())
+            )`,
+          [id]
+        );
+      }
 
       // 5.1 Registro obligatorio en bitácora de auditoría inmutable WORM
       await registrarMutacion(c, {
@@ -667,6 +969,8 @@ export function crearUsuariosAdminService(pool: Pool) {
         [usuarioCapacidadId, actorAutenticado, motivo || null]
       );
 
+      await revocarSesiones(c, id);
+
       await registrarMutacion(c, {
         esquema: "sigd_org",
         tabla: "usuario_capacidad",
@@ -776,6 +1080,120 @@ export function crearUsuariosAdminService(pool: Pool) {
     });
   }
 
+  const CODIGOS_ROL_PROHIBIDOS_CREACION = new Set([
+    "SUPER_ADMIN",
+    "ESPECIALISTA",
+    "COORDINADOR_ACADEMICO",
+    "CIUDADANO",
+    "ESTUDIANTE",
+    "PERSONAL",
+    "CAJERO",
+    "APROBADOR_DEVOLUCIONES",
+    "SUPERVISOR_TESORERIA",
+  ]);
+
+  async function crearRol(d: CrearRolAdminDTO, actorId?: string) {
+    const actorAutenticado = actorId ?? getRequestContext()?.usuario_id;
+    if (!actorAutenticado) {
+      throw new UnauthorizedError({
+        message: "Se requiere la identidad del administrador autenticado para crear roles institucionales.",
+      });
+    }
+
+    const codigoNormalizado = d.codigo.trim().toUpperCase();
+    if (CODIGOS_ROL_PROHIBIDOS_CREACION.has(codigoNormalizado)) {
+      throw new AppError({
+        status: 422,
+        code: "CODIGO_ROL_RESERVADO",
+        message: `El código de rol "${codigoNormalizado}" está reservado o prohibido por política institucional.`,
+        invalidParams: [{ name: "codigo", reason: "Código de rol reservado o no permitido." }],
+      });
+    }
+
+    return transaccion(async (c) => {
+      const existente = await c.query<{ rol_id: string }>(
+        `SELECT rol_id::text FROM sigd_org.rol_sistema WHERE UPPER(codigo) = $1 LIMIT 1`,
+        [codigoNormalizado],
+      );
+      if (existente.rows.length > 0) {
+        throw new AppError({
+          status: 409,
+          code: "ROL_YA_EXISTE",
+          message: `Ya existe un rol registrado con el código "${codigoNormalizado}".`,
+          invalidParams: [{ name: "codigo", reason: "El código de rol ya se encuentra registrado." }],
+        });
+      }
+
+      const permisosIds = d.permisos ?? [];
+      let permisosValidados: Array<{ permiso_id: string; codigo: string }> = [];
+      if (permisosIds.length > 0) {
+        const resPerms = await c.query<{ permiso_id: string; codigo: string }>(
+          `SELECT permiso_id::text, codigo FROM sigd_org.permiso_sistema WHERE permiso_id = ANY($1::uuid[])`,
+          [permisosIds],
+        );
+        if (resPerms.rows.length !== permisosIds.length) {
+          noDisponible("permisos", "Seleccione únicamente permisos del catálogo institucional.");
+        }
+        if (resPerms.rows.some((p) => p.codigo === "IDENTIDAD_VINCULO_VALIDAR")) {
+          throw new AppError({
+            status: 403,
+            code: "ESCALAMIENTO_AUTORIDAD_VALIDACION_PROHIBIDO",
+            message: "Operación denegada: la facultad IDENTIDAD_VINCULO_VALIDAR no puede asignarse libremente al crear roles personalizados.",
+          });
+        }
+        permisosValidados = resPerms.rows;
+      }
+
+      const insertado = await c.query<{
+        rol_id: string;
+        codigo: string;
+        nombre: string;
+        descripcion: string | null;
+        vigente: boolean;
+      }>(
+        `INSERT INTO sigd_org.rol_sistema (codigo, nombre, descripcion, vigente)
+         VALUES ($1, $2, $3, TRUE)
+         RETURNING rol_id::text, codigo, nombre, descripcion, vigente`,
+        [codigoNormalizado, d.nombre.trim(), d.descripcion?.trim() || null],
+      );
+
+      const nuevoRol = insertado.rows[0];
+      if (permisosIds.length > 0) {
+        await c.query(
+          `INSERT INTO sigd_org.rol_permiso (rol_id, permiso_id)
+           SELECT $1::uuid, unnest($2::uuid[])`,
+          [nuevoRol.rol_id, permisosIds],
+        );
+      }
+
+      const codigosPermisos = permisosValidados.map((p) => p.codigo).sort();
+      await registrarMutacion(c, {
+        esquema: "sigd_org",
+        tabla: "rol_sistema",
+        operacion: "INSERT",
+        usuario_id: actorAutenticado,
+        datos_despues: {
+          rol_id: nuevoRol.rol_id,
+          codigo: nuevoRol.codigo,
+          nombre: nuevoRol.nombre,
+          descripcion: nuevoRol.descripcion,
+          permisos: codigosPermisos,
+          actor_id: actorAutenticado,
+        },
+      });
+
+      return {
+        id: nuevoRol.rol_id,
+        codigo: nuevoRol.codigo,
+        nombre: nuevoRol.nombre,
+        descripcion: nuevoRol.descripcion,
+        vigente: nuevoRol.vigente,
+        usuarios: 0,
+        permisos: codigosPermisos,
+      };
+    });
+  }
+
   return {
     listarUsuarios,
     crearUsuario,
@@ -784,6 +1202,7 @@ export function crearUsuariosAdminService(pool: Pool) {
     actualizarUsuario,
     validarPuestoLaboralActivo,
     actualizarPermisosRol,
+    crearRol,
     asignarRol,
     revocarRol,
     asignarCapacidad,

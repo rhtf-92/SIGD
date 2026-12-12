@@ -137,4 +137,26 @@ describe('borradores aislados del TramiteWizard', () => {
     await waitFor(() => expect(sessionStorage.getItem(TRAMITE_WIZARD_STORAGE_KEY)).toBeNull());
     expect(result.current.state.cargoEmitido?.cut).toBe('EXP-2026-000002');
   });
+
+  it('descarta borradores residuales demo (@sandbox.invalid, 00000050, Tania Flores Gomez, Laura Bozo)', () => {
+    const demoCases = [
+      { ...INITIAL_WIZARD_STATE.identificacion, numeroDocumento: '00000050', nombres: 'Persona', apellidos: 'Prueba', correo: 'p@example.com' },
+      { ...INITIAL_WIZARD_STATE.identificacion, numeroDocumento: '74123456', nombres: 'Tania', apellidos: 'Flores Gomez', correo: 't@example.com' },
+      { ...INITIAL_WIZARD_STATE.identificacion, numeroDocumento: '74123456', nombres: 'Ciudadana', apellidos: 'Prueba', correo: 'ciudadano.demo@sandbox.invalid' },
+      { ...INITIAL_WIZARD_STATE.identificacion, numeroDocumento: '74123456', nombres: 'Laura', apellidos: 'Bozo', correo: 'l@example.com' },
+    ];
+    for (const identificacion of demoCases) {
+      sessionStorage.setItem(
+        TRAMITE_WIZARD_STORAGE_KEY,
+        JSON.stringify({
+          version: 1,
+          ownerId: USER_A,
+          procedureId: TUPA_035,
+          state: { ...INITIAL_WIZARD_STATE, currentStep: 3, identificacion },
+        }),
+      );
+      expect(getPersistedWizardState(USER_A)).toEqual(INITIAL_WIZARD_STATE);
+      expect(sessionStorage.getItem(TRAMITE_WIZARD_STORAGE_KEY)).toBeNull();
+    }
+  });
 });

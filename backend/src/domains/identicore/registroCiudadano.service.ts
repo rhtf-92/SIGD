@@ -11,6 +11,7 @@ import type {
 import { validarDni, validarRuc } from './modulo11.validator.js';
 import { UbigeoService } from './ubigeo.service.js';
 import { IdentidadOtpService, normalizarIdentidadOtp } from './identidadOtp.service.js';
+import { detectarEsquemaIdentidadM41 } from './identidadInstitucional.service.js';
 
 interface IdResult {
   id: string;
@@ -470,12 +471,47 @@ export class RegistroCiudadanoService {
       const institucionId = institucionRes.rows[0].institucion_id;
 
       // 5.2. Crear membresía en sigd_auth.usuario_institucion (condición previa obligatoria para FK en usuario_rol)
-      await cliente.query(
-        `INSERT INTO sigd_auth.usuario_institucion (id_usuario, institucion_id, activo)
-         VALUES ($1::uuid, $2::uuid, TRUE)
-         ON CONFLICT (id_usuario, institucion_id) DO NOTHING`,
-        [usuarioId, institucionId],
-      );
+      // Regla R2.1: Externos y postulantes se clasifican explícitamente como 'EXTERNO_PORTAL', nunca 'INTERNO_VALIDADO'
+      // salvo si la misma id_persona ya contaba previamente con un vínculo ACTIVO formalmente validado antes de registrar cuenta.
+      const esquemaIdentidad = await detectarEsquemaIdentidadM41(this.pool);
+      if (esquemaIdentidad.columnaMembresia) {
+        let membresiaInicial: 'EXTERNO_PORTAL' | 'INTERNO_VALIDADO' = 'EXTERNO_PORTAL';
+        let motivoInicial = 'Registro ciudadano externo (no concluyente respecto a pertenencia interna)';
+        if (esquemaIdentidad.tablaVinculo) {
+          const vinculoPrevio = await cliente.query<{ existe: boolean }>(
+            `SELECT EXISTS (
+               SELECT 1
+                 FROM sigd_auth.vinculo_institucional v
+                WHERE v.id_persona = $1::uuid
+                  AND v.institucion_id = $2::uuid
+                  AND v.estado = 'ACTIVO'
+                  AND v.validado_por IS NOT NULL
+                  AND v.validado_en IS NOT NULL
+                  AND v.fuente_validacion IS NOT NULL
+                  AND v.fecha_inicio <= now()
+                  AND (v.fecha_fin IS NULL OR v.fecha_fin > now())
+             ) AS existe`,
+            [personaId, institucionId],
+          ).catch(() => ({ rows: [{ existe: false }] }));
+          if (vinculoPrevio.rows[0]?.existe === true) {
+            membresiaInicial = 'INTERNO_VALIDADO';
+            motivoInicial = 'Asociación de cuenta posterior a identidad civil con vínculo institucional ACTIVO validado';
+          }
+        }
+        await cliente.query(
+          `INSERT INTO sigd_auth.usuario_institucion (id_usuario, institucion_id, activo, tipo_membresia, clasificado_en, motivo_clasificacion)
+           VALUES ($1::uuid, $2::uuid, TRUE, $3, CURRENT_TIMESTAMP, $4)
+           ON CONFLICT (id_usuario, institucion_id) DO NOTHING`,
+          [usuarioId, institucionId, membresiaInicial, motivoInicial],
+        );
+      } else {
+        await cliente.query(
+          `INSERT INTO sigd_auth.usuario_institucion (id_usuario, institucion_id, activo)
+           VALUES ($1::uuid, $2::uuid, TRUE)
+           ON CONFLICT (id_usuario, institucion_id) DO NOTHING`,
+          [usuarioId, institucionId],
+        );
+      }
 
       // Verificar que la membresía institucional existe y está activa
       const membresiaRes = await cliente.query<{ activo: boolean }>(

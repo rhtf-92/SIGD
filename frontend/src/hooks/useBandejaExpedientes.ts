@@ -35,7 +35,9 @@ export function useBandejaExpedientes(filtros: FiltrosBandejaExpedientes) {
       return data;
     },
     getNextPageParam: (pagina) => pagina.tieneMas && pagina.siguienteCursor ? pagina.siguienteCursor : undefined,
-    staleTime: 30_000,
+    staleTime: 2_000,
+    refetchInterval: 3_000,
+    refetchOnWindowFocus: true,
     retry: false,
   });
   const paginas = query.data?.pages;
@@ -60,6 +62,8 @@ export function useExpedienteDetalle(id: string | undefined) {
     },
     enabled: Boolean(id),
     staleTime: 0,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
     retry: false,
   });
 }

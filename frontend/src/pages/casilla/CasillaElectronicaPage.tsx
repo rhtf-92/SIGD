@@ -5,7 +5,7 @@
  */
 
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { LogOut } from "lucide-react";
 
 import NotificationList from "../../components/casilla/NotificacionList";
@@ -15,7 +15,6 @@ import { useAuthStore } from "../../stores/authStore";
 import { CasillaBadgeRealtime } from "../../components/casilla/CasillaBadgeRealtime";
 
 export default function CasillaElectronicaPage() {
-  const navigate = useNavigate();
   const cerrarSesion = useAuthStore((state) => state.cerrarSesion);
   const [cerrandoSesion, setCerrandoSesion] = useState(false);
 
@@ -24,8 +23,11 @@ export default function CasillaElectronicaPage() {
     setCerrandoSesion(true);
     try {
       await cerrarSesion();
+    } catch (err) {
+      console.warn("[CASILLA] Error al cerrar sesión, forzando salida:", err);
+      useAuthStore.getState().logout();
     } finally {
-      navigate("/casilla/login", { replace: true });
+      setCerrandoSesion(false);
     }
   }
 

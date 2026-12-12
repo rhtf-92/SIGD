@@ -21,6 +21,38 @@ import { generarUrlPresigned } from '../../core/storage/s3-storage.service.js';
 import { obtenerOActualizarHabilitacion } from './computoPlazo15Dias.service.js';
 import { TokenSeguimientoService } from './tokenSeguimiento.service.js';
 import { RateLimiterRedis } from './rateLimiterRedis.js';
+import {
+  exigirAutorizacionDescargaDocumento,
+  tieneCredencialDescargaPresente,
+  verificarScopeOperadorPorCut,
+} from './autorizacionDescarga.helper.js';
+import { tieneVinculoInternoActivo } from '../identicore/identidadInstitucional.service.js';
+import { obtenerDeclaracionVeracidadVigente } from './declaracionVeracidad.js';
+import { resolverCamposParticularesTupa } from './futCamposProcedimiento.js';
+import { obtenerClasificacionProcedimiento } from './clasificacionCatalogoTupa.js';
+import {
+  descargarBytesFutPersistido,
+  enviarCorreoFutExpediente,
+  obtenerFutYEnviosPorExpedienteOCut,
+} from './futAutomatico.service.js';
+import {
+  descargarBytesCargoRecepcionPersistido,
+  enviarCorreoCargoRecepcion,
+  obtenerCargoRecepcionPorExpedienteOCut,
+} from './cargoRecepcion.service.js';
+import {
+  actualizarRecursoAlquilable,
+  listarInventarioOperativo,
+  listarKardexInventario,
+  listarRecursosAlquilablesYCalendario,
+  obtenerDisponibilidadAutorizada,
+  registrarContratoAlquiler,
+  registrarDecisionDisponibilidad,
+  registrarEventoEntregaODevolucion,
+  registrarMovimientoInventario,
+  registrarVerificacionHorariosAcademicosSec,
+  responderOfertaParcialCiudadano,
+} from './disponibilidad.service.js';
 
 export const ventanillaPresencialSchema = z.object({
   ...identidadNaturalVentanillaSchema.shape,
@@ -32,13 +64,13 @@ export const ventanillaPresencialSchema = z.object({
   documentos: z.array(radicacionVirtualSchema.innerType().shape.documentos.element).optional(),
 }).strict();
 
-export function exigirClaimsAutenticado(authorization: string | undefined): { idUsuario: string; contextoId?: string } {
+export function exigirClaimsAutenticado(authorization: string | undefined): { idUsuario: string; contextoId?: string; sesionId?: string | null; tokenVersion?: number | null } {
   const token = extraerTokenBearer(authorization);
   if (!token) throw new UnauthorizedError({ detail: 'Debe iniciar sesión para operar.' });
   const identidad = verificarTokenAcceso(token);
   const idUsuario = z.string().uuid().safeParse(identidad.sub);
   if (!idUsuario.success) throw new UnauthorizedError({ detail: 'Identidad inválida.' });
-  return { idUsuario: idUsuario.data, contextoId: identidad.ctx };
+  return { idUsuario: idUsuario.data, contextoId: identidad.ctx, sesionId: identidad.sid ?? null, tokenVersion: identidad.tv ?? null };
 }
 
 export function exigirIdUsuarioAutenticado(authorization: string | undefined): string {
@@ -63,6 +95,123 @@ export function exigirIdUsuarioAutenticado(authorization: string | undefined): s
  *   * #16 `GET  /api/v1/tramites/consulta-publica/:cut` — consulta pública del estado procesal
  *   * #20 `GET  /api/v1/tramites/ventanilla/cargo/:cut` — datos del cargo de recepción física para impresión
  */
+const ESTADOS_EXPEDIENTE_DESFAVORABLES = new Set([
+  'RECHAZADO',
+  'DENEGADO',
+  'IMPROCEDENTE',
+  'INADMISIBLE',
+  'DESAPROBADO',
+  'INFUNDADO',
+  'ANULADO',
+  'ABANDONO',
+  'DESISTIDO',
+  'CANCELADO',
+]);
+
+const ESTADOS_DECISION_FAVORABLE = new Set([
+  'APROBADO',
+  'PROCEDENTE',
+  'CONCEDIDO',
+  'OTORGADO',
+  'FUNDADO',
+  'FAVORABLE',
+]);
+
+const ESTADOS_EXPEDIENTE_CIERRE_NEUTRO = new Set([
+  'ARCHIVADO',
+  'CERRADO',
+  'FINALIZADO',
+  'ATENDIDO',
+  'RESUELTO',
+  'CONCLUIDO',
+  'ENTREGADO',
+  'NOTIFICADO_FINAL',
+]);
+
+/**
+ * Clasifica el expediente en la bandeja ciudadana utilizando únicamente la decisión
+ * documentada o el estado procesal concluyente. La sola existencia de una resolución
+ * firmada NO determina FAVORABLE (puede ser improcedente, denegada o rechazada).
+ * Cuando el expediente cerró en estado neutro sin decisión estructurada documentada,
+ * devuelve SIN_CONFIRMAR.
+ */
+export function clasificarBandejaExpediente(
+  estadoRaw: unknown,
+  decisionDocumentadaRaw?: unknown,
+): {
+  categoriaBandeja: 'EN_PROCESO' | 'FINALIZADO';
+  resultadoTipo: 'FAVORABLE' | 'DESFAVORABLE' | 'SIN_CONFIRMAR' | 'EN_TRAMITE';
+} {
+  const estado = String(estadoRaw ?? '').trim().toUpperCase();
+  const decision = typeof decisionDocumentadaRaw === 'string'
+    ? decisionDocumentadaRaw.trim().toUpperCase()
+    : '';
+
+  if (ESTADOS_EXPEDIENTE_DESFAVORABLES.has(estado) || ESTADOS_EXPEDIENTE_DESFAVORABLES.has(decision)) {
+    return { categoriaBandeja: 'FINALIZADO', resultadoTipo: 'DESFAVORABLE' };
+  }
+  if (ESTADOS_DECISION_FAVORABLE.has(estado) || ESTADOS_DECISION_FAVORABLE.has(decision)) {
+    return { categoriaBandeja: 'FINALIZADO', resultadoTipo: 'FAVORABLE' };
+  }
+  if (ESTADOS_EXPEDIENTE_CIERRE_NEUTRO.has(estado)) {
+    return {
+      categoriaBandeja: 'FINALIZADO',
+      resultadoTipo: 'SIN_CONFIRMAR',
+    };
+  }
+  return { categoriaBandeja: 'EN_PROCESO', resultadoTipo: 'EN_TRAMITE' };
+}
+
+const ROLES_OPERATIVOS_ADMINISTRATIVOS = new Set([
+  'ADMINISTRADOR',
+  'SUPER_ADMIN',
+  'DIRECTOR',
+  'JEFE_UNIDAD_ACADEMICA',
+  'COORDINADOR_AREA',
+  'SECRETARIO',
+  'MESA_PARTES',
+  'TESORERO',
+  'CAJERO',
+  'SUPERVISOR_TESORERIA',
+  'APROBADOR_DEVOLUCIONES',
+  'GESTOR_APOYO_AREA',
+  'RECEPTOR_AREA',
+]);
+
+async function autorizarPorTitularidadYContexto(
+  pool: Pool,
+  authorization: string | undefined,
+  idUsuario: string,
+  autorizacionSinCtx: Awaited<ReturnType<typeof obtenerAutorizacionCuenta>>,
+): Promise<boolean> {
+  const { contextoId, sesionId, tokenVersion } = exigirClaimsAutenticado(authorization);
+  const autorizacion = contextoId
+    ? await obtenerAutorizacionCuenta(pool, idUsuario, contextoId, sesionId, tokenVersion)
+    : autorizacionSinCtx;
+
+  if (!autorizacion) return false;
+  if (contextoId && autorizacion.contextoRevocado) {
+    throw new AppError({
+      status: 403,
+      code: 'CONTEXT_REVOKED',
+      message: 'El contexto activo ha sido revocado o no se encuentra vigente.',
+    });
+  }
+  if (contextoId === idUsuario || autorizacion.roles.includes('PERSONAL')) {
+    return true;
+  }
+  if (autorizacion.roles.some((r) => ['CIUDADANO', 'ESTUDIANTE', 'DOCENTE', 'EXTERNO_PORTAL'].includes(r))) {
+    return true;
+  }
+  if (await tieneVinculoInternoActivo(pool, idUsuario)) {
+    return true;
+  }
+  if (autorizacion.roles.some((r) => ROLES_OPERATIVOS_ADMINISTRATIVOS.has(r))) {
+    return false;
+  }
+  return (!autorizacion.requiereSeleccionContexto || autorizacion.identidadIncompleta === true) && autorizacion.roles.length === 0;
+}
+
 export function crearRouterTramites(
   pool: Pool,
   obtenerFeriados?: ProveedorFeriados,
@@ -73,13 +222,16 @@ export function crearRouterTramites(
   const consultaService = new ConsultaPublicaService(pool);
   const devolucionesMesaPartes = new DevolucionesMesaPartesService(pool);
   const tokenSeguimientoService = new TokenSeguimientoService(pool);
-  const rateLimiterRedis = new RateLimiterRedis();
+  const rateLimiterRedis = new RateLimiterRedis(undefined, {
+    maxPorIp: process.env.NODE_ENV === 'production' ? 60 : 200,
+    maxPorCut: process.env.NODE_ENV === 'production' ? 120 : 300,
+  });
 
   // El token identifica la cuenta; el rol puede haber caducado o sido revocado
   // desde su emisión. Reutilizar el RBAC vigente antes de acceder al servicio.
   async function exigirOperadorVentanilla(req: Request): Promise<void> {
-    const { idUsuario, contextoId } = exigirClaimsAutenticado(req.get('authorization'));
-    const autorizacion = await obtenerAutorizacionCuenta(pool, idUsuario, contextoId);
+    const { idUsuario, contextoId, sesionId, tokenVersion } = exigirClaimsAutenticado(req.get('authorization'));
+    const autorizacion = await obtenerAutorizacionCuenta(pool, idUsuario, contextoId, sesionId, tokenVersion);
     if (!autorizacion) {
       throw new ForbiddenError({ detail: 'Cuenta institucional inactiva o no autorizada.' });
     }
@@ -96,8 +248,8 @@ export function crearRouterTramites(
   }
 
   async function exigirEvaluadorDevoluciones(req: Request): Promise<string> {
-    const { idUsuario, contextoId } = exigirClaimsAutenticado(req.get('authorization'));
-    const autorizacion = await obtenerAutorizacionCuenta(pool, idUsuario, contextoId);
+    const { idUsuario, contextoId, sesionId, tokenVersion } = exigirClaimsAutenticado(req.get('authorization'));
+    const autorizacion = await obtenerAutorizacionCuenta(pool, idUsuario, contextoId, sesionId, tokenVersion);
     if (!autorizacion) {
       throw new ForbiddenError({ detail: 'Cuenta institucional inactiva o no autorizada.' });
     }
@@ -155,8 +307,264 @@ export function crearRouterTramites(
       qrSeguimientoUrl: radicacion.cargoDigital.qrContenido,
       cargoDigital: radicacion.cargoDigital,
       mensajeLegal: radicacion.mensajeLegal,
-      tesoreria: await intentarOrdenPosterior(pool,radicacion.expedienteId,{usuario:idUsuario}),
+      tesoreria: radicacion.tesoreria ?? (await intentarOrdenPosterior(pool, radicacion.expedienteId, { usuario: idUsuario })),
+      numeroExpediente: radicacion.numeroExpediente ?? radicacion.cut,
+      ...(radicacion.categoriaProcedimiento ? { categoriaProcedimiento: radicacion.categoriaProcedimiento } : {}),
+      ...(radicacion.areaDestinatariaNombre ? { areaDestinatariaNombre: radicacion.areaDestinatariaNombre } : {}),
+      ...(radicacion.areaActualNombre ? { areaActualNombre: radicacion.areaActualNombre } : {}),
+      ...(radicacion.etapaActual ? { etapaActual: radicacion.etapaActual } : {}),
+      ...(radicacion.estadoExpediente ? { estadoExpediente: radicacion.estadoExpediente } : {}),
+      ...(radicacion.proximaAccion ? { proximaAccion: radicacion.proximaAccion } : {}),
+      esUsuarioExterno: false,
+      ...(radicacion.recursoSolicitado ? { recursoSolicitado: radicacion.recursoSolicitado } : {}),
+      ...(radicacion.fechaSolicitada ? { fechaSolicitada: radicacion.fechaSolicitada } : {}),
+      ...(radicacion.horarioSolicitado ? { horarioSolicitado: radicacion.horarioSolicitado } : {}),
+      ...(radicacion.fut ? { fut: radicacion.fut } : {}),
+      ...(radicacion.notificacionCorreo ? { notificacionCorreo: radicacion.notificacionCorreo } : {}),
     });
+  });
+
+  // FASE 2 — Declaración de veracidad vigente y campos dinámicos del FUT automático
+  router.get('/tramites/declaracion-veracidad', async (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(obtenerDeclaracionVeracidadVigente());
+  });
+
+  router.get('/tramites/procedimientos/:id/campos-fut', async (req: Request, res: Response) => {
+    const id = z.string().uuid().parse(req.params.id);
+    const fila = await pool.query<{
+      codigo: string;
+      denominacion: string;
+      tupa_fuente: Record<string, unknown> | null;
+    }>(
+      `SELECT codigo, denominacion, tupa_fuente
+         FROM sigd_doc.tipo_tramite_tupa
+        WHERE tipo_tramite_id = $1::uuid AND vigente = TRUE
+        LIMIT 1`,
+      [id],
+    );
+    if (!fila.rows[0]) {
+      throw new NotFoundError({ detail: 'No se encontró el procedimiento TUPA solicitado.' });
+    }
+    const t = fila.rows[0];
+    const rubro = t.tupa_fuente && typeof t.tupa_fuente.rubro === 'string' ? t.tupa_fuente.rubro : null;
+    const def = resolverCamposParticularesTupa(t.codigo, t.denominacion, rubro ?? undefined);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      procedimientoId: id,
+      codigo: def.codigo,
+      denominacion: def.nombre,
+      rubro: def.rubro,
+      campos: def.camposParticulares,
+    });
+  });
+
+  async function resolverFutAutorizado(req: Request, rawId: string) {
+    if (!tieneCredencialDescargaPresente(req)) {
+      throw new ForbiddenError({
+        message: 'Se requiere iniciar sesión o presentar el token de seguimiento para acceder al FUT.',
+      });
+    }
+    const registro = await obtenerFutYEnviosPorExpedienteOCut(pool, rawId);
+    if (!registro) {
+      const cutCand = /^EXP-\d{4}-\d{6}$/i.test(rawId) ? rawId.toUpperCase() : '';
+      const expCand = z.string().uuid().safeParse(rawId).success ? rawId : undefined;
+      await exigirAutorizacionDescargaDocumento(req, pool, cutCand, expCand);
+      throw new NotFoundError({ detail: 'No se encontró el FUT automático generado para este expediente.' });
+    }
+    const auth = await exigirAutorizacionDescargaDocumento(req, pool, registro.fut.cut, registro.fut.expedienteId);
+    return { registro, auth };
+  }
+
+  router.get('/tramites/expedientes/:id/fut', async (req: Request, res: Response) => {
+    const rawId = String(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id).trim();
+    const { registro } = await resolverFutAutorizado(req, rawId);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(registro);
+  });
+
+  router.get('/tramites/expedientes/:id/fut/pdf', async (req: Request, res: Response) => {
+    const rawId = String(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id).trim();
+    const { registro } = await resolverFutAutorizado(req, rawId);
+    const pdf = await descargarBytesFutPersistido(pool, registro.fut.expedienteId);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${pdf.nombreArchivo}"`);
+    res.setHeader('X-SIGD-FUT-SHA256', pdf.sha256Pdf);
+    res.setHeader('Content-Length', pdf.bytes.length);
+    res.end(pdf.bytes);
+  });
+
+  router.post('/tramites/expedientes/:id/fut/reenviar-correo', async (req: Request, res: Response) => {
+    const rawId = String(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id).trim();
+    const { registro, auth } = await resolverFutAutorizado(req, rawId);
+    const envio = await enviarCorreoFutExpediente(pool, {
+      expedienteId: registro.fut.expedienteId,
+      solicitadoPorUsuarioId: auth.usuarioId ?? null,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json(envio);
+  });
+
+  // FASE 2 — Cargo de Recepción formal independiente (consulta, PDF y reintento de correo)
+  async function resolverCargoAutorizado(req: Request, rawId: string) {
+    if (!tieneCredencialDescargaPresente(req)) {
+      throw new ForbiddenError({
+        message: 'Se requiere iniciar sesión o presentar el token de seguimiento para acceder al Cargo de Recepción.',
+      });
+    }
+    const registro = await obtenerCargoRecepcionPorExpedienteOCut(pool, rawId);
+    if (!registro) {
+      const cutCand = /^EXP-\d{4}-\d{6}$/i.test(rawId) ? rawId.toUpperCase() : '';
+      const expCand = z.string().uuid().safeParse(rawId).success ? rawId : undefined;
+      await exigirAutorizacionDescargaDocumento(req, pool, cutCand, expCand);
+      throw new NotFoundError({ detail: 'Este expediente aún no cuenta con un Cargo de Recepción formal de Mesa de Partes.' });
+    }
+    const auth = await exigirAutorizacionDescargaDocumento(req, pool, registro.cargo.cut, registro.cargo.expedienteId);
+    return { registro, auth };
+  }
+
+  router.get('/tramites/expedientes/:id/cargo-recepcion', async (req: Request, res: Response) => {
+    const rawId = String(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id).trim();
+    const { registro } = await resolverCargoAutorizado(req, rawId);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(registro);
+  });
+
+  router.get('/tramites/expedientes/:id/cargo-recepcion/pdf', async (req: Request, res: Response) => {
+    const rawId = String(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id).trim();
+    const { registro } = await resolverCargoAutorizado(req, rawId);
+    const pdf = await descargarBytesCargoRecepcionPersistido(pool, registro.cargo.expedienteId);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${pdf.nombreArchivo}"`);
+    res.setHeader('X-SIGD-CARGO-SHA256', pdf.sha256Pdf);
+    res.setHeader('Content-Length', pdf.bytes.length);
+    res.end(pdf.bytes);
+  });
+
+  router.post('/tramites/expedientes/:id/cargo-recepcion/reenviar-correo', async (req: Request, res: Response) => {
+    const rawId = String(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id).trim();
+    const { registro, auth } = await resolverCargoAutorizado(req, rawId);
+    const envio = await enviarCorreoCargoRecepcion(pool, {
+      expedienteId: registro.cargo.expedienteId,
+      solicitadoPorUsuarioId: auth.usuarioId ?? null,
+      esReintentoAutorizado: true,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json(envio ?? { enviado: false, estado: 'NO_CONFIGURADO', mensaje: 'El expediente no registra correo electrónico de solicitante.' });
+  });
+
+  async function resolverYEnviarOrdenPagoPdf(
+    req: Request,
+    res: Response,
+    modo: 'EXPEDIENTE' | 'ORDEN',
+    rawId: string,
+  ): Promise<void> {
+    if (!tieneCredencialDescargaPresente(req)) {
+      throw new ForbiddenError({
+        message: 'Se requiere el token seguro de seguimiento, la sesión de radicación o una cuenta autorizada para acceder a este documento privado.',
+      });
+    }
+
+    const condicionSql =
+      modo === 'EXPEDIENTE'
+        ? '(a.expediente_id = $1::uuid OR o.clave_solicitud = $1::uuid)'
+        : 'o.id = $1::uuid';
+
+    const orden = (await pool.query(
+      `SELECT o.*, persona.id_documento documento_solicitante,
+              COALESCE(pn.nombre_completo, pj.razon_social) nombre_solicitante,
+              t.codigo procedimiento_codigo, t.denominacion procedimiento_nombre,
+              COALESCE(e.codigo_expediente, te.codigo_expediente) cut,
+              COALESCE(e.expediente_id, te.expediente_id) expediente_id,
+              COALESCE(te.solicitante_id, e.solicitante_id) exp_solicitante_id,
+              h.fecha_vencimiento_pago
+       FROM sigd_tes.orden_pago o
+       LEFT JOIN sigd_tes.aplicacion_pago a ON a.orden_id = o.id
+       LEFT JOIN sigd_auth.persona persona ON persona.id_persona = o.persona_id
+       LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = o.persona_id
+       LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = o.persona_id
+       LEFT JOIN sigd_doc.expediente e ON (e.expediente_id = a.expediente_id OR e.expediente_id = o.clave_solicitud)
+       LEFT JOIN sigd_tra.expediente te ON (te.expediente_id = a.expediente_id OR te.expediente_id = o.clave_solicitud)
+       LEFT JOIN sigd_tra.expediente_habilitacion h ON h.expediente_id = COALESCE(e.expediente_id, te.expediente_id)
+       JOIN sigd_doc.tipo_tramite_tupa t ON t.tipo_tramite_id = o.tipo_tramite_id
+       WHERE ${condicionSql}
+       ORDER BY o.creado_en DESC, o.id DESC
+       LIMIT 1`,
+      [rawId],
+    )).rows[0];
+
+    if (!orden) {
+      await exigirAutorizacionDescargaDocumento(
+        req,
+        pool,
+        '',
+        modo === 'EXPEDIENTE' ? rawId : undefined,
+        modo === 'ORDEN' ? { ordenId: rawId } : undefined,
+      );
+      throw new NotFoundError({
+        detail:
+          modo === 'EXPEDIENTE'
+            ? 'No se encontró la orden de pago para este expediente.'
+            : 'No se encontró la orden de pago solicitada.',
+      });
+    }
+
+    if (orden.exp_solicitante_id && orden.persona_id && orden.exp_solicitante_id !== orden.persona_id) {
+      throw new ForbiddenError({ detail: 'La orden de pago no corresponde al solicitante del expediente.' });
+    }
+
+    await exigirAutorizacionDescargaDocumento(
+      req,
+      pool,
+      orden.cut ?? '',
+      orden.expediente_id ?? (modo === 'EXPEDIENTE' ? rawId : undefined),
+      {
+        ordenId: orden.id,
+        ordenPersonaId: orden.persona_id,
+        ordenCiudadanoId: orden.ciudadano_id,
+        sesionPublicaHash: orden.sesion_publica_hash,
+      },
+    );
+
+    const { generarBytesOrdenPagoPdf, normalizarCodigoOrdenPag } = await import('../tesoreria/ordenPagoPdf.service.js');
+    const nombrePdf = `${normalizarCodigoOrdenPag(orden.codigo, orden.cut)}.pdf`;
+    const bytesUint8 = await generarBytesOrdenPagoPdf({
+      ordenId: orden.id,
+      codigoOrden: orden.codigo,
+      cut: orden.cut ?? 'EXP-PENDIENTE',
+      concepto: orden.concepto,
+      procedimiento: `${orden.procedimiento_codigo} · ${orden.procedimiento_nombre}`,
+      solicitanteNombre: orden.nombre_solicitante ?? 'Ciudadano Administrado',
+      solicitanteDocumento: orden.documento_solicitante ?? '',
+      importe: String(orden.importe),
+      moneda: orden.moneda ?? 'PEN',
+      fechaEmision: orden.creado_en,
+      fechaVencimiento:
+        orden.fecha_vencimiento_pago ?? new Date(new Date(orden.creado_en).getTime() + 15 * 24 * 3600 * 1000),
+      estado: 'PENDIENTE',
+    });
+
+    const bytes = Buffer.from(bytesUint8);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${nombrePdf}"`);
+    res.setHeader('Content-Length', bytes.length);
+    res.end(bytes);
+  }
+
+  router.get('/tramites/:expedienteId/orden-pago/pdf', async (req: Request, res: Response) => {
+    const expedienteId = z.string().uuid().parse(req.params.expedienteId);
+    await resolverYEnviarOrdenPagoPdf(req, res, 'EXPEDIENTE', expedienteId);
+  });
+
+  router.get('/tramites/ordenes/:id/pdf', async (req: Request, res: Response) => {
+    const id = z.string().uuid().parse(req.params.id);
+    await resolverYEnviarOrdenPagoPdf(req, res, 'ORDEN', id);
   });
 
   router.post('/tramites/:expedienteId/orden-pago', async(req,res)=>{
@@ -213,7 +621,35 @@ export function crearRouterTramites(
        ORDER BY t.codigo ASC;
     `;
     const resultado = await pool.query(query);
-    res.status(200).json(resultado.rows);
+    const enriquecidos = resultado.rows.map((row: Record<string, unknown>) => {
+      const codInterno = String(row.codigoInterno ?? row.codigo ?? '').toUpperCase();
+      const clasif = obtenerClasificacionProcedimiento(codInterno);
+      if (!clasif) return row;
+      const plazoBd = typeof row.plazo_dias === 'number' && Number.isFinite(row.plazo_dias)
+        ? `${row.plazo_dias} ${row.plazo_dias === 1 ? 'día hábil' : 'días hábiles'}`
+        : null;
+      return {
+        ...row,
+        categoriaVisible: clasif.categoriaVisible,
+        familiaFuncional: clasif.familiaFuncional,
+        modalidadAtencion: clasif.modalidadAtencion,
+        requiereDisponibilidad: clasif.requiereDisponibilidad,
+        unidadResponsable: clasif.areaResponsableVisible,
+        tarifaVisible: clasif.tarifaVisible,
+        tarifaFija: clasif.tarifaFija,
+        esTarifaVariable: clasif.esTarifaVariable,
+        unidadCobro: clasif.unidadCobro,
+        plazoVisible:
+          plazoBd ??
+          (clasif.plazoVisible && clasif.plazoVisible !== 'Por confirmar'
+            ? clasif.plazoVisible
+            : clasif.requiereDisponibilidad
+              ? 'Según disponibilidad en área'
+              : 'Hasta 30 días hábiles (LPAG Art. 39)'),
+        asuntoSugerido: clasif.asuntoSugerido,
+      };
+    });
+    res.status(200).json(enriquecidos);
   };
 
   router.get('/tramites/tipos', handlerTiposTupa);
@@ -249,6 +685,313 @@ export function crearRouterTramites(
       next(error);
     }
   });
+  // Helper interno: resuelve usuario autenticado + roles vigentes desde BD
+  const resolverActorAutenticado = async (req: Request): Promise<{ idUsuario: string; roles: string[] }> => {
+    const claims = exigirClaimsAutenticado(req.get('authorization'));
+    const authz = await obtenerAutorizacionCuenta(
+      pool,
+      claims.idUsuario,
+      claims.contextoId ?? null,
+      claims.sesionId ?? null,
+      claims.tokenVersion ?? null,
+    );
+    if (!authz) throw new UnauthorizedError({ detail: 'Sesión inválida o revocada.' });
+    setUsuarioId(claims.idUsuario);
+    return { idUsuario: claims.idUsuario, roles: authz.roles ?? [] };
+  };
+
+  router.get('/tramites/expedientes/:id/disponibilidad', async (req: Request, res: Response, next) => {
+    try {
+      const expedienteId = z.string().uuid().parse(req.params.id);
+      const authHeader = req.get('authorization');
+      if (authHeader) {
+        const actor = await resolverActorAutenticado(req);
+        const data = await obtenerDisponibilidadAutorizada(pool, expedienteId, {
+          idUsuario: actor.idUsuario,
+          roles: actor.roles,
+        });
+        res.status(200).json(data);
+        return;
+      }
+
+      // Acceso ciudadano sin login únicamente mediante sesión pública válida o token de seguimiento
+      const rawSesion = (req.get('x-public-session') ?? (typeof req.query.sesionToken === 'string' ? req.query.sesionToken : '')).trim();
+      const rawTracking = (req.get('x-tracking-token') ?? (typeof req.query.token === 'string' ? req.query.token : '')).trim();
+      let tokenSeguimientoValido = false;
+      if (rawTracking) {
+        const expCutRes = await pool.query<{ codigo_expediente: string }>(
+          'SELECT codigo_expediente FROM sigd_doc.expediente WHERE expediente_id = $1::uuid LIMIT 1',
+          [expedienteId],
+        );
+        const cut = expCutRes.rows[0]?.codigo_expediente;
+        if (cut) {
+          const validacion = await tokenSeguimientoService.validarToken(pool, cut, rawTracking);
+          tokenSeguimientoValido = validacion.valido;
+        }
+      }
+      const sesionHash = rawSesion ? crypto.createHash('sha256').update(rawSesion).digest('hex') : null;
+      const data = await obtenerDisponibilidadAutorizada(pool, expedienteId, {
+        sesionHash,
+        tokenSeguimientoValido,
+      });
+      res.status(200).json(data);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/tramites/expedientes/:id/disponibilidad', async (req: Request, res: Response, next) => {
+    try {
+      const expedienteId = z.string().uuid().parse(req.params.id);
+      const actor = await resolverActorAutenticado(req);
+      const body = z.object({
+        estado: z.enum(['DISPONIBLE', 'NO_DISPONIBLE', 'PARCIAL']),
+        cantidadConfirmada: z.coerce.number().positive().max(10000).optional(),
+        pesoConfirmadoKg: z.coerce.number().positive().max(50000).optional(),
+        varianteCodigo: z.string().trim().max(120).optional(),
+        precioUnitario: z.coerce.number().min(0).max(100000).optional(),
+        stockActual: z.coerce.number().min(0).max(100000).optional(),
+        motivoRechazo: z.string().trim().max(500).optional(),
+        condicionesOferta: z.string().trim().max(1000).optional(),
+        recursoId: z.string().uuid().optional(),
+        recursoCodigo: z.string().trim().max(80).optional(),
+        fechaReservada: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        horaInicio: z.string().regex(/^\d{1,2}:\d{2}(:\d{2})?$/).optional(),
+        horaFin: z.string().regex(/^\d{1,2}:\d{2}(:\d{2})?$/).optional(),
+        duracionCantidad: z.coerce.number().positive().max(1000).optional(),
+        cantidadEquipos: z.coerce.number().int().positive().max(200).optional(),
+        usarInventario: z.boolean().optional(),
+      }).strict().parse(req.body);
+
+      const resultado = await registrarDecisionDisponibilidad(pool, expedienteId, actor, body);
+      res.status(200).json(resultado);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Aceptación o rechazo ciudadano de disponibilidad parcial (Consulta Pública con token o Mis Expedientes con JWT)
+  router.post('/tramites/expedientes/:id/disponibilidad/respuesta-parcial', async (req: Request, res: Response, next) => {
+    try {
+      const expedienteId = z.string().uuid().parse(req.params.id);
+      const body = z.object({
+        decision: z.enum(['ACEPTAR', 'RECHAZAR']),
+        observacion: z.string().trim().max(600).optional(),
+        tokenSeguimiento: z.string().trim().max(200).optional(),
+        sesionToken: z.string().trim().max(200).optional(),
+      }).strict().parse(req.body);
+
+      const authHeader = req.get('authorization');
+      if (authHeader) {
+        const actor = await resolverActorAutenticado(req);
+        const resp = await responderOfertaParcialCiudadano(
+          pool,
+          expedienteId,
+          { idUsuario: actor.idUsuario, canal: 'MIS_EXPEDIENTES' },
+          { decision: body.decision, observacion: body.observacion },
+        );
+        res.status(200).json(resp);
+        return;
+      }
+
+      const rawTracking = (body.tokenSeguimiento ?? req.get('x-tracking-token') ?? '').trim();
+      const rawSesion = (body.sesionToken ?? req.get('x-public-session') ?? '').trim();
+      let tokenSeguimientoValido = false;
+      if (rawTracking) {
+        const expCutRes = await pool.query<{ codigo_expediente: string }>(
+          'SELECT codigo_expediente FROM sigd_doc.expediente WHERE expediente_id = $1::uuid LIMIT 1',
+          [expedienteId],
+        );
+        const cut = expCutRes.rows[0]?.codigo_expediente;
+        if (cut) {
+          const validacion = await tokenSeguimientoService.validarToken(pool, cut, rawTracking);
+          tokenSeguimientoValido = validacion.valido;
+        }
+      }
+      const sesionHash = rawSesion ? crypto.createHash('sha256').update(rawSesion).digest('hex') : null;
+      const resp = await responderOfertaParcialCiudadano(
+        pool,
+        expedienteId,
+        { sesionHash, tokenSeguimientoValido, canal: 'CONSULTA_PUBLICA_TOKEN' },
+        { decision: body.decision, observacion: body.observacion },
+      );
+      res.status(200).json(resp);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Inventario operativo ligero por área competente (Forestal, Agropecuaria, etc.)
+  router.get('/tramites/inventario', async (req: Request, res: Response, next) => {
+    try {
+      const actor = await resolverActorAutenticado(req);
+      const areaCodigo = typeof req.query.areaCodigo === 'string' && req.query.areaCodigo.trim()
+        ? req.query.areaCodigo.trim().toUpperCase()
+        : undefined;
+      const data = await listarInventarioOperativo(pool, actor, areaCodigo);
+      res.status(200).json(data);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/tramites/inventario/movimientos', async (req: Request, res: Response, next) => {
+    try {
+      const actor = await resolverActorAutenticado(req);
+      const body = z.object({
+        productoId: z.string().uuid(),
+        tipoMovimiento: z.enum(['INGRESO', 'SALIDA', 'AJUSTE_POSITIVO', 'AJUSTE_NEGATIVO']),
+        cantidad: z.coerce.number().positive().max(100000),
+        justificacion: z.string().trim().min(5).max(600),
+      }).strict().parse(req.body);
+      const data = await registrarMovimientoInventario(pool, actor, body);
+      res.status(201).json(data);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/tramites/inventario/kardex', async (req: Request, res: Response, next) => {
+    try {
+      const actor = await resolverActorAutenticado(req);
+      const productoId = typeof req.query.productoId === 'string' && z.string().uuid().safeParse(req.query.productoId).success
+        ? req.query.productoId
+        : undefined;
+      const limite = Number(req.query.limite ?? 30);
+      const data = await listarKardexInventario(pool, actor, productoId, Number.isFinite(limite) ? limite : 30);
+      res.status(200).json(data);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Calendario y catálogo de recursos alquilables individuales
+  router.get('/tramites/alquileres/calendario', async (req: Request, res: Response, next) => {
+    try {
+      await resolverActorAutenticado(req);
+      const tipoTramiteCodigo = typeof req.query.tipoTramiteCodigo === 'string' && req.query.tipoTramiteCodigo.trim()
+        ? req.query.tipoTramiteCodigo.trim().toUpperCase()
+        : undefined;
+      const fechaDesde = typeof req.query.fechaDesde === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.fechaDesde)
+        ? req.query.fechaDesde
+        : undefined;
+      const fechaHasta = typeof req.query.fechaHasta === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.fechaHasta)
+        ? req.query.fechaHasta
+        : undefined;
+      const data = await listarRecursosAlquilablesYCalendario(pool, { tipoTramiteCodigo, fechaDesde, fechaHasta });
+      res.status(200).json(data);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.patch('/tramites/alquileres/recursos/:recursoId', async (req: Request, res: Response, next) => {
+    try {
+      const recursoId = z.string().uuid().parse(req.params.recursoId);
+      const actor = await resolverActorAutenticado(req);
+      const body = z.object({
+        nombre: z.string().trim().min(3).max(180).optional(),
+        origenRegistro: z.enum(['INSTITUCIONAL_CONFIRMADO', 'CATALOGO_BASE_PRUEBA']).optional(),
+        observaciones: z.string().trim().max(500).nullable().optional(),
+        activo: z.boolean().optional(),
+      }).strict().parse(req.body);
+      const data = await actualizarRecursoAlquilable(pool, actor, recursoId, body);
+      res.status(200).json(data);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Verificación formal de horarios académicos por Secretaría Académica (SEC) en alquileres académicos
+  router.post('/tramites/expedientes/:id/horarios-academicos', async (req: Request, res: Response, next) => {
+    try {
+      const expedienteId = z.string().uuid().parse(req.params.id);
+      const actor = await resolverActorAutenticado(req);
+      const body = z.object({
+        sinCruceAcademico: z.boolean(),
+        observacion: z.string().trim().min(5).max(1000),
+      }).strict().parse(req.body);
+      const data = await registrarVerificacionHorariosAcademicosSec(pool, expedienteId, actor, body);
+      res.status(200).json(data);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Registro de contrato formal de alquiler (SUZ26-011 y SUZ26-015)
+  router.post('/tramites/expedientes/:id/contrato-alquiler', async (req: Request, res: Response, next) => {
+    try {
+      const expedienteId = z.string().uuid().parse(req.params.id);
+      const actor = await resolverActorAutenticado(req);
+      const body = z.object({
+        fechaInicio: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        fechaFin: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+        condicionesEspeciales: z.string().trim().max(2000).optional(),
+        autorizacionHorariosSecVerificada: z.boolean().optional(),
+        autorizacionDgEmitida: z.boolean().optional(),
+      }).strict().parse(req.body);
+      const data = await registrarContratoAlquiler(pool, expedienteId, actor, body);
+      res.status(201).json(data);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Autorización de entrega, entrega realizada, devolución de recurso y conformidad de cierre
+  router.post('/tramites/expedientes/:id/entrega-devolucion', async (req: Request, res: Response, next) => {
+    try {
+      const expedienteId = z.string().uuid().parse(req.params.id);
+      const actor = await resolverActorAutenticado(req);
+      const body = z.object({
+        tipoEvento: z.enum(['AUTORIZACION_ENTREGA', 'ENTREGA_REALIZADA', 'DEVOLUCION_RECURSO', 'CONFORMIDAD_CIERRE']),
+        cantidadEntregada: z.coerce.number().positive().max(100000).optional(),
+        estadoRecursoDevolucion: z.string().trim().max(60).optional(),
+        observaciones: z.string().trim().max(1000).optional(),
+      }).strict().parse(req.body);
+      const data = await registrarEventoEntregaODevolucion(pool, expedienteId, actor, body);
+      res.status(201).json(data);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/tramites/programas-estudio', async (_req: Request, res: Response, next) => {
+    try {
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      const rows = (await pool.query<{
+        programa_id: string;
+        codigo: string;
+        nombre: string;
+        area_coordinacion_id: string | null;
+        area_coordinacion_codigo: string | null;
+        area_coordinacion_nombre: string | null;
+        codigo_historico: string | null;
+      }>(`
+        SELECT p.programa_id, p.codigo, p.nombre, 
+               a.area_id as area_coordinacion_id, a.codigo as area_coordinacion_codigo, a.nombre as area_coordinacion_nombre,
+               h.codigo_historico
+        FROM sigd_org.programa_estudio p
+        LEFT JOIN sigd_org.area a ON a.programa_id = p.programa_id AND a.vigente = TRUE
+        LEFT JOIN sigd_org.programa_denominacion_historica h ON h.programa_id = p.programa_id AND h.vigente = TRUE
+        WHERE p.vigente = TRUE
+        ORDER BY p.codigo
+      `)).rows;
+
+      res.status(200).json(rows.map(r => ({
+        programaId: r.programa_id,
+        codigo: r.codigo === 'GAD' ? 'ADE' : r.codigo,
+        codigoOficial: r.codigo,
+        codigoHistorico: r.codigo_historico,
+        nombre: r.nombre,
+        areaCoordinacionId: r.area_coordinacion_id,
+        areaCoordinacionCodigo: r.area_coordinacion_codigo,
+        areaCoordinacionNombre: r.area_coordinacion_nombre,
+      })));
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get(['/tramites/tipos/:id/documentacion', '/tramites/procedimientos/:id/documentacion'], async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json(await obtenerDocumentacionTramite(pool, z.string().uuid().parse(req.params.id)));
@@ -280,9 +1023,9 @@ export function crearRouterTramites(
 
   // Solicitud explícita de vinculación de expediente histórico a cuenta ciudadana
   router.post('/tramites/mis-expedientes/solicitar-vinculacion', async (req: Request, res: Response) => {
-    const idUsuario = exigirIdUsuarioAutenticado(req.get('authorization'));
-    const autorizacion = await obtenerAutorizacionCuenta(pool, idUsuario);
-    if (!autorizacion?.roles.includes('CIUDADANO')) {
+    const { idUsuario, contextoId, sesionId, tokenVersion } = exigirClaimsAutenticado(req.get('authorization'));
+    const autorizacion = await obtenerAutorizacionCuenta(pool, idUsuario, contextoId, sesionId, tokenVersion);
+    if (!(await autorizarPorTitularidadYContexto(pool, req.get('authorization'), idUsuario, autorizacion))) {
       throw new ForbiddenError({ detail: 'Esta operación está disponible exclusivamente para cuentas ciudadanas.' });
     }
 
@@ -391,22 +1134,31 @@ export function crearRouterTramites(
 
   // Lista de solicitudes de vinculación del ciudadano autenticado
   router.get('/tramites/mis-expedientes/solicitudes-vinculacion', async (req: Request, res: Response) => {
-    const idUsuario = exigirIdUsuarioAutenticado(req.get('authorization'));
-    const autorizacion = await obtenerAutorizacionCuenta(pool, idUsuario);
-    if (!autorizacion?.roles.includes('CIUDADANO')) {
+    const { idUsuario, contextoId, sesionId, tokenVersion } = exigirClaimsAutenticado(req.get('authorization'));
+    const autorizacion = await obtenerAutorizacionCuenta(pool, idUsuario, contextoId, sesionId, tokenVersion);
+    if (!(await autorizarPorTitularidadYContexto(pool, req.get('authorization'), idUsuario, autorizacion))) {
       throw new ForbiddenError({ detail: 'Esta consulta está disponible para cuentas ciudadanas.' });
     }
 
     const resultado = await pool.query(
       `SELECT vec.id_vinculacion AS id,
+              vec.expediente_id,
+              vec.expediente_id::text AS "expedienteId",
               e.codigo_expediente AS cut,
+              COALESCE(documental.asunto, tramite.asunto, e.numero, 'Solicitud de Trámite') AS "asuntoExpediente",
               vec.estado,
               vec.fecha_solicitud,
+              vec.fecha_solicitud AS "fechaSolicitud",
               vec.motivo_solicitud,
+              vec.motivo_solicitud AS "motivoSolicitud",
               vec.fecha_resolucion,
-              vec.motivo_resolucion
+              vec.fecha_resolucion AS "fechaResolucion",
+              vec.motivo_resolucion,
+              vec.motivo_resolucion AS "observacionResolucion"
          FROM sigd_tra.vinculacion_expediente_cuenta vec
          JOIN sigd_tra.expediente e ON e.expediente_id = vec.expediente_id
+         LEFT JOIN sigd_doc.expediente documental ON documental.expediente_id = e.expediente_id
+         LEFT JOIN sigd_tra.tramite tramite ON tramite.expediente_id = e.expediente_id
         WHERE vec.id_usuario = $1::uuid
         ORDER BY vec.fecha_solicitud DESC`,
       [idUsuario]
@@ -523,9 +1275,9 @@ export function crearRouterTramites(
   // Expedientes del titular autenticado: nunca acepta un id_persona del cliente.
   router.get('/tramites/mis-expedientes', async (req: Request, res: Response) => {
     const { pagina } = z.object({ pagina: z.coerce.number().int().min(1).max(100000).default(1) }).strict().parse(req.query);
-    const idUsuario = exigirIdUsuarioAutenticado(req.get('authorization'));
-    const autorizacion = await obtenerAutorizacionCuenta(pool, idUsuario);
-    if (!autorizacion?.roles.includes('CIUDADANO')) {
+    const { idUsuario, sesionId, tokenVersion } = exigirClaimsAutenticado(req.get('authorization'));
+    const autorizacion = await obtenerAutorizacionCuenta(pool, idUsuario, null, sesionId, tokenVersion);
+    if (!(await autorizarPorTitularidadYContexto(pool, req.get('authorization'), idUsuario, autorizacion))) {
       throw new ForbiddenError({ detail: 'Esta consulta está disponible para cuentas ciudadanas.' });
     }
 
@@ -542,7 +1294,21 @@ export function crearRouterTramites(
              to_char(h.fecha_habilitacion, 'YYYY-MM-DD') AS fecha_habilitacion,
              to_char(h.fecha_inicio_computo, 'YYYY-MM-DD') AS fecha_inicio_computo,
              h.fecha_confirmacion_pago,
-             h.estado_pago
+             h.estado_pago,
+             EXISTS (
+               SELECT 1 FROM sigd_doc.resolucion rf
+                WHERE rf.expediente_id = e.expediente_id
+                  AND rf.estado IN ('FIRMADA', 'EMITIDA', 'NOTIFICADA', 'ENTREGADA')
+             ) OR EXISTS (SELECT 1 FROM sigd_doc.certificado_estudios_superiores ce WHERE ce.expediente_id = e.expediente_id AND ce.estado IN ('EMITIDO_FIRMADO', 'NOTIFICADO')) OR EXISTS (SELECT 1 FROM sigd_doc.certificado_ingles ci WHERE ci.expediente_id = e.expediente_id AND ci.estado IN ('EMITIDO_FIRMADO', 'NOTIFICADO')) AS tiene_resultado_firmado,
+             (
+               SELECT COALESCE(m.datos->>'sentido_resolucion', m.datos->>'decision', m.datos->>'resultado_decision')
+                 FROM sigd_rut.movimiento_tramite m
+                WHERE m.expediente_id = e.expediente_id
+                  AND m.datos IS NOT NULL
+                  AND COALESCE(m.datos->>'sentido_resolucion', m.datos->>'decision', m.datos->>'resultado_decision') IS NOT NULL
+                ORDER BY m.secuencia DESC
+                LIMIT 1
+             ) AS decision_documentada
         FROM sigd_auth.cuenta_usuario cuenta
         JOIN sigd_tra.expediente e ON (
           e.solicitante_id = cuenta.id_persona
@@ -551,21 +1317,51 @@ export function crearRouterTramites(
              WHERE vec.id_usuario = cuenta.id_usuario AND vec.expediente_id = e.expediente_id AND vec.estado = 'APROBADA'
           )
         )
+        LEFT JOIN sigd_tra.radicacion_publica rp ON rp.expediente_id = e.expediente_id
         LEFT JOIN sigd_tra.tramite tramite ON tramite.expediente_id = e.expediente_id
         LEFT JOIN sigd_doc.expediente documental ON documental.expediente_id = e.expediente_id
         LEFT JOIN sigd_doc.tipo_tramite_tupa tupa ON tupa.tipo_tramite_id = documental.tipo_tramite_id
         LEFT JOIN sigd_rut.estado_actual_expediente estado_actual ON estado_actual.expediente_id = e.expediente_id
         LEFT JOIN sigd_tra.expediente_habilitacion h ON h.expediente_id = e.expediente_id
        WHERE cuenta.id_usuario = $1::uuid AND cuenta.activo = TRUE
+         AND (rp.expediente_id IS NULL OR EXISTS (SELECT 1 FROM sigd_tra.vinculacion_expediente_cuenta vec_ok WHERE vec_ok.id_usuario = cuenta.id_usuario AND vec_ok.expediente_id = e.expediente_id AND vec_ok.estado = 'APROBADA'))
+         ${process.env.SIGD_ENTORNO_OFICIAL === 'true' ? '' : `AND (
+           EXISTS (SELECT 1 FROM sigd_tra.vinculacion_expediente_cuenta vec_ok2 WHERE vec_ok2.id_usuario = cuenta.id_usuario AND vec_ok2.expediente_id = e.expediente_id AND vec_ok2.estado = 'APROBADA')
+           OR (
+             NOT EXISTS (
+               SELECT 1 FROM sigd_tra.asiento_registro ar_tc
+                WHERE ar_tc.expediente_id = e.expediente_id
+                  AND ar_tc.anulado = TRUE
+                  AND ar_tc.motivo_anulacion = 'TEST_CLEANUP'
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM sigd_tra.vinculacion_expediente_cuenta vec_clean
+                WHERE vec_clean.id_usuario = cuenta.id_usuario
+                  AND vec_clean.expediente_id = e.expediente_id
+                  AND vec_clean.estado = 'RECHAZADA'
+                  AND vec_clean.motivo_resolucion = 'LIMPIEZA_PRUEBAS_E2E'
+             )
+           )
+         )`}
        ORDER BY e.fecha_radicacion DESC, e.codigo_expediente DESC
        LIMIT 101 OFFSET $2::integer`, [idUsuario, (pagina - 1) * 100]);
 
-    const items = resultado.rows.slice(0, 100);
+    const items = resultado.rows.slice(0, 100).map((row) => ({
+      ...row,
+      ...clasificarBandejaExpediente(row.estado, row.decision_documentada ?? null),
+    }));
+    const resumen = {
+      total: items.length,
+      enProceso: items.filter((i) => i.categoriaBandeja === 'EN_PROCESO').length,
+      finalizados: items.filter((i) => i.categoriaBandeja === 'FINALIZADO').length,
+      favorables: items.filter((i) => i.resultadoTipo === 'FAVORABLE').length,
+      desfavorables: items.filter((i) => i.resultadoTipo === 'DESFAVORABLE').length,
+    };
 
     await pool.query(`INSERT INTO sigd_auth.auditoria_usuarios (correlation_id,id_usuario,operacion,detalle)
       VALUES ($1::uuid,$2::uuid,'CONSULTA_EXPEDIENTES_PROPIOS',$3::jsonb)`,
       [crypto.randomUUID(), idUsuario, JSON.stringify({ registros: items.length, pagina })]);
-    res.status(200).json({ items, pagina, hayMas: resultado.rows.length > 100 });
+    res.status(200).json({ items, resumen, pagina, hayMas: resultado.rows.length > 100 });
   });
 
   const consultasRateLimit = new Map<string, { count: number; resetAt: number }>();
@@ -594,43 +1390,120 @@ export function crearRouterTramites(
 
     const ip = req.headers['x-forwarded-for']?.toString().split(',')[0].trim() || req.ip || req.socket.remoteAddress || '127.0.0.1';
     const cutParam = Array.isArray(req.params.cut) ? req.params.cut[0] : (req.params.cut || "");
-    await rateLimiterRedis.verificarLimiteSeguimiento(ip, cutParam);
+    const trackingToken = req.get('X-SIGD-Public-Tracking-Token') || req.get('X-SIGD-Tracking-Token');
+    const authHeader = req.get('authorization');
+    if (!authHeader && !trackingToken) {
+      await rateLimiterRedis.verificarLimiteSeguimiento(ip, cutParam);
+    } else {
+      await rateLimiterRedis.verificarLimiteSeguimiento(ip);
+    }
 
     const params = consultaPublicaParamsSchema.parse({ cut: cutParam });
 
     // Canal 1: Token exclusivo de seguimiento público (X-SIGD-Public-Tracking-Token)
-    const trackingToken = req.get('X-SIGD-Public-Tracking-Token') || req.get('X-SIGD-Tracking-Token');
     if (trackingToken) {
-      const validacion = await tokenSeguimientoService.validarToken(pool, params.cut, trackingToken);
-      if (!validacion.valido) {
-        throw new NotFoundError({
-          message: 'No se encontró información disponible para esta consulta.',
-          detail: 'No existe un expediente con el CUT consultado o el token de seguimiento no es válido.',
-        });
+      try {
+        const validacion = await tokenSeguimientoService.validarToken(pool, params.cut, trackingToken);
+        if (validacion.valido) {
+          const consulta = await consultaService.consultarPorCut(params, { esTitular: true, permitirDatosCompletos: false });
+          return res.status(200).json(consulta);
+        }
+      } catch {
+        // Continuar si el token no es válido
       }
-      const consulta = await consultaService.consultarPorCut(params);
-      return res.status(200).json(consulta);
     }
 
-    // Canal 2: Titular autenticado (JWT de ciudadano registrado)
+    // Canal 2: Titular autenticado (JWT) o personal institucional con ámbito verificado
     if (req.get('authorization')) {
-      const idUsuario = exigirIdUsuarioAutenticado(req.get('authorization'));
-      const titular = await pool.query<{ propio: boolean }>(
+      const { idUsuario, contextoId, sesionId, tokenVersion } = exigirClaimsAutenticado(req.get('authorization'));
+      const contextoHeader = req.get('x-contexto-id')?.trim() || null;
+      if (contextoHeader && contextoId && contextoHeader !== contextoId) {
+        throw new AppError({
+          status: 403,
+          code: 'CONTEXT_HEADER_MISMATCH',
+          message: 'Violación de seguridad: El encabezado x-contexto-id no coincide con el contexto activo.',
+        });
+      }
+      if (contextoHeader && !contextoId) {
+        throw new AppError({
+          status: 403,
+          code: 'CONTEXT_SELECTION_REQUIRED',
+          message: 'Debe seleccionar un contexto mediante POST /api/v1/auth/seleccionar-contexto.',
+        });
+      }
+
+      const autorizacion = await obtenerAutorizacionCuenta(pool, idUsuario, contextoId ?? null, sesionId, tokenVersion);
+      if (contextoId && autorizacion?.contextoRevocado) {
+        throw new AppError({
+          status: 403,
+          code: 'CONTEXT_REVOKED',
+          message: 'El contexto activo ha sido revocado o no se encuentra vigente.',
+        });
+      }
+
+      let esFuncionario = false;
+      if (autorizacion && !autorizacion.requiereSeleccionContexto) {
+        esFuncionario = await verificarScopeOperadorPorCut(pool, idUsuario, contextoId ?? null, params.cut);
+      }
+
+      const excluirLimpiezaAcademica = process.env.SIGD_ENTORNO_OFICIAL !== 'true';
+      const filtroTestCleanupSql = (aliasCol: string) =>
+        excluirLimpiezaAcademica
+          ? `AND NOT EXISTS (SELECT 1 FROM sigd_tra.asiento_registro ar_tc WHERE ar_tc.expediente_id = ${aliasCol} AND ar_tc.anulado = TRUE AND ar_tc.motivo_anulacion = 'TEST_CLEANUP')
+            AND NOT EXISTS (SELECT 1 FROM sigd_tra.vinculacion_expediente_cuenta vec_clean WHERE vec_clean.expediente_id = ${aliasCol} AND vec_clean.id_usuario = $2::uuid AND vec_clean.estado = 'RECHAZADA' AND vec_clean.motivo_resolucion = 'LIMPIEZA_PRUEBAS_E2E')`
+          : '';
+      const titular = await pool.query<{ autorizado: boolean }>(
         `SELECT EXISTS (
            SELECT 1 FROM sigd_tra.expediente e
            JOIN sigd_auth.cuenta_usuario c ON c.id_persona = e.solicitante_id
           WHERE e.codigo_expediente = $1 AND c.id_usuario = $2::uuid AND c.activo = TRUE
-         ) AS propio`,
+            AND NOT EXISTS (SELECT 1 FROM sigd_tra.radicacion_publica rp WHERE rp.expediente_id = e.expediente_id)
+            ${filtroTestCleanupSql('e.expediente_id')}
+          UNION ALL
+          SELECT 1 FROM sigd_tra.expediente e
+          WHERE e.codigo_expediente = $1 AND e.solicitante_id = $2::uuid
+            AND NOT EXISTS (SELECT 1 FROM sigd_tra.radicacion_publica rp WHERE rp.expediente_id = e.expediente_id)
+            ${filtroTestCleanupSql('e.expediente_id')}
+          UNION ALL
+          SELECT 1 FROM sigd_doc.expediente de
+           JOIN sigd_auth.cuenta_usuario c ON c.id_persona = de.solicitante_id
+          WHERE de.codigo_expediente = $1 AND c.id_usuario = $2::uuid AND c.activo = TRUE
+            AND NOT EXISTS (SELECT 1 FROM sigd_tra.radicacion_publica rp WHERE rp.expediente_id = de.expediente_id)
+            ${filtroTestCleanupSql('de.expediente_id')}
+          UNION ALL
+          SELECT 1 FROM sigd_doc.expediente de
+          WHERE de.codigo_expediente = $1 AND de.solicitante_id = $2::uuid
+            AND NOT EXISTS (SELECT 1 FROM sigd_tra.radicacion_publica rp WHERE rp.expediente_id = de.expediente_id)
+            ${filtroTestCleanupSql('de.expediente_id')}
+          UNION ALL
+          SELECT 1 FROM sigd_tra.vinculacion_expediente_cuenta vec
+           JOIN sigd_tra.expediente e ON e.expediente_id = vec.expediente_id
+          WHERE e.codigo_expediente = $1 AND vec.id_usuario = $2::uuid AND vec.estado = 'APROBADA'
+         ) AS autorizado`,
         [params.cut, idUsuario]
       );
-      if (titular.rows[0]?.propio) {
-        const consulta = await consultaService.consultarPorCut(params);
+      if (titular.rows[0]?.autorizado || esFuncionario) {
+        const consulta = await consultaService.consultarPorCut(params, {
+          esFuncionario,
+          esTitular: Boolean(titular.rows[0]?.autorizado),
+          permitirDatosCompletos: true,
+        });
         return res.status(200).json(consulta);
+      } else {
+        throw new NotFoundError({
+          message: 'No existe un expediente con el CUT consultado.',
+          detail: 'El expediente consultado no existe o no se encuentra disponible para su cuenta.',
+        });
       }
     }
 
-    // Canal 3: Sesión de formulario de radicación pública (X-SIGD-Public-Session)
-    const sessionToken = req.get('X-SIGD-Public-Session') ?? '';
+    // Canal 3: Sesión de formulario de radicación pública (X-SIGD-Public-Session / Constancia)
+    const sessionToken = req.get('X-SIGD-Public-Session') ||
+                         req.get('X-SIGD-Constancia') ||
+                         req.get('X-SIGD-Tracking-Token') ||
+                         (typeof req.query.token === 'string' ? req.query.token : '') ||
+                         '';
+
     const publica = await pool.query<{ sesion_hash: string }>(
       `SELECT r.sesion_hash
          FROM sigd_tra.radicacion_publica r
@@ -639,20 +1512,25 @@ export function crearRouterTramites(
       [params.cut]
     );
     if (publica.rows[0]) {
-      if (/^[0-9a-f]{64}$/.test(sessionToken) && /^[0-9a-f]{64}$/.test(publica.rows[0].sesion_hash)) {
-        const hash = crypto.createHash('sha256').update(sessionToken).digest('hex');
-        if (crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(publica.rows[0].sesion_hash))) {
-          const consulta = await consultaService.consultarPorCut(params);
-          return res.status(200).json(consulta);
+      const tokenPresente = sessionToken.trim();
+      if (tokenPresente) {
+        if (/^[0-9a-f]{64}$/.test(tokenPresente) && /^[0-9a-f]{64}$/.test(publica.rows[0].sesion_hash)) {
+          const hash = crypto.createHash('sha256').update(tokenPresente).digest('hex');
+          if (crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(publica.rows[0].sesion_hash))) {
+            const consulta = await consultaService.consultarPorCut(params, { esTitular: true, permitirDatosCompletos: false });
+            return res.status(200).json(consulta);
+          }
         }
+        throw new NotFoundError({
+          message: 'No existe un expediente con el CUT consultado o requiere constancia válida.',
+          detail: 'Para consultar el estado de esta radicación pública se requiere el token seguro de la constancia.',
+        });
       }
     }
 
-    // Fail-Closed: denegación con 404 genérico para evitar enumeración de expedientes
-    throw new NotFoundError({
-      message: 'No se encontró información disponible para esta consulta.',
-      detail: 'No existe un expediente con el CUT consultado o la credencial de acceso no es válida.',
-    });
+    // Canal 4: Consulta pública directa por CUT sin credencial -> únicamente resumen general autorizado.
+    const consulta = await consultaService.consultarPorCut(params, { soloResumenPublico: true });
+    return res.status(200).json(consulta);
   });
 
   // #20 — Cargo de recepción física para impresión térmica
@@ -704,7 +1582,13 @@ export function crearRouterTramites(
       timestamp: fechaAsiento,
       folios: Number(asiento.folios),
       hashSha256: hashSeguridad,
-      qrUrlSeguimiento: `https://sigd.iestp-suiza.edu.pe/consulta/${encodeURIComponent(asiento.cut)}`,
+      qrUrlSeguimiento: `${(
+        process.env.PUBLIC_APP_URL ||
+        process.env.FRONTEND_URL ||
+        process.env.SIGD_PUBLIC_BASE_URL ||
+        process.env.RENDER_EXTERNAL_URL ||
+        'https://sigd-renato.onrender.com'
+      ).replace(/\/+$/, '')}/tramites/consulta-publica/${encodeURIComponent(asiento.cut)}`,
     });
 
     res.status(200).json({

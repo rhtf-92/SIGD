@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient as api } from '../../api/client';
-import { Check, X } from 'lucide-react';
+import { Check, X, Clock } from 'lucide-react';
 
 interface Requisito {
   requisito_id: string;
@@ -35,6 +35,8 @@ export const ChecklistTupa: React.FC<{ expedienteId: string }> = ({ expedienteId
       api
         .get(`/api/v1/expedientes/${expedienteId}/checklist`)
         .then((res) => (Array.isArray(res.data) ? res.data : [])),
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
   });
   const listaRequisitos = Array.isArray(requisitos) ? requisitos : [];
 
@@ -152,57 +154,84 @@ export const ChecklistTupa: React.FC<{ expedienteId: string }> = ({ expedienteId
                 )}
               </td>
               <td className="p-2 text-center">
-                {req.cumplido === true && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 inline" /> Cumple
-                  </span>
-                )}
-                {req.cumplido === false && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-800">
-                    <X className="h-3.5 w-3.5 text-rose-600 inline" /> No cumple
-                  </span>
-                )}
-                {req.cumplido === null && (
-                  <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
-                    Pendiente
-                  </span>
+                {req.codigo === 'COMPROBANTE_PAGO' ? (
+                  req.cumplido === true || req.pagoTesoreria?.verificado ? (
+                    <div>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                        <Check className="h-3.5 w-3.5 text-emerald-600 inline" /> Cumple
+                      </span>
+                      <span className="block text-[10px] text-emerald-700 font-medium mt-0.5">
+                        ✓ Validado por Tesorería
+                      </span>
+                    </div>
+                  ) : (
+                    <div>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
+                        <Clock className="h-3.5 w-3.5 text-amber-600 inline" /> Pendiente Pago
+                      </span>
+                      <span className="block text-[10px] text-amber-700 font-medium mt-0.5">
+                        Esperando abono en Caja
+                      </span>
+                    </div>
+                  )
+                ) : (
+                  <>
+                    {req.cumplido === true && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                        <Check className="h-3.5 w-3.5 text-emerald-600 inline" /> Cumple
+                      </span>
+                    )}
+                    {req.cumplido === false && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-800">
+                        <X className="h-3.5 w-3.5 text-rose-600 inline" /> No cumple
+                      </span>
+                    )}
+                    {req.cumplido === null && (
+                      <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                        Pendiente
+                      </span>
+                    )}
+                  </>
                 )}
               </td>
               <td className="p-2 text-center whitespace-nowrap">
-                <button
-                  type="button"
-                  disabled={
-                    calificarMutation.isPending ||
-                    (req.codigo === 'COMPROBANTE_PAGO' && Boolean(req.pagoTesoreria) && !req.pagoTesoreria?.verificado)
-                  }
-                  title={
-                    req.codigo === 'COMPROBANTE_PAGO' && req.pagoTesoreria && !req.pagoTesoreria.verificado
-                      ? 'Tesorería debe verificar el abono antes de aprobar este requisito.'
-                      : 'Marcar como cumplido'
-                  }
-                  className="px-2.5 py-1 bg-emerald-600 text-white rounded text-xs font-semibold cursor-pointer hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                  onClick={() => calificarMutation.mutate({ reqId: req.requisito_id, cumplido: true })}
-                >
-                  Cumple
-                </button>
-                <button
-                  type="button"
-                  disabled={calificarMutation.isPending}
-                  className="px-2.5 py-1 bg-amber-600 text-white rounded text-xs font-semibold ml-1.5 cursor-pointer hover:bg-amber-700 disabled:opacity-50"
-                  onClick={() => calificarMutation.mutate({ reqId: req.requisito_id, cumplido: false })}
-                >
-                  No cumple
-                </button>
-                <button
-                  type="button"
-                  className="px-2.5 py-1 bg-rose-600 text-white rounded text-xs font-semibold ml-1.5 cursor-pointer hover:bg-rose-700"
-                  onClick={() => {
-                    setErrorObservacion(null);
-                    setObservarRequisitoId(req.requisito_id);
-                  }}
-                >
-                  Observar requisito
-                </button>
+                {req.codigo === 'COMPROBANTE_PAGO' ? (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600 border border-slate-200"
+                    title="Validación reservada a Tesorería por Directiva de Recaudación"
+                  >
+                    🔒 Gobernado por Tesorería
+                  </span>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={calificarMutation.isPending}
+                      className="px-2.5 py-1 bg-emerald-600 text-white rounded text-xs font-semibold cursor-pointer hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                      onClick={() => calificarMutation.mutate({ reqId: req.requisito_id, cumplido: true })}
+                    >
+                      Cumple
+                    </button>
+                    <button
+                      type="button"
+                      disabled={calificarMutation.isPending}
+                      className="px-2.5 py-1 bg-amber-600 text-white rounded text-xs font-semibold ml-1.5 cursor-pointer hover:bg-amber-700 disabled:opacity-50"
+                      onClick={() => calificarMutation.mutate({ reqId: req.requisito_id, cumplido: false })}
+                    >
+                      No cumple
+                    </button>
+                    <button
+                      type="button"
+                      className="px-2.5 py-1 bg-rose-600 text-white rounded text-xs font-semibold ml-1.5 cursor-pointer hover:bg-rose-700"
+                      onClick={() => {
+                        setErrorObservacion(null);
+                        setObservarRequisitoId(req.requisito_id);
+                      }}
+                    >
+                      Observar requisito
+                    </button>
+                  </>
+                )}
               </td>
             </tr>
           ))}

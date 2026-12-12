@@ -21,12 +21,13 @@
 
 import { createHash } from "node:crypto";
 import type { Pool } from 'pg';
-import { AppError } from '../../shared/domain/errors/index.js';
+import { AppError, ForbiddenError } from '../../shared/domain/errors/index.js';
 import { cotejarPdfFirmado } from './callbackRefirma.service.js';
 
 import { a4GeneratorService, type A4GeneratorService } from "./a4Generator.service.js";
 import type { AlmacenDocumentosFirmables } from "./documentoFirmable.store.js";
 import {
+  ErrorFirma,
   errorIntegridadDocumento,
   errorPeticionInvalida,
   errorSesionFirmaInvalida,
@@ -66,6 +67,10 @@ export interface SolicitudInvocarRefirma {
   subtitulo?: string;
   /** Host publico por el que los directores alcanzan al backend. */
   hostPublico: string;
+  /** Metadatos opcionales de trazabilidad para documentos institucionales M42 (C1). */
+  versionAprobada?: number;
+  numeroOficial?: string;
+  origenDocumento?: "DOCUMENTO_INSTITUCIONAL" | "DOCUMENTO_ADJUNTO";
 }
 
 /** Respuesta del endpoint de invocacion. */
@@ -169,6 +174,9 @@ export class ServicioFirmaService {
       firmante: solicitud.firmante,
       creadaEn: creadaEn.toISOString(),
       expiraEn: expiraEn.toISOString(),
+      ...(solicitud.versionAprobada !== undefined ? { versionAprobada: solicitud.versionAprobada } : {}),
+      ...(solicitud.numeroOficial !== undefined ? { numeroOficial: solicitud.numeroOficial } : {}),
+      ...(solicitud.origenDocumento !== undefined ? { origenDocumento: solicitud.origenDocumento } : {}),
     };
 
     // NX: si el token ya existiera, la sesion no se sobrescribe. Una colision
@@ -225,6 +233,7 @@ export class ServicioFirmaService {
     token: string,
     sesionId: string,
     hashDocumentoFirmado: string,
+    validarFirmante?: (sesion: SesionFirma) => Promise<void>,
   ): Promise<ResultadoCallback> {
     // Validar antes de GETDEL: un callback mal formado no consume una sesion valida.
     const hashRecibido = hashDocumentoFirmado.toLowerCase();
@@ -235,6 +244,23 @@ export class ServicioFirmaService {
       // La sesion se consumio igual que fallara el cotejo: un token no puede
       // reutilizarse para intentar de nuevo la misma firma.
       throw errorSesionFirmaInvalida();
+    }
+
+    if (validarFirmante) {
+      try {
+        await validarFirmante(sesion);
+      } catch (error: any) {
+        const status = typeof error?.status === 'number' ? error.status : undefined;
+        const esFalloPermanenteCliente =
+          error instanceof ErrorFirma || (status !== undefined && status >= 400 && status < 500);
+        if (!esFalloPermanenteCliente) {
+          const ttlRestante = Math.ceil((Date.parse(sesion.expiraEn) - Date.now()) / 1000);
+          if (ttlRestante > 0) {
+            await this.dependencias.sesiones.crear(sesion, ttlRestante);
+          }
+        }
+        throw error;
+      }
     }
 
     // Este callback consume la sesión y valida el formato del hash declarado.
@@ -266,6 +292,78 @@ export class ServicioFirmaService {
       nombreArchivo: documento.nombreArchivo,
       mimeType: documento.mimeType,
     };
+  }
+
+  /**
+   * C1: Cancela de forma atómica una sesión de firma activa validando que el
+   * solicitante sea el mismo firmante propietario de la sesión (anti-apropiación).
+   * No consume ni altera ningún correlativo documental.
+   */
+  async cancelarSesion(
+    token: string,
+    firmanteId: string,
+    documentoIdEsperado?: string,
+  ): Promise<{ cancelada: true; sesionId: string; documentoId: string; hashDocumento: string }> {
+    if (!token || token.trim().length < 16) {
+      throw errorSesionFirmaInvalida();
+    }
+    const sesion = await this.dependencias.sesiones.consumir(token);
+    if (sesion === null) {
+      throw errorSesionFirmaInvalida();
+    }
+    if (
+      sesion.firmante.id !== firmanteId ||
+      (documentoIdEsperado && sesion.documentoId !== documentoIdEsperado)
+    ) {
+      // Restaurar la sesión legítima si un tercero intentó cancelarla o apropiarse de ella
+      const ttlRestante = Math.ceil((Date.parse(sesion.expiraEn) - Date.now()) / 1000);
+      if (ttlRestante > 0) {
+        await this.dependencias.sesiones.crear(sesion, ttlRestante);
+      }
+      throw new ForbiddenError({
+        detail: 'No está autorizado a cancelar ni apropiarse de una sesión de firma perteneciente a otro firmante o documento.',
+      });
+    }
+    return {
+      cancelada: true,
+      sesionId: sesion.id,
+      documentoId: sesion.documentoId,
+      hashDocumento: sesion.hashDocumento,
+    };
+  }
+
+  async sesionActiva(token: string): Promise<boolean> {
+    if (!token) return false;
+    return this.dependencias.sesiones.existe(token);
+  }
+
+  async obtenerSesionActiva(token: string): Promise<SesionFirma | null> {
+    if (!token || !this.dependencias.sesiones.obtener) return null;
+    return this.dependencias.sesiones.obtener(token.trim());
+  }
+
+  async consumirSesionPorToken(token: string, documentoIdEsperado: string): Promise<SesionFirma> {
+    if (!token || token.trim().length === 0) {
+      throw errorPeticionInvalida([{ campo: "token", problema: "Debe indicar el token temporal de la sesion de firma." }]);
+    }
+    const sesion = await this.dependencias.sesiones.consumir(token.trim());
+    if (sesion === null) {
+      throw errorSesionFirmaInvalida();
+    }
+    if (sesion.documentoId !== documentoIdEsperado) {
+      const ttlRestante = Math.max(1, Math.ceil((Date.parse(sesion.expiraEn) - Date.now()) / 1000));
+      await this.dependencias.sesiones.crear(sesion, ttlRestante);
+      throw new ForbiddenError({
+        detail: "El token temporal de firma no corresponde al documento institucional indicado.",
+      });
+    }
+    return sesion;
+  }
+
+  async obtenerDocumentoFirmablePorId(documentoId: string): Promise<{ bytes: Buffer; sha256: string } | null> {
+    const doc = await this.dependencias.almacen.recuperar(documentoId, "", true);
+    if (!doc) return null;
+    return { bytes: Buffer.from(doc.bytes), sha256: doc.sha256 };
   }
 
   /** Publica el PDF generado para que el agente de escritorio lo descargue. */

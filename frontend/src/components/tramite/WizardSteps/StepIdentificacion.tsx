@@ -24,6 +24,10 @@ import type {
 } from '../../../types/tramiteWizardState';
 import { useAuthStore } from '../../../stores/authStore';
 import { apiClient } from '../../../api/client';
+import { VerificacionIdentidadCard } from '../VerificacionIdentidadCard';
+import { verificarIdentidadPublica } from '../../../services/radicacionPublicaService';
+import { contieneDatosDemoResiduales, TRAMITE_WIZARD_STORAGE_KEY } from '../../../hooks/useTramiteWizardReducer';
+import { publicDraftOwner } from '../../../services/radicacionPublicaService';
 
 /**
  * Descompone de forma determinista el nombre completo registrado en nombres y apellidos.
@@ -53,6 +57,10 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
   const formId = useId();
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const firstFieldRef = useRef<HTMLSelectElement>(null);
+  const alertaIdentidadRef = useRef<HTMLDivElement>(null);
+  const ultimaClaveVerificadaRef = useRef<string | null>(null);
+  const [verificacionPendiente, setVerificacionPendiente] = useState(false);
+  const [verificandoIdentidad, setVerificandoIdentidad] = useState(false);
 
   const { isAuthenticated, usuario } = useAuthStore();
 
@@ -64,20 +72,24 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
     );
   }, [usuario]);
 
-  const esCiudadanoRegistrado = useMemo(() => Boolean(usuario && (
-    usuario.rol === 'CIUDADANO' || usuario.roles?.includes('CIUDADANO')
-  )), [usuario]);
-  const [perfilCargado, setPerfilCargado] = useState<{ cuenta: string; error: boolean; nacimiento: string | null } | null>(null);
+  const esUsuarioAutenticado = Boolean(isAuthenticated && usuario);
+  const [perfilCargado, setPerfilCargado] = useState<{
+    cuenta: string;
+    error: boolean;
+    nacimiento: string | null;
+    tipoVinculo: string | null;
+  } | null>(null);
   const identidadCargada = Boolean(perfilCargado && perfilCargado.cuenta === usuario?.id && !perfilCargado.error);
   const errorIdentidad = perfilCargado?.cuenta === usuario?.id && perfilCargado?.error;
-  const identidadCargando = isAuthenticated && esCiudadanoRegistrado && !identidadCargada && !errorIdentidad;
+  const identidadCargando = esUsuarioAutenticado && !identidadCargada && !errorIdentidad;
   const [reintentoIdentidad, setReintentoIdentidad] = useState(0);
   const fechaNacimientoPerfil = identidadCargada ? perfilCargado?.nacimiento : null;
+  const tipoVinculoPerfil = identidadCargada ? perfilCargado?.tipoVinculo : null;
 
-  // Recupera la identidad del perfil autenticado del servidor; no la infiere
-  // del nombre visible ni de un documento escrito en el navegador.
+  // Recupera automáticamente la identidad oficial y domicilio de CUALQUIER usuario autenticado
+  // (ciudadanos registrados, estudiantes, docentes, coordinadores, administrativos y directivos).
   useEffect(() => {
-    if (!isAuthenticated || !esCiudadanoRegistrado || !usuario) {
+    if (!esUsuarioAutenticado || !usuario) {
       return;
     }
 
@@ -85,8 +97,18 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
 
     apiClient.get<{
       id: string;
+      nombreCompleto?: string | null;
+      correo?: string | null;
+      telefono?: string | null;
       roles?: string[];
       rol?: string;
+      identidadInstitucional?: {
+        tipoMembresia?: string | null;
+        vinculosActivos?: Array<{
+          tipoVinculo: string;
+          programaCodigo?: string | null;
+        }>;
+      };
       identidad?: {
         tipoDocumento?: string | null;
         numeroDocumento?: string | null;
@@ -94,42 +116,93 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
         apellidos?: string | null;
         razonSocial?: string | null;
         direccion?: string | null;
+        referencia?: string | null;
+        ubigeoDistrito?: string | null;
+        departamento?: string | null;
+        provincia?: string | null;
+        distrito?: string | null;
         fechaNacimiento?: string | null;
         correo?: string | null;
         telefono?: string | null;
+        vinculosAcademicos?: Array<{
+          programaId: string;
+          programaCodigo: string;
+          programaNombre: string;
+          tipoVinculo: string;
+          estado: string;
+          codigoMatricula?: string | null;
+          cicloAcademico?: string | null;
+        }>;
       };
     }>('/api/v1/auth/me').then(({ data: profile }) => {
       const identity = profile.identidad;
-      const documentType = identity?.tipoDocumento;
-      const validDocumentType = documentType === 'DNI' || documentType === 'CE' || documentType === 'RUC';
-      const names = documentType === 'RUC' ? identity?.razonSocial : identity?.nombres;
-      const surnames = documentType === 'RUC' ? '' : identity?.apellidos;
-      const citizenRole = profile.rol === 'CIUDADANO' || profile.roles?.includes('CIUDADANO');
+      const rawDocType = (identity?.tipoDocumento ?? '').toUpperCase();
+      const documentType: TipoDocumentoIdentidad =
+        rawDocType === 'RUC' ? 'RUC' : rawDocType === 'CE' ? 'CE' : 'DNI';
 
-      if (profile.id !== usuario.id || !citizenRole || !validDocumentType || !identity?.numeroDocumento ||
-          !names?.trim() || (documentType !== 'RUC' && !surnames?.trim())) {
+      let names = (documentType === 'RUC' ? identity?.razonSocial : identity?.nombres)?.trim() ?? '';
+      let surnames = (documentType === 'RUC' ? '' : identity?.apellidos)?.trim() ?? '';
+
+      // Respaldo determinista si nombres o apellidos llegaron en un solo nombreCompleto
+      if (documentType !== 'RUC' && (!names || !surnames) && profile.nombreCompleto?.trim()) {
+        const partes = profile.nombreCompleto.trim().split(/\s+/).filter(Boolean);
+        if (partes.length >= 2) {
+          const corte = partes.length >= 4 ? 2 : 1;
+          if (!names) names = partes.slice(0, corte).join(' ');
+          if (!surnames) surnames = partes.slice(corte).join(' ');
+        } else if (!names) {
+          names = partes[0] ?? '';
+        }
+      }
+
+      if (
+        profile.id !== usuario.id ||
+        !identity?.numeroDocumento?.trim() ||
+        !names ||
+        (documentType !== 'RUC' && !surnames)
+      ) {
         throw new Error('El perfil autenticado no contiene una identidad completa.');
       }
       if (!active) return;
+
+      const vinculosAcademicos = Array.isArray(identity.vinculosAcademicos)
+        ? identity.vinculosAcademicos
+        : [];
+      const tipoVinculoPrincipal =
+        profile.identidadInstitucional?.vinculosActivos?.[0]?.tipoVinculo ??
+        vinculosAcademicos[0]?.tipoVinculo ??
+        null;
+
       dispatch({
         type: 'UPDATE_IDENTIFICACION',
         payload: {
           tipoDocumento: documentType,
-          numeroDocumento: identity.numeroDocumento,
-          nombres: names.trim(),
-          apellidos: surnames?.trim() ?? '',
-          correo: identity.correo?.trim() ?? '',
-          telefono: identity.telefono?.trim() ?? '',
-          direccion: identity.direccion?.trim() ?? '',
+          numeroDocumento: identity.numeroDocumento.trim(),
+          nombres: names,
+          apellidos: surnames,
+          correo: (identity.correo ?? profile.correo ?? usuario.correo ?? '').trim(),
+          telefono: (identity.telefono ?? profile.telefono ?? '').trim(),
+          direccion: (identity.direccion ?? '').trim(),
+          referencia: (identity.referencia ?? '').trim(),
+          ubigeoDistrito: (identity.ubigeoDistrito ?? '').trim(),
+          departamento: (identity.departamento ?? '').trim(),
+          provincia: (identity.provincia ?? '').trim(),
+          distrito: (identity.distrito ?? '').trim(),
+          vinculosAcademicos,
         },
       });
-      setPerfilCargado({ cuenta: usuario.id, error: false, nacimiento: identity.fechaNacimiento ?? null });
+      setPerfilCargado({
+        cuenta: usuario.id,
+        error: false,
+        nacimiento: identity.fechaNacimiento ?? null,
+        tipoVinculo: tipoVinculoPrincipal,
+      });
     }).catch(() => {
-      if (active) setPerfilCargado({ cuenta: usuario.id, error: true, nacimiento: null });
+      if (active) setPerfilCargado({ cuenta: usuario.id, error: true, nacimiento: null, tipoVinculo: null });
     });
 
     return () => { active = false; };
-  }, [isAuthenticated, esCiudadanoRegistrado, usuario, dispatch, reintentoIdentidad]);
+  }, [esUsuarioAutenticado, usuario, dispatch, reintentoIdentidad]);
 
   // Foco accesible inicial en el primer campo interactivo del formulario
   useEffect(() => {
@@ -212,9 +285,53 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
 
   const markTouched = (field: string) => {
     setTouched((prev) => ({ ...prev, [field]: true }));
+    if (field === 'numeroDocumento' || field === 'nombres' || field === 'apellidos') {
+      void verificarIdentidadEnPaso1();
+    }
+  };
+
+  const construirClaveIdentidad = (
+    tipo: TipoDocumentoIdentidad,
+    num: string,
+    nom: string,
+    ape: string,
+  ): string => `${tipo}:${num.trim().toUpperCase()}:${nom.trim().toLowerCase()}:${ape.trim().toLowerCase()}`;
+
+  const verificarIdentidadEnPaso1 = async (): Promise<boolean> => {
+    if (esUsuarioAutenticado) return false;
+    if (data.tipoDocumento !== 'DNI' && data.tipoDocumento !== 'CE') return false;
+    const docNum = data.numeroDocumento.trim();
+    const nom = data.nombres.trim();
+    const ape = data.apellidos.trim();
+    const docValido =
+      data.tipoDocumento === 'DNI' ? /^\d{8}$/.test(docNum) : /^[A-Za-z0-9]{6,12}$/.test(docNum);
+    if (!docValido || nom.length < 2 || ape.length < 2) return false;
+
+    const clave = construirClaveIdentidad(data.tipoDocumento, docNum, nom, ape);
+    if (ultimaClaveVerificadaRef.current === clave) {
+      return verificacionPendiente;
+    }
+
+    const res = await verificarIdentidadPublica({
+      tipoDocumento: data.tipoDocumento,
+      numeroDocumento: docNum,
+      nombres: nom,
+      apellidos: ape,
+    });
+    ultimaClaveVerificadaRef.current = clave;
+    const requiere = Boolean(res.requiereVerificacion);
+    setVerificacionPendiente(requiere);
+    if (requiere) {
+      alertaIdentidadRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    }
+    return requiere;
   };
 
   const handleFieldChange = (field: keyof IdentificacionData, value: string) => {
+    if (field === 'numeroDocumento' || field === 'nombres' || field === 'apellidos') {
+      ultimaClaveVerificadaRef.current = null;
+      if (verificacionPendiente) setVerificacionPendiente(false);
+    }
     dispatch({
       type: 'UPDATE_IDENTIFICACION',
       payload: { [field]: value },
@@ -223,6 +340,8 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
 
   const handleTipoDocChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const nuevoTipo = e.target.value as TipoDocumentoIdentidad;
+    ultimaClaveVerificadaRef.current = null;
+    if (verificacionPendiente) setVerificacionPendiente(false);
     dispatch({
       type: 'UPDATE_IDENTIFICACION',
       payload: {
@@ -232,7 +351,7 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     // Marcar todos como tocados para revelar errores si los hubiera
     setTouched({
@@ -243,7 +362,19 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
       telefono: true,
     });
 
-    if (isValid && !isSubmitting && (!esCiudadanoRegistrado || identidadCargada)) {
+    if (isValid && !isSubmitting && !verificandoIdentidad && (!esUsuarioAutenticado || identidadCargada)) {
+      if (!esUsuarioAutenticado && (data.tipoDocumento === 'DNI' || data.tipoDocumento === 'CE')) {
+        setVerificandoIdentidad(true);
+        try {
+          const requiere = await verificarIdentidadEnPaso1();
+          if (requiere) {
+            alertaIdentidadRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+            return;
+          }
+        } finally {
+          setVerificandoIdentidad(false);
+        }
+      }
       onNext();
     }
   };
@@ -253,6 +384,7 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
       id={`${formId}-form`}
       onSubmit={handleSubmit}
       noValidate
+      autoComplete={esUsuarioAutenticado ? undefined : 'off'}
       className="space-y-6"
     >
       <header className="border-b border-slate-200 pb-4">
@@ -333,9 +465,25 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
           <div className="rounded-lg border border-blue-200/70 bg-white/70 p-2.5 text-[11px] text-slate-600 space-y-1">
             {identidadCargando && <p role="status">Cargando identidad de la cuenta...</p>}
             {identidadCargada && (
-              <div role="status">
+              <div role="status" className="space-y-1">
                 <p>Datos de identidad cargados desde su perfil autenticado. Los campos de identidad estan protegidos.</p>
-                {fechaNacimientoPerfil && <p className="mt-1">Fecha de nacimiento registrada: <strong>{fechaNacimientoPerfil}</strong></p>}
+                {tipoVinculoPerfil && (
+                  <p>Vínculo institucional: <strong>{tipoVinculoPerfil}</strong></p>
+                )}
+                {(data.departamento || data.provincia || data.distrito) && (
+                  <p>
+                    Ubigeo registrado:{' '}
+                    <strong>{[data.departamento, data.provincia, data.distrito].filter(Boolean).join(' / ')}</strong>
+                    {data.ubigeoDistrito ? ` (${data.ubigeoDistrito})` : ''}
+                  </p>
+                )}
+                {data.vinculosAcademicos && data.vinculosAcademicos.length > 0 && (
+                  <p>
+                    Programa académico vinculado:{' '}
+                    <strong>{data.vinculosAcademicos.map((v) => `${v.programaCodigo} — ${v.programaNombre}`).join(', ')}</strong>
+                  </p>
+                )}
+                {fechaNacimientoPerfil && <p>Fecha de nacimiento registrada: <strong>{fechaNacimientoPerfil}</strong></p>}
               </div>
             )}
             {errorIdentidad && (
@@ -384,7 +532,7 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
             name="tipoDocumento"
             value={data.tipoDocumento}
             onChange={handleTipoDocChange}
-            disabled={isSubmitting || esCiudadanoRegistrado}
+            disabled={isSubmitting || esUsuarioAutenticado}
             className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-xs focus:border-[#006EC7] focus:outline-none focus:ring-2 focus:ring-[#006EC7]/20 disabled:bg-slate-100 cursor-pointer"
           >
             <option value="DNI">DNI — Documento Nacional de Identidad</option>
@@ -405,6 +553,7 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
             id={`${formId}-numeroDocumento`}
             name="numeroDocumento"
             type="text"
+            autoComplete={esUsuarioAutenticado ? undefined : 'off'}
             required
             aria-required="true"
             aria-invalid={touched.numeroDocumento && Boolean(errors.numeroDocumento)}
@@ -424,7 +573,7 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
             value={data.numeroDocumento}
             onChange={(e) => handleFieldChange('numeroDocumento', e.target.value.trim())}
             onBlur={() => markTouched('numeroDocumento')}
-            disabled={isSubmitting || esCiudadanoRegistrado}
+            disabled={isSubmitting || esUsuarioAutenticado}
             className={`w-full rounded-lg border px-3.5 py-2.5 text-sm font-mono shadow-xs focus:outline-none focus:ring-2 transition ${
               touched.numeroDocumento && errors.numeroDocumento
                 ? 'border-red-500 bg-red-50/30 text-red-900 focus:border-red-500 focus:ring-red-200'
@@ -461,6 +610,7 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
             id={`${formId}-nombres`}
             name="nombres"
             type="text"
+            autoComplete={esUsuarioAutenticado ? undefined : 'off'}
             required
             aria-required="true"
             aria-invalid={touched.nombres && Boolean(errors.nombres)}
@@ -475,7 +625,7 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
             value={data.nombres}
             onChange={(e) => handleFieldChange('nombres', e.target.value)}
             onBlur={() => markTouched('nombres')}
-            disabled={isSubmitting || esCiudadanoRegistrado}
+            disabled={isSubmitting || esUsuarioAutenticado}
             className={`w-full rounded-lg border px-3.5 py-2.5 text-sm shadow-xs focus:outline-none focus:ring-2 transition ${
               touched.nombres && errors.nombres
                 ? 'border-red-500 bg-red-50/30 text-red-900 focus:border-red-500 focus:ring-red-200'
@@ -510,6 +660,7 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
             id={`${formId}-apellidos`}
             name="apellidos"
             type="text"
+            autoComplete={esUsuarioAutenticado ? undefined : 'off'}
             required={data.tipoDocumento !== 'RUC'}
             aria-required={data.tipoDocumento !== 'RUC'}
             aria-invalid={touched.apellidos && Boolean(errors.apellidos)}
@@ -520,7 +671,7 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
             value={data.apellidos}
             onChange={(e) => handleFieldChange('apellidos', e.target.value)}
             onBlur={() => markTouched('apellidos')}
-            disabled={isSubmitting || esCiudadanoRegistrado || data.tipoDocumento === 'RUC'}
+            disabled={isSubmitting || esUsuarioAutenticado || data.tipoDocumento === 'RUC'}
             className={`w-full rounded-lg border px-3.5 py-2.5 text-sm shadow-xs focus:outline-none focus:ring-2 transition ${
               touched.apellidos && errors.apellidos
                 ? 'border-red-500 bg-red-50/30 text-red-900 focus:border-red-500 focus:ring-red-200'
@@ -550,6 +701,7 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
             id={`${formId}-correo`}
             name="correo"
             type="email"
+            autoComplete={esUsuarioAutenticado ? undefined : 'off'}
             required
             aria-required="true"
             aria-invalid={touched.correo && Boolean(errors.correo)}
@@ -594,6 +746,7 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
             id={`${formId}-telefono`}
             name="telefono"
             type="tel"
+            autoComplete={esUsuarioAutenticado ? undefined : 'off'}
             required
             aria-required="true"
             aria-invalid={touched.telefono && Boolean(errors.telefono)}
@@ -640,6 +793,7 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
             id={`${formId}-direccion`}
             name="direccion"
             type="text"
+            autoComplete={esUsuarioAutenticado ? undefined : 'off'}
             placeholder="Ej. Av. Túpac Amaru Km 4.5, Manantay, Coronel Portillo, Ucayali"
             value={data.direccion ?? ''}
             onChange={(e) => handleFieldChange('direccion', e.target.value)}
@@ -647,7 +801,54 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
             className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-xs focus:border-[#006EC7] focus:outline-none focus:ring-2 focus:ring-[#006EC7]/20 disabled:bg-slate-100"
           />
         </div>
+
+        {/* 8. Referencia Domiciliaria */}
+        <div className="sm:col-span-2">
+          <label
+            htmlFor={`${formId}-referencia`}
+            className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5"
+          >
+            Referencia Domiciliaria{' '}
+            <span className="text-slate-400 font-normal lowercase">(opcional)</span>
+          </label>
+          <input
+            id={`${formId}-referencia`}
+            name="referencia"
+            type="text"
+            autoComplete={esUsuarioAutenticado ? undefined : 'off'}
+            placeholder="Ej. A dos cuadras del campus principal del IESTP Suiza"
+            value={data.referencia ?? ''}
+            onChange={(e) => handleFieldChange('referencia', e.target.value)}
+            disabled={isSubmitting}
+            className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-xs focus:border-[#006EC7] focus:outline-none focus:ring-2 focus:ring-[#006EC7]/20 disabled:bg-slate-100"
+          />
+        </div>
       </div>
+
+      {verificacionPendiente && !esUsuarioAutenticado && (
+        <div ref={alertaIdentidadRef}>
+          <VerificacionIdentidadCard
+            identificacion={data}
+            onRevisarDatos={() => {
+              setVerificacionPendiente(false);
+              ultimaClaveVerificadaRef.current = null;
+            }}
+            onPreservarBorrador={() => {
+              if (contieneDatosDemoResiduales(data)) return;
+              try {
+                const ownerId = esUsuarioAutenticado && usuario?.id ? usuario.id : publicDraftOwner();
+                const draftPayload = { identificacion: data, currentStep: 1 };
+                window.sessionStorage.setItem(
+                  TRAMITE_WIZARD_STORAGE_KEY,
+                  JSON.stringify({ version: 1, ownerId, procedureId: null, ...draftPayload, state: draftPayload }),
+                );
+              } catch {
+                // Ignorar si sessionStorage no está disponible
+              }
+            }}
+          />
+        </div>
+      )}
 
       {/* BOTONERA DE NAVEGACIÓN ACCESIBLE */}
       <footer className="mt-8 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-slate-200 pt-5">
@@ -662,14 +863,14 @@ export const StepIdentificacion: React.FC<StepIdentificacionProps> = ({
 
         <button
           type="submit"
-          disabled={!isValid || isSubmitting || (esCiudadanoRegistrado && !identidadCargada)}
+          disabled={!isValid || isSubmitting || verificandoIdentidad || (esUsuarioAutenticado && !identidadCargada)}
           className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-lg px-6 py-2.5 text-xs font-bold text-white shadow-xs transition ${
-            isValid && !isSubmitting && (!esCiudadanoRegistrado || identidadCargada)
+            isValid && !isSubmitting && !verificandoIdentidad && (!esUsuarioAutenticado || identidadCargada)
               ? 'bg-[#006EC7] hover:bg-[#005ba3] cursor-pointer'
               : 'bg-slate-300 text-slate-500 cursor-not-allowed'
           }`}
         >
-          Siguiente →
+          {verificandoIdentidad ? 'Verificando identidad...' : 'Siguiente →'}
         </button>
       </footer>
     </form>

@@ -468,8 +468,12 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sigd_auditor') THEN
         CREATE ROLE sigd_auditor NOLOGIN;
     END IF;
+    EXECUTE format('GRANT sigd_schema_owner, sigd_rector_encargatura, sigd_audit_writer, sigd_auditor TO %I', current_user);
 END;
 $$;
+
+GRANT USAGE, CREATE ON SCHEMA sigd_org TO sigd_rector_encargatura;
+GRANT USAGE, CREATE ON SCHEMA sigd_auth TO sigd_schema_owner;
 
 -- -----------------------------------------------------------------------------
 -- 6. FUNCIONES DE NEGOCIO Y CONTROL TRANSACCIONAL (SECURITY DEFINER)
@@ -490,7 +494,7 @@ RETURNS TABLE (
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, sigd_auth, sigd_org, public
+SET search_path = pg_catalog, sigd_auth, sigd_org, public, extensions
 AS $$
 DECLARE
     v_raw_payload    TEXT;
@@ -593,7 +597,7 @@ BEGIN
     END IF;
 
     -- Verificación de firma HMAC-SHA256
-    v_calc_sig := encode(public.hmac(split_part(p_token, '.', 1), v_secret, 'sha256'), 'hex');
+    v_calc_sig := encode(hmac(split_part(p_token, '.', 1), v_secret, 'sha256'), 'hex');
     IF v_rec_sig IS DISTINCT FROM v_calc_sig THEN
         RAISE EXCEPTION 'TOKEN_SIGNATURE_FORGERY: Firma criptográfica no coincide' USING ERRCODE = '28000';
     END IF;
@@ -647,7 +651,7 @@ CREATE OR REPLACE FUNCTION sigd_org.fn_rectificar_encargatura(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, sigd_auth, sigd_org, sigd_audit, public
+SET search_path = pg_catalog, sigd_auth, sigd_org, sigd_audit, public, extensions
 AS $$
 DECLARE
     v_content_canonical TEXT;
@@ -668,7 +672,7 @@ BEGIN
                            '|DOC_TIPO:' || coalesce(p_documento_sustento_tipo, '') || 
                            '|DOC_NUM:' || coalesce(p_documento_sustento_num, '') || 
                            '|JUST:' || coalesce(p_justificacion, '');
-    v_content_hash := encode(public.digest(v_content_canonical, 'sha256'), 'hex');
+    v_content_hash := encode(digest(v_content_canonical, 'sha256'), 'hex');
 
     SELECT * INTO v_auth_ctx 
       FROM sigd_org.fn_verificar_token_transaccional(
@@ -793,7 +797,7 @@ CREATE OR REPLACE FUNCTION sigd_org.fn_revocar_permiso_encargatura(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, sigd_auth, sigd_org, sigd_audit, public
+SET search_path = pg_catalog, sigd_auth, sigd_org, sigd_audit, public, extensions
 AS $$
 DECLARE
     v_content_canonical TEXT;
@@ -814,7 +818,7 @@ BEGIN
     v_content_canonical := 'OP:REVOCAR_PERMISO|TARGET:' || p_encargatura_id::text || 
                            '|PERM:' || p_permiso_id::text || 
                            '|MOTIVO:' || coalesce(p_motivo, '');
-    v_content_hash := encode(public.digest(v_content_canonical, 'sha256'), 'hex');
+    v_content_hash := encode(digest(v_content_canonical, 'sha256'), 'hex');
 
     SELECT * INTO v_auth_ctx 
       FROM sigd_org.fn_verificar_token_transaccional(
@@ -920,7 +924,7 @@ CREATE OR REPLACE FUNCTION sigd_org.fn_asignar_permiso_encargatura(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, sigd_auth, sigd_org, sigd_audit, public
+SET search_path = pg_catalog, sigd_auth, sigd_org, sigd_audit, public, extensions
 AS $$
 DECLARE
     v_content_canonical TEXT;
@@ -936,7 +940,7 @@ BEGIN
 
     v_content_canonical := 'OP:ASIGNAR_PERMISO|TARGET:' || p_encargatura_id::text || 
                            '|PERM:' || p_permiso_id::text;
-    v_content_hash := encode(public.digest(v_content_canonical, 'sha256'), 'hex');
+    v_content_hash := encode(digest(v_content_canonical, 'sha256'), 'hex');
 
     SELECT * INTO v_auth_ctx 
       FROM sigd_org.fn_verificar_token_transaccional(
@@ -1045,7 +1049,7 @@ RETURNS TABLE (
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, sigd_auth, sigd_org, public
+SET search_path = pg_catalog, sigd_auth, sigd_org, public, extensions
 AS $$
 DECLARE
     v_content_canonical TEXT;
@@ -1062,7 +1066,7 @@ BEGIN
     v_content_canonical := 'OP:AUTORIZAR_SUPLENCIA|TARGET:' || p_encargatura_id::text || 
                            '|PERM:' || coalesce(p_codigo_permiso, '') || 
                            '|DOC_TIPO:' || coalesce(p_tipo_documento, '');
-    v_content_hash := encode(public.digest(v_content_canonical, 'sha256'), 'hex');
+    v_content_hash := encode(digest(v_content_canonical, 'sha256'), 'hex');
 
     SELECT * INTO v_auth_ctx 
       FROM sigd_org.fn_verificar_token_transaccional(
@@ -1165,6 +1169,8 @@ $$;
 
 ALTER FUNCTION sigd_auth.fn_purgar_nonces_expirados() OWNER TO sigd_schema_owner;
 REVOKE ALL ON FUNCTION sigd_auth.fn_purgar_nonces_expirados() FROM PUBLIC, sigd_app;
+REVOKE CREATE ON SCHEMA sigd_org FROM sigd_rector_encargatura;
+REVOKE CREATE ON SCHEMA sigd_auth FROM sigd_schema_owner;
 
 -- -----------------------------------------------------------------------------
 -- 7. MATRIZ DE PRIVILEGIOS POR COLUMNA Y BLINDAJE RELACIONAL

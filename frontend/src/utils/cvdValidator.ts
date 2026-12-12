@@ -1,14 +1,15 @@
 /**
- * Validador de Código de Verificación Digital (CVD) — F_ADRIANO / ENT-M04-05.
- * Admite el CVD-YYYY-<16 hex> generado por PostgreSQL y el formato documental existente.
- * Ejemplo válido: CVD-2026-RD-000412-892F
+ * Validador de Código de Verificación Digital (CVD) — SIGD RENATO.
+ * Admite el CVD-YYYY-<16 hex> (incluyendo series sintéticas 2090-2099) y el formato documental heredado.
  * Marco: D.S. N° 070-2013-PCM (representación impresa de documento electrónico).
  */
 
-const CUERPO_CVD = 'CVD-(?:19|20)\\d{2}-(?:[A-F0-9]{16}|[A-Z]{2,6}-\\d{6}-[A-F0-9]{4})';
+const CUERPO_CVD =
+  'CVD-(?:(?:19|20)\\d{2}-(?:[A-F0-9]{16}|[A-Z]{2,6}-\\d{6}-[A-F0-9]{4})|(?:EST|ING)-[A-Z0-9]{10,20})';
 export const CVD_PATTERN = new RegExp(`^${CUERPO_CVD}$`);
 
-export const CVD_INPUT_MASK_HINT = "CVD-YYYY-XXXXXXXXXXXXXXXX o CVD-YYYY-RD-XXXXXX-XXXX";
+export const CVD_INPUT_MASK_HINT =
+  "CVD-YYYY-XXXXXXXXXXXXXXXX, CVD-YYYY-RD-XXXXXX-XXXX o CVD-EST-XXXXXXXXXXXXXXXX";
 
 export interface CvdValidation {
   valido: boolean;
@@ -16,26 +17,23 @@ export interface CvdValidation {
   motivo?: string;
 }
 
-/** Normaliza el ingreso del usuario (mayúsculas + trim + colapsa espacios/guiones dobles). */
+/** Normaliza el ingreso del usuario (mayúsculas + trim + elimina espacios). */
 export function normalizarCvd(raw: string): string {
   return raw.trim().toUpperCase().replace(/\s+/g, "");
 }
 
 /**
  * Aplica máscara de entrada guiada mientras el usuario escribe.
- * Mantiene prefijo CVD-, año 4 dígitos, tipo acto, correlativo y sufijo hex.
+ * Preserva el identificador hexadecimal de 16 caracteres cuando el código ya trae guiones.
  */
 export function aplicarMascaraCvd(raw: string): string {
-  const normalizado = normalizarCvd(raw).replace(/[^A-Z0-9-]/g, '');
-  // No reconstruir los segmentos de un código ya separado: eso cambia o
-  // trunca el identificador hexadecimal que emite firma_digital_documento.
-  if (normalizado.includes('-') || /^C(?:V(?:D)?)?$/.test(normalizado)) {
+  const normalizado = normalizarCvd(raw).replace(/[^A-Z0-9-]/g, "");
+  if (normalizado.includes("-") || /^C(?:V(?:D)?)?$/.test(normalizado)) {
     return normalizado.slice(0, 40);
   }
   const compacto = normalizado.match(/^(?:CVD)?((?:19|20)\d{2})([A-F0-9]{16})$/);
   if (compacto) return `CVD-${compacto[1]}-${compacto[2]}`;
   const limpio = raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  // Quita el prefijo CVD si el usuario lo tecleó para reconstruirlo
   const sinPrefijo = limpio.startsWith("CVD") ? limpio.slice(3) : limpio;
   const anio = sinPrefijo.slice(0, 4).replace(/[^0-9]/g, "");
   let resto = sinPrefijo.slice(4).replace(/[^A-Z0-9]/g, "");
@@ -72,16 +70,22 @@ export function validarCvd(raw: string): CvdValidation {
     return {
       valido: false,
       normalizado,
-      motivo: `Formato inválido. Use la máscara ${CVD_INPUT_MASK_HINT} (ej. CVD-2026-RD-000412-892F).`,
+      motivo: `Formato inválido. Use la máscara ${CVD_INPUT_MASK_HINT} (ej. CVD-2026-A1B2C3D4E5F60718).`,
     };
   }
-  const anio = Number(normalizado.split("-")[1]);
-  if (anio < 2013 || anio > new Date().getFullYear() + 1) {
-    return {
-      valido: false,
-      normalizado,
-      motivo: `Año ${anio} fuera de rango institucional (2013–actualidad). Posible código apócrifo.`,
-    };
+  const segmentoAnio = normalizado.split("-")[1];
+  if (/^\d{4}$/.test(segmentoAnio)) {
+    const anio = Number(segmentoAnio);
+    const anioActual = new Date().getFullYear();
+    const esAnioInstitucional = anio >= 2013 && anio <= anioActual + 1;
+    const esAnioDemostracion = anio >= 2090 && anio <= 2099;
+    if (!esAnioInstitucional && !esAnioDemostracion) {
+      return {
+        valido: false,
+        normalizado,
+        motivo: `Año ${anio} fuera de rango institucional (2013–actualidad o serie de demostración 2090–2099).`,
+      };
+    }
   }
   return { valido: true, normalizado };
 }

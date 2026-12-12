@@ -238,19 +238,32 @@ describe('migrador con selección segura de archivo',()=>{
  it('las migraciones activas en raíz y archivadas en pendientes se validan correctamente',()=>{
   const directorio = path.resolve(process.cwd(), 'migraciones');
   const archivosRaiz = fs.readdirSync(directorio).filter(f => /^\d{2}_.*\.sql$/.test(f));
-  expect(archivosRaiz.length).toBe(35);
+  expect(archivosRaiz.length).toBe(48);
   expect(archivosRaiz).toContain('28_sigd_org_eliminacion_definitiva_rol_especialista.sql');
   expect(archivosRaiz).toContain('34_sigd_doc_suz26_006_certificado_ingles.sql');
   expect(archivosRaiz).toContain('37_sigd_tra_computo_plazo_15_dias_y_feriados.sql');
+  expect(archivosRaiz).toContain('38_sigd_tra_token_seguimiento_publico.sql');
+  expect(archivosRaiz).toContain('39_sigd_rut_sincronizacion_fsm_estados.sql');
+  expect(archivosRaiz).toContain('40_sigd_rut_fsm_guardia_concurrencia.sql');
+  expect(archivosRaiz).toContain('41_sigd_auth_vinculo_institucional.sql');
+  expect(archivosRaiz).toContain('42_sigd_doc_plantillas_editor_correlativos.sql');
+  expect(archivosRaiz).toContain('46_sigd_org_asignaciones_responsabilidades.sql');
+  expect(archivosRaiz).toContain('47_sigd_auth_token_version_revocacion.sql');
+  expect(archivosRaiz).toContain('48_sigd_org_autoridades_delegaciones_participantes.sql');
+  expect(archivosRaiz).toContain('49_sigd_auth_vinculo_practicante_modalidad.sql');
+  expect(archivosRaiz).toContain('50_sigd_doc_comunicacion_institucional.sql');
 
   const dirPendientes = path.join(directorio, 'pendientes');
   const archivosPendientes = fs.existsSync(dirPendientes)
     ? fs.readdirSync(dirPendientes).filter(f => /^\d{2}_.*\.sql$/.test(f))
     : [];
-  expect(archivosPendientes.length).toBe(2);
+  expect(archivosPendientes.length).toBe(3);
+  expect(archivosPendientes).toContain('40_opcional_reconciliacion_fsm_estados.sql');
+  expect(archivosPendientes).not.toContain('42_sigd_doc_plantillas_editor_correlativos.sql');
+  expect(archivosPendientes).not.toContain('47_sigd_auth_token_version_revocacion.sql');
 
   const totalArchivos = [...archivosRaiz.map(f => path.join(directorio, f)), ...archivosPendientes.map(f => path.join(dirPendientes, f))];
-  expect(totalArchivos.length).toBe(37);
+  expect(totalArchivos.length).toBe(51);
 
   for (const rutaCompleta of totalArchivos) {
     const nombreArchivo = path.basename(rutaCompleta);

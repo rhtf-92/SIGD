@@ -24,6 +24,9 @@
     "load:derivacion": "k6 run k6/escenario-2-derivacion.js",
     "worker:outbox": "tsx src/audit/worker/outbox-worker.ts",
     "migrate": "tsx src/db/migrate-cli.ts",
+    "migrate:prod": "node dist/src/db/migrate-cli.js",
+    "seed:demo": "node dist/src/db/seed-demo-seguro.js",
+    "seed:demo:dev": "tsx src/db/seed-demo-seguro.ts",
     "smoke:conmutation": "tsx tests/smoke_conmutation_test.ts"
   },
   "dependencies": {

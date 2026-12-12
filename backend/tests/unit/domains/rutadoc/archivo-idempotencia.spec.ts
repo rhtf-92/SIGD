@@ -14,6 +14,8 @@ function fixture(estado='RESUELTO',guardado:Record<string,unknown>={...datos,obs
   if(sql.includes('SELECT datos')) return {rowCount:1,rows:[{datos:guardado}]};
   if(sql.includes('information_schema.columns')) return {rowCount:1,rows:[{data_type:'bigint'}]};
   if(sql.includes('INSERT INTO sigd_rut.movimiento_tramite')) return {rowCount:1,rows:[{id_movimiento:'mov-demo'}]};
+  if(sql.includes('UPDATE')) return {rowCount:1,rows:[]};
+  if(sql.includes('sigd_org.area')) return {rowCount:1,rows:[{area_id:'area-ac'}]};
   throw Error('Consulta inesperada');
  }); return {query,client:{query} as unknown as PoolClient};
 }

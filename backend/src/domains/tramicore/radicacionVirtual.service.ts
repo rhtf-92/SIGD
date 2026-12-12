@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { validarDocumentacionTramite, type DocumentoClasificado } from './documentacionTramite.service.js';
 import { obtenerConfiguracionS3 } from '../../config/s3.config.js';
@@ -14,11 +14,24 @@ import { AppError } from '../../shared/domain/errors/index.js';
 import { registrarMutacion } from '../../audit/bitacora-auditoria.repository.js';
 import { insertarEvento } from '../../audit/evento-outbox.repository.js';
 import { validarPagoRadicacion,consultarCondicionFinanciera } from '../tesoreria/tesoreria.radicacion.js';
+import { registrarOrdenPagoDocumento } from '../tesoreria/ordenPagoPdf.service.js';
 import { contarPaginasPdf } from './pdfFoliacion.js';
-import { CATALOGO_DOCUMENTAL_POR_CODIGO } from './catalogoDocumentalTupa2026.js';
+import { CATALOGO_DOCUMENTAL_POR_CODIGO_INTERNO } from './catalogoDocumentalTupa2026.js';
+import { esProcedimientoTarifaVariable, obtenerClasificacionProcedimiento } from './clasificacionCatalogoTupa.js';
+import { validarDatosProcedimientoPermitidos } from './futCamposProcedimiento.js';
+import { extraerYValidarDatosParticularesDisponibilidad } from './disponibilidad.service.js';
 import { expedienteRequierePagoTupa, registrarInicioPlazoPago } from './computoPlazo15Dias.service.js';
 import { TokenSeguimientoService } from './tokenSeguimiento.service.js';
 import { cifrarSecreto } from '../../shared/crypto/cifradoOutbox.js';
+import { getRequestContext } from '../../shared/request-context/request-context.js';
+import { crearAlmacenAdjuntosMinioPorDefecto } from '../docucore/documentoAdjuntos.service.js';
+import {
+  enviarCorreoFutExpediente,
+  generarYPersistirFutAutomatico,
+  type ResultadoCreacionFutInterno,
+  type ResultadoEnvioCorreoFutDTO,
+  type ResumenFutExpedienteDTO,
+} from './futAutomatico.service.js';
 
 /**
  * T-BE-TC-02 y T-BE-TC-03 Â· Logica de negocio de la radicacion virtual
@@ -37,6 +50,7 @@ import { cifrarSecreto } from '../../shared/crypto/cifradoOutbox.js';
 export interface ResultadoRadicacion {
   expedienteId: string;
   cut: string;
+  numeroExpediente?: string;
   anio: number;
   fechaEnvioReal: string;
   fechaRadicacionLegal: string;
@@ -48,8 +62,33 @@ export interface ResultadoRadicacion {
     hashSha256: string;
     qrContenido: string;
   };
+  fut?: ResumenFutExpedienteDTO;
+  notificacionCorreo?: ResultadoEnvioCorreoFutDTO;
   tokenSeguimiento?: string;
   enlaceSeguro?: string;
+  categoriaProcedimiento?: 'TRAMITE' | 'VENTA' | 'ALQUILER';
+  areaDestinatariaNombre?: string;
+  areaActualNombre?: string;
+  etapaActual?: string;
+  estadoExpediente?: string;
+  proximaAccion?: string;
+  esUsuarioExterno?: boolean;
+  recursoSolicitado?: string | null;
+  fechaSolicitada?: string | null;
+  horarioSolicitado?: string | null;
+  tesoreria?: {
+    estado: string;
+    ordenId?: string;
+    codigo?: string;
+    importe?: string;
+    moneda?: string;
+    concepto?: string;
+    procedimiento?: string;
+    fechaEmision?: string;
+    fechaVencimiento?: string;
+    documentoId?: string;
+    mensaje: string;
+  };
 }
 
 interface FilaExpediente {
@@ -58,6 +97,11 @@ interface FilaExpediente {
   fecha_envio_real: Date;
   fecha_radicacion_legal: Date;
   fuera_de_horario: boolean;
+  requiereDisponibilidad?: boolean;
+  categoriaProcedimiento?: 'TRAMITE' | 'VENTA' | 'ALQUILER';
+  areaDestinatariaNombre?: string;
+  areaActualNombre?: string;
+  recursoSolicitado?: string | null;
 }
 
 interface FilaTramiteTupa {
@@ -92,6 +136,9 @@ export class RadicacionVirtualService {
     const cliente = await this.pool.connect();
     let transaccionAbierta = false;
     let demoSinPago = false;
+    let futCreado: ResultadoCreacionFutInterno | null = null;
+    let s3FutSubido: { bucket: string; s3Key: string } | null = null;
+    let enlaceConsultaPublicaFut: string | null = null;
 
     try {
       await cliente.query('BEGIN');
@@ -115,10 +162,15 @@ export class RadicacionVirtualService {
           await cliente.query('COMMIT'); transaccionAbierta = false;
           return previa.rows[0].respuesta;
         }
-        const tupa = await cliente.query<{ descripcion: string | null }>(
-          'SELECT descripcion FROM sigd_doc.tipo_tramite_tupa WHERE tipo_tramite_id=$1::uuid AND vigente=TRUE', [datos.idTipoTramiteTupa]);
-        const admisibilidad = admisibilidadPublica(tupa.rows[0]?.descripcion ?? null, demoSinPago,demoSinPago?undefined:await consultarCondicionFinanciera(cliente,datos.idTipoTramiteTupa));
-        if (!admisibilidad.habilitado && !(datos.ordenPagoId && await consultarCondicionFinanciera(cliente,datos.idTipoTramiteTupa)==='SUJETO_PAGO')) throw new AppError({ status: 422, code: 'PUBLIC_PAYMENT_UNAVAILABLE', message: admisibilidad.motivo });
+        const tupa = await cliente.query<{ descripcion: string | null; codigo?: string | null }>(
+          'SELECT descripcion, codigo FROM sigd_doc.tipo_tramite_tupa WHERE tipo_tramite_id=$1::uuid AND vigente=TRUE', [datos.idTipoTramiteTupa]);
+        const condFinRaw = demoSinPago ? undefined : await consultarCondicionFinanciera(cliente, datos.idTipoTramiteTupa);
+        const condFinEfectiva =
+          condFinRaw === 'PENDIENTE_VALIDACION' && tupa.rows[0]?.codigo && esProcedimientoTarifaVariable(tupa.rows[0].codigo)
+            ? 'TARIFA_VARIABLE' as const
+            : condFinRaw;
+        const admisibilidad = admisibilidadPublica(tupa.rows[0]?.descripcion ?? null, demoSinPago, condFinEfectiva);
+        if (!admisibilidad.habilitado && !(datos.ordenPagoId && condFinRaw === 'SUJETO_PAGO')) throw new AppError({ status: 422, code: 'PUBLIC_PAYMENT_UNAVAILABLE', message: admisibilidad.motivo });
       }
 
       await this.verificarTipoTramite(cliente, datos.idTipoTramiteTupa);
@@ -155,7 +207,8 @@ export class RadicacionVirtualService {
         archivos.push(await this.verificarArchivo(doc, publico ? undefined : { cliente, usuario: idUsuarioAutenticado! }));
       }
       const totalFolios = archivos.reduce((total, archivo) => total + archivo.paginas, 0);
-      if (!Number.isSafeInteger(totalFolios) || totalFolios < 1 || totalFolios > 5000) {
+      const minimoFolios = datos.documentos.length === 0 ? 0 : 1;
+      if (!Number.isSafeInteger(totalFolios) || totalFolios < minimoFolios || totalFolios > 5000) {
         throw new ValidationError({ invalidParams: [{ name: 'documentos', reason: 'El total de páginas PDF supera el límite de 5000 por expediente.' }] });
       }
 
@@ -163,37 +216,302 @@ export class RadicacionVirtualService {
       const { cut, anio } = await this.cutService.generar(anioDeRecepcion(now), cliente);
 
       const expediente = await this.insertarExpediente(cliente, datos, idPersona, cut, horario, clasificacion.tipoPrincipalId);
-      if (ordenAplicada) await cliente.query('INSERT INTO sigd_tes.aplicacion_pago(orden_id,expediente_id) VALUES($1,$2)', [ordenAplicada, expediente.expediente_id]);
+
+      // Generación automática, atómica y transaccional de la Orden de Pago para trámites con tasa TUPA
+      let ordenFinalId = ordenAplicada;
+      let ordenDetalleGenerada: any = null;
+
+      if (!ordenFinalId && !expediente.requiereDisponibilidad) {
+        const tarifasRes = await cliente.query<{ id: string; importe: string; concepto: string; denominacion: string; codigo_tupa: string }>(
+          `SELECT f.id, f.importe, f.concepto, t.denominacion, t.codigo as codigo_tupa
+           FROM sigd_tes.tarifa f
+           JOIN sigd_doc.tipo_tramite_tupa t ON t.tipo_tramite_id = f.tipo_tramite_id
+           WHERE f.tipo_tramite_id = $1 AND f.estado = 'VALIDADA'
+             AND f.vigente_desde <= (now() AT TIME ZONE 'America/Lima')::date
+             AND (f.vigente_hasta IS NULL OR f.vigente_hasta >= (now() AT TIME ZONE 'America/Lima')::date)
+           LIMIT 1`,
+          [datos.idTipoTramiteTupa]
+        );
+        if (tarifasRes.rows.length === 1 && Number(tarifasRes.rows[0].importe) > 0) {
+          const t = tarifasRes.rows[0];
+          const nuevoId = randomUUID();
+          const correlativoCut = cut.replace(/^EXP-/i, '').replace(/[^0-9-]/g, '') || nuevoId.slice(0, 8).toUpperCase();
+          const codigoOrden = `PAG-${correlativoCut}`;
+          const importeStr = Number(t.importe).toFixed(2);
+          const declarados = publico ? publico.datos : null;
+          await cliente.query(
+            `INSERT INTO sigd_tes.orden_pago (
+               id, codigo, ciudadano_id, persona_id, tarifa_id, tipo_tramite_id,
+               importe, moneda, concepto, clave_solicitud, creado_en, sesion_publica_hash, solicitante_declarado
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'PEN', $8, $9, clock_timestamp(), $10, $11::jsonb)`,
+            [
+              nuevoId,
+              codigoOrden,
+              idUsuarioAutenticado ?? null,
+              idPersona,
+              t.id,
+              datos.idTipoTramiteTupa,
+              importeStr,
+              t.concepto,
+              expediente.expediente_id,
+              publico?.sesionHash ?? null,
+              declarados ? JSON.stringify(declarados) : null,
+            ]
+          );
+          await cliente.query(
+            'INSERT INTO sigd_tes.aplicacion_pago(orden_id, expediente_id) VALUES($1, $2)',
+            [nuevoId, expediente.expediente_id]
+          );
+          await registrarMutacion(cliente, {
+            esquema: 'sigd_tes',
+            tabla: 'orden_pago',
+            operacion: 'INSERT',
+            datos_despues: {
+              id: nuevoId,
+              accion: 'ORDEN_AUTOMATICA_RADICACION',
+              expediente_id: expediente.expediente_id,
+              cut,
+              tarifa_id: t.id,
+              importe: importeStr,
+            },
+          });
+          ordenFinalId = nuevoId;
+          ordenDetalleGenerada = {
+            estado: 'PENDIENTE_PAGO',
+            ordenId: nuevoId,
+            codigo: codigoOrden,
+            importe: importeStr,
+            moneda: 'PEN',
+            concepto: t.concepto,
+            procedimiento: t.denominacion,
+            mensaje: 'Pague en efectivo en Tesorería indicando el CUT. La orden no acredita pago.',
+          };
+        }
+      } else if (ordenFinalId) {
+        await cliente.query('INSERT INTO sigd_tes.aplicacion_pago(orden_id,expediente_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [ordenFinalId, expediente.expediente_id]);
+      }
+
+      // FASE 2: Token criptográfico de seguimiento (si es radicación pública) previo a generar FUT, Cargo y Outbox
+      let tokenSeguimientoEmitido: string | undefined;
+      let enlaceSeguro: string | undefined;
+      let enlaceSeguroCifrado: string | undefined;
+      let tokenSeguimientoCifrado: string | undefined;
+      if (publico) {
+        const emitido = await this.tokenSeguimientoService.emitirToken(cliente, expediente.expediente_id);
+        tokenSeguimientoEmitido = emitido.token;
+        const frontendPublico = (
+          process.env.PUBLIC_APP_URL ||
+          process.env.FRONTEND_URL ||
+          process.env.SIGD_PUBLIC_BASE_URL ||
+          process.env.RENDER_EXTERNAL_URL ||
+          'https://sigd-renato.onrender.com'
+        ).replace(/\/+$/, '');
+        enlaceSeguro = `${frontendPublico}/tramites/consulta-publica/${encodeURIComponent(cut)}#token=${emitido.token}`;
+        try {
+          enlaceSeguroCifrado = cifrarSecreto(enlaceSeguro);
+          tokenSeguimientoCifrado = cifrarSecreto(emitido.token);
+        } catch (e) {
+          console.error('[Transactional Outbox] Advertencia: No se pudo cifrar el secreto de seguimiento.', e);
+        }
+      }
+
+      // Orden documental y foliación estricta: 1. FUT (folio 1..p) -> 2. Anexos presentados (p+1..p+k)
+      let totalFoliosFinal = totalFolios;
+      const futTabla = await cliente.query<{ tabla: string | null }>(
+        `SELECT to_regclass('sigd_tra.fut_expediente')::text AS tabla`,
+      );
+      if (futTabla.rows[0]?.tabla) {
+        const frontendBase = (
+          process.env.PUBLIC_APP_URL ||
+          process.env.FRONTEND_URL ||
+          process.env.SIGD_PUBLIC_BASE_URL ||
+          process.env.RENDER_EXTERNAL_URL ||
+          'https://sigd-renato.onrender.com'
+        ).replace(/\/+$/, '');
+        enlaceConsultaPublicaFut = enlaceSeguro ?? `${frontendBase}/tramites/consulta-publica/${encodeURIComponent(cut)}`;
+        const ipOrigen = getRequestContext()?.ip_origen?.trim();
+        const veracidadIpHash = ipOrigen ? createHash('sha256').update(ipOrigen).digest('hex') : null;
+        const anexosPresentados = datos.documentos.map((doc, idx) => ({
+          nombreArchivo: doc.nombreArchivo,
+          paginas: archivos[idx]?.paginas ?? doc.paginas ?? null,
+          tamanoBytes: doc.tamanoBytes,
+          clasificacion: doc.clasificacion ?? null,
+          sha256: doc.hashSha256,
+        }));
+        const estadoPagoFut =
+          ordenDetalleGenerada && Number(ordenDetalleGenerada.importe) > 0
+            ? ordenDetalleGenerada.estado === 'VERIFICADO'
+              ? `Pago verificado en Tesorería · S/ ${Number(ordenDetalleGenerada.importe).toFixed(2)}`
+              : `Pago pendiente en Tesorería · S/ ${Number(ordenDetalleGenerada.importe).toFixed(2)}`
+            : expediente.requiereDisponibilidad
+              ? 'Sujeto a disponibilidad de área'
+              : null;
+
+        futCreado = await generarYPersistirFutAutomatico(cliente, {
+          expedienteId: expediente.expediente_id,
+          cut,
+          numeroExpediente: cut,
+          anio,
+          tipoTramiteId: datos.idTipoTramiteTupa,
+          canalRadicacion: publico ? 'MESA_VIRTUAL_PUBLICA' : 'MESA_VIRTUAL_AUTENTICADA',
+          fechaPresentacionEfectiva: expediente.fecha_envio_real,
+          fechaRadicacionLegal: expediente.fecha_radicacion_legal,
+          diferidoPorCorte: horario.requiereProyeccion,
+          solicitanteTipoDoc: datos.tipoDocumento,
+          solicitanteNumeroDoc: datos.numeroDocumento,
+          solicitanteNombre: datos.nombreSolicitante,
+          solicitanteNombres: publico?.datos.nombres ?? null,
+          solicitanteApellidos: publico?.datos.apellidos ?? null,
+          solicitanteCorreo: datos.correo,
+          solicitanteTelefono: publico?.datos.telefono ?? datos.telefono ?? null,
+          solicitanteDomicilio: datos.domicilio ?? null,
+          asunto: datos.asunto,
+          descripcionSolicitud: datos.descripcionSolicitud ?? null,
+          programaId: datos.programaId ?? null,
+          datosProcedimiento: datos.datosProcedimiento ?? null,
+          anexosPresentados,
+          veracidadVersion: datos.versionDeclaracionVeracidad ?? null,
+          veracidadIpHash,
+          usuarioActorId: idUsuarioAutenticado,
+          enlaceConsultaPublica: enlaceConsultaPublicaFut,
+          estadoPagoTexto: estadoPagoFut,
+          esDemo: process.env.SIGD_DEMO_MARCA_PDF === 'true',
+        });
+        s3FutSubido = futCreado.s3Subido;
+        totalFoliosFinal = totalFolios + futCreado.resumen.paginas;
+      }
+
+      // 2. Anexos presentados por el ciudadano (foliados inmediatamente después del FUT)
       await this.insertarAdjuntos(cliente, expediente.expediente_id, datos, clasificacion.documentosClasificados, archivos, idUsuarioAutenticado);
-      const cargo = await this.emitirCargoDigital(cliente, expediente.expediente_id, { ...datos, totalFolios }, now, cut, idPersona);
+
+      const cargo = await this.emitirCargoDigital(cliente, expediente.expediente_id, { ...datos, totalFolios: totalFoliosFinal }, now, cut, idPersona, enlaceSeguro);
+
+      const categoriaProc = expediente.categoriaProcedimiento ?? 'TRAMITE';
+      const tienePagoPendiente = Boolean(ordenDetalleGenerada && Number(ordenDetalleGenerada.importe) > 0);
+      const etapaActual =
+        categoriaProc === 'VENTA'
+          ? 'Verificación de stock y disponibilidad'
+          : categoriaProc === 'ALQUILER'
+            ? 'Verificación de disponibilidad y autorización'
+            : tienePagoPendiente
+              ? 'Pendiente de pago y recepción formal'
+              : 'En espera de recepción formal';
+      const estadoExpediente = expediente.requiereDisponibilidad ? 'PENDIENTE_DISPONIBILIDAD' : 'REGISTRADO';
+      const proximaAccion =
+        categoriaProc === 'VENTA'
+          ? `El área de ${expediente.areaDestinatariaNombre ?? 'gestión productiva'} verificará disponibilidad y te notificará antes de habilitar el pago.`
+          : categoriaProc === 'ALQUILER'
+            ? `El área de ${expediente.areaDestinatariaNombre ?? 'administración'} confirmará disponibilidad del horario y autorización antes de habilitar el pago.`
+            : tienePagoPendiente
+              ? 'Realiza el pago en Tesorería presentando tu código de orden o CUT. Cuando un funcionario recepcione tu solicitud recibirás tu Cargo de Recepción.'
+              : 'Un funcionario de Mesa de Partes recepcionará formalmente tu solicitud y emitirá tu Cargo de Recepción.';
+
+      const datosProcMap = (datos.datosProcedimiento ?? {}) as Record<string, unknown>;
+      const fechaSolicitada =
+        typeof datosProcMap.fechaSolicitada === 'string'
+          ? datosProcMap.fechaSolicitada
+          : typeof datosProcMap.fechaEvento === 'string'
+            ? datosProcMap.fechaEvento
+            : typeof datosProcMap.fecha === 'string'
+              ? datosProcMap.fecha
+              : null;
+      const horarioSolicitado =
+        typeof datosProcMap.horarioSolicitado === 'string'
+          ? datosProcMap.horarioSolicitado
+          : typeof datosProcMap.horario === 'string'
+            ? datosProcMap.horario
+            : typeof datosProcMap.horaInicio === 'string'
+              ? `${datosProcMap.horaInicio}${typeof datosProcMap.horaFin === 'string' ? ` - ${datosProcMap.horaFin}` : ''}`
+              : null;
 
       const resultado: ResultadoRadicacion = {
         expedienteId: expediente.expediente_id,
         cut,
+        ...(futCreado ? { numeroExpediente: cut } : {}),
         anio,
         fechaEnvioReal: expediente.fecha_envio_real.toISOString(),
         fechaRadicacionLegal: expediente.fecha_radicacion_legal.toISOString(),
         fueraDeHorario: horario.requiereProyeccion,
         mensajeLegal: redactarMensajeLegal(horario) + (demoSinPago ? ` ${MARCA_PAGO_DEMO}.` : '') + ' Estado económico: NO VERIFICADO. La recepción no acredita pago. Tesorería atiende la condición económica después del CUT.',
-        totalFolios,
+        totalFolios: totalFoliosFinal,
         cargoDigital: cargo,
+        categoriaProcedimiento: categoriaProc,
+        areaDestinatariaNombre: expediente.areaDestinatariaNombre,
+        areaActualNombre: expediente.areaActualNombre,
+        etapaActual,
+        estadoExpediente,
+        proximaAccion,
+        esUsuarioExterno: Boolean(publico),
+        recursoSolicitado: expediente.recursoSolicitado ?? null,
+        fechaSolicitada,
+        horarioSolicitado,
+        ...(futCreado ? { fut: futCreado.resumen } : {}),
+        ...(ordenDetalleGenerada ? { tesoreria: ordenDetalleGenerada } : (expediente.requiereDisponibilidad ? {
+          tesoreria: {
+            estado: 'PENDIENTE_DISPONIBILIDAD',
+            mensaje:
+              categoriaProc === 'ALQUILER'
+                ? 'Pago todavía no habilitado. El área responsable verificará disponibilidad del horario y autorización antes de generar la orden de pago.'
+                : 'Pago todavía no habilitado. El área responsable verificará stock y disponibilidad antes de generar la orden de pago.',
+          }
+        } : {})),
       };
 
       // Cómputo institucional de los 15 días hábiles para el pago (LPAG Art. 143)
       const { requierePago } = await expedienteRequierePagoTupa(cliente, expediente.expediente_id);
-      if (requierePago || ordenAplicada) {
-        await registrarInicioPlazoPago(cliente, expediente.expediente_id, ordenAplicada, expediente.fecha_radicacion_legal, now);
+      if (requierePago || ordenFinalId) {
+        await registrarInicioPlazoPago(cliente, expediente.expediente_id, ordenFinalId, expediente.fecha_radicacion_legal, now);
+        await cliente.query(
+          'UPDATE sigd_tra.expediente_habilitacion SET orden_id = $1 WHERE expediente_id = $2 AND orden_id IS NULL',
+          [ordenFinalId, expediente.expediente_id]
+        );
+
+        if (ordenDetalleGenerada && ordenFinalId) {
+          const hab = await cliente.query<{ fecha_vencimiento_pago: Date | null }>(
+            'SELECT fecha_vencimiento_pago FROM sigd_tra.expediente_habilitacion WHERE expediente_id = $1',
+            [expediente.expediente_id]
+          );
+          const vencimiento = hab.rows[0]?.fecha_vencimiento_pago ?? new Date(now.getTime() + 15 * 24 * 3600 * 1000);
+          ordenDetalleGenerada.fechaVencimiento = vencimiento.toISOString();
+          ordenDetalleGenerada.fechaEmision = now.toISOString();
+
+          await cliente.query('SAVEPOINT sp_orden_pago_pdf');
+          try {
+            const docRes = await registrarOrdenPagoDocumento(cliente, idUsuarioAutenticado, {
+              ordenId: ordenFinalId,
+              codigoOrden: ordenDetalleGenerada.codigo,
+              cut,
+              concepto: ordenDetalleGenerada.concepto,
+              procedimiento: ordenDetalleGenerada.procedimiento,
+              solicitanteNombre: datos.nombreSolicitante,
+              solicitanteDocumento: `${datos.tipoDocumento} ${datos.numeroDocumento}`,
+              importe: ordenDetalleGenerada.importe,
+              moneda: 'PEN',
+              fechaEmision: now,
+              fechaVencimiento: vencimiento,
+              estado: 'PENDIENTE',
+            });
+            ordenDetalleGenerada.documentoId = docRes.documentoId;
+            await cliente.query('RELEASE SAVEPOINT sp_orden_pago_pdf');
+          } catch (pdfErr) {
+            await cliente.query('ROLLBACK TO SAVEPOINT sp_orden_pago_pdf').catch(() => undefined);
+            console.warn('[radicacionVirtual] Advertencia al generar documento PDF de orden de pago:', pdfErr);
+          }
+          resultado.tesoreria = ordenDetalleGenerada;
+        }
+
         await insertarEvento(cliente, {
           agregado: 'Expediente',
           tipo_evento: 'orden_pago_generada',
           payload: {
             expediente_id: expediente.expediente_id,
             cut,
-            orden_id: ordenAplicada ?? null,
+            orden_id: ordenFinalId ?? null,
             asunto: `Orden de Pago generada para expediente CUT: ${cut}`,
             cuerpo: {
               fechaRadicacionLegal: resultado.fechaRadicacionLegal,
               plazoDiasHabiles: 15,
+              ...(enlaceSeguroCifrado ? { enlaceSeguroCifrado, tokenSeguimientoCifrado } : {}),
             },
             ...(publico ? {
               correoDeclarado: publico.datos.correo,
@@ -207,21 +525,9 @@ export class RadicacionVirtualService {
       }
 
       if (publico) {
-        // Emitir token de seguimiento criptográfico independiente (256 bits)
-        const tokenSeguimiento = await this.tokenSeguimientoService.emitirToken(cliente, expediente.expediente_id);
-        const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5178';
-        const enlaceSeguro = `${frontendUrl}/tramites/consulta-publica/${cut}#token=${tokenSeguimiento.token}`;
-        resultado.tokenSeguimiento = tokenSeguimiento.token;
-        resultado.enlaceSeguro = enlaceSeguro;
-
-        // Cifrar el secreto de seguimiento con AES-256-GCM antes de escribir al Outbox
-        let enlaceSeguroCifrado: string | undefined;
-        let tokenSeguimientoCifrado: string | undefined;
-        try {
-          enlaceSeguroCifrado = cifrarSecreto(enlaceSeguro);
-          tokenSeguimientoCifrado = cifrarSecreto(tokenSeguimiento.token);
-        } catch (e) {
-          console.error('[Transactional Outbox] Advertencia: No se pudo cifrar el secreto de seguimiento.', e);
+        if (tokenSeguimientoEmitido && enlaceSeguro) {
+          resultado.tokenSeguimiento = tokenSeguimientoEmitido;
+          resultado.enlaceSeguro = enlaceSeguro;
         }
 
         await registrarMutacion(cliente, { esquema: 'sigd_tra', tabla: 'radicacion_publica', operacion: 'INSERT',
@@ -248,6 +554,7 @@ export class RadicacionVirtualService {
               telefonoDeclarado: publico.datos.telefono,
               nombreDeclarado: publico.datos.nombreSolicitante,
               enlaceConsultaPublica: `/tramites/consulta-publica/${cut}`,
+              notificadoPorCanalFut: Boolean(futCreado),
               ...(enlaceSeguroCifrado ? { enlaceSeguroCifrado, tokenSeguimientoCifrado } : {}),
             },
           },
@@ -278,15 +585,46 @@ export class RadicacionVirtualService {
               totalFolios: resultado.totalFolios,
               fechaRadicacionLegal: resultado.fechaRadicacionLegal,
               diferidoPorCorte: resultado.fueraDeHorario,
+              notificadoPorCanalFut: Boolean(futCreado),
             },
           },
         });
       }
       await cliente.query('COMMIT');
       transaccionAbierta = false;
+
+      // FASE 2: Envío real de correo con FUT PDF adjunto tras COMMIT.
+      // Si falla o no hay proveedor configurado, la radicación y el FUT permanecen válidos y descargables.
+      if (futCreado && !futCreado.resumen.reutilizado) {
+        try {
+          const envioCorreo = await enviarCorreoFutExpediente(this.pool, {
+            expedienteId: expediente.expediente_id,
+            pdfBytesPrecargados: futCreado.pdfBytes,
+            enlaceConsulta: resultado.enlaceSeguro ?? enlaceConsultaPublicaFut,
+            solicitadoPorUsuarioId: idUsuarioAutenticado,
+          });
+          resultado.notificacionCorreo = envioCorreo;
+          if (publico?.sesionHash) {
+            await this.pool
+              .query(
+                'UPDATE sigd_tra.radicacion_publica SET respuesta = $2::jsonb WHERE sesion_hash = $1',
+                [publico.sesionHash, JSON.stringify(resultado)],
+              )
+              .catch(() => undefined);
+          }
+        } catch (errCorreo) {
+          console.warn('[radicacionVirtual] Advertencia en envío de correo FUT (radicación preservada):', errCorreo);
+        }
+      }
+
       return resultado;
     } catch (error) {
       if (transaccionAbierta) await cliente.query('ROLLBACK');
+      if (s3FutSubido) {
+        await crearAlmacenAdjuntosMinioPorDefecto()
+          .eliminar(s3FutSubido.s3Key, s3FutSubido.bucket)
+          .catch(() => undefined);
+      }
       // La traduccion de SQLSTATE a respuesta HTTP la hace el middleware de
       // errores de la plataforma (23505 -> 409, 23503 -> 400, P0001 -> 422),
       // de modo que aqui solo se garantiza que la transaccion no queda abierta.
@@ -296,23 +634,100 @@ export class RadicacionVirtualService {
     }
   }
 
+  async verificarIdentidadDeclarada(
+    datos: Pick<RadicacionPublicaInput, 'tipoDocumento' | 'numeroDocumento' | 'nombres' | 'apellidos' | 'nombreSolicitante'>,
+    conexion?: PoolClient,
+  ): Promise<{
+    requiereVerificacion: boolean;
+    idPersona?: string;
+    message?: string;
+    detail?: string;
+  }> {
+    if (datos.tipoDocumento === 'RUC') {
+      return { requiereVerificacion: false };
+    }
+    const db = conexion ?? this.pool;
+    const docNormalizado = normalizarDocumento(datos.numeroDocumento);
+    const existente = await db.query<{
+      id_persona: string;
+      nombre_completo: string | null;
+      tiene_cuenta_activa: boolean;
+    }>(
+      `SELECT p.id_persona,
+              pn.nombre_completo,
+              EXISTS (
+                SELECT 1
+                  FROM sigd_auth.cuenta_usuario cu
+                 WHERE cu.id_persona = p.id_persona
+                   AND cu.activo = TRUE
+              ) AS tiene_cuenta_activa
+         FROM sigd_auth.persona p
+         LEFT JOIN sigd_auth.persona_natural pn USING (id_persona)
+        WHERE p.tipo = 'NATURAL'
+          AND p.id_documento = $1
+        LIMIT 1`,
+      [docNormalizado],
+    );
+
+    const fila = existente.rows[0];
+    if (!fila) {
+      return { requiereVerificacion: false };
+    }
+
+    const avisoNeutral = {
+      requiereVerificacion: true as const,
+      message: 'Necesitamos verificar tus datos',
+      detail:
+        'Algunos de los datos ingresados podrían estar relacionados con un registro existente en nuestra plataforma. Si ya tienes una cuenta, inicia sesión para continuar con tu solicitud. Si no reconoces este registro o tienes dificultades para acceder, comunícate con nuestro equipo de atención.',
+    };
+
+    if (fila.tiene_cuenta_activa || !fila.nombre_completo) {
+      return avisoNeutral;
+    }
+
+    // Identidad sin cuenta activa (ciudadano externo recurrente o cuenta inactiva):
+    // comprobar coincidencia razonable de nombres (ignorando tildes, mayúsculas y variaciones de orden)
+    const tokensGuardados = normalizarIdentidad(fila.nombre_completo).split(' ').filter((w) => w.length >= 2);
+    const tokensDeclarados = normalizarIdentidad(datos.nombreSolicitante).split(' ').filter((w) => w.length >= 2);
+    const coincidenciaExacta = normalizarIdentidad(fila.nombre_completo) === normalizarIdentidad(datos.nombreSolicitante);
+    const coincidenciaTokens =
+      tokensGuardados.length >= 2 &&
+      tokensDeclarados.length >= 2 &&
+      (tokensDeclarados.every((t) => tokensGuardados.includes(t)) ||
+        tokensGuardados.every((t) => tokensDeclarados.includes(t)));
+
+    if (!coincidenciaExacta && !coincidenciaTokens) {
+      return avisoNeutral;
+    }
+
+    return { requiereVerificacion: false, idPersona: fila.id_persona };
+  }
+
   async resolverPersonaDeclarada(cliente: PoolClient, datos: Pick<RadicacionPublicaInput,'tipoDocumento'|'numeroDocumento'|'nombres'|'apellidos'|'nombreSolicitante'|'correo'|'telefono'>): Promise<string> {
-    // The unique natural-document key serializes concurrent first submissions.
-    // Existing personal data and institutional accounts are never overwritten.
+    // La clave única natural (tipo, id_documento) serializa el primer registro concurrente.
+    // Nunca sobrescribe datos de una cuenta existente ni asocia personas solo por correo/teléfono.
+    const docNormalizado = normalizarDocumento(datos.numeroDocumento);
     const nueva = await cliente.query<{ id_persona: string }>(`INSERT INTO sigd_auth.persona (tipo, id_documento)
-      VALUES ('NATURAL', $1) ON CONFLICT (tipo, id_documento) DO NOTHING RETURNING id_persona`, [normalizarDocumento(datos.numeroDocumento)]);
+      VALUES ('NATURAL', $1) ON CONFLICT (tipo, id_documento) DO NOTHING RETURNING id_persona`, [docNormalizado]);
     if (nueva.rows[0]) {
       await cliente.query(`INSERT INTO sigd_auth.persona_natural (id_persona,nombres,apellidos,nombre_completo,correo,telefono)
         VALUES ($1::uuid,$2,$3,$4,$5,$6)`, [nueva.rows[0].id_persona, datos.nombres, datos.apellidos, datos.nombreSolicitante, datos.correo, datos.telefono]);
       return nueva.rows[0].id_persona;
     }
-    const existente = await cliente.query<{ id_persona: string; nombre_completo: string }>(`SELECT p.id_persona,pn.nombre_completo
-      FROM sigd_auth.persona p JOIN sigd_auth.persona_natural pn USING (id_persona)
-      WHERE p.tipo='NATURAL' AND p.id_documento=$1`, [normalizarDocumento(datos.numeroDocumento)]);
-    if (!existente.rows[0] || normalizarIdentidad(existente.rows[0].nombre_completo) !== normalizarIdentidad(datos.nombreSolicitante)) {
-      throw new ValidationError({ invalidParams: [{ name: 'identificacion', reason: 'IDENTIDAD_NO_COINCIDENTE: revise sus datos o solicite validación en ventanilla.' }] });
+
+    const verificacion = await this.verificarIdentidadDeclarada(datos, cliente);
+    if (verificacion.requiereVerificacion || !verificacion.idPersona) {
+      throw new AppError({
+        status: 409,
+        code: 'VERIFICACION_IDENTIDAD_REQUERIDA',
+        message: verificacion.message ?? 'Necesitamos verificar tus datos',
+        detail:
+          verificacion.detail ??
+          'Algunos de los datos ingresados podrían estar relacionados con un registro existente en nuestra plataforma. Si ya tienes una cuenta, inicia sesión para continuar con tu solicitud. Si no reconoces este registro o tienes dificultades para acceder, comunícate con nuestro equipo de atención.',
+      });
     }
-    return existente.rows[0].id_persona;
+
+    return verificacion.idPersona;
   }
 
   private async evaluarHorario(now: Date, cliente: PoolClient): Promise<ResultadoHorarioCorte> {
@@ -409,7 +824,7 @@ export class RadicacionVirtualService {
     demoSinPago = false,
     gratuidadVerificada = false,
   ): Promise<{ tipoPrincipalId: string; documentosClasificados: DocumentoClasificado[] }> {
-    if (datos.documentos.some(d => d.clasificacion || d.requisitoId)) {
+    if (datos.documentos.length === 0 || datos.documentos.some(d => d.clasificacion || d.requisitoId)) {
       return validarDocumentacionTramite(cliente, datos);
     }
     const tieneMultiples = datos.documentos.length > 1;
@@ -528,8 +943,8 @@ export class RadicacionVirtualService {
 
     const mapaTipos = new Map<string, typeof resultado.rows[0]>();
     for (const row of resultado.rows) {
-      mapaTipos.set(row.tipo_documental_id.toLowerCase(), row);
-      mapaTipos.set(row.tipo_doc_codigo.toUpperCase(), row);
+      if (row.tipo_documental_id) mapaTipos.set(row.tipo_documental_id.toLowerCase(), row);
+      if (row.tipo_doc_codigo) mapaTipos.set(row.tipo_doc_codigo.toUpperCase(), row);
     }
 
     const tiposAsignados = new Set<string>();
@@ -583,75 +998,293 @@ export class RadicacionVirtualService {
     horario: ResultadoHorarioCorte,
     tipoDocumentalId: string,
   ): Promise<FilaExpediente> {
+    const procFila = datos.idTipoTramiteTupa
+      ? await cliente.query<{ codigo: string; denominacion: string }>(
+          'SELECT codigo, denominacion FROM sigd_doc.tipo_tramite_tupa WHERE tipo_tramite_id = $1::uuid',
+          [datos.idTipoTramiteTupa],
+        )
+      : { rows: [] };
+    const procCodigo = procFila.rows[0]?.codigo ?? '';
+    const procDenom = procFila.rows[0]?.denominacion ?? '';
+    const configDoc = procCodigo ? CATALOGO_DOCUMENTAL_POR_CODIGO_INTERNO.get(procCodigo.toUpperCase()) : null;
+    const clasifProc = procCodigo ? obtenerClasificacionProcedimiento(procCodigo) : undefined;
+
+    // Validación estricta en backend: rechazar campos particulares que no correspondan al procedimiento elegido
+    if (procCodigo && datos.datosProcedimiento && Object.keys(datos.datosProcedimiento).length > 0) {
+      const errorCampos = validarDatosProcedimientoPermitidos(procCodigo, datos.datosProcedimiento);
+      if (errorCampos) {
+        throw new ValidationError({
+          invalidParams: [{ name: 'datosProcedimiento', reason: errorCampos }],
+        });
+      }
+    }
+
+    const esCertificadoEstudios =
+      procCodigo === 'SUZ26-035' ||
+      /certificado\s+de\s+estudios\s+superiores/i.test(procDenom);
+
+    const esVentaPichones = procCodigo === 'SUZ26-021' || /pichon/i.test(procDenom);
+    const esVentaMangos = procCodigo === 'SUZ26-019' || /mango/i.test(procDenom);
+    const esServicioEmpadre = procCodigo === 'SUZ26-029' || /empadre/i.test(procDenom);
+    const esVentaBienes =
+      clasifProc?.familiaFuncional === 'VENTA' ||
+      esVentaPichones ||
+      esVentaMangos ||
+      esServicioEmpadre ||
+      (/\bventa\b/i.test(procDenom) && !/ambulatoria/i.test(procDenom));
+    const esAlquiler =
+      !esServicioEmpadre &&
+      (clasifProc?.familiaFuncional === 'ALQUILER' || /alquiler|ambulatoria/i.test(procDenom));
+    const requiereDisponibilidad = clasifProc?.requiereDisponibilidad ?? (esVentaBienes || esAlquiler);
+    let tipoOperacionDisp: 'VENTA_BIEN' | 'ALQUILER_ESPACIO' | null = null;
+    let recursoDisp: string | null = null;
+
+    let programaId = datos.programaId || null;
+    let coordinacionAreaId: string | null = null;
+    let programaNombre: string | null = null;
+    let programaCodigo: string | null = null;
+
+    if (esCertificadoEstudios && !programaId) {
+      throw new ValidationError({
+        invalidParams: [{
+          name: 'programaId',
+          reason: 'Debe seleccionar la carrera o programa de estudios correspondiente al certificado solicitado.',
+        }],
+      });
+    }
+
+    if (programaId) {
+      const progRes = await cliente.query<{
+        programa_id: string;
+        codigo: string;
+        nombre: string;
+        area_id: string | null;
+      }>(
+        `SELECT p.programa_id, p.codigo, p.nombre, a.area_id
+         FROM sigd_org.programa_estudio p
+         LEFT JOIN sigd_org.area a ON a.programa_id = p.programa_id AND a.vigente = TRUE
+         WHERE p.programa_id = $1::uuid AND p.vigente = TRUE
+         LIMIT 1`,
+        [programaId],
+      );
+      if (progRes.rows.length === 0) {
+        throw new ValidationError({
+          invalidParams: [{
+            name: 'programaId',
+            reason: 'El programa de estudios seleccionado no existe o no está vigente.',
+          }],
+        });
+      }
+      programaId = progRes.rows[0].programa_id;
+      programaCodigo = progRes.rows[0].codigo === 'GAD' ? 'ADE' : progRes.rows[0].codigo;
+      programaNombre = progRes.rows[0].nombre;
+      coordinacionAreaId = progRes.rows[0].area_id;
+    }
+
+    const etiquetaCarrera = programaNombre ? `[Carrera: ${programaNombre} (${programaCodigo})]` : '';
+    const asuntoFinal = (etiquetaCarrera && programaNombre && !datos.asunto.includes(programaNombre))
+      ? `${datos.asunto} ${etiquetaCarrera}`.trim()
+      : datos.asunto;
+
+    let areaDestinoId: string | null = null;
+    let areaActualId: string | null = null;
+
+    // Buscar Secretaría Académica (SEC)
+    const secFila = await cliente.query<{ area_id: string }>(
+      "SELECT area_id FROM sigd_org.area WHERE codigo = 'SEC' AND vigente = TRUE LIMIT 1",
+    );
+    const secAreaId = secFila.rows[0]?.area_id ?? null;
+
+    if (esVentaMangos) {
+      // Mangos: Coordinación de Manejo Forestal (COORD_MFOR)
+      const mforFila = await cliente.query<{ area_id: string; programa_id: string }>(
+        `SELECT a.area_id, p.programa_id
+         FROM sigd_org.area a
+         JOIN sigd_org.programa_estudio p ON p.programa_id = a.programa_id
+         WHERE a.codigo = 'COORD_MFOR' AND a.vigente = TRUE
+         LIMIT 1`
+      );
+      if (mforFila.rows[0]) {
+        areaActualId = mforFila.rows[0].area_id;
+        areaDestinoId = mforFila.rows[0].area_id;
+        if (!programaId) programaId = mforFila.rows[0].programa_id;
+      }
+      tipoOperacionDisp = 'VENTA_BIEN';
+      recursoDisp = 'Mangos';
+    } else if (esVentaBienes || clasifProc?.areaCodigoRouting === 'COORD_PAGR') {
+      // Animales, Patos BB, Pichones, Porcino, Vacuno, Galpón Agrícola, Empadre -> Producción Agropecuaria (COORD_PAGR)
+      const pagrFila = await cliente.query<{ area_id: string; programa_id: string }>(
+        `SELECT a.area_id, p.programa_id
+         FROM sigd_org.area a
+         JOIN sigd_org.programa_estudio p ON p.programa_id = a.programa_id
+         WHERE a.codigo = 'COORD_PAGR' AND a.vigente = TRUE
+         LIMIT 1`
+      );
+      if (pagrFila.rows[0]) {
+        areaActualId = pagrFila.rows[0].area_id;
+        areaDestinoId = pagrFila.rows[0].area_id;
+        if (!programaId) programaId = pagrFila.rows[0].programa_id;
+      }
+      tipoOperacionDisp = esAlquiler ? 'ALQUILER_ESPACIO' : 'VENTA_BIEN';
+      recursoDisp = esVentaPichones ? 'Patos Pichones' : procDenom.replace(/^Venta de\s+/i, '');
+    } else if (esAlquiler) {
+      // Alquileres: área responsable del recurso (TI para Lab Cómputo, ADM para ambientes/equipos, fallback SEC)
+      const codigosAlquiler = clasifProc?.areaCodigoRouting === 'TI' ? ['TI', 'ADM', 'SEC'] : ['ADM', 'SEC'];
+      const areaAlq = await cliente.query<{ area_id: string }>(
+        `SELECT area_id FROM sigd_org.area WHERE codigo = ANY($1::text[]) AND vigente = TRUE
+         ORDER BY array_position($1::text[], codigo) LIMIT 1`,
+        [codigosAlquiler],
+      );
+      areaActualId = areaAlq.rows[0]?.area_id ?? secAreaId;
+      areaDestinoId = areaActualId;
+      tipoOperacionDisp = 'ALQUILER_ESPACIO';
+      recursoDisp = procDenom;
+    } else if (esCertificadoEstudios) {
+      // Secretaría Académica es la unidad responsable y receptora principal
+      areaActualId = secAreaId;
+      areaDestinoId = secAreaId;
+    } else if (procFila.rows[0]) {
+      const codigosCandidatos: string[] = [];
+      if (clasifProc?.areaCodigoRouting) {
+        codigosCandidatos.push(clasifProc.areaCodigoRouting);
+        if (clasifProc.areaCodigoRouting === 'CI') {
+          codigosCandidatos.push('UFC', 'SEC');
+        }
+      }
+      codigosCandidatos.push('SEC', 'MP');
+      const areaFila = await cliente.query<{ area_id: string }>(
+        `SELECT area_id FROM sigd_org.area WHERE codigo = ANY($1::text[]) AND vigente = TRUE
+         ORDER BY array_position($1::text[], codigo) LIMIT 1`,
+        [codigosCandidatos],
+      );
+      if (areaFila.rows[0]) {
+        areaDestinoId = areaFila.rows[0].area_id;
+      } else {
+        const mpFila = await cliente.query<{ area_id: string }>(
+          "SELECT area_id FROM sigd_org.area WHERE codigo = 'MP' AND vigente = TRUE LIMIT 1",
+        );
+        if (mpFila.rows[0]) areaDestinoId = mpFila.rows[0].area_id;
+      }
+      areaActualId = areaDestinoId;
+    }
+
     const resultado = await cliente.query<{ expediente_id: string; fecha_registro: Date }>(
       `INSERT INTO sigd_doc.expediente
-         (tipo_tramite_id, codigo_expediente, asunto, solicitante_id, fecha_registro)
-       VALUES ($1::uuid, $2, $3, $4::uuid, $5)
+         (tipo_tramite_id, codigo_expediente, asunto, solicitante_id, fecha_registro, area_actual_id, programa_id)
+       VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6::uuid, $7::uuid)
        RETURNING expediente_id, fecha_registro`,
-      [datos.idTipoTramiteTupa, cut, datos.asunto, idPersona, horario.envioReal],
+      [datos.idTipoTramiteTupa, cut, asuntoFinal, idPersona, horario.envioReal, areaActualId, programaId],
     );
     const expediente = resultado.rows[0];
     if (!expediente) {
       throw new Error('La insercion del expediente no devolvio fila.');
     }
 
-    let areaDestinoId: string | null = null;
-    if (datos.idTipoTramiteTupa) {
-      const procFila = await cliente.query<{ codigo: string }>(
-        'SELECT codigo FROM sigd_doc.tipo_tramite_tupa WHERE tipo_tramite_id = $1::uuid',
-        [datos.idTipoTramiteTupa],
-      );
-      if (procFila.rows[0]) {
-        const configDoc = CATALOGO_DOCUMENTAL_POR_CODIGO.get(procFila.rows[0].codigo);
-        let codigoArea = 'MP'; // Flujo seguro por defecto: Mesa de Partes (MP)
-        const entraPorMesaPartes = (configDoc?.unidadRecepcion ?? '').toLowerCase().includes('mesa de partes');
-        // Solo asignar automáticamente el área responsable si la recepción no exige ingreso previo por Mesa de Partes
-        if (!entraPorMesaPartes && configDoc?.unidadResponsableVerificada === true) {
-          const unidadResp = (configDoc.unidadResponsable ?? '').toLowerCase();
-          if (unidadResp.includes('secretar') || unidadResp.includes('académic')) {
-            codigoArea = 'SEC';
-          } else if (unidadResp.includes('dirección') || unidadResp.includes('general')) {
-            codigoArea = 'DG';
-          }
-        }
-        const areaFila = await cliente.query<{ area_id: string }>(
-          'SELECT area_id FROM sigd_org.area WHERE codigo = $1 AND vigente = TRUE LIMIT 1',
-          [codigoArea],
-        );
-        if (areaFila.rows[0]) {
-          areaDestinoId = areaFila.rows[0].area_id;
-        } else {
-          // Si el área específica no existe en sigd_org.area, asegurar recepción en MP
-          const mpFila = await cliente.query<{ area_id: string }>(
-            "SELECT area_id FROM sigd_org.area WHERE codigo = 'MP' AND vigente = TRUE LIMIT 1",
-          );
-          if (mpFila.rows[0]) {
-            areaDestinoId = mpFila.rows[0].area_id;
-          }
-        }
-      }
-    }
-
     // firma.routes.ts ya consulta ambos dominios con esta identidad compartida.
     await cliente.query(
       `INSERT INTO sigd_tra.expediente
          (expediente_id, codigo_expediente, numero, dni_solicitante,
-          tipo_documental_id, solicitante_id, area_destino_id, fecha_radicacion)
-       VALUES ($1::uuid, $2, $2, $3, $4::uuid, $5::uuid, $6::uuid, $7)`,
+          tipo_documental_id, solicitante_id, area_destino_id, fecha_radicacion, programa_id)
+       VALUES ($1::uuid, $2, $2, $3, $4::uuid, $5::uuid, $6::uuid, $7, $8::uuid)`,
       [expediente.expediente_id, cut, datos.tipoDocumento === 'DNI' ? datos.numeroDocumento : null,
-        tipoDocumentalId, idPersona, areaDestinoId, horario.radicacionLegal],
+        tipoDocumentalId, idPersona, areaDestinoId, horario.radicacionLegal, programaId],
     );
+    if (procCodigo === 'SUZ26-035') {
+      await cliente.query('SAVEPOINT sp_mod_cert_est').catch(() => undefined);
+      try {
+        await cliente.query(
+          `UPDATE sigd_tra.expediente
+              SET modalidad_certificado = 'FISICO_DIGITALIZADO'
+            WHERE expediente_id = $1::uuid
+              AND modalidad_certificado IS NULL`,
+          [expediente.expediente_id],
+        );
+        await cliente.query('RELEASE SAVEPOINT sp_mod_cert_est').catch(() => undefined);
+      } catch {
+        await cliente.query('ROLLBACK TO SAVEPOINT sp_mod_cert_est').catch(() => undefined);
+        await cliente.query('RELEASE SAVEPOINT sp_mod_cert_est').catch(() => undefined);
+      }
+    }
     await cliente.query(
       `INSERT INTO sigd_tra.tramite (expediente_id, asunto)
        VALUES ($1::uuid, $2)`,
-      [expediente.expediente_id, datos.asunto],
+      [expediente.expediente_id, asuntoFinal],
     );
+
+    if (requiereDisponibilidad && tipoOperacionDisp && recursoDisp && areaDestinoId) {
+      const particulares = extraerYValidarDatosParticularesDisponibilidad({
+        procCodigo,
+        procDenom,
+        recursoDefault: recursoDisp,
+        datosProcedimiento: datos.datosProcedimiento,
+      });
+      await cliente.query(
+        `INSERT INTO sigd_tra.disponibilidad_tramite
+           (expediente_id, tipo_tramite_id, area_responsable_id, tipo_operacion,
+            recurso_solicitado, producto_nombre, variante_tarifaria,
+            cantidad_solicitada, peso_estimado_kg, recurso_individual_codigo,
+            fecha_solicitada, hora_inicio, hora_fin, duracion_horas, unidad_cobro,
+            estado_disponibilidad)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4,
+                 $5, $6, $7,
+                 $8, $9, $10,
+                 $11::date, $12::time, $13::time, $14, $15,
+                 'PENDIENTE')
+         ON CONFLICT (expediente_id) DO NOTHING`,
+        [
+          expediente.expediente_id,
+          datos.idTipoTramiteTupa,
+          areaDestinoId,
+          tipoOperacionDisp,
+          recursoDisp,
+          particulares.productoNombre,
+          particulares.varianteTarifaria,
+          particulares.cantidadSolicitada,
+          particulares.pesoEstimadoKg,
+          particulares.recursoIndividualCodigo,
+          particulares.fechaSolicitada,
+          particulares.horaInicio,
+          particulares.horaFin,
+          particulares.duracionHoras,
+          particulares.unidadCobro,
+        ],
+      );
+    }
+
+    let areaDestinatariaNombre = 'Mesa de Partes';
+    let areaActualNombre = 'Mesa de Partes';
+    const areaIdsConsulta = Array.from(new Set([areaDestinoId, areaActualId].filter((x): x is string => Boolean(x))));
+    if (areaIdsConsulta.length > 0) {
+      const nombresArea = await cliente.query<{ area_id: string; nombre: string }>(
+        `SELECT area_id::text, nombre FROM sigd_org.area WHERE area_id = ANY($1::uuid[])`,
+        [areaIdsConsulta],
+      );
+      const mapaAreas = new Map(nombresArea.rows.map((r) => [r.area_id, r.nombre]));
+      if (areaDestinoId && mapaAreas.has(areaDestinoId)) {
+        areaDestinatariaNombre = mapaAreas.get(areaDestinoId)!;
+      }
+      if (areaActualId && mapaAreas.has(areaActualId)) {
+        areaActualNombre = mapaAreas.get(areaActualId)!;
+      }
+    }
+
+    const categoriaProcedimiento: 'TRAMITE' | 'VENTA' | 'ALQUILER' = esVentaBienes
+      ? 'VENTA'
+      : esAlquiler
+        ? 'ALQUILER'
+        : 'TRAMITE';
+
     return {
       expediente_id: expediente.expediente_id,
       cut,
       fecha_envio_real: expediente.fecha_registro,
       fecha_radicacion_legal: horario.radicacionLegal,
       fuera_de_horario: horario.requiereProyeccion,
+      requiereDisponibilidad,
+      categoriaProcedimiento,
+      areaDestinatariaNombre,
+      areaActualNombre,
+      recursoSolicitado: recursoDisp,
     };
   }
 
@@ -659,7 +1292,7 @@ export class RadicacionVirtualService {
   private async verificarArchivo(documento: RadicacionVirtualInput['documentos'][number], titular?: { cliente: PoolClient; usuario: string }): Promise<{ bucket: string; key: string; paginas: number }> {
     const config = obtenerConfiguracionS3();
     const key = documento.storagePath;
-    if (!key || !/^expedientes\/\d{4}\/[0-9a-f-]+\.pdf$/i.test(key)) {
+    if (!key || !/^expedientes\/\d{4}\/[0-9a-f-]+\.(pdf|jpe?g|png)$/i.test(key)) {
       throw new ValidationError({ invalidParams: [{ name: 'documentos', reason: 'ARCHIVO_NO_ALMACENADO: falta la clave devuelta por storage/presigned-url.' }] });
     }
     if (titular) {
@@ -693,8 +1326,8 @@ export class RadicacionVirtualService {
         if (tamano > documento.tamanoBytes) {
           throw new ValidationError({ invalidParams: [{ name: 'documentos', reason: 'ARCHIVO_NO_COINCIDE: tamaño distinto del objeto almacenado.' }] });
         }
-        if (prefijo.length < 5) {
-          prefijo = Buffer.concat([prefijo, Buffer.from(value.subarray(0, 5 - prefijo.length))]);
+        if (prefijo.length < 8) {
+          prefijo = Buffer.concat([prefijo, Buffer.from(value.subarray(0, 8 - prefijo.length))]);
         }
         fragmentos.push(Buffer.from(value));
         hash.update(value);
@@ -703,14 +1336,31 @@ export class RadicacionVirtualService {
           || respuesta.headers.get('content-type')?.split(';')[0].trim() !== documento.contentType) {
         throw new ValidationError({ invalidParams: [{ name: 'documentos', reason: 'ARCHIVO_NO_COINCIDE: hash, tamaño o MIME distintos del objeto almacenado.' }] });
       }
-      if (documento.contentType === 'application/pdf' && !validarMagicBytes(prefijo, 'PDF')) {
-        throw new ValidationError({ invalidParams: [{ name: 'documentos', reason: 'ARCHIVO_NO_VALIDO: el objeto almacenado no tiene la firma binaria PDF.' }] });
+      if (documento.contentType === 'application/pdf') {
+        if (!validarMagicBytes(prefijo, 'PDF')) {
+          throw new ValidationError({ invalidParams: [{ name: 'documentos', reason: 'ARCHIVO_NO_VALIDO: el objeto almacenado no tiene la firma binaria PDF.' }] });
+        }
+        const paginas = await contarPaginasPdf(Buffer.concat(fragmentos, tamano));
+        return { bucket: config.bucket, key, paginas };
       }
-      if (documento.contentType !== 'application/pdf') {
-        throw new ValidationError({ invalidParams: [{ name: 'documentos', reason: 'La foliación automática requiere documentos PDF válidos.' }] });
+      if (documento.contentType === 'image/jpeg') {
+        const esJpeg = prefijo.length >= 3 && prefijo[0] === 0xff && prefijo[1] === 0xd8 && prefijo[2] === 0xff;
+        if (!esJpeg) {
+          throw new ValidationError({ invalidParams: [{ name: 'documentos', reason: 'ARCHIVO_NO_VALIDO: la imagen JPG/JPEG no tiene una firma binaria válida.' }] });
+        }
+        return { bucket: config.bucket, key, paginas: 1 };
       }
-      const paginas = await contarPaginasPdf(Buffer.concat(fragmentos, tamano));
-      return { bucket: config.bucket, key, paginas };
+      if (documento.contentType === 'image/png') {
+        const esPng =
+          prefijo.length >= 8 &&
+          prefijo[0] === 0x89 && prefijo[1] === 0x50 && prefijo[2] === 0x4e && prefijo[3] === 0x47 &&
+          prefijo[4] === 0x0d && prefijo[5] === 0x0a && prefijo[6] === 0x1a && prefijo[7] === 0x0a;
+        if (!esPng) {
+          throw new ValidationError({ invalidParams: [{ name: 'documentos', reason: 'ARCHIVO_NO_VALIDO: la imagen PNG no tiene una firma binaria válida.' }] });
+        }
+        return { bucket: config.bucket, key, paginas: 1 };
+      }
+      throw new ValidationError({ invalidParams: [{ name: 'documentos', reason: 'El archivo seleccionado no tiene un formato permitido. Usa PDF, JPG, JPEG o PNG.' }] });
     } finally {
       await lector.cancel();
       lector.releaseLock();
@@ -806,6 +1456,7 @@ export class RadicacionVirtualService {
     now: Date,
     cut: string,
     idPersona: string,
+    qrContenidoPersonalizado?: string,
   ): Promise<ResultadoRadicacion['cargoDigital']> {
     const codigo = cut;
     const contenido = JSON.stringify({
@@ -815,7 +1466,14 @@ export class RadicacionVirtualService {
       emitidoEn: now.toISOString(),
     });
     const hashSha256 = createHash('sha256').update(contenido).digest('hex');
-    const qrContenido = `https://sigd.iestp-suiza.edu.pe/consulta/${encodeURIComponent(cut)}`;
+    const basePublica = (
+      process.env.PUBLIC_APP_URL ||
+      process.env.FRONTEND_URL ||
+      process.env.SIGD_PUBLIC_BASE_URL ||
+      process.env.RENDER_EXTERNAL_URL ||
+      'https://sigd-renato.onrender.com'
+    ).replace(/\/+$/, '');
+    const qrContenido = qrContenidoPersonalizado || `${basePublica}/tramites/consulta-publica/${encodeURIComponent(cut)}`;
 
     await cliente.query(
       `INSERT INTO sigd_tra.asiento_registro

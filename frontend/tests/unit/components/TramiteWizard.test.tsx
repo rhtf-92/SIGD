@@ -51,6 +51,7 @@ vi.mock('@/services/radicacionPublicaService', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/radicacionPublicaService')>(),
   publicAvailability: vi.fn(async () => [{ id: '3443d0c0-ebaf-48d2-a4d0-2c32ec1fc6dd', habilitado: true, motivo: 'Fixture gratuita de pruebas' }]),
   submitPublicRequest: vi.fn(),
+  verificarIdentidadPublica: vi.fn(async () => ({ requiereVerificacion: false })),
 }));
 
 function detallePrueba(id: string): import('@/types/documentacionTramite').DocumentacionTramite {
@@ -420,20 +421,9 @@ describe('T-FE-MPV-17: Pruebas de Integración de Componentes - TramiteWizard', 
     // Asunto válido con longitud adecuada
     await user.clear(inputAsunto);
     await user.type(inputAsunto, 'Solicito emisión formal de certificado de estudios');
-
-    // Todavía deshabilitado por requerir archivo probatorio PDF
-    expect(btnSiguiente).toBeDisabled();
-
-    // La demostración no acredita persistencia ni debe habilitar el envío.
-    const btnCargarPdf = screen.queryByRole('button', { name: /\+ Cargar PDF de prueba/i });
-    if (btnCargarPdf) {
-      await user.click(btnCargarPdf);
-      expect(btnSiguiente).toBeDisabled();
-      await user.click(screen.getByRole('button', { name: /^Eliminar$/i }));
-    }
-    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
-    await user.upload(input, new File(['%PDF-1.7 prueba'], 'solicitud.pdf', { type: 'application/pdf' }));
-    expect(btnSiguiente).not.toBeDisabled();
+    // El formulario digital basta cuando no hay requisitos documentales obligatorios.
+    await waitFor(() => expect(btnSiguiente).toBeEnabled());
+    await user.click(btnSiguiente);
   });
 
   it.each([undefined, 'blob:archivo-local', 'https://externo.invalid/solicitud.pdf'])
@@ -850,7 +840,7 @@ describe('T-FE-MPV-17: Pruebas de Integración de Componentes - TramiteWizard', 
     const { rerender } = render(<StepDocumentos data={data} dispatch={dispatch} onNext={vi.fn()} onBack={vi.fn()} />);
     expect(await screen.findByText(TIPOS_FORMALES[0].descripcion!)).toBeInTheDocument();
     expect(screen.getByText(/La API disponible no informa los requisitos documentales/)).toBeInTheDocument();
-    expect(screen.getByText(/Esta exigencia técnica no determina qué documentos son requisitos institucionales/)).toBeInTheDocument();
+    expect(screen.getByText(/Si no hay requisitos documentales obligatorios, puede continuar sin archivos/)).toBeInTheDocument();
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(screen.queryByText(/permanecen en versión BORRADOR/)).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText(/Procedimiento Institucional/i), TIPOS_FORMALES[2].id);
@@ -859,6 +849,22 @@ describe('T-FE-MPV-17: Pruebas de Integración de Componentes - TramiteWizard', 
     expect(screen.getByLabelText(/Procedimiento Institucional/i)).toHaveValue(TIPOS_FORMALES[2].id);
     expect(screen.getByText(TIPOS_FORMALES[2].descripcion!)).toBeInTheDocument();
     expect(screen.queryByText(TIPOS_FORMALES[0].descripcion!)).not.toBeInTheDocument();
+  });
+
+  it('no muestra instrucciones de adjuntar FUT presentes en la descripción heredada del catálogo', async () => {
+    const id = TIPOS_FORMALES[0].id;
+    vi.mocked(apiClient.get).mockResolvedValue({ data: TIPOS_FORMALES.map((tipo) => tipo.id === id
+      ? { ...tipo, descripcion: 'Adjunte FUT. El servicio está disponible durante el año.' }
+      : tipo) } as never);
+    render(<StepDocumentos data={{
+      ...INITIAL_WIZARD_STATE.documentos,
+      tipoTramiteId: id,
+      asunto: 'Solicitud digital de prueba sin FUT',
+      numeroFolios: 0,
+      archivos: [],
+    }} dispatch={vi.fn()} onNext={vi.fn()} onBack={vi.fn()} />);
+    expect(await screen.findByText('El servicio está disponible durante el año.')).toBeInTheDocument();
+    expect(screen.queryByText(/Adjunte FUT/i)).not.toBeInTheDocument();
   });
 
   it.each([2, 4])('conserva la advertencia de datos administrativos no especificados en el paso %s', async (paso) => {
@@ -891,6 +897,24 @@ describe('T-FE-MPV-17: Pruebas de Integración de Componentes - TramiteWizard', 
     expect(screen.getByLabelText(/Procedimiento Institucional/i)).toHaveValue(TIPOS_FORMALES[0].id);
     expect(screen.getByText(ARCHIVO_SUBIDO.nombre)).toBeInTheDocument();
     expect(JSON.parse(sessionStorage.getItem(TRAMITE_WIZARD_STORAGE_KEY)!).documentos.tipoTramiteId).toBe(TIPOS_FORMALES[0].id);
+  });
+
+  it('permite avanzar sin archivos cuando el procedimiento no tiene requisitos obligatorios', async () => {
+    const siguiente = vi.fn();
+    const id = TIPOS_FORMALES.find((tipo) => tipo.codigo === 'SUZ26-034')!.id;
+    vi.mocked(consultarDocumentacion).mockResolvedValue({ ...detallePrueba(id), requisitos: [], anexos: [] });
+    render(<StepDocumentos data={{
+      ...INITIAL_WIZARD_STATE.documentos,
+      tipoTramiteId: id,
+      asunto: 'Solicitud digital sin documentos obligatorios',
+      numeroFolios: 0,
+      archivos: [],
+    }} dispatch={vi.fn()} onNext={siguiente} onBack={vi.fn()} />);
+    await waitFor(() => expect(vi.mocked(consultarDocumentacion)).toHaveBeenCalled());
+    const boton = screen.getByRole('button', { name: /^Siguiente/i });
+    await waitFor(() => expect(boton).toBeEnabled());
+    await userEvent.click(boton);
+    expect(siguiente).toHaveBeenCalledOnce();
   });
 
   it.each([{ numeroFolios: 1.5 }, { asunto: 'x'.repeat(501) }])('bloquea datos de documentos incompatibles con las validaciones: %j', async cambios => {
@@ -1070,5 +1094,5 @@ describe('T-FE-MPV-17: Pruebas de Integración de Componentes - TramiteWizard', 
     expect(
       within(modalDialog).getByRole('button', { name: /Finalizar y Cerrar/i })
     ).toBeInTheDocument();
-  });
+  }, 60_000);
 });

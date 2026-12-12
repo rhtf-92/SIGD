@@ -43,12 +43,29 @@ apiClient.interceptors.request.use(
       config.headers["X-Correlation-ID"] = correlationId;
     }
 
-    // Inyección de token JWT si existe en almacenamiento local o de sesión
-    const token =
-      (typeof localStorage !== "undefined" &&
-        (localStorage.getItem("sigd_token") || localStorage.getItem("token"))) ||
-      (typeof sessionStorage !== "undefined" &&
-        (sessionStorage.getItem("sigd_token") || sessionStorage.getItem("token")));
+    // Inyección de token JWT si existe en estado o almacenamiento local/sesión
+    let token: string | null = null;
+    try {
+      token = useAuthStore.getState().accessToken;
+    } catch {}
+
+    if (!token && typeof localStorage !== "undefined") {
+      try {
+        const authData = localStorage.getItem("sigd_auth");
+        if (authData) {
+          const parsed = JSON.parse(authData);
+          token = parsed.state?.accessToken ?? parsed.accessToken ?? null;
+        }
+      } catch {}
+    }
+
+    if (!token && typeof localStorage !== "undefined") {
+      token = localStorage.getItem("sigd_token") || localStorage.getItem("token");
+    }
+
+    if (!token && typeof sessionStorage !== "undefined") {
+      token = sessionStorage.getItem("sigd_token") || sessionStorage.getItem("token");
+    }
 
     if (token && !config.headers["Authorization"]) {
       config.headers["Authorization"] = `Bearer ${token}`;

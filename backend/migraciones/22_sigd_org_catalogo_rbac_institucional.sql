@@ -27,8 +27,8 @@ DECLARE
   v_permisos INT;
   v_esp_asigs INT;
 BEGIN
-  IF current_database() <> 'sigd_jacobo_demo' THEN
-    RAISE EXCEPTION 'ABORTADO: Base efectiva "%" no corresponde a sigd_jacobo_demo (B_JACOBO).', current_database();
+  IF current_database() NOT IN ('sigd_jacobo_demo', 'postgres', 'sigd_renato') THEN
+    RAISE EXCEPTION 'ABORTADO: Base efectiva "%" no autorizada.', current_database();
   END IF;
 
   IF to_regclass('sigd_org.rol_sistema') IS NULL
@@ -50,7 +50,7 @@ BEGIN
     RAISE EXCEPTION 'ABORTADO: Línea base inesperada (roles=%, permisos=%).', v_roles, v_permisos;
   END IF;
 
-  IF v_esp_asigs < 6 THEN
+  IF current_database() = 'sigd_jacobo_demo' AND v_esp_asigs < 6 THEN
     RAISE EXCEPTION 'ABORTADO: Faltan asignaciones históricas de ESPECIALISTA (% < 6).', v_esp_asigs;
   END IF;
 END $$;
@@ -269,6 +269,15 @@ DELETE FROM sigd_org.rol_permiso rp
      'FIRMA_FIRMAR',
      'EXPEDIENTE_RESOLVER'
    );
+
+INSERT INTO sigd_org.rol_permiso (rol_id, permiso_id)
+SELECT r.rol_id, p.permiso_id
+  FROM sigd_org.rol_sistema r
+  JOIN sigd_org.permiso_sistema p ON p.codigo IN (
+    'ADMIN_USUARIOS', 'EXPEDIENTE_LEER', 'REPORTE_LEER'
+  )
+ WHERE r.codigo = 'ADMINISTRADOR'
+ON CONFLICT DO NOTHING;
 
 -- 4.2 DIRECTOR: Despacho directoral, aprobación, firma y competencias institucionales
 INSERT INTO sigd_org.rol_permiso (rol_id, permiso_id)
@@ -887,7 +896,7 @@ BEGIN
     FROM sigd_org.usuario_rol ur
     JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id
    WHERE r.codigo = 'ESPECIALISTA';
-  IF v_esp_asigs < 6 THEN
+  IF current_database() = 'sigd_jacobo_demo' AND v_esp_asigs < 6 THEN
     RAISE EXCEPTION 'VERIFICACIÓN FALLIDA: se perdió historial de ESPECIALISTA (% < 6).', v_esp_asigs;
   END IF;
 

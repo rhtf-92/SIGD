@@ -19,7 +19,10 @@
  */
 
 import React, { useState, useEffect, useCallback } from "react";
-import { useTramiteWizardReducer } from "../../hooks/useTramiteWizardReducer";
+import {
+  contieneDatosDemoResiduales,
+  useTramiteWizardReducer,
+} from "../../hooks/useTramiteWizardReducer";
 import {
   StepIdentificacion,
   StepDocumentos,
@@ -51,6 +54,23 @@ export const TramiteWizard: React.FC<TramiteWizardProps> = ({
   const { state, dispatch } = useTramiteWizardReducer();
   const esPublico = !useAuthStore(auth => auth.isAuthenticated);
   const [modalAbierto, setModalAbierto] = useState(false);
+
+  // Garantiza que ningún ciudadano público vea datos demo residuales ni salte el Paso 1 con ?tupa=
+  useEffect(() => {
+    if (!esPublico) return;
+    if (contieneDatosDemoResiduales(state.identificacion)) {
+      dispatch({ type: "RESET" });
+      return;
+    }
+    if (
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).has("tupa") &&
+      state.currentStep !== 1 &&
+      !state.cargoEmitido
+    ) {
+      dispatch({ type: "SET_STEP", payload: 1 });
+    }
+  }, [esPublico, state.identificacion, state.currentStep, state.cargoEmitido, dispatch]);
 
   // Apertura automática del modal institucional de cargo cuando se asienta el trámite
   useEffect(() => {
@@ -136,6 +156,7 @@ export const TramiteWizard: React.FC<TramiteWizardProps> = ({
             onBack={handleBack}
             onGoToStep={handleGoToStep}
             onSuccess={handleSuccess}
+            ocultarConstancia={Boolean(state.cargoEmitido && modalAbierto)}
           />
         )}
       </div>
@@ -147,6 +168,7 @@ export const TramiteWizard: React.FC<TramiteWizardProps> = ({
           onClose={() => setModalAbierto(false)}
           cargo={state.cargoEmitido}
           modoPublico={esPublico}
+          ordenPago={state.cargoEmitido.tesoreria}
         />
       )}
     </div>

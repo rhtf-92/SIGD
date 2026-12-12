@@ -11,21 +11,26 @@ const token = () => firmarTokenAcceso({ sub: usuario, roles: ['CIUDADANO'] });
 
 function appDePrueba(options: { roles?: string[]; propio?: boolean; publico?: boolean } = {}) {
   const queries: string[] = [];
-  const pool = {
-    query: vi.fn(async (sql: string) => {
+  const poolObj = {
+    query: vi.fn(async (sql: string, params?: unknown[]) => {
       queries.push(sql);
       if (sql.includes('AS permisos')) return { rows: [{ roles: options.roles ?? ['CIUDADANO'], permisos: [] }], rowCount: 1 };
       if (sql.includes('FROM sigd_tra.radicacion_publica')) {
         return { rows: options.publico ? [{ sesion_hash: '0'.repeat(64) }] : [], rowCount: options.publico ? 1 : 0 };
       }
-      if (sql.includes('AS propio')) return { rows: [{ propio: options.propio ?? false }], rowCount: 1 };
+      if (sql.includes('AS propio') || sql.includes('AS autorizado')) return { rows: [{ propio: options.propio ?? false, autorizado: options.propio ?? false }], rowCount: 1 };
       if (sql.includes('AS asunto') || sql.includes('FROM sigd_auth.cuenta_usuario cuenta')) {
         return { rows: [{ cut: 'EXP-2026-000001', fecha_radicacion: '2026-10-01T12:00:00Z', estado: 'REGISTRADO',
           codigo_procedimiento: 'SUZ26-035', procedimiento: 'Certificado de Estudios', asunto: 'Solicitud propia' }], rowCount: 1 };
       }
       return { rows: [], rowCount: 0 };
     }),
-  } as unknown as Pool;
+    connect: vi.fn(async () => ({
+      query: (sql: string, params?: unknown[]) => poolObj.query(sql, params),
+      release: vi.fn(),
+    })),
+  };
+  const pool = poolObj as unknown as Pool;
   const app = express();
   app.use('/api/v1', crearRouterTramites(pool));
   app.use(errorMiddleware);

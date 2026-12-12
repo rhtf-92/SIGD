@@ -6,6 +6,21 @@ import { registrarMutacion } from '../../audit/bitacora-auditoria.repository.js'
 import { insertarEvento } from '../../audit/evento-outbox.repository.js';
 import { a4GeneratorService } from './a4Generator.service.js';
 import type { ContenidoResolucion } from './types.js';
+import { cargarInsigniaSuizaPng } from '../tramicore/futPdf.service.js';
+import { exigirNoAutoActuacionSobreExpedientePropio } from '../identicore/identidadInstitucional.service.js';
+import { generarCvdUnicoSeguro } from './cvdGenerator.service.js';
+import {
+  consultarDigitalizadosCertificado,
+  encolarYConcluirExpedienteCertificadoDigitalizado,
+  querySeguraCertificado,
+  resolverDestinatarioTitularCertificado,
+  resolverModalidadCertificadoTabla,
+  validarArchivoDigitalizadoListoParaEntregaSec,
+  validarDocumentoAdjuntoDigitalizadoParaVinculo,
+  verificarPertenenciaUsuarioEnAreaActual,
+  type DocumentoDigitalizadoCertificadoDTO,
+  type ModalidadCertificadoDocumento,
+} from './certificadoDigitalizado.shared.js';
 import {
   ConflictError,
   ForbiddenError,
@@ -78,34 +93,53 @@ export interface VerificacionAcademicaInglesDTO {
   verificadoEn: string;
 }
 
+export type EstadoCertificadoIngles =
+  | 'BORRADOR_PENDIENTE_FIRMA'
+  | 'EN_FIRMA'
+  | 'EMITIDO_FIRMADO'
+  | 'DIGITALIZADO_PENDIENTE_REVISION'
+  | 'DIGITALIZADO_OBSERVADO'
+  | 'DIGITALIZADO_CONFORME'
+  | 'NOTIFICADO'
+  | 'ANULADO';
+
 export interface CertificadoInglesDTO {
   certificadoId: string;
   expedienteId: string;
-  verificacionId: string;
+  modalidadDocumento: ModalidadCertificadoDocumento;
+  verificacionId: string | null;
   numeroBorrador: string;
   numeroCertificado: string | null;
+  referenciaCertificadoFisico?: string | null;
+  fechaEmisionFisica?: string | null;
   titularNombre: string;
   titularDocumento: string;
   programaOCentro: string;
-  nivelEstudios: string;
+  nivelEstudios: string | null;
   modulosAcreditados: ModuloInglesAcreditado[];
-  horasAcademicas: number;
-  promedioFinal: number;
-  periodoEstudios: string;
-  numeroActa: string;
+  horasAcademicas: number | null;
+  promedioFinal: number | null;
+  periodoEstudios: string | null;
+  numeroActa: string | null;
   asunto: string;
-  estado: 'BORRADOR_PENDIENTE_FIRMA' | 'EN_FIRMA' | 'EMITIDO_FIRMADO' | 'NOTIFICADO' | 'ANULADO';
+  estado: EstadoCertificadoIngles;
   documentoAdjuntoId: string | null;
   fechaProyeccion: string;
   firmadoPor: string | null;
   firmanteNombre: string | null;
   firmadoEn: string | null;
+  revisadoPorNombre?: string | null;
+  revisadoEn?: string | null;
+  entregadoPorNombre?: string | null;
+  entregadoEn?: string | null;
   hashPades: string | null;
   cvd: string | null;
+  archivoDigitalizado?: DocumentoDigitalizadoCertificadoDTO | null;
 }
 
 export interface EstadoCertificadoInglesExpediente {
   esCertificadoIngles: boolean;
+  modalidadDocumento?: ModalidadCertificadoDocumento;
   codigoProcedimiento: string | null;
   procedimientoNombre: string | null;
   expediente: {
@@ -124,6 +158,11 @@ export interface EstadoCertificadoInglesExpediente {
   registrosAcademicosDisponibles: RegistroEstudiosInglesDTO[];
   verificacionAcademica: VerificacionAcademicaInglesDTO | null;
   certificado: CertificadoInglesDTO | null;
+  digitalizadosDisponibles?: DocumentoDigitalizadoCertificadoDTO[];
+  rutasSimplificadas?: {
+    areaSecId: string | null;
+    areaCiId: string | null;
+  };
 }
 
 type ConexionSql = Pick<Pool | PoolClient, 'query'>;
@@ -329,7 +368,7 @@ export async function obtenerEstadoCertificadoInglesExpediente(
     `SELECT (
               SELECT COUNT(*)::text
                 FROM sigd_doc.expediente doc_exp
-                JOIN sigd_doc.requisito r ON r.tipo_tramite_id = doc_exp.tipo_tramite_id AND r.obligatorio = TRUE
+                JOIN sigd_doc.requisito r ON r.tipo_tramite_id = doc_exp.tipo_tramite_id AND r.obligatorio = TRUE AND r.codigo <> 'COMPROBANTE_PAGO'
                 LEFT JOIN sigd_doc.expediente_requisito er
                   ON er.expediente_id = doc_exp.expediente_id AND er.requisito_id = r.requisito_id
                WHERE doc_exp.expediente_id = $1::uuid
@@ -345,6 +384,129 @@ export async function obtenerEstadoCertificadoInglesExpediente(
 
   const checklistObligatorioCompleto = Number(checklistRes.rows[0]?.faltantes ?? '0') === 0;
   const observacionesPendientes = Number(checklistRes.rows[0]?.obs_pendientes ?? '0');
+
+  const modalidadDocumento = await resolverModalidadCertificadoTabla(
+    conexion,
+    expedienteId,
+    'sigd_doc.certificado_ingles',
+    'sigd_doc.verificacion_academica_ingles',
+  );
+  const digitalizadosDisponibles = await consultarDigitalizadosCertificado(conexion, expedienteId);
+  const areasRows = await querySeguraCertificado<{ codigo: string; area_id: string }>(
+    conexion,
+    'sp_ci_sec_rutas',
+    `SELECT UPPER(codigo) AS codigo, area_id::text FROM sigd_org.area WHERE UPPER(codigo) IN ('SEC', 'CI') AND vigente = TRUE`,
+    [],
+  );
+  const rutasSimplificadas = {
+    areaSecId: areasRows.find((a) => a.codigo === 'SEC')?.area_id ?? null,
+    areaCiId: areasRows.find((a) => a.codigo === 'CI')?.area_id ?? null,
+  };
+
+  if (modalidadDocumento === 'FISICO_DIGITALIZADO') {
+    const certDigRows = await querySeguraCertificado<{
+      certificado_id: string;
+      expediente_id: string;
+      modalidad_documento: ModalidadCertificadoDocumento;
+      numero_borrador: string;
+      numero_certificado: string | null;
+      referencia_certificado_fisico: string | null;
+      fecha_emision_fisica: Date | string | null;
+      titular_nombre: string;
+      titular_documento: string;
+      programa_o_centro: string;
+      asunto: string;
+      estado: EstadoCertificadoIngles;
+      documento_adjunto_id: string | null;
+      fecha_proyeccion: string;
+      cvd: string | null;
+      revisado_por_nombre: string | null;
+      revisado_en: Date | string | null;
+      entregado_por_nombre: string | null;
+      entregado_en: Date | string | null;
+    }>(
+      conexion,
+      'sp_cert_ing_dig',
+      `SELECT c.certificado_id::text, c.expediente_id::text, c.modalidad_documento,
+              c.numero_borrador, c.numero_certificado,
+              c.referencia_certificado_fisico, c.fecha_emision_fisica::text,
+              c.titular_nombre, c.titular_documento, c.programa_o_centro,
+              c.asunto, c.estado, c.documento_adjunto_id::text, c.fecha_proyeccion::text, c.cvd,
+              COALESCE(pn_rev.nombre_completo, cu_rev.usuario) AS revisado_por_nombre, c.revisado_en,
+              COALESCE(pn_ent.nombre_completo, cu_ent.usuario) AS entregado_por_nombre, c.entregado_en
+         FROM sigd_doc.certificado_ingles c
+         LEFT JOIN sigd_auth.cuenta_usuario cu_rev ON cu_rev.id_usuario = c.revisado_por
+         LEFT JOIN sigd_auth.persona_natural pn_rev ON pn_rev.id_persona = cu_rev.id_persona
+         LEFT JOIN sigd_auth.cuenta_usuario cu_ent ON cu_ent.id_usuario = c.entregado_por
+         LEFT JOIN sigd_auth.persona_natural pn_ent ON pn_ent.id_persona = cu_ent.id_persona
+        WHERE c.expediente_id = $1::uuid AND c.estado <> 'ANULADO'
+        ORDER BY c.creado_en DESC LIMIT 1`,
+      [expedienteId],
+    );
+    const cd = certDigRows[0];
+    const certificadoDig: CertificadoInglesDTO | null = cd
+      ? {
+          certificadoId: cd.certificado_id,
+          expedienteId: cd.expediente_id,
+          modalidadDocumento: 'FISICO_DIGITALIZADO',
+          verificacionId: null,
+          numeroBorrador: cd.numero_borrador,
+          numeroCertificado: cd.numero_certificado,
+          referenciaCertificadoFisico: cd.referencia_certificado_fisico,
+          fechaEmisionFisica: cd.fecha_emision_fisica ? String(cd.fecha_emision_fisica).slice(0, 10) : null,
+          titularNombre: cd.titular_nombre,
+          titularDocumento: cd.titular_documento,
+          programaOCentro: cd.programa_o_centro,
+          nivelEstudios: null,
+          modulosAcreditados: [],
+          horasAcademicas: null,
+          promedioFinal: null,
+          periodoEstudios: null,
+          numeroActa: null,
+          asunto: cd.asunto,
+          estado: cd.estado,
+          documentoAdjuntoId: cd.documento_adjunto_id,
+          fechaProyeccion: cd.fecha_proyeccion,
+          firmadoPor: null,
+          firmanteNombre: null,
+          firmadoEn: null,
+          revisadoPorNombre: cd.revisado_por_nombre ?? null,
+          revisadoEn: toIsoStringOrNull(cd.revisado_en),
+          entregadoPorNombre: cd.entregado_por_nombre ?? null,
+          entregadoEn: toIsoStringOrNull(cd.entregado_en),
+          hashPades: null,
+          cvd: cd.cvd ?? null,
+          archivoDigitalizado: cd.documento_adjunto_id
+            ? digitalizadosDisponibles.find((d) => d.documentoAdjuntoId === cd.documento_adjunto_id) ?? null
+            : null,
+        }
+      : null;
+
+    return {
+      esCertificadoIngles: true,
+      modalidadDocumento: 'FISICO_DIGITALIZADO',
+      codigoProcedimiento: exp.codigo_tramite,
+      procedimientoNombre: exp.denominacion_tramite,
+      expediente: {
+        expedienteId: exp.expediente_id,
+        cut: exp.cut,
+        estadoActual: exp.estado_actual,
+        areaActualId: exp.area_actual_id,
+        areaActualCodigo: exp.area_actual_codigo,
+        solicitanteId: exp.solicitante_id,
+        solicitanteNombre: exp.solicitante_nombre,
+        solicitanteDocumento: exp.solicitante_dni,
+      },
+      pagoTesoreria,
+      checklistObligatorioCompleto,
+      observacionesPendientes,
+      registrosAcademicosDisponibles: [],
+      verificacionAcademica: null,
+      certificado: certificadoDig,
+      digitalizadosDisponibles,
+      rutasSimplificadas,
+    };
+  }
 
   const regRes = await conexion.query<{
     registro_estudio_id: string;
@@ -538,7 +700,7 @@ export async function obtenerEstadoCertificadoInglesExpediente(
             COALESCE(pn.nombre_completo, cu.usuario, fd.firmante) AS firmante_nombre,
             c.firmado_en,
             COALESCE(c.hash_pades, fd.sha256_firmado) AS hash_pades,
-            fd.cvd
+            COALESCE(c.cvd, fd.cvd) AS cvd
        FROM sigd_doc.certificado_ingles c
        LEFT JOIN sigd_auth.cuenta_usuario cu ON cu.id_usuario = c.firmado_por
        LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = cu.id_persona
@@ -556,6 +718,7 @@ export async function obtenerEstadoCertificadoInglesExpediente(
       ? {
           certificadoId: certRes.rows[0].certificado_id,
           expedienteId: certRes.rows[0].expediente_id,
+          modalidadDocumento: 'ELECTRONICO_PADES_HISTORICO',
           verificacionId: certRes.rows[0].verificacion_id,
           numeroBorrador: certRes.rows[0].numero_borrador,
           numeroCertificado: certRes.rows[0].numero_certificado,
@@ -582,6 +745,7 @@ export async function obtenerEstadoCertificadoInglesExpediente(
 
   return {
     esCertificadoIngles: true,
+    modalidadDocumento: 'ELECTRONICO_PADES_HISTORICO',
     codigoProcedimiento: exp.codigo_tramite,
     procedimientoNombre: exp.denominacion_tramite,
     expediente: {
@@ -600,6 +764,8 @@ export async function obtenerEstadoCertificadoInglesExpediente(
     registrosAcademicosDisponibles,
     verificacionAcademica,
     certificado,
+    digitalizadosDisponibles,
+    rutasSimplificadas,
   };
 }
 
@@ -607,6 +773,121 @@ export interface RegistrarVerificacionAcademicaInput {
   registroEstudioId?: string | null;
   resultado: 'FAVORABLE' | 'OBSERVADO' | 'IMPROCEDENTE';
   observacionesAcademicas: string;
+}
+
+async function exigirOperadorVerificacionInglesEnCustodia(
+  cliente: PoolClient,
+  expedienteId: string,
+  usuarioId: string,
+  roles: readonly string[],
+): Promise<{
+  areaCustodiaId: string;
+  areaCustodiaCodigo: 'CI' | 'SEC';
+  estadoActual: string;
+  cut: string;
+  solicitanteId: string;
+  dniSolicitante: string | null;
+}> {
+  const rolesPermitidos = new Set(['SECRETARIO', 'COORDINADOR_AREA', 'JEFE_UNIDAD_ACADEMICA']);
+  if (!roles.some((r) => rolesPermitidos.has(r)) || roles.some((r) => r === 'ADMINISTRADOR' || r === 'CIUDADANO')) {
+    throw new ForbiddenError({
+      detail:
+        'Solo el responsable autorizado de Centro de Idiomas (CI) o Secretaría Académica (SEC) puede ejecutar la verificación académica del Certificado de Inglés.',
+    });
+  }
+  await exigirNoAutoActuacionSobreExpedientePropio(cliente, usuarioId, expedienteId, 'verificar antecedentes académicos de');
+
+  const expRes = await cliente.query<{
+    expediente_id: string;
+    cut: string;
+    estado_actual: string;
+    area_actual_id: string | null;
+    area_actual_codigo: string | null;
+    solicitante_id: string;
+    solicitante_dni: string | null;
+    codigo_tramite: string | null;
+  }>(
+    `SELECT e.expediente_id::text,
+            e.codigo_expediente AS cut,
+            COALESCE(ultimo.estado_nuevo, e.estado, 'REGISTRADO') AS estado_actual,
+            COALESCE(NULLIF(ultimo.area_actual_id, ''), e.area_destino_id::text) AS area_actual_id,
+            area_act.codigo AS area_actual_codigo,
+            e.solicitante_id::text,
+            COALESCE(NULLIF(p.id_documento, ''), e.dni_solicitante) AS solicitante_dni,
+            tt.codigo AS codigo_tramite
+       FROM sigd_tra.expediente e
+       LEFT JOIN sigd_rut.estado_actual_expediente ultimo ON ultimo.expediente_id = e.expediente_id
+       LEFT JOIN sigd_org.area area_act ON area_act.area_id::text = COALESCE(NULLIF(ultimo.area_actual_id, ''), e.area_destino_id::text)
+       LEFT JOIN sigd_doc.expediente doc_exp ON doc_exp.expediente_id = e.expediente_id
+       LEFT JOIN sigd_doc.tipo_tramite_tupa tt ON tt.tipo_tramite_id = doc_exp.tipo_tramite_id
+       LEFT JOIN sigd_auth.persona p ON p.id_persona = e.solicitante_id
+      WHERE e.expediente_id = $1::uuid
+        FOR UPDATE OF e`,
+    [expedienteId],
+  );
+
+  if (expRes.rowCount !== 1) {
+    throw new NotFoundError({ detail: 'El expediente especificado no existe.' });
+  }
+
+  const exp = expRes.rows[0];
+  if (exp.codigo_tramite !== CODIGO_PROCEDIMIENTO_CERTIFICADO_INGLES) {
+    throw new ConflictError({
+      code: 'PROCEDIMIENTO_NO_CORRESPONDE',
+      detail: 'La verificación de estudios de inglés y emisión de certificado aplica exclusivamente al procedimiento TUPA SUZ26-006.',
+    });
+  }
+
+  if (exp.estado_actual !== 'EN_REVISION') {
+    throw new ConflictError({
+      code: 'ESTADO_INCOMPATIBLE_VERIFICACION',
+      detail: `El expediente debe estar formalmente recepcionado y EN_REVISION en Centro de Idiomas (CI) o Secretaría Académica (SEC). Estado actual: ${exp.estado_actual}.`,
+    });
+  }
+
+  if ((exp.area_actual_codigo !== 'CI' && exp.area_actual_codigo !== 'SEC') || !exp.area_actual_id) {
+    throw new ForbiddenError({
+      detail: `El expediente no se encuentra bajo custodia de Centro de Idiomas (CI) ni Secretaría Académica (SEC). Área actual: ${exp.area_actual_codigo ?? 'Sin asignar'}.`,
+    });
+  }
+
+  const areaCodigo: 'CI' | 'SEC' = exp.area_actual_codigo;
+  const rolesArea = areaCodigo === 'SEC' ? ['SECRETARIO'] : ['COORDINADOR_AREA', 'JEFE_UNIDAD_ACADEMICA', 'SECRETARIO'];
+
+  const adscripcion = await cliente.query<{ autorizado: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1
+         FROM sigd_org.usuario_rol ur
+         JOIN sigd_org.rol_sistema rs ON rs.rol_id = ur.rol_id AND rs.vigente = TRUE
+         JOIN sigd_org.rol_permiso rp ON rp.rol_id = rs.rol_id
+         JOIN sigd_org.permiso_sistema ps ON ps.permiso_id = rp.permiso_id
+        WHERE ur.id_usuario = $1::uuid
+          AND rs.codigo = ANY($3::text[])
+          AND ur.area_id = $2::uuid
+          AND ur.vigente_desde <= now()
+          AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+          AND ps.codigo IN ('EXPEDIENTE_EVALUAR', 'EXPEDIENTE_RESOLVER', 'RESOLUCION_EMITIR')
+     ) AS autorizado`,
+    [usuarioId, exp.area_actual_id, rolesArea],
+  );
+
+  if (!adscripcion.rows[0]?.autorizado) {
+    throw new ForbiddenError({
+      detail:
+        areaCodigo === 'CI'
+          ? 'El usuario no cuenta con asignación vigente y permisos operativos sobre el área Centro de Idiomas (CI).'
+          : 'El usuario no cuenta con asignación vigente de Secretaría Académica sobre el área SEC.',
+    });
+  }
+
+  return {
+    areaCustodiaId: exp.area_actual_id,
+    areaCustodiaCodigo: areaCodigo,
+    estadoActual: exp.estado_actual,
+    cut: exp.cut,
+    solicitanteId: exp.solicitante_id,
+    dniSolicitante: exp.solicitante_dni,
+  };
 }
 
 async function exigirSecretarioEnCustodiaSec(
@@ -617,9 +898,10 @@ async function exigirSecretarioEnCustodiaSec(
 ): Promise<{ areaSecId: string; estadoActual: string; cut: string; solicitanteId: string; dniSolicitante: string | null }> {
   if (!roles.includes('SECRETARIO') || roles.some((r) => r === 'ADMINISTRADOR' || r === 'CIUDADANO')) {
     throw new ForbiddenError({
-      detail: 'Solo Secretaría Académica (SECRETARIO) puede ejecutar la verificación académica y proyección del Certificado de Inglés.',
+      detail: 'Solo Secretaría Académica (SECRETARIO) puede proyectar el Certificado de Inglés bajo custodia de SEC.',
     });
   }
+  await exigirNoAutoActuacionSobreExpedientePropio(cliente, usuarioId, expedienteId, 'verificar o proyectar Certificado de Inglés de');
 
   const expRes = await cliente.query<{
     expediente_id: string;
@@ -714,6 +996,18 @@ export async function registrarVerificacionAcademicaIngles(
   roles: readonly string[],
   datos: RegistrarVerificacionAcademicaInput,
 ): Promise<VerificacionAcademicaInglesDTO> {
+  const modalidad = await resolverModalidadCertificadoTabla(
+    cliente,
+    expedienteId,
+    'sigd_doc.certificado_ingles',
+    'sigd_doc.verificacion_academica_ingles',
+  );
+  if (modalidad === 'FISICO_DIGITALIZADO') {
+    throw new ConflictError({
+      code: 'CERTIFICADO_INGLES_MODALIDAD_FISICO_DIGITALIZADO',
+      detail: 'SUZ26-006 opera exclusivamente mediante certificado físico digitalizado en PDF; no se generan ni registran calificaciones o antecedentes internos.',
+    });
+  }
   if (!datos.observacionesAcademicas || datos.observacionesAcademicas.trim().length < 10) {
     throw new ValidationError({
       invalidParams: [{
@@ -723,7 +1017,15 @@ export async function registrarVerificacionAcademicaIngles(
     });
   }
 
-  const contextoSec = await exigirSecretarioEnCustodiaSec(cliente, expedienteId, usuarioId, roles);
+  const contextoVerif = await exigirOperadorVerificacionInglesEnCustodia(cliente, expedienteId, usuarioId, roles);
+  const contextoSec = {
+    areaSecId: contextoVerif.areaCustodiaId,
+    areaCustodiaCodigo: contextoVerif.areaCustodiaCodigo,
+    estadoActual: contextoVerif.estadoActual,
+    cut: contextoVerif.cut,
+    solicitanteId: contextoVerif.solicitanteId,
+    dniSolicitante: contextoVerif.dniSolicitante,
+  };
   const pagoTesoreria = await obtenerResumenPagoTesoreria(cliente, expedienteId);
   const pagoVerificado = pagoTesoreria.estado === 'VERIFICADO';
 
@@ -857,6 +1159,30 @@ export async function registrarVerificacionAcademicaIngles(
     });
   }
 
+  const verifVigente = await cliente.query<{
+    registro_estudio_id: string | null;
+    resultado: string;
+    observaciones_academicas: string;
+  }>(
+    `SELECT registro_estudio_id::text, resultado, observaciones_academicas
+       FROM sigd_doc.verificacion_academica_ingles
+      WHERE expediente_id = $1::uuid AND vigente = TRUE
+      LIMIT 1`,
+    [expedienteId],
+  );
+  const previa = verifVigente.rows[0];
+  if (
+    previa &&
+    previa.resultado === datos.resultado &&
+    (previa.registro_estudio_id ?? null) === (registro?.registroEstudioId ?? null) &&
+    previa.observaciones_academicas.trim() === datos.observacionesAcademicas.trim()
+  ) {
+    throw new ConflictError({
+      code: 'VERIFICACION_ACADEMICA_DUPLICADA',
+      detail: 'Esta verificación académica ya fue registrada y permanece vigente para el expediente.',
+    });
+  }
+
   await cliente.query(
     `UPDATE sigd_doc.verificacion_academica_ingles SET vigente = FALSE WHERE expediente_id = $1::uuid AND vigente = TRUE`,
     [expedienteId],
@@ -868,13 +1194,15 @@ export async function registrarVerificacionAcademicaIngles(
         culminado_verificado, aprobado_verificado, pago_tesoreria_verificado,
         numero_recibo_tesoreria, numero_acta_referencia, nivel_acreditado,
         horas_academicas, promedio_final, detalle_modulos_verificados,
-        resultado, observaciones_academicas, verificado_por, vigente
+        resultado, observaciones_academicas, verificado_por, vigente,
+        area_verificadora_codigo
      ) VALUES (
         $1::uuid, $2::uuid, $3,
         $4, $5, $6,
         $7, $8, $9,
         $10, $11, $12::jsonb,
-        $13, $14, $15::uuid, TRUE
+        $13, $14, $15::uuid, TRUE,
+        $16
      ) RETURNING verificacion_id::text, verificado_en`,
     [
       expedienteId,
@@ -892,6 +1220,7 @@ export async function registrarVerificacionAcademicaIngles(
       datos.resultado,
       datos.observacionesAcademicas.trim(),
       usuarioId,
+      contextoSec.areaCustodiaCodigo,
     ],
   );
 
@@ -926,6 +1255,18 @@ export async function proyectarCertificadoIngles(
   roles: readonly string[],
   datos?: { asunto?: string; periodoEstudios?: string },
 ): Promise<CertificadoInglesDTO> {
+  const modalidad = await resolverModalidadCertificadoTabla(
+    cliente,
+    expedienteId,
+    'sigd_doc.certificado_ingles',
+    'sigd_doc.verificacion_academica_ingles',
+  );
+  if (modalidad === 'FISICO_DIGITALIZADO') {
+    throw new ConflictError({
+      code: 'CERTIFICADO_INGLES_MODALIDAD_FISICO_DIGITALIZADO',
+      detail: 'No está permitido generar ni proyectar certificados desde SIGD en modalidad físico digitalizado.',
+    });
+  }
   const contextoSec = await exigirSecretarioEnCustodiaSec(cliente, expedienteId, usuarioId, roles);
   const estadoPrevio = await obtenerEstadoCertificadoInglesExpediente(cliente, expedienteId);
   if (!estadoPrevio) {
@@ -1003,15 +1344,26 @@ export async function proyectarCertificadoIngles(
       LIMIT 1`,
   );
   const nombreDirector = nombreDirectorRes.rows[0]?.nombre || 'Dirección General — IESTP "Suiza"';
+  const nombreRespCiRes = await cliente.query<{ nombre: string }>(
+    `SELECT COALESCE(pn.nombre_completo, cu.usuario) AS nombre
+       FROM sigd_org.unidad_responsable ur
+       JOIN sigd_org.area a ON a.area_id = ur.area_id AND a.codigo = 'CI'
+       JOIN sigd_auth.cuenta_usuario cu ON cu.id_usuario = ur.id_usuario
+       LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = cu.id_persona
+      WHERE ur.vigente_hasta IS NULL AND ur.revocado_en IS NULL
+      ORDER BY ur.vigente_desde DESC
+      LIMIT 1`,
+  );
+  const nombreRespCi = nombreRespCiRes.rows[0]?.nombre || 'Responsable del Centro de Idiomas — IESTP "Suiza"';
 
   const contenidoPdf: ContenidoResolucion = {
     titulo: 'CERTIFICADO DE IDIOMA INGLÉS',
-    subtitulo: `Documento Proyectado N.° ${numeroBorrador} | Expediente ${contextoSec.cut} | TUPA SUZ26-006 (Opción A)`,
+    subtitulo: `Documento Proyectado N.° ${numeroBorrador} | Expediente ${contextoSec.cut} | TUPA SUZ26-006`,
     bloques: [
       {
         tipo: 'parrafo',
         alineacion: 'justificado',
-        texto: `La Dirección General del Instituto de Educación Superior Tecnológico Público "Suiza" de Pucallpa, de conformidad con la verificación académica institucional emitida por Secretaría Académica (Acta Final N.° ${actaAcademica}) y habiendo acreditado el derecho de tramitación correspondiente (Recibo de Tesorería N.° ${estadoPrevio.pagoTesoreria.numeroRecibo ?? 'VERIFICADO'}), certifica que:`,
+        texto: `La Dirección General del Instituto de Educación Superior Tecnológico Público "Suiza" de Pucallpa, de conformidad con la verificación académica institucional emitida por el Centro de Idiomas y refrendada por Secretaría Académica (Acta Final N.° ${actaAcademica}), habiendo acreditado el derecho de tramitación correspondiente (Recibo de Tesorería N.° ${estadoPrevio.pagoTesoreria.numeroRecibo ?? 'VERIFICADO'}), certifica que:`,
       },
       {
         tipo: 'encabezado',
@@ -1055,6 +1407,12 @@ export async function proyectarCertificadoIngles(
       {
         tipo: 'firma',
         alineacion: 'centro',
+        cargo: 'Responsable del Centro de Idiomas — IESTP "Suiza"',
+        nombre: nombreRespCi,
+      },
+      {
+        tipo: 'firma',
+        alineacion: 'centro',
         cargo: 'Director General del IESTP "Suiza"',
         nombre: nombreDirector,
       },
@@ -1064,13 +1422,19 @@ export async function proyectarCertificadoIngles(
   const pdfGenerado = await a4GeneratorService.generar(contenidoPdf, {
     membrete: {
       institucion: 'INSTITUTO DE EDUCACIÓN SUPERIOR TECNOLÓGICO PÚBLICO "SUIZA"',
-      unidad: 'DIRECCIÓN GENERAL — SECRETARÍA ACADÉMICA',
-      direccion: 'Av. Centenario Km 5.200 — Pucallpa, Ucayali, Perú',
-      tipoDocumento: 'CERTIFICADO DE INGLÉS (TUPA SUZ26-006)',
-      numeroDocumento: numeroBorrador,
-      correlativo: `${numeroBorrador} | EXP ${contextoSec.cut}`,
-      sigla: `IESTP "Suiza" — ${numeroBorrador}`,
+      unidad: 'CENTRO DE IDIOMAS',
+      direccion: 'Carretera Federico Basadre Km. 5.700 — Pucallpa, Ucayali, Perú · RUC 20154572873',
+      estiloEncabezado: 'CENTRADO_INSTITUCIONAL',
+      subtituloAcademico: 'Demostración académica — Sin validez institucional oficial',
+      tipoDocumento: 'CERTIFICADO DE IDIOMA INGLÉS',
+      numeroDocumento: `N.° ${numeroBorrador}`,
+      correlativo: `${numeroBorrador} · Expediente ${contextoSec.cut}`,
+      sigla: `IESTP Público "Suiza" · Centro de Idiomas · ${numeroBorrador}`,
+      logoPngBytes: cargarInsigniaSuizaPng() ?? undefined,
+      esModoDemoDnie: true,
+      pieNota: 'Documento de demostración académica — Sin validez institucional oficial',
     },
+    margenesMm: { superior: 18, inferior: 18, izquierdo: 18, derecho: 18 },
   });
 
   const s3Key = `certificados/${numeroBorrador}.pdf`;
@@ -1236,4 +1600,568 @@ export async function proyectarCertificadoIngles(
     throw new Error('No se pudo recuperar el Certificado de Inglés proyectado.');
   }
   return actualizado.certificado;
+}
+
+/**
+ * Reserva atómicamente el correlativo oficial definitivo del Certificado de Inglés en
+ * sigd_doc.correlativo_serie antes de la firma digital (idempotente en reintentos, sin firmado_en)
+ * y genera el PDF A4 definitivo con el número oficial estampado ANTES de la firma criptográfica.
+ */
+export async function reservarCorrelativoOficialCertificadoInglesParaFirma(
+  cliente: PoolClient,
+  expedienteId: string,
+  usuarioId: string,
+  opciones?: { anio?: number; areaCodigo?: string; institucionId?: string },
+): Promise<{
+  certificadoId: string;
+  numeroCertificado: string;
+  estado: string;
+  pdfBytes: Uint8Array;
+  sha256: string;
+  reutilizado: boolean;
+}> {
+  const modalidad = await resolverModalidadCertificadoTabla(
+    cliente,
+    expedienteId,
+    'sigd_doc.certificado_ingles',
+    'sigd_doc.verificacion_academica_ingles',
+  );
+  if (modalidad === 'FISICO_DIGITALIZADO') {
+    throw new ConflictError({
+      code: 'CERTIFICADO_INGLES_NO_REQUIERE_FIRMA_DIGITAL',
+      detail: 'El certificado de inglés físico digitalizado ya cuenta con firmas manuscritas y sellos físicos; no requiere firma DNIe ni intervención de DG.',
+    });
+  }
+  const cur = await cliente.query<{
+    certificado_id: string;
+    numero_borrador: string;
+    numero_certificado: string | null;
+    titular_nombre: string;
+    titular_documento: string;
+    programa_o_centro: string;
+    nivel_estudios: string;
+    horas_academicas: number;
+    promedio_final: string;
+    periodo_estudios: string;
+    numero_acta: string;
+    estado: string;
+  }>(
+    `SELECT certificado_id::text, numero_borrador, numero_certificado,
+            titular_nombre, titular_documento, programa_o_centro, nivel_estudios,
+            horas_academicas, promedio_final::text, periodo_estudios, numero_acta, estado
+       FROM sigd_doc.certificado_ingles
+      WHERE expediente_id = $1::uuid AND estado <> 'ANULADO'
+      FOR UPDATE`,
+    [expedienteId],
+  );
+  if (cur.rows.length !== 1) {
+    throw new NotFoundError({ detail: 'No existe un certificado de inglés proyectado para preparar a firma.' });
+  }
+  const cert = cur.rows[0];
+  if (cert.estado === 'EMITIDO_FIRMADO' || cert.estado === 'NOTIFICADO') {
+    throw new ConflictError({
+      code: 'CERTIFICADO_YA_FIRMADO',
+      detail: 'No se puede modificar la numeración de un certificado de inglés ya firmado.',
+    });
+  }
+
+  let numeroCertificado = cert.numero_certificado;
+  let reutilizado = false;
+  if (numeroCertificado) {
+    reutilizado = true;
+  } else {
+    const anio = opciones?.anio ?? new Date().getUTCFullYear();
+    const areaCodigo = (opciones?.areaCodigo ?? 'SEC').toUpperCase();
+    const institucionId = opciones?.institucionId ?? '018f9805-51aa-7000-8111-2b00c3f00001';
+    await cliente.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`serie_hist_ing:${institucionId}:${areaCodigo}:${anio}`]);
+    const histRes = await cliente.query<{ max_hist: number }>(
+      `SELECT COALESCE(MAX(
+         NULLIF(regexp_replace(numero_certificado, '^.*-([0-9]+)$', '\\1'), numero_certificado)::int
+       ), 0)::int AS max_hist
+         FROM sigd_doc.certificado_ingles
+        WHERE numero_certificado LIKE 'CERT-ING-' || $1::text || '-%'`,
+      [anio],
+    );
+    const maxHist = Number(histRes.rows[0]?.max_hist ?? 0);
+    const serieRes = await cliente.query<{ ultimo_correlativo: number }>(
+      `INSERT INTO sigd_doc.correlativo_serie (
+         institucion_id, tipo_codigo, area_codigo, anio, prefijo_serie, patron_nomenclatura, ultimo_correlativo
+       ) VALUES ($1::uuid, 'CERTIFICADO_IDIOMAS', $2, $3, 'CERT-ING', '{PREFIJO}-{ANIO}-{CORRELATIVO}', $4::int + 1)
+       ON CONFLICT (institucion_id, tipo_codigo, area_codigo, anio, prefijo_serie)
+       DO UPDATE SET ultimo_correlativo = GREATEST(sigd_doc.correlativo_serie.ultimo_correlativo, $4::int) + 1, actualizado_en = now()
+       RETURNING ultimo_correlativo`,
+      [institucionId, areaCodigo, anio, maxHist],
+    );
+    numeroCertificado = `CERT-ING-${anio}-${String(Number(serieRes.rows[0].ultimo_correlativo)).padStart(6, '0')}`;
+    await cliente.query(
+      `UPDATE sigd_doc.certificado_ingles
+          SET numero_certificado = $2, estado = 'EN_FIRMA'
+        WHERE certificado_id = $1::uuid`,
+      [cert.certificado_id, numeroCertificado],
+    );
+  }
+
+  const pdfGenerado = await a4GeneratorService.generar(
+    {
+      bloques: [
+        {
+          tipo: 'tabla',
+          cuerpo: 8.8,
+          espacioAntes: 4,
+          espacioDespues: 8,
+          columnas: ['DATOS DEL ESTUDIANTE', 'ACREDITACIÓN DE IDIOMA'],
+          anchosRelativos: [0.34, 0.66],
+          filas: [
+            ['Apellidos y nombres:', cert.titular_nombre.toUpperCase()],
+            ['Documento de identidad (DNI):', cert.titular_documento],
+            ['Idioma acreditado:', 'Inglés'],
+            ['Nivel alcanzado:', cert.nivel_estudios],
+            ['Centro / Programa:', cert.programa_o_centro],
+            ['Periodo académico:', cert.periodo_estudios],
+            ['Horas y promedio final:', `${cert.horas_academicas} horas académicas · Promedio: ${cert.promedio_final}`],
+            ['Acta de evaluación:', `Acta N.° ${cert.numero_acta}`],
+          ],
+        },
+        {
+          tipo: 'parrafo',
+          alineacion: 'justificado',
+          cuerpo: 9.2,
+          espacioAntes: 4,
+          espacioDespues: 8,
+          texto: `El Instituto de Educación Superior Tecnológico Público "Suiza", a través de su Centro de Idiomas y con la conformidad académica de Secretaría Académica, certifica que ${cert.titular_nombre.toUpperCase()} (DNI N.° ${cert.titular_documento}) ha culminado y aprobado satisfactoriamente el nivel ${cert.nivel_estudios} del idioma Inglés durante el periodo ${cert.periodo_estudios}, acumulando ${cert.horas_academicas} horas académicas con un promedio final de ${cert.promedio_final}.`,
+        },
+      ],
+    },
+    {
+      membrete: {
+        institucion: 'INSTITUTO DE EDUCACIÓN SUPERIOR TECNOLÓGICO PÚBLICO "SUIZA"',
+        unidad: 'CENTRO DE IDIOMAS',
+        direccion: 'Carretera Federico Basadre Km. 5.700 — Pucallpa, Ucayali, Perú · RUC 20154572873',
+        estiloEncabezado: 'CENTRADO_INSTITUCIONAL',
+        subtituloAcademico: 'Demostración académica — Sin validez institucional oficial',
+        tipoDocumento: 'CERTIFICADO DE IDIOMA INGLÉS',
+        numeroDocumento: `N.° ${numeroCertificado}`,
+        correlativo: numeroCertificado,
+        sigla: `IESTP Público "Suiza" · Centro de Idiomas · ${numeroCertificado}`,
+        logoPngBytes: cargarInsigniaSuizaPng() ?? undefined,
+        esModoDemoDnie: true,
+        pieNota: 'Documento de demostración académica — Sin validez institucional oficial',
+      },
+      margenesMm: { superior: 18, inferior: 18, izquierdo: 18, derecho: 18 },
+      reservaFirmaDigital: {
+        cantidadFirmantes: 2,
+        incluirBloqueQrCvd: true,
+        firmantesEtiquetas: [
+          {
+            orden: 1,
+            cargo: 'Secretario(a) Académico(a)',
+            subtitulo: 'Centro de Idiomas — Secretaría Académica',
+            motivo: 'Conformidad académica de idiomas',
+          },
+          {
+            orden: 2,
+            cargo: 'Director(a) General',
+            subtitulo: 'IESTP Público "Suiza"',
+            motivo: 'Aprobación del certificado de idiomas',
+          },
+        ],
+      },
+    },
+  );
+  const sha256 = createHash('sha256').update(Buffer.from(pdfGenerado.bytes)).digest('hex');
+
+  await registrarMutacion(cliente, {
+    esquema: 'sigd_doc',
+    tabla: 'certificado_ingles',
+    operacion: 'UPDATE',
+    usuario_id: usuarioId,
+    datos_despues: {
+      accion: 'RESERVA_OFICIAL_PRE_FIRMA',
+      certificado_id: cert.certificado_id,
+      numero_certificado: numeroCertificado,
+      sha256_pdf_preparado: sha256,
+      reutilizado,
+    },
+  });
+
+  return {
+    certificadoId: cert.certificado_id,
+    numeroCertificado,
+    estado: 'EN_FIRMA',
+    pdfBytes: pdfGenerado.bytes,
+    sha256,
+    reutilizado,
+  };
+}
+
+export async function vincularCertificadoInglesDigitalizado(
+  cliente: PoolClient,
+  expedienteId: string,
+  usuarioId: string,
+  roles: readonly string[],
+  datos: {
+    documentoAdjuntoId: string;
+    referenciaCertificadoFisico: string;
+    fechaEmisionFisica?: string | null;
+    asunto?: string;
+    areaActivaId?: string | null;
+  },
+): Promise<CertificadoInglesDTO> {
+  const esRolProhibido = roles.some((r) => r === 'ADMINISTRADOR' || r === 'CIUDADANO');
+  const tieneRolSecretario = roles.includes('SECRETARIO') && !esRolProhibido;
+  const esOperadorInterno = !esRolProhibido && roles.length > 0;
+  if (!esOperadorInterno) {
+    throw new ForbiddenError({
+      detail: 'Solo el responsable del Centro de Idiomas (CI) o Secretaría Académica (SEC) pueden incorporar el certificado físico digitalizado.',
+    });
+  }
+
+  const referenciaLimpia = (datos.referenciaCertificadoFisico ?? '').trim();
+  if (referenciaLimpia.length < 3 || referenciaLimpia.length > 120) {
+    throw new ValidationError({
+      invalidParams: [{
+        name: 'referenciaCertificadoFisico',
+        reason: 'Debe indicar la referencia del certificado físico original (entre 3 y 120 caracteres).',
+      }],
+    });
+  }
+
+  await exigirNoAutoActuacionSobreExpedientePropio(
+    cliente,
+    usuarioId,
+    expedienteId,
+    'vincular certificado de inglés físico digitalizado de',
+  );
+
+  const modalidad = await resolverModalidadCertificadoTabla(
+    cliente,
+    expedienteId,
+    'sigd_doc.certificado_ingles',
+    'sigd_doc.verificacion_academica_ingles',
+  );
+  if (modalidad !== 'FISICO_DIGITALIZADO') {
+    throw new ConflictError({
+      code: 'EXPEDIENTE_HISTORICO_PADES_NO_ADMITE_CAMBIO_MODALIDAD',
+      detail: 'Este expediente pertenece a la modalidad histórica PAdES y no puede reclasificarse como físico digitalizado.',
+    });
+  }
+
+  const expRes = await cliente.query<{
+    expediente_id: string;
+    cut: string;
+    estado_actual: string;
+    area_actual_id: string | null;
+    area_codigo: string | null;
+    solicitante_id: string;
+    solicitante_nombre: string;
+    solicitante_documento: string | null;
+  }>(
+    `SELECT e.expediente_id::text,
+            e.codigo_expediente AS cut,
+            COALESCE(ultimo.estado_nuevo, e.estado) AS estado_actual,
+            COALESCE(ultimo.area_actual_id::text, e.area_actual_id::text) AS area_actual_id,
+            a.codigo AS area_codigo,
+            e.solicitante_id::text,
+            COALESCE(pn.nombre_completo, pj.razon_social, cu.usuario, 'Administrado') AS solicitante_nombre,
+            COALESCE(NULLIF(p.id_documento, ''), cu.usuario, 'NO_REGISTRADO') AS solicitante_documento
+       FROM sigd_doc.expediente e
+       LEFT JOIN sigd_rut.estado_actual_expediente ultimo ON ultimo.expediente_id::text = e.expediente_id::text
+       LEFT JOIN sigd_org.area a ON a.area_id::text = COALESCE(ultimo.area_actual_id::text, e.area_actual_id::text)
+       LEFT JOIN sigd_auth.persona p ON p.id_persona = e.solicitante_id
+       LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = e.solicitante_id
+       LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = e.solicitante_id
+       LEFT JOIN sigd_auth.cuenta_usuario cu ON cu.id_persona = e.solicitante_id
+      WHERE e.expediente_id = $1::uuid
+        FOR UPDATE OF e`,
+    [expedienteId],
+  );
+  if (expRes.rowCount === 0) {
+    throw new NotFoundError({ detail: 'Expediente no encontrado.' });
+  }
+  const exp = expRes.rows[0];
+  if (['RESUELTO', 'ARCHIVADO'].includes(exp.estado_actual)) {
+    throw new ConflictError({
+      code: 'EXPEDIENTE_CONCLUIDO',
+      detail: `El expediente ${exp.cut} se encuentra en estado ${exp.estado_actual} y no admite modificaciones.`,
+    });
+  }
+
+  const areaCodigoActual = (exp.area_codigo ?? '').toUpperCase();
+  const custodiaPermitida =
+    areaCodigoActual === 'CI' || (areaCodigoActual === 'SEC' && tieneRolSecretario);
+  if (!custodiaPermitida) {
+    throw new ForbiddenError({
+      detail: `Solo el Centro de Idiomas (CI) o Secretaría Académica (SEC) con el expediente en su custodia actual pueden vincular el certificado de inglés digitalizado (área actual: ${exp.area_codigo ?? 'SIN_AREA'}).`,
+    });
+  }
+
+  if (exp.area_actual_id) {
+    await verificarPertenenciaUsuarioEnAreaActual(cliente, usuarioId, exp.area_actual_id, datos.areaActivaId);
+  }
+
+  const dig = await validarDocumentoAdjuntoDigitalizadoParaVinculo(cliente, expedienteId, datos.documentoAdjuntoId);
+  const estadoCertificado: EstadoCertificadoIngles =
+    dig.estadoRevision === 'CONFORME' ? 'DIGITALIZADO_CONFORME' : 'DIGITALIZADO_PENDIENTE_REVISION';
+
+  const curCertRes = await cliente.query<{
+    certificado_id: string;
+    modalidad_documento: string;
+    documento_adjunto_id: string | null;
+    referencia_certificado_fisico: string | null;
+    numero_borrador: string;
+    numero_certificado: string | null;
+    cvd: string | null;
+    estado: string;
+  }>(
+    `SELECT certificado_id::text, modalidad_documento, documento_adjunto_id::text,
+            referencia_certificado_fisico, numero_borrador, numero_certificado, cvd, estado
+       FROM sigd_doc.certificado_ingles
+      WHERE expediente_id = $1::uuid AND estado <> 'ANULADO'
+      FOR UPDATE`,
+    [expedienteId],
+  );
+  const curCert = curCertRes.rows[0];
+  if (curCert && curCert.modalidad_documento !== 'FISICO_DIGITALIZADO') {
+    throw new ConflictError({
+      code: 'EXPEDIENTE_HISTORICO_PADES_NO_ADMITE_CAMBIO_MODALIDAD',
+      detail: 'No es posible vincular un escaneado sobre un certificado electrónico histórico PAdES.',
+    });
+  }
+  if (curCert && curCert.estado === 'NOTIFICADO') {
+    throw new ConflictError({
+      code: 'CERTIFICADO_YA_ENTREGADO',
+      detail: 'El certificado de inglés físico digitalizado ya fue entregado y notificado.',
+    });
+  }
+
+  if (
+    curCert &&
+    curCert.documento_adjunto_id === datos.documentoAdjuntoId &&
+    (curCert.referencia_certificado_fisico ?? '') === referenciaLimpia
+  ) {
+    const estadoAct = await obtenerEstadoCertificadoInglesExpediente(cliente, expedienteId);
+    if (estadoAct?.certificado) return estadoAct.certificado;
+  }
+
+  const anio = new Date().getUTCFullYear();
+  const asuntoTexto =
+    (datos.asunto ?? '').trim() ||
+    `Certificado de Idioma Inglés físico digitalizado (${referenciaLimpia}) — Centro de Idiomas IESTP Suiza`;
+
+  if (curCert) {
+    await cliente.query(
+      `UPDATE sigd_doc.certificado_ingles
+          SET documento_adjunto_id = $2::uuid,
+              referencia_certificado_fisico = $3,
+              fecha_emision_fisica = COALESCE($4::date, fecha_emision_fisica),
+              asunto = $5,
+              estado = $6,
+              revisado_por = NULL,
+              revisado_en = NULL
+        WHERE certificado_id = $1::uuid`,
+      [
+        curCert.certificado_id,
+        datos.documentoAdjuntoId,
+        referenciaLimpia,
+        datos.fechaEmisionFisica || null,
+        asuntoTexto,
+        estadoCertificado,
+      ],
+    );
+  } else {
+    await cliente.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`seq_cert_ing_dig_${anio}`]);
+    const seqRes = await cliente.query<{ max_correlativo: string }>(
+      `SELECT COALESCE(MAX(
+         NULLIF(regexp_replace(numero_borrador, '^.*-([0-9]+)$', '\\1'), numero_borrador)::int
+       ), 0)::text AS max_correlativo
+         FROM sigd_doc.certificado_ingles
+        WHERE EXTRACT(YEAR FROM fecha_proyeccion) = $1`,
+      [anio],
+    );
+    const sigCorrelativo = (parseInt(seqRes.rows[0]?.max_correlativo ?? '0', 10) || 0) + 1;
+    const numeroRegistro = `IDI-DIG-${anio}-${String(sigCorrelativo).padStart(4, '0')}`;
+    const cvdCustodia = await generarCvdUnicoSeguro(cliente, anio);
+
+    await cliente.query(
+      `INSERT INTO sigd_doc.certificado_ingles (
+         expediente_id, modalidad_documento, verificacion_id, numero_borrador, numero_certificado,
+         referencia_certificado_fisico, fecha_emision_fisica,
+         titular_persona_id, titular_nombre, titular_documento, programa_o_centro,
+         nivel_estudios, modulos_acreditados, horas_academicas,
+         promedio_final, periodo_estudios, numero_acta, asunto, cvd, estado,
+         documento_adjunto_id, proyectado_por
+       ) VALUES (
+         $1::uuid, 'FISICO_DIGITALIZADO', NULL, $2, $2,
+         $3, $4::date,
+         $5::uuid, $6, $7, 'Centro de Idiomas — IESTP Público "Suiza"',
+         NULL, '[]'::jsonb, NULL,
+         NULL, NULL, NULL, $8, $9, $10,
+         $11::uuid, $12::uuid
+       )`,
+      [
+        expedienteId,
+        numeroRegistro,
+        referenciaLimpia,
+        datos.fechaEmisionFisica || null,
+        exp.solicitante_id,
+        exp.solicitante_nombre,
+        exp.solicitante_documento ?? 'NO_REGISTRADO',
+        asuntoTexto,
+        cvdCustodia,
+        estadoCertificado,
+        datos.documentoAdjuntoId,
+        usuarioId,
+      ],
+    );
+  }
+
+  await registrarMutacion(cliente, {
+    esquema: 'sigd_doc',
+    tabla: 'certificado_ingles',
+    operacion: curCert ? 'UPDATE' : 'INSERT',
+    usuario_id: usuarioId,
+    datos_despues: {
+      accion: 'VINCULAR_CERTIFICADO_INGLES_DIGITALIZADO',
+      expedienteId,
+      documentoAdjuntoId: datos.documentoAdjuntoId,
+      referenciaFisica: referenciaLimpia,
+      sha256: dig.sha256,
+    },
+  });
+
+  const estadoAct = await obtenerEstadoCertificadoInglesExpediente(cliente, expedienteId);
+  if (!estadoAct?.certificado) {
+    throw new Error('No se pudo recuperar el Certificado de Inglés físico digitalizado vinculado.');
+  }
+  return estadoAct.certificado;
+}
+
+export async function entregarYConcluirCertificadoIngles(
+  cliente: PoolClient,
+  expedienteId: string,
+  usuarioId: string,
+  roles: readonly string[],
+  datos?: { observacionEntrega?: string | null },
+): Promise<{
+  certificadoId: string;
+  numeroCertificado: string;
+  cvd: string;
+  estadoCertificado: string;
+  estadoExpediente: string;
+  correoDestinatario: string | null;
+  notificacionEncolada: boolean;
+  idempotente: boolean;
+}> {
+  if (!roles.includes('SECRETARIO')) {
+    throw new ForbiddenError({
+      detail: 'Solo Secretaría Académica (SEC) puede autorizar la entrega y conclusión del Certificado de Inglés físico digitalizado.',
+    });
+  }
+
+  await exigirNoAutoActuacionSobreExpedientePropio(
+    cliente,
+    usuarioId,
+    expedienteId,
+    'entregar certificado de inglés de',
+  );
+
+  const cur = await cliente.query<{
+    certificado_id: string;
+    expediente_id: string;
+    numero_certificado: string | null;
+    numero_borrador: string;
+    cvd: string | null;
+    estado: string;
+    modalidad_documento: ModalidadCertificadoDocumento;
+    referencia_certificado_fisico: string | null;
+    documento_adjunto_id: string | null;
+  }>(
+    `SELECT certificado_id::text, expediente_id::text, numero_certificado, numero_borrador,
+            cvd, estado, modalidad_documento, referencia_certificado_fisico, documento_adjunto_id::text
+       FROM sigd_doc.certificado_ingles
+      WHERE expediente_id = $1::uuid AND estado <> 'ANULADO'
+      FOR UPDATE`,
+    [expedienteId],
+  );
+  if (cur.rows.length !== 1) {
+    throw new NotFoundError({ detail: 'No existe un Certificado de Inglés activo en este expediente.' });
+  }
+  const cert = cur.rows[0];
+  const numeroFinal = cert.numero_certificado ?? cert.numero_borrador;
+
+  if (cert.estado === 'NOTIFICADO') {
+    const titularPrev = await resolverDestinatarioTitularCertificado(cliente, expedienteId);
+    return {
+      certificadoId: cert.certificado_id,
+      numeroCertificado: numeroFinal,
+      cvd: cert.cvd ?? '',
+      estadoCertificado: 'NOTIFICADO',
+      estadoExpediente: 'RESUELTO',
+      correoDestinatario: titularPrev.correo ?? null,
+      notificacionEncolada: false,
+      idempotente: true,
+    };
+  }
+
+  if (cert.modalidad_documento !== 'FISICO_DIGITALIZADO') {
+    throw new ConflictError({
+      code: 'EXPEDIENTE_HISTORICO_PADES_REQUIERE_FIRMA_DIGITAL',
+      detail: 'Un Certificado de Inglés electrónico histórico PAdES sigue su flujo criptográfico de firma digital.',
+    });
+  }
+
+  const pagoTesoreria = await obtenerResumenPagoTesoreria(cliente, expedienteId);
+  const digArch = await validarArchivoDigitalizadoListoParaEntregaSec(
+    cliente,
+    expedienteId,
+    cert.documento_adjunto_id,
+    cert.cvd,
+    pagoTesoreria.estado === 'VERIFICADO',
+    'El pago del derecho de tramitación (S/ 100.00) debe estar VERIFICADO en Tesorería antes de entregar el certificado.',
+  );
+
+  const refFisica = cert.referencia_certificado_fisico ?? numeroFinal;
+  const observacionEntrega =
+    (datos?.observacionEntrega ?? '').trim() ||
+    `Entrega de copia digitalizada de Certificado de Idioma Inglés físico (${refFisica}) — conformidad SEC verificada (demostración académica).`;
+
+  await cliente.query(
+    `UPDATE sigd_doc.certificado_ingles
+        SET estado = 'NOTIFICADO',
+            entregado_por = $2::uuid,
+            entregado_en = COALESCE(entregado_en, NOW())
+      WHERE certificado_id = $1::uuid`,
+    [cert.certificado_id, usuarioId],
+  );
+
+  const conclusion = await encolarYConcluirExpedienteCertificadoDigitalizado(cliente, {
+    expedienteId,
+    certificadoId: cert.certificado_id,
+    documentoAdjuntoId: cert.documento_adjunto_id!,
+    tablaCertificado: 'certificado_ingles',
+    agregadoOutbox: 'certificado_ingles',
+    accionAuditoria: 'ENTREGA_CERTIFICADO_INGLES_FISICO_DIGITALIZADO',
+    numeroFinal,
+    refFisica,
+    cvd: cert.cvd!,
+    sha256: digArch.sha256,
+    s3Bucket: digArch.s3Bucket,
+    s3Key: digArch.s3Key,
+    usuarioId,
+    estadoAnteriorCert: cert.estado,
+    asuntoNotificacion: (cut) =>
+      `Certificado de Idioma Inglés digitalizado (${refFisica}) disponible — Expediente ${cut}`,
+    observacionEntrega,
+  });
+
+  return {
+    certificadoId: cert.certificado_id,
+    numeroCertificado: numeroFinal,
+    cvd: cert.cvd ?? '',
+    estadoCertificado: 'NOTIFICADO',
+    estadoExpediente: 'RESUELTO',
+    correoDestinatario: conclusion.correoDestinatario,
+    notificacionEncolada: conclusion.notificacionEncolada,
+    idempotente: false,
+  };
 }

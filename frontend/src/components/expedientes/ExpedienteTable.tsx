@@ -1,4 +1,5 @@
 import type { ExpedienteSGD, ExpedienteResumenRutaDoc } from "../../types/expediente";
+import { descargarDocumentoSeguro } from "../../services/descargaDocumentoService";
 import SlaBadge from "./SlaBadge";
 
 interface ExpedienteTableProps<T> {
@@ -69,7 +70,7 @@ export default function ExpedienteTable<T extends ExpedienteSGD | ExpedienteResu
             <th className="px-4 py-3 text-center">Folios</th>
             <th className="px-4 py-3">Fecha Ingreso</th>
             <th className="px-4 py-3">Plazo Restante</th>
-            <th className="px-4 py-3 text-right">Acciones</th>
+            <th className="sticky right-0 z-10 bg-slate-50 px-4 py-3 text-right shadow-[-6px_0_8px_-6px_rgba(15,23,42,0.14)]">Acciones</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
@@ -98,19 +99,48 @@ export default function ExpedienteTable<T extends ExpedienteSGD | ExpedienteResu
                 )}
                 <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold text-blue-700">
                   <div>{real ? expediente.cut : expediente.codigoExpediente}</div>
+                  {real && (
+                    <div className="mt-1 font-sans text-[10px] font-medium text-slate-500">
+                      Doc.: <span className="font-semibold text-slate-700">{expediente.estadoActual}</span>
+                      {expediente.areaActualNombre ? ` · ${expediente.areaActualNombre}` : ""}
+                    </div>
+                  )}
                   {real && expediente.habilitacionInfo && (
-                    <div className="mt-1">
-                      {expediente.habilitacionInfo.habilitado ? (
-                        <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 border border-emerald-200">
-                          ✓ Habilitado
-                        </span>
-                      ) : expediente.habilitacionInfo.estadoPago === 'PENDIENTE' ? (
-                        <span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700 border border-amber-200">
-                          Pendiente Pago
-                        </span>
+                    <div className="mt-1 flex items-center gap-1">
+                      <span className="font-sans text-[10px] text-slate-400">Econ.:</span>
+                      {expediente.habilitacionInfo.estadoPago === 'PAGADO' || expediente.habilitacionInfo.estadoPago === 'VERIFICADO' || expediente.habilitacionInfo.pagoVerificado ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void descargarDocumentoSeguro(
+                              `/api/v1/tesoreria/pasarela/expedientes/${encodeURIComponent(expediente.cut)}/comprobante/pdf`,
+                              `Recibo_Oficial_${expediente.cut}.pdf`
+                            );
+                          }}
+                          title="Estado económico: Pagado. Descargar Comprobante Oficial (PDF)"
+                          className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 border border-emerald-300 hover:bg-emerald-100 transition cursor-pointer"
+                        >
+                          ✓ PAGADO
+                        </button>
+                      ) : expediente.habilitacionInfo.requierePago || expediente.habilitacionInfo.estadoPago === 'PENDIENTE' ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void descargarDocumentoSeguro(
+                              `/api/v1/tramites/publico/expedientes/${encodeURIComponent(expediente.cut)}/orden-pago/pdf`,
+                              `Orden_Pago_${expediente.cut}.pdf`
+                            );
+                          }}
+                          title="Estado económico: Pendiente de pago. Descargar Orden de Pago (PDF)"
+                          className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 border border-amber-300 hover:bg-amber-100 transition cursor-pointer"
+                        >
+                          PAGO PENDIENTE
+                        </button>
                       ) : (
-                        <span className="inline-flex items-center rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700 border border-blue-200" title={`Espera legal de 15 días hábiles (${expediente.habilitacionInfo.diasHabilesRestantes} días restantes)`}>
-                          Espera legal ({expediente.habilitacionInfo.diasHabilesRestantes}d)
+                        <span className="inline-flex items-center rounded-full bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600 border border-slate-200">
+                          NO REQUIERE PAGO
                         </span>
                       )}
                     </div>
@@ -120,24 +150,29 @@ export default function ExpedienteTable<T extends ExpedienteSGD | ExpedienteResu
                   {expediente.asunto}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-                  {real ? "No disponible en la respuesta" : expediente.solicitante.nombreOrazonSocial}
+                  {real ? (expediente.solicitanteNombre ?? "Sin nombre registrado") : expediente.solicitante.nombreOrazonSocial}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-                  {real ? "No disponible" : expediente.clasificacionCCD.serieDocumental}
+                  {real ? "Sin serie CCD asignada" : expediente.clasificacionCCD.serieDocumental}
                 </td>
                 <td className="px-4 py-3 text-center text-slate-600">
-                  {real ? "No disponible" : expediente.cantidadFolios}
+                  {real ? (expediente.totalFolios ?? 0) : expediente.cantidadFolios}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-                  {formatearFechaIngreso(expediente.fechaIngreso)}
+                  {formatearFechaIngreso(expediente.fechaIngreso ?? (real ? expediente.fechaRadicacion : undefined))}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3">
-                  {real ? "No disponible" : <SlaBadge
+                  {real ? (
+                    <SlaBadge
+                      fechaIngreso={expediente.fechaIngreso ?? expediente.fechaRadicacion}
+                      plazoMaximoDiasHabiles={expediente.tipoTramitePlazoDias ?? undefined}
+                    />
+                  ) : <SlaBadge
                     fechaIngreso={expediente.fechaIngreso}
                     fechaLimiteAtencion={expediente.fechaLimiteAtencion}
                   />}
                 </td>
-                <td className="whitespace-nowrap px-4 py-3 text-right">
+                <td className="sticky right-0 z-10 bg-white whitespace-nowrap px-4 py-3 text-right shadow-[-6px_0_8px_-6px_rgba(15,23,42,0.14)]">
                   <button
                     type="button"
                     onClick={() => onVerExpediente(expediente)}

@@ -146,7 +146,9 @@ export class ServicioSlaRutaDoc {
   async obtener(idExpediente: string): Promise<ResultadoSla> {
     const fechaInicio = await this.fechaInicio(idExpediente);
     if (!fechaInicio) throw new NotFoundError({ detail: 'El expediente no existe.' });
-    const fechaActual = this.hoy();
+    const hoy = this.hoy();
+    // Si fue presentado fuera de horario y la fecha legal inicia el siguiente día hábil, no preceder fechaInicio.
+    const fechaActual = hoy < fechaInicio ? fechaInicio : hoy;
     const hasta = new Date(validarFecha(fechaInicio) + 150 * MS_DIA).toISOString().slice(0, 10);
     const noLaborablesArray = await this.calendario.obtenerDiasNoLaborables(fechaInicio, hasta);
     const noLaborables = new Set(noLaborablesArray);

@@ -47,12 +47,12 @@ describe('SUZ26-034 — Certificado de Estudios Superiores (6 semestres)', () =>
     expect(CODIGOS_PROCEDIMIENTO_CERTIFICADO_ESTUDIOS).toContain('SUZ26-034');
     expect(CODIGOS_PROCEDIMIENTO_CERTIFICADO_ESTUDIOS).toContain('SUZ26-035');
 
-    const proc = CATALOGO_DOCUMENTAL_POR_CODIGO.get('SUZ26-034') || CATALOGO_DOCUMENTAL_POR_CODIGO.get('SUZ26-035');
+    const proc = CATALOGO_DOCUMENTAL_POR_CODIGO.get('SUZ26-035');
     expect(proc).toBeDefined();
     expect(proc?.costoFuente).toContain('124.00');
     expect(proc?.unidadRecepcion).toBe('Mesa de Partes (MP)');
     expect(proc?.unidadResponsable).toContain('Secretaría Académica');
-    expect(proc?.autoridadResolutiva).toContain('Dirección General');
+    expect(proc?.autoridadResolutiva).toContain('Secretaría Académica');
     expect(proc?.sinAnexosEspecificos).toBe(true);
   });
 
@@ -69,6 +69,12 @@ describe('SUZ26-034 — Certificado de Estudios Superiores (6 semestres)', () =>
 
   it('3. Bloquea verificación académica FAVORABLE si el pago en Tesorería (S/ 124.00) está pendiente', async () => {
     const query = vi.fn().mockImplementation(async (sql: string) => {
+      if (sql.includes('FROM sigd_tra.expediente') && sql.includes('modalidad_certificado')) {
+        return { rowCount: 1, rows: [{ modalidad_certificado: 'ELECTRONICO_PADES_HISTORICO' }] };
+      }
+      if (sql.includes('AS cuenta_valida') || sql.includes('AS es_propio')) {
+        return { rowCount: 1, rows: [{ cuenta_valida: true, expediente_existe: true, es_propio: false }] };
+      }
       if (sql.includes('FROM sigd_doc.expediente e') && sql.includes('WHERE e.expediente_id = $1::uuid')) {
         return {
           rowCount: 1,
@@ -151,6 +157,12 @@ describe('SUZ26-034 — Certificado de Estudios Superiores (6 semestres)', () =>
 
   it('4. Bloquea verificación académica FAVORABLE si el solicitante no culminó los 6 semestres requeridos', async () => {
     const query = vi.fn().mockImplementation(async (sql: string) => {
+      if (sql.includes('FROM sigd_tra.expediente') && sql.includes('modalidad_certificado')) {
+        return { rowCount: 1, rows: [{ modalidad_certificado: 'ELECTRONICO_PADES_HISTORICO' }] };
+      }
+      if (sql.includes('AS cuenta_valida') || sql.includes('AS es_propio')) {
+        return { rowCount: 1, rows: [{ cuenta_valida: true, expediente_existe: true, es_propio: false }] };
+      }
       if (sql.includes('FROM sigd_doc.expediente e') && sql.includes('WHERE e.expediente_id = $1::uuid')) {
         return {
           rowCount: 1,
@@ -232,6 +244,12 @@ describe('SUZ26-034 — Certificado de Estudios Superiores (6 semestres)', () =>
   it('5. Registra dictamen FAVORABLE y WORM cuando el solicitante tiene los 6 semestres aprobados y pago verificado', async () => {
     const mutaciones: Array<{ tabla: string; operacion: string }> = [];
     const query = vi.fn().mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (sql.includes('FROM sigd_tra.expediente') && sql.includes('modalidad_certificado')) {
+        return { rowCount: 1, rows: [{ modalidad_certificado: 'ELECTRONICO_PADES_HISTORICO' }] };
+      }
+      if (sql.includes('AS cuenta_valida') || sql.includes('AS es_propio')) {
+        return { rowCount: 1, rows: [{ cuenta_valida: true, expediente_existe: true, es_propio: false }] };
+      }
       if (sql.includes('FROM sigd_doc.expediente e') && sql.includes('WHERE e.expediente_id = $1::uuid')) {
         return {
           rowCount: 1,
@@ -359,6 +377,12 @@ describe('SUZ26-034 — Certificado de Estudios Superiores (6 semestres)', () =>
     );
 
     const query = vi.fn().mockImplementation(async (sql: string) => {
+      if (sql.includes('FROM sigd_tra.expediente') && sql.includes('modalidad_certificado')) {
+        return { rowCount: 1, rows: [{ modalidad_certificado: 'ELECTRONICO_PADES_HISTORICO' }] };
+      }
+      if (sql.includes('AS cuenta_valida') || sql.includes('AS es_propio')) {
+        return { rowCount: 1, rows: [{ cuenta_valida: true, expediente_existe: true, es_propio: false }] };
+      }
       if (sql.includes('FROM sigd_doc.expediente e') && sql.includes('WHERE e.expediente_id = $1::uuid')) {
         return {
           rowCount: 1,
@@ -524,6 +548,12 @@ describe('SUZ26-034 — Certificado de Estudios Superiores (6 semestres)', () =>
     const movimientosRutaDoc: Array<{ estado_anterior: string; evento: string; estado_nuevo: string }> = [];
 
     const query = vi.fn().mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (sql.includes('FROM sigd_tra.expediente') && sql.includes('modalidad_certificado')) {
+        return { rowCount: 1, rows: [{ modalidad_certificado: 'ELECTRONICO_PADES_HISTORICO' }] };
+      }
+      if (sql.includes('AS cuenta_valida') || sql.includes('AS es_propio')) {
+        return { rowCount: 1, rows: [{ cuenta_valida: true, expediente_existe: true, es_propio: false }] };
+      }
       if (sql.includes('FROM sigd_doc.documento_adjunto')) {
         return {
           rowCount: 1,
@@ -607,5 +637,218 @@ describe('SUZ26-034 — Certificado de Estudios Superiores (6 semestres)', () =>
     expect(movimientosRutaDoc[0].estado_nuevo).toBe('RESUELTO');
     expect(eventosOutbox).toHaveLength(1);
     expect(eventosOutbox[0].tipo_evento).toBe('certificado_emitido');
+  });
+
+  it('8. Bloquea verificación académica FAVORABLE cuando el DNI o identidad del solicitante no coincide con el registro académico', async () => {
+    const query = vi.fn().mockImplementation(async (sql: string) => {
+      if (sql.includes('FROM sigd_tra.expediente') && sql.includes('modalidad_certificado')) {
+        return { rowCount: 1, rows: [{ modalidad_certificado: 'ELECTRONICO_PADES_HISTORICO' }] };
+      }
+      if (sql.includes('AS cuenta_valida') || sql.includes('AS es_propio')) {
+        return { rowCount: 1, rows: [{ cuenta_valida: true, expediente_existe: true, es_propio: false }] };
+      }
+      if (sql.includes('FROM sigd_doc.expediente e') && sql.includes('WHERE e.expediente_id = $1::uuid')) {
+        return {
+          rowCount: 1,
+          rows: [{
+            expediente_id: EXP_ID,
+            codigo_expediente: 'EXP-2026-000250',
+            area_id: SEC_AREA_ID,
+            area_codigo: 'SEC',
+            solicitante_id: SOLICITANTE_ID,
+            solicitante_nombre: 'Sr. Ciudadano Administrado Demo',
+            solicitante_documento: '00000049',
+          }],
+        };
+      }
+      if (sql.includes('FROM sigd_tes.aplicacion_pago')) {
+        return {
+          rowCount: 1,
+          rows: [{
+            orden_id: randomUUID(),
+            orden_codigo: 'OP-2026-EST-124',
+            importe: '124.00',
+            moneda: 'PEN',
+            pago_estado: 'VERIFICADO',
+            numero_recibo: 'RC-2026-00124',
+            verificado_en: new Date().toISOString(),
+            devolucion_activa: false,
+          }],
+        };
+      }
+      if (sql.includes('FROM sigd_doc.registro_estudios_superiores')) {
+        return {
+          rowCount: 1,
+          rows: [{
+            registro_estudio_id: REGISTRO_6_SEMESTRES_ID,
+            tipo_documento_identidad: 'DNI',
+            numero_documento_identidad: '00000050',
+            persona_id: SOLICITANTE_ID,
+            apellidos_nombres: 'Sr. Ciudadano Administrado Demo',
+            codigo_matricula: 'MAT-2021-0050',
+            programa_estudios: 'Desarrollo de Sistemas de Información',
+            plan_estudios: 'Plan 2020 Modular',
+            modalidad_estudio: 'PRESENCIAL',
+            total_semestres: 6,
+            semestres_aprobados: [
+              { semestre: 'I', periodo: '2021-I', creditos: 22, horas: 480, promedioSemestre: 16.5, condicion: 'APROBADO' },
+              { semestre: 'II', periodo: '2021-II', creditos: 22, horas: 480, promedioSemestre: 16.8, condicion: 'APROBADO' },
+              { semestre: 'III', periodo: '2022-I', creditos: 22, horas: 480, promedioSemestre: 17.0, condicion: 'APROBADO' },
+              { semestre: 'IV', periodo: '2022-II', creditos: 22, horas: 480, promedioSemestre: 16.7, condicion: 'APROBADO' },
+              { semestre: 'V', periodo: '2023-I', creditos: 21, horas: 480, promedioSemestre: 17.1, condicion: 'APROBADO' },
+              { semestre: 'VI', periodo: '2023-II', creditos: 21, horas: 480, promedioSemestre: 17.0, condicion: 'APROBADO' },
+            ],
+            horas_academicas_totales: 2880,
+            creditos_totales: '130.00',
+            promedio_final: '16.85',
+            nota_minima_aprobatoria: '13.00',
+            periodo_ingreso: '2021-I',
+            periodo_egreso: '2023-II',
+            fecha_inicio: '2021-03-15',
+            fecha_termino: '2023-12-22',
+            culminado: true,
+            aprobado: true,
+            numero_acta_final: 'ACT-DSI-IESTPS-2023-0088',
+            estado_academico: 'CULMINADO_APROBADO',
+            observaciones: 'Registro pertenece a DNI 00000050',
+          }],
+        };
+      }
+      return { rowCount: 0, rows: [] };
+    });
+
+    const cliente = { query } as unknown as PoolClient;
+    await expect(
+      registrarVerificacionAcademicaEstudios(cliente, EXP_ID, USUARIO_SEC_ID, ['SECRETARIO'], {
+        registroEstudioId: REGISTRO_6_SEMESTRES_ID,
+        resultado: 'FAVORABLE',
+        observacionesAcademicas: 'Intento con DNI inconsistente (00000049 vs 00000050).',
+      }),
+    ).rejects.toMatchObject({ status: 409, code: 'IDENTIDAD_ACADEMICA_INCONSISTENTE' });
+  });
+
+  it('9. Permite a COORDINADOR_AREA en custodia COORD_DSI emitir verificación académica FAVORABLE cuando identidad y notas coinciden', async () => {
+    const COORD_DSI_AREA_ID = '3c147b0d-7c8f-434f-b75a-598a1ccb855c';
+    const USUARIO_COORD_DSI_ID = '00000000-0000-0000-0000-000000000060';
+    const query = vi.fn().mockImplementation(async (sql: string) => {
+      if (sql.includes('FROM sigd_tra.expediente') && sql.includes('modalidad_certificado')) {
+        return { rowCount: 1, rows: [{ modalidad_certificado: 'ELECTRONICO_PADES_HISTORICO' }] };
+      }
+      if (sql.includes('AS cuenta_valida') || sql.includes('AS es_propio')) {
+        return { rowCount: 1, rows: [{ cuenta_valida: true, expediente_existe: true, es_propio: false }] };
+      }
+      if (sql.includes('FROM sigd_doc.expediente e') && sql.includes('WHERE e.expediente_id = $1::uuid')) {
+        return {
+          rowCount: 1,
+          rows: [{
+            expediente_id: EXP_ID,
+            codigo_expediente: 'EXP-2026-000350',
+            area_id: COORD_DSI_AREA_ID,
+            area_codigo: 'COORD_DSI',
+            solicitante_id: SOLICITANTE_ID,
+            solicitante_nombre: 'Luz Jacobo Martel',
+            solicitante_documento: '00000050',
+          }],
+        };
+      }
+      if (sql.includes('FROM sigd_tes.aplicacion_pago')) {
+        return {
+          rowCount: 1,
+          rows: [{
+            orden_id: randomUUID(),
+            orden_codigo: 'OP-2026-DSI-124',
+            importe: '124.00',
+            moneda: 'PEN',
+            pago_estado: 'VERIFICADO',
+            numero_recibo: 'RC-2026-00350',
+            verificado_en: new Date().toISOString(),
+            devolucion_activa: false,
+          }],
+        };
+      }
+      if (sql.includes('FROM sigd_doc.registro_estudios_superiores')) {
+        return {
+          rowCount: 1,
+          rows: [{
+            registro_estudio_id: REGISTRO_6_SEMESTRES_ID,
+            tipo_documento_identidad: 'DNI',
+            numero_documento_identidad: '00000050',
+            persona_id: SOLICITANTE_ID,
+            apellidos_nombres: 'Luz Jacobo Martel',
+            codigo_matricula: 'MAT-2021-0050',
+            programa_estudios: 'Desarrollo de Sistemas de Información',
+            plan_estudios: 'Plan 2020 Modular',
+            modalidad_estudio: 'PRESENCIAL',
+            total_semestres: 6,
+            semestres_aprobados: [
+              { semestre: 'I', periodo: '2021-I', creditos: 22, horas: 480, promedioSemestre: 16.5, condicion: 'APROBADO' },
+              { semestre: 'II', periodo: '2021-II', creditos: 22, horas: 480, promedioSemestre: 16.8, condicion: 'APROBADO' },
+              { semestre: 'III', periodo: '2022-I', creditos: 22, horas: 480, promedioSemestre: 17.0, condicion: 'APROBADO' },
+              { semestre: 'IV', periodo: '2022-II', creditos: 22, horas: 480, promedioSemestre: 16.7, condicion: 'APROBADO' },
+              { semestre: 'V', periodo: '2023-I', creditos: 21, horas: 480, promedioSemestre: 17.1, condicion: 'APROBADO' },
+              { semestre: 'VI', periodo: '2023-II', creditos: 21, horas: 480, promedioSemestre: 17.0, condicion: 'APROBADO' },
+            ],
+            horas_academicas_totales: 2880,
+            creditos_totales: '130.00',
+            promedio_final: '16.85',
+            nota_minima_aprobatoria: '13.00',
+            periodo_ingreso: '2021-I',
+            periodo_egreso: '2023-II',
+            fecha_inicio: '2021-03-15',
+            fecha_termino: '2023-12-22',
+            culminado: true,
+            aprobado: true,
+            numero_acta_final: 'ACT-DSI-IESTPS-2023-0088',
+            estado_academico: 'CULMINADO_APROBADO',
+            observaciones: 'Verificado por Coordinación DSI',
+          }],
+        };
+      }
+      if (sql.includes('INSERT INTO sigd_doc.verificacion_academica_estudios')) {
+        return {
+          rowCount: 1,
+          rows: [{
+            verificacion_id: 'v3400002-0000-4000-8000-000000000002',
+            expediente_id: EXP_ID,
+            registro_estudio_id: REGISTRO_6_SEMESTRES_ID,
+            dni_verificado: '00000050',
+            semestres_verificados: 6,
+            culminado_verificado: true,
+            aprobado_verificado: true,
+            pago_tesoreria_verificado: true,
+            numero_recibo_tesoreria: 'RC-2026-00350',
+            numero_acta_referencia: 'ACT-DSI-IESTPS-2023-0088',
+            programa_estudios: 'Desarrollo de Sistemas de Información',
+            plan_estudios: 'Plan 2020 Modular',
+            creditos_totales: '130.00',
+            horas_academicas: 2880,
+            promedio_final: '16.85',
+            detalle_semestres_verificados: [],
+            resultado: 'FAVORABLE',
+            observaciones_academicas: 'Conformidad académica de Coordinación DSI (6 semestres y 35 cursos).',
+            verificado_por: USUARIO_COORD_DSI_ID,
+            verificado_en: new Date(),
+            vigente: true,
+          }],
+        };
+      }
+      if (sql.includes('INSERT INTO sigd_audit.bitacora_auditoria')) {
+        return { rowCount: 1, rows: [{ id: 2 }] };
+      }
+      if (sql.includes('INSERT INTO sigd_doc.expediente_requisito')) {
+        return { rowCount: 2, rows: [] };
+      }
+      return { rowCount: 0, rows: [] };
+    });
+
+    const cliente = { query } as unknown as PoolClient;
+    const resultado = await registrarVerificacionAcademicaEstudios(cliente, EXP_ID, USUARIO_COORD_DSI_ID, ['COORDINADOR_AREA'], {
+      registroEstudioId: REGISTRO_6_SEMESTRES_ID,
+      resultado: 'FAVORABLE',
+      observacionesAcademicas: 'Conformidad académica de Coordinación DSI (6 semestres y 35 cursos).',
+    });
+
+    expect(resultado.resultado).toBe('FAVORABLE');
+    expect(resultado.semestresVerificados).toBe(6);
   });
 });

@@ -6,9 +6,11 @@ import { resolverIdentidad, obtenerAutorizacionCuenta } from '../../core/auth/au
 import { AppError, ForbiddenError, UnauthorizedError } from '../../shared/domain/errors/index.js';
 import {
   crearServicioResoluciones,
+  prepararResolucionOficialParaFirma,
   TIPOS_RESOLUCION,
   type ServicioResoluciones,
 } from './resoluciones.service.js';
+import { exigirNoAutoActuacionSobreExpedientePropio } from '../identicore/identidadInstitucional.service.js';
 
 // =============================================================================
 // DocuCore · Controlador REST de Resoluciones Directorales
@@ -65,7 +67,13 @@ export function crearRouterResoluciones(pool: Pool): Router {
       throw new UnauthorizedError({ detail: 'Identificador de usuario no válido.' });
     }
 
-    const autorizacion = await obtenerAutorizacionCuenta(pool, identidad.idUsuario, identidad.contextoId);
+    const autorizacion = await obtenerAutorizacionCuenta(
+      pool,
+      identidad.idUsuario,
+      identidad.contextoId,
+      identidad.sesionId,
+      identidad.tokenVersion,
+    );
     if (!autorizacion) {
       throw new ForbiddenError({ detail: 'Cuenta institucional no habilitada o inactiva.' });
     }
@@ -75,6 +83,12 @@ export function crearRouterResoluciones(pool: Pool): Router {
         code: 'CONTEXT_REVOKED',
         message: 'El contexto activo ha sido revocado o no se encuentra vigente. Debe seleccionar un contexto vigente.',
       });
+    }
+    if (autorizacion.requiereSeleccionContexto && !identidad.contextoId) {
+      throw new ForbiddenError({ detail: 'Debe seleccionar un contexto operativo vigente antes de continuar.' });
+    }
+    if (autorizacion.roles.includes('ADMINISTRADOR') || autorizacion.roles.includes('ESTUDIANTE')) {
+      throw new ForbiddenError({ detail: 'El rol actual no tiene facultades para proyectar resoluciones.' });
     }
 
     const esDirectorInstitucional =
@@ -136,7 +150,14 @@ export function crearRouterResoluciones(pool: Pool): Router {
 
   async function actualizar(req: Request, res: Response): Promise<void> {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-    const identidad = await autorizarOperadorResolucion(req);
+    const proyectoExistente = await servicio.obtenerProyectoPorId(id);
+    const identidad = await autorizarOperadorResolucion(req, proyectoExistente.expedienteId);
+    await exigirNoAutoActuacionSobreExpedientePropio(
+      pool,
+      identidad.idUsuario,
+      proyectoExistente.expedienteId,
+      'actualizar resolución sobre',
+    );
     const datos = esquemaActualizar.parse(req.body);
     const contexto = getRequestContext();
     const proyecto = await servicio.actualizarProyecto(id, {
@@ -158,6 +179,7 @@ export function crearRouterResoluciones(pool: Pool): Router {
     }
     const datos = esquemaProyectar.parse(req.body);
     const identidad = await autorizarOperadorResolucion(req, datos.expedienteId);
+    await exigirNoAutoActuacionSobreExpedientePropio(pool, identidad.idUsuario, datos.expedienteId, 'proyectar resolución sobre');
     const contexto = getRequestContext();
     const proyecto = await servicio.proyectar({
       expedienteId: datos.expedienteId,
@@ -182,9 +204,25 @@ export function crearRouterResoluciones(pool: Pool): Router {
       throw new UnauthorizedError({ detail: 'Identificador de usuario inválido.' });
     }
 
-    const autorizacion = await obtenerAutorizacionCuenta(pool, identidad.idUsuario, identidad.contextoId);
+    const autorizacion = await obtenerAutorizacionCuenta(
+      pool,
+      identidad.idUsuario,
+      identidad.contextoId,
+      identidad.sesionId,
+      identidad.tokenVersion,
+    );
     if (!autorizacion) {
       throw new ForbiddenError({ detail: 'Cuenta institucional inactiva o no autorizada.' });
+    }
+    if (identidad.contextoId && autorizacion.contextoRevocado) {
+      throw new AppError({
+        status: 403,
+        code: 'CONTEXT_REVOKED',
+        message: 'El contexto activo ha sido revocado o no se encuentra vigente. Debe seleccionar un contexto vigente.',
+      });
+    }
+    if (autorizacion.requiereSeleccionContexto && !identidad.contextoId) {
+      throw new ForbiddenError({ detail: 'Debe seleccionar un contexto operativo vigente para consultar proyectos.' });
     }
 
     const proyecto = await servicio.obtenerProyectoPorId(id);
@@ -228,12 +266,73 @@ export function crearRouterResoluciones(pool: Pool): Router {
       }
     }
 
+    let metaExp: {
+      cut?: string | null;
+      administrado_nombre?: string | null;
+      administrado_documento?: string | null;
+      programa_estudios?: string | null;
+      firmante_nombre?: string | null;
+    } | null = null;
+    try {
+      const mRes = await pool.query<{
+        cut: string | null;
+        administrado_nombre: string | null;
+        administrado_documento: string | null;
+        programa_estudios: string | null;
+        firmante_nombre: string | null;
+      }>(
+        `SELECT COALESCE(te.codigo_expediente, de.codigo_expediente) AS cut,
+                COALESCE(
+                  NULLIF(TRIM(pn.nombre_completo), ''),
+                  NULLIF(TRIM(CONCAT_WS(' ', pn.nombres, pn.apellidos)), ''),
+                  pj.razon_social,
+                  fe.solicitante_nombre
+                ) AS administrado_nombre,
+                COALESCE(p.id_documento, fe.solicitante_numero_doc) AS administrado_documento,
+                COALESCE(
+                  pe.nombre,
+                  fe.datos_procedimiento->>'Programa de estudios',
+                  fe.datos_procedimiento->>'Programa / Carrera',
+                  fe.datos_procedimiento->>'Carrera Profesional'
+                ) AS programa_estudios,
+                (
+                  SELECT COALESCE(NULLIF(TRIM(pn_d.nombre_completo), ''), TRIM(CONCAT_WS(' ', pn_d.nombres, pn_d.apellidos)), cu_d.usuario)
+                    FROM sigd_org.usuario_rol ur_d
+                    JOIN sigd_org.rol_sistema rs_d ON rs_d.rol_id = ur_d.rol_id AND rs_d.codigo = 'DIRECTOR' AND rs_d.vigente = TRUE
+                    JOIN sigd_auth.cuenta_usuario cu_d ON cu_d.id_usuario = ur_d.id_usuario AND cu_d.activo = TRUE
+                    LEFT JOIN sigd_auth.persona_natural pn_d ON pn_d.id_persona = cu_d.id_persona
+                   WHERE ur_d.vigente_desde <= NOW()
+                     AND (ur_d.vigente_hasta IS NULL OR ur_d.vigente_hasta > NOW())
+                   ORDER BY ur_d.vigente_desde DESC
+                   LIMIT 1
+                ) AS firmante_nombre
+           FROM (SELECT $1::uuid AS exp_id) q
+           LEFT JOIN sigd_tra.expediente te ON te.expediente_id = q.exp_id
+           LEFT JOIN sigd_doc.expediente de ON de.expediente_id = q.exp_id
+           LEFT JOIN sigd_auth.persona p ON p.id_persona = COALESCE(te.solicitante_id, de.solicitante_id)
+           LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = p.id_persona
+           LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = p.id_persona
+           LEFT JOIN sigd_doc.programa_estudios pe ON pe.programa_id = te.programa_id
+           LEFT JOIN sigd_tra.fut_expediente fe ON fe.expediente_id = q.exp_id
+          LIMIT 1`,
+        [proyecto.expedienteId],
+      );
+      metaExp = mRes.rows[0] ?? null;
+    } catch {
+      metaExp = null;
+    }
+
     const contexto = getRequestContext();
     res.status(200).json({
       resolucionId: proyecto.id,
       numero: proyecto.numero,
       tipoResolucion: proyecto.tipoResolucion,
       expedienteId: proyecto.expedienteId,
+      cut: metaExp?.cut ?? null,
+      administradoNombre: metaExp?.administrado_nombre ?? null,
+      administradoDocumento: metaExp?.administrado_documento ?? null,
+      programaEstudios: metaExp?.programa_estudios ?? null,
+      firmanteNombre: metaExp?.firmante_nombre ?? null,
       estado: proyecto.estado,
       visto: proyecto.visto,
       considerandos: proyecto.considerandos,
@@ -251,9 +350,68 @@ export function crearRouterResoluciones(pool: Pool): Router {
       throw new UnauthorizedError({ detail: 'Identificador de usuario inválido.' });
     }
 
-    const autorizacion = await obtenerAutorizacionCuenta(pool, identidad.idUsuario, identidad.contextoId);
+    const autorizacion = await obtenerAutorizacionCuenta(
+      pool,
+      identidad.idUsuario,
+      identidad.contextoId,
+      identidad.sesionId,
+      identidad.tokenVersion,
+    );
     if (!autorizacion) {
       throw new ForbiddenError({ detail: 'Cuenta institucional inactiva o no autorizada.' });
+    }
+    if (identidad.contextoId && autorizacion.contextoRevocado) {
+      throw new AppError({
+        status: 403,
+        code: 'CONTEXT_REVOKED',
+        message: 'El contexto activo ha sido revocado o no se encuentra vigente. Debe seleccionar un contexto vigente.',
+      });
+    }
+    if (autorizacion.requiereSeleccionContexto && !identidad.contextoId) {
+      throw new ForbiddenError({ detail: 'Debe seleccionar un contexto operativo vigente para consultar esta resolución.' });
+    }
+    if (identidad.contextoId && autorizacion.contextoRevocado) {
+      throw new AppError({
+        status: 403,
+        code: 'CONTEXT_REVOKED',
+        message: 'El contexto activo ha sido revocado o no se encuentra vigente. Debe seleccionar un contexto vigente.',
+      });
+    }
+    if (autorizacion.requiereSeleccionContexto && !identidad.contextoId) {
+      throw new ForbiddenError({ detail: 'Debe seleccionar un contexto operativo vigente para listar resoluciones.' });
+    }
+
+    const esDirectorFirmante =
+      autorizacion.roles.includes('DIRECTOR') &&
+      autorizacion.permisos.some((p) => p.codigo === 'FIRMA_FIRMAR' && p.ambito === 'GLOBAL' && p.areaId === null);
+    const permisosLectura = autorizacion.permisos.filter(
+      (p) => p.codigo === 'EXPEDIENTE_LEER' || p.codigo === 'EXPEDIENTE_RESOLVER',
+    );
+    const esAdminSolo =
+      autorizacion.roles.includes('ADMINISTRADOR') &&
+      !esDirectorFirmante &&
+      !autorizacion.roles.some((r) => ['SECRETARIO', 'COORDINADOR_AREA', 'JEFE_UNIDAD_ACADEMICA', 'MESA_PARTES'].includes(r));
+
+    if (
+      autorizacion.roles.includes('CIUDADANO') ||
+      autorizacion.roles.includes('ESTUDIANTE') ||
+      esAdminSolo ||
+      (!esDirectorFirmante && permisosLectura.length === 0)
+    ) {
+      throw new ForbiddenError({ detail: 'No cuenta con permisos vigentes para listar resoluciones institucionales.' });
+    }
+
+    const tieneGlobal =
+      esDirectorFirmante ||
+      permisosLectura.some((p) => p.ambito === 'GLOBAL' && p.areaId === null);
+    const areasPermitidas = Array.from(
+      new Set([
+        ...permisosLectura.filter((p) => p.ambito === 'AREA' && p.areaId).map((p) => String(p.areaId)),
+        ...(autorizacion.unidadOrganicaId ? [String(autorizacion.unidadOrganicaId)] : []),
+      ]),
+    );
+    if (!tieneGlobal && areasPermitidas.length === 0) {
+      throw new ForbiddenError({ detail: 'El operador no dispone de ámbito orgánico vigente para consultar resoluciones.' });
     }
 
     const expedienteId =
@@ -268,6 +426,10 @@ export function crearRouterResoluciones(pool: Pool): Router {
     const condiciones: string[] = [];
     const params: unknown[] = [];
 
+    if (!tieneGlobal) {
+      params.push(areasPermitidas);
+      condiciones.push(`NULLIF(ea.area_actual_id, '') = ANY($${params.length}::text[])`);
+    }
     if (expedienteId) {
       params.push(expedienteId);
       condiciones.push(`r.expediente_id = $${params.length}::uuid`);
@@ -278,6 +440,7 @@ export function crearRouterResoluciones(pool: Pool): Router {
     }
 
     const whereClause = condiciones.length > 0 ? `WHERE ${condiciones.join(' AND ')}` : '';
+    const joinScope = !tieneGlobal ? 'LEFT JOIN sigd_rut.estado_actual_expediente ea ON ea.expediente_id = r.expediente_id' : '';
 
     params.push(limite);
     const limiteIdx = params.length;
@@ -301,6 +464,7 @@ export function crearRouterResoluciones(pool: Pool): Router {
               e.codigo_expediente
          FROM sigd_doc.resolucion r
          LEFT JOIN sigd_tra.expediente e ON e.expediente_id = r.expediente_id
+         ${joinScope}
         ${whereClause}
         ORDER BY r.creado_en DESC
         LIMIT $${limiteIdx} OFFSET $${offsetIdx}`,
@@ -309,7 +473,7 @@ export function crearRouterResoluciones(pool: Pool): Router {
 
     const totalParams = condiciones.length > 0 ? params.slice(0, condiciones.length) : [];
     const totalRes = await pool.query<{ total: string }>(
-      `SELECT count(*)::text AS total FROM sigd_doc.resolucion r ${whereClause}`,
+      `SELECT count(*)::text AS total FROM sigd_doc.resolucion r ${joinScope} ${whereClause}`,
       totalParams,
     );
 
@@ -342,9 +506,25 @@ export function crearRouterResoluciones(pool: Pool): Router {
       throw new UnauthorizedError({ detail: 'Identificador de usuario inválido.' });
     }
 
-    const autorizacion = await obtenerAutorizacionCuenta(pool, identidad.idUsuario, identidad.contextoId);
+    const autorizacion = await obtenerAutorizacionCuenta(
+      pool,
+      identidad.idUsuario,
+      identidad.contextoId,
+      identidad.sesionId,
+      identidad.tokenVersion,
+    );
     if (!autorizacion) {
       throw new ForbiddenError({ detail: 'Cuenta institucional inactiva o no autorizada.' });
+    }
+    if (identidad.contextoId && autorizacion.contextoRevocado) {
+      throw new AppError({
+        status: 403,
+        code: 'CONTEXT_REVOKED',
+        message: 'El contexto activo ha sido revocado o no se encuentra vigente. Debe seleccionar un contexto vigente.',
+      });
+    }
+    if (autorizacion.requiereSeleccionContexto && !identidad.contextoId) {
+      throw new ForbiddenError({ detail: 'Debe seleccionar un contexto operativo vigente para consultar esta resolución.' });
     }
 
     const tieneLecturaGlobalODirector =
@@ -471,6 +651,22 @@ export function crearRouterResoluciones(pool: Pool): Router {
   });
   router.post('/proyectar', (req, res, next) => {
     proyectar(req, res).catch(next);
+  });
+  router.post('/:id/preparar-firma', async (req, res, next) => {
+    try {
+      const id = String(req.params.id ?? '').trim();
+      if (!z.string().uuid().safeParse(id).success) {
+        res.status(400).json({ code: 'VALIDATION_ERROR', detail: 'Identificador de resolución inválido.' });
+        return;
+      }
+      const proyecto = await servicio.obtenerProyectoPorId(id);
+      const actor = await autorizarOperadorResolucion(req, proyecto.expedienteId);
+      await exigirNoAutoActuacionSobreExpedientePropio(pool, actor.idUsuario, proyecto.expedienteId, 'preparar para firma resolución de');
+      const preparado = await prepararResolucionOficialParaFirma(pool, id, actor.idUsuario);
+      res.status(200).json({ ok: true, resolucionId: preparado.resolucionId, documentoId: preparado.documentoId, numeroResolucion: preparado.numeroResolucion, estado: preparado.estado, sha256: preparado.sha256, reutilizado: preparado.reutilizado });
+    } catch (error) {
+      next(error);
+    }
   });
   router.get('/proyectos/:id', (req, res, next) => {
     obtenerProyecto(req, res).catch(next);

@@ -31,15 +31,17 @@ function construirArbol(areas: AreaOrganica[]): NodoArbol[] {
 
 interface OrganigramaTreeViewProps {
   areas: AreaOrganica[];
+  onVerDetalle?: (area: AreaOrganica) => void;
 }
 
 interface RamasProps {
   nodos: NodoArbol[];
   expandidos: Set<string>;
   onAlternar: (ruta: string) => void;
+  onVerDetalle?: (area: AreaOrganica) => void;
 }
 
-function Ramas({ nodos, expandidos, onAlternar }: RamasProps) {
+function Ramas({ nodos, expandidos, onAlternar, onVerDetalle }: RamasProps) {
   return (
     <ul className="space-y-2">
       {nodos.map((nodo) => {
@@ -77,17 +79,46 @@ function Ramas({ nodos, expandidos, onAlternar }: RamasProps) {
                 {nodo.codigo}
               </span>
               <span className="text-sm font-semibold">{nodo.nombre}</span>
-              <span className="text-xs text-slate-500">{nodo.detalle}</span>
+              {nodo.programaCodigo && (
+                <span className="rounded bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-xs font-medium text-indigo-800">
+                  Programa: {nodo.programaCodigo} — {nodo.programaNombre}
+                </span>
+              )}
+              {nodo.responsables && nodo.responsables.length > 0 ? (
+                <span className="rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-xs font-medium text-emerald-800">
+                  {nodo.responsables.map((r) => `${r.nombreCompleto} (${r.cargo})`).join(", ")}
+                </span>
+              ) : (
+                <span className="rounded bg-amber-50 border border-amber-200 px-2 py-0.5 text-xs text-amber-800">
+                  Área sin responsable designado
+                </span>
+              )}
+              {(nodo.personalAsignadoCount ?? 0) > 0 && (
+                <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                  {nodo.personalAsignadoCount} asignado{nodo.personalAsignadoCount === 1 ? "" : "s"}
+                </span>
+              )}
 
-              <span
-                className={`ml-auto rounded-full px-2 py-0.5 text-xs font-semibold ${
-                  nodo.estado === "Activo"
-                    ? "bg-emerald-100 text-emerald-700"
-                    : "bg-slate-200 text-slate-700"
-                }`}
-              >
-                {nodo.estado}
-              </span>
+              <div className="ml-auto flex items-center gap-2">
+                {onVerDetalle && (
+                  <button
+                    type="button"
+                    onClick={() => onVerDetalle(nodo)}
+                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  >
+                    Ver detalle
+                  </button>
+                )}
+                <span
+                  className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                    nodo.estado === "Activo"
+                      ? "bg-emerald-100 text-emerald-700"
+                      : "bg-slate-200 text-slate-700"
+                  }`}
+                >
+                  {nodo.estado}
+                </span>
+              </div>
             </div>
 
             {tieneHijos && expandido && (
@@ -96,6 +127,7 @@ function Ramas({ nodos, expandidos, onAlternar }: RamasProps) {
                   nodos={nodo.children}
                   expandidos={expandidos}
                   onAlternar={onAlternar}
+                  onVerDetalle={onVerDetalle}
                 />
               </div>
             )}
@@ -106,7 +138,7 @@ function Ramas({ nodos, expandidos, onAlternar }: RamasProps) {
   );
 }
 
-export default function OrganigramaTreeView({ areas }: OrganigramaTreeViewProps) {
+export default function OrganigramaTreeView({ areas, onVerDetalle }: OrganigramaTreeViewProps) {
   const arbol = useMemo(() => construirArbol(areas), [areas]);
 
   const [expandidos, setExpandidos] = useState<Set<string>>(
@@ -136,5 +168,5 @@ export default function OrganigramaTreeView({ areas }: OrganigramaTreeViewProps)
     );
   }
 
-  return <Ramas nodos={arbol} expandidos={expandidos} onAlternar={alternarRuta} />;
+  return <Ramas nodos={arbol} expandidos={expandidos} onAlternar={alternarRuta} onVerDetalle={onVerDetalle} />;
 }

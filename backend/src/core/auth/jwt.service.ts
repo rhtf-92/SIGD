@@ -6,6 +6,8 @@ export interface ClaimsJwt {
   roles: string[];
   ctx?: string;
   rol?: string;
+  sid?: string;
+  tv?: number;
   iat: number;
   exp: number;
   typ: 'access';
@@ -16,6 +18,8 @@ export interface OpcionesFirma {
   roles?: string[];
   ctx?: string;
   rol?: string;
+  sid?: string;
+  tv?: number;
   expiraSegundos?: number;
   ahora?: number;
   secreto?: string;
@@ -55,6 +59,10 @@ export function firmarTokenAcceso(opciones: OpcionesFirma): string {
   };
   if (opciones.ctx) claims.ctx = opciones.ctx;
   if (opciones.rol) claims.rol = opciones.rol;
+  if (opciones.sid) claims.sid = opciones.sid;
+  if (typeof opciones.tv === 'number' && Number.isInteger(opciones.tv) && opciones.tv >= 1) {
+    claims.tv = opciones.tv;
+  }
 
   const encabezado = base64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const cuerpo = base64url(JSON.stringify(claims));
@@ -104,8 +112,26 @@ export function verificarTokenAcceso(token: string, opciones: { ahora?: number; 
     throw new UnauthorizedError({ detail: 'El token no corresponde a un token de acceso.' });
   }
 
+  if (
+    typeof claims.iat !== 'number' ||
+    !Number.isFinite(claims.iat) ||
+    claims.iat <= 0 ||
+    typeof claims.exp !== 'number' ||
+    !Number.isFinite(claims.exp) ||
+    claims.exp <= claims.iat
+  ) {
+    throw new UnauthorizedError({ detail: 'Reclamaciones temporales del token inválidas.' });
+  }
+
+  if (claims.sid !== undefined && typeof claims.sid !== 'string') {
+    throw new UnauthorizedError({ detail: 'Identificador de sesión del token inválido.' });
+  }
+  if (claims.tv !== undefined && (typeof claims.tv !== 'number' || !Number.isInteger(claims.tv) || claims.tv < 1)) {
+    throw new UnauthorizedError({ detail: 'Versión de token inválida.' });
+  }
+
   const ahora = Math.floor((opciones.ahora ?? Date.now()) / 1000);
-  if (typeof claims.exp !== 'number' || claims.exp <= ahora) {
+  if (claims.exp <= ahora) {
     throw new UnauthorizedError({ detail: 'El token de acceso ha expirado.' });
   }
 

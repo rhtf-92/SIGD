@@ -1,5 +1,7 @@
 import { useMemo, useState, useEffect } from "react";
 import AdminPageHeader from "../../components/administracion/AdminPageHeader";
+import MatrizCargosFacultadesPanel from "../../components/administracion/MatrizCargosFacultadesPanel";
+import AutoridadesDelegacionesPanel from "../../components/administracion/AutoridadesDelegacionesPanel";
 import { useRbacConfig, resolverModulo, resolverDescripcion } from "../../hooks/useRbacConfig";
 
 const MODULOS_ORDENADOS = [
@@ -21,6 +23,7 @@ export default function RolesPermisosPage() {
     permisosSeleccionados,
     alternarPermiso,
     guardarPermisos,
+    crearRol,
     descartarCambios,
     hayCambios,
     mensaje,
@@ -33,6 +36,54 @@ export default function RolesPermisosPage() {
 
   // Búsqueda reactiva de roles
   const [busquedaRol, setBusquedaRol] = useState<string>("");
+  const [pestanaRbac, setPestanaRbac] = useState<"ROLES" | "MATRIZ">("ROLES");
+  const [modalCrearRolAbierto, setModalCrearRolAbierto] = useState(false);
+  const [nuevoRolCodigo, setNuevoRolCodigo] = useState("");
+  const [nuevoRolNombre, setNuevoRolNombre] = useState("");
+  const [nuevoRolDescripcion, setNuevoRolDescripcion] = useState("");
+  const [nuevoRolPermisos, setNuevoRolPermisos] = useState<string[]>([]);
+  const [errorCrearRol, setErrorCrearRol] = useState("");
+
+  function abrirModalCrearRol() {
+    setNuevoRolCodigo("");
+    setNuevoRolNombre("");
+    setNuevoRolDescripcion("");
+    setNuevoRolPermisos([]);
+    setErrorCrearRol("");
+    setModalCrearRolAbierto(true);
+  }
+
+  function alternarPermisoNuevoRol(permisoId: string) {
+    setNuevoRolPermisos(prev =>
+      prev.includes(permisoId) ? prev.filter(id => id !== permisoId) : [...prev, permisoId]
+    );
+  }
+
+  async function manejarCrearRol(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setErrorCrearRol("");
+    const codigoLimpio = nuevoRolCodigo.trim().toUpperCase().replace(/\s+/g, "_");
+    const nombreLimpio = nuevoRolNombre.trim();
+    if (!/^[A-Z][A-Z0-9_]{2,29}$/.test(codigoLimpio)) {
+      setErrorCrearRol("El código debe iniciar con letra y usar solo MAYÚSCULAS, números o guion bajo (3 a 30 caracteres).");
+      return;
+    }
+    if (nombreLimpio.length < 3) {
+      setErrorCrearRol("Ingrese un nombre descriptivo de al menos 3 caracteres.");
+      return;
+    }
+    try {
+      await crearRol({
+        codigo: codigoLimpio,
+        nombre: nombreLimpio,
+        descripcion: nuevoRolDescripcion.trim() || undefined,
+        permisos: nuevoRolPermisos,
+      });
+      setModalCrearRolAbierto(false);
+    } catch (err) {
+      setErrorCrearRol(err instanceof Error ? err.message : "No se pudo crear el rol institucional.");
+    }
+  }
 
   // Estado interactivo de acordeones por módulo (anulaciones manuales)
   const [modulosAlternados, setModulosAlternados] = useState<Record<string, boolean>>({});
@@ -120,6 +171,38 @@ export default function RolesPermisosPage() {
       />
 
       <section className="mx-auto max-w-7xl px-4 sm:px-6 py-6">
+        <div className="mb-5 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setPestanaRbac("ROLES")}
+            className={`rounded-lg px-4 py-2 text-xs font-bold transition cursor-pointer ${
+              pestanaRbac === "ROLES"
+                ? "bg-blue-700 text-white shadow-xs"
+                : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+            }`}
+          >
+            Roles y Permisos Efectivos
+          </button>
+          <button
+            type="button"
+            onClick={() => setPestanaRbac("MATRIZ")}
+            className={`rounded-lg px-4 py-2 text-xs font-bold transition cursor-pointer ${
+              pestanaRbac === "MATRIZ"
+                ? "bg-blue-700 text-white shadow-xs"
+                : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+            }`}
+          >
+            Matriz Cargos, Facultades y Alcances (Propuesta vs Efectiva)
+          </button>
+        </div>
+
+        {pestanaRbac === "MATRIZ" ? (
+          <>
+            <MatrizCargosFacultadesPanel />
+            <AutoridadesDelegacionesPanel />
+          </>
+        ) : (
+        <>
         {cargando && (
           <div className="mb-4 rounded-lg bg-blue-50 p-4 text-blue-800 border border-blue-200 flex items-center gap-3">
             <svg className="animate-spin h-5 w-5 text-blue-700" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
@@ -179,14 +262,19 @@ export default function RolesPermisosPage() {
           
           {/* PANEL IZQUIERDO — CATÁLOGO DE ROLES INSTITUCIONALES (30%) */}
           <aside className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs flex flex-col h-full min-h-0">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 shrink-0">
               <div>
                 <h2 className="text-base font-bold text-slate-900">Roles del sistema</h2>
                 <p className="text-xs text-slate-500">{roles.length} perfiles institucionales</p>
               </div>
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
-                RBAC Oficial
-              </span>
+              <button
+                type="button"
+                onClick={abrirModalCrearRol}
+                disabled={guardando}
+                className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-2.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+              >
+                <span>+ Nuevo rol</span>
+              </button>
             </div>
 
             {/* Buscador de roles */}
@@ -590,7 +678,180 @@ export default function RolesPermisosPage() {
           )}
 
         </div>
+        </>
+        )}
       </section>
+
+      {modalCrearRolAbierto && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="crear-rol-title"
+        >
+          <section className="relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl flex flex-col">
+            <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-slate-200 bg-white px-6 py-4">
+              <div>
+                <span className="inline-flex items-center rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-blue-700 border border-blue-200">
+                  Catálogo RBAC Institucional
+                </span>
+                <h2 id="crear-rol-title" className="mt-1 text-lg font-bold text-slate-900">
+                  Crear nuevo rol institucional
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Defina el código, nombre y permisos exactos bajo principio de mínimo privilegio.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalCrearRolAbierto(false)}
+                disabled={guardando}
+                aria-label="Cerrar modal de creación de rol"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              >
+                <span className="text-xl font-bold leading-none">&times;</span>
+              </button>
+            </div>
+
+            <form onSubmit={e => void manejarCrearRol(e)} className="space-y-4 p-6">
+              {errorCrearRol && (
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700">
+                  {errorCrearRol}
+                </div>
+              )}
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="nuevo-rol-codigo" className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                    Código del rol *
+                  </label>
+                  <input
+                    id="nuevo-rol-codigo"
+                    type="text"
+                    required
+                    maxLength={30}
+                    value={nuevoRolCodigo}
+                    onChange={e => setNuevoRolCodigo(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_"))}
+                    placeholder="Ej. AUDITOR_REPORTES"
+                    disabled={guardando}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500">Solo MAYÚSCULAS, números y guion bajo (3–30 caracteres).</p>
+                </div>
+
+                <div>
+                  <label htmlFor="nuevo-rol-nombre" className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                    Nombre visible *
+                  </label>
+                  <input
+                    id="nuevo-rol-nombre"
+                    type="text"
+                    required
+                    maxLength={120}
+                    value={nuevoRolNombre}
+                    onChange={e => setNuevoRolNombre(e.target.value)}
+                    placeholder="Ej. Auditor de Reportes"
+                    disabled={guardando}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="nuevo-rol-descripcion" className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                  Descripción funcional
+                </label>
+                <textarea
+                  id="nuevo-rol-descripcion"
+                  rows={2}
+                  maxLength={500}
+                  value={nuevoRolDescripcion}
+                  onChange={e => setNuevoRolDescripcion(e.target.value)}
+                  placeholder="Describa el alcance y propósito institucional de este rol…"
+                  disabled={guardando}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Permisos iniciales ({nuevoRolPermisos.length} seleccionados)
+                  </span>
+                  {nuevoRolPermisos.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setNuevoRolPermisos([])}
+                      className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+                    >
+                      Limpiar selección
+                    </button>
+                  )}
+                </div>
+
+                <div className="max-h-60 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-200">
+                  {MODULOS_ORDENADOS.map(modulo => {
+                    const permsMod = (permisosPorModulo[modulo] ?? []).filter(
+                      p => p.codigo !== "IDENTIDAD_VINCULO_VALIDAR"
+                    );
+                    if (permsMod.length === 0) return null;
+                    return (
+                      <div key={modulo} className="p-3">
+                        <p className="text-xs font-bold text-slate-800 mb-2">{modulo}</p>
+                        <div className="grid gap-1.5 sm:grid-cols-2">
+                          {permsMod.map(p => {
+                            const marcado = nuevoRolPermisos.includes(p.id);
+                            return (
+                              <label
+                                key={p.id}
+                                className={`flex items-start gap-2 rounded-lg border p-2 text-xs cursor-pointer transition ${
+                                  marcado
+                                    ? "border-blue-400 bg-blue-50/60"
+                                    : "border-slate-200 bg-white hover:bg-slate-50"
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={marcado}
+                                  disabled={guardando}
+                                  onChange={() => alternarPermisoNuevoRol(p.id)}
+                                  className="mt-0.5 h-3.5 w-3.5 rounded text-blue-600"
+                                />
+                                <span className="min-w-0">
+                                  <span className="block font-semibold text-slate-900 leading-tight">{p.nombre}</span>
+                                  <span className="block font-mono text-[10px] text-slate-500">{p.codigo}</span>
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setModalCrearRolAbierto(false)}
+                  disabled={guardando}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardando}
+                  className="rounded-lg bg-blue-700 px-5 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                >
+                  {guardando ? "Creando rol…" : "Crear rol"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
     </main>
   );
 }

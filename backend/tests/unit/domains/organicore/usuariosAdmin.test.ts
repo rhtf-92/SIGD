@@ -97,7 +97,7 @@ describe('Altas y ediciones transaccionales (PostgreSQL simulado, sin conexiones
   expect(hash).toHaveBeenCalledWith(alta.passwordInicial);
   expect(p.query.mock.calls.filter(([sql])=>sql.startsWith('INSERT INTO')).map(([sql])=>sql.split('(')[0].trim())).toEqual([
    'INSERT INTO sigd_auth.persona','INSERT INTO sigd_auth.persona_natural','INSERT INTO sigd_auth.persona_documento_historial',
-   'INSERT INTO sigd_auth.cuenta_usuario','INSERT INTO sigd_org.asignacion_personal','INSERT INTO sigd_auth.usuario_institucion','INSERT INTO sigd_audit.bitacora_auditoria']);
+   'INSERT INTO sigd_auth.cuenta_usuario','INSERT INTO sigd_org.asignacion_personal','INSERT INTO sigd_auth.usuario_institucion','INSERT INTO sigd_org.usuario_rol','INSERT INTO sigd_audit.bitacora_auditoria']);
   expect(p.query.mock.calls.at(-1)?.[0]).toBe('COMMIT');expect(p.release).toHaveBeenCalledOnce();hash.mockRestore();
  });
  it('no confirma una edición hasta recuperar su DTO dentro de la transacción',async()=>{
@@ -171,5 +171,61 @@ describe('Altas y ediciones transaccionales (PostgreSQL simulado, sin conexiones
       invalidParams: [{ name: 'rolId', reason: expect.stringContaining('no corresponde al personal interno') }],
     });
     expect(p.query.mock.calls.at(-1)?.[0]).toBe('ROLLBACK');
+  });
+});
+
+describe('Regresión directorio administrativo: alcance explícito y separación identidad/rol', () => {
+  it.each(['PERSONAL_INSTITUCIONAL', 'TODOS', 'CIUDADANOS_EXTERNOS', 'CON_VINCULO_VALIDADO'] as const)(
+    'acepta el parámetro explícito alcance=%s en listarUsuariosQuerySchema',
+    (alcance) => {
+      expect(listarUsuariosQuerySchema.parse({ alcance })).toMatchObject({ alcance, pagina: 1, limite: 20 });
+    },
+  );
+
+  it('rechaza valores desconocidos de alcance', () => {
+    expect(listarUsuariosQuerySchema.safeParse({ alcance: 'PUBLICO' }).success).toBe(false);
+  });
+
+  it('alcance=TODOS elimina el filtro restrictivo de personal interno manteniendo ámbito institucional antes de paginar', async () => {
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes('AS catalogos')) return { rows: [{ catalogos }] };
+      if (sql.includes('COUNT(*)::int AS total')) return { rows: [{ total: 34 }] };
+      return { rows: [usuario] };
+    });
+    const svc = crearUsuariosAdminService({ query } as unknown as Pool);
+    const res = await svc.listarUsuarios({ alcance: 'TODOS', busqueda: '00000971', pagina: 1, limite: 20 });
+    expect(res.paginacion).toEqual({ pagina: 1, limite: 20, total: 34, totalPaginas: 2 });
+    const dataSql = String(query.mock.calls[0][0]);
+    const countSql = String(query.mock.calls[1][0]);
+    expect(dataSql).toContain('sigd_auth.usuario_institucion');
+    expect(dataSql).not.toContain("NOT IN ('CIUDADANO', 'ESTUDIANTE')");
+    expect(countSql).toContain('sigd_auth.usuario_institucion');
+    expect(countSql).not.toContain("NOT IN ('CIUDADANO', 'ESTUDIANTE')");
+  });
+
+  it('alcance=CIUDADANOS_EXTERNOS excluye personal interno Y también cuentas con vínculo validado vigente (no usa rol CIUDADANO como único criterio)', async () => {
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes('AS catalogos')) return { rows: [{ catalogos }] };
+      if (sql.includes('COUNT(*)::int AS total')) return { rows: [{ total: 12 }] };
+      return { rows: [] };
+    });
+    const svc = crearUsuariosAdminService({ query } as unknown as Pool);
+    await svc.listarUsuarios({ alcance: 'CIUDADANOS_EXTERNOS', pagina: 1, limite: 20 });
+    const dataSql = String(query.mock.calls[0][0]);
+    expect(dataSql).toContain('NOT EXISTS (SELECT 1 FROM sigd_auth.vinculo_institucional v');
+    expect(dataSql).toContain("v.estado = 'ACTIVO'");
+  });
+
+  it('alcance=CON_VINCULO_VALIDADO exige vínculo institucional ACTIVO y vigente', async () => {
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes('AS catalogos')) return { rows: [{ catalogos }] };
+      if (sql.includes('COUNT(*)::int AS total')) return { rows: [{ total: 3 }] };
+      return { rows: [] };
+    });
+    const svc = crearUsuariosAdminService({ query } as unknown as Pool);
+    await svc.listarUsuarios({ alcance: 'CON_VINCULO_VALIDADO', pagina: 1, limite: 20 });
+    const dataSql = String(query.mock.calls[0][0]);
+    expect(dataSql).toContain('EXISTS (SELECT 1 FROM sigd_auth.vinculo_institucional v');
+    expect(dataSql).not.toContain('NOT EXISTS (SELECT 1 FROM sigd_auth.vinculo_institucional v');
   });
 });

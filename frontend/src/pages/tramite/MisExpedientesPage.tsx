@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { apiClient } from '../../api/client';
 import { useAuthStore } from '../../stores/authStore';
 import { registrarSubsanacionEstudiante } from '../../api/evaluadoresApi';
@@ -13,6 +13,78 @@ interface ExpedienteVinculado {
   foliosTotales: number;
   procedimientoNombre?: string;
   origenVinculacion?: string;
+  categoriaBandeja: 'EN_PROCESO' | 'FINALIZADO';
+  resultadoTipo: 'FAVORABLE' | 'DESFAVORABLE' | 'SIN_CONFIRMAR' | 'EN_TRAMITE';
+}
+
+const ESTADOS_DESFAVORABLES = new Set([
+  'RECHAZADO',
+  'DENEGADO',
+  'IMPROCEDENTE',
+  'INADMISIBLE',
+  'DESAPROBADO',
+  'INFUNDADO',
+  'ANULADO',
+  'ABANDONO',
+  'DESISTIDO',
+  'CANCELADO',
+]);
+
+const ESTADOS_DECISION_FAVORABLE = new Set([
+  'APROBADO',
+  'PROCEDENTE',
+  'CONCEDIDO',
+  'OTORGADO',
+  'FUNDADO',
+  'FAVORABLE',
+]);
+
+const ESTADOS_CIERRE_NEUTRO = new Set([
+  'ARCHIVADO',
+  'CERRADO',
+  'FINALIZADO',
+  'ATENDIDO',
+  'RESUELTO',
+  'CONCLUIDO',
+  'ENTREGADO',
+  'NOTIFICADO_FINAL',
+]);
+
+function formatearFechaSegura(valor?: string | null): string {
+  if (!valor) return 'Fecha no disponible';
+  const fecha = new Date(valor);
+  if (Number.isNaN(fecha.getTime())) return 'Fecha no disponible';
+  return fecha.toLocaleDateString('es-PE');
+}
+
+function clasificarExpedienteCiudadano(
+  estadoRaw: string,
+  categoriaBackend?: string,
+  resultadoBackend?: string,
+): {
+  categoriaBandeja: 'EN_PROCESO' | 'FINALIZADO';
+  resultadoTipo: 'FAVORABLE' | 'DESFAVORABLE' | 'SIN_CONFIRMAR' | 'EN_TRAMITE';
+} {
+  if (
+    (categoriaBackend === 'EN_PROCESO' || categoriaBackend === 'FINALIZADO') &&
+    (resultadoBackend === 'FAVORABLE' ||
+      resultadoBackend === 'DESFAVORABLE' ||
+      resultadoBackend === 'SIN_CONFIRMAR' ||
+      resultadoBackend === 'EN_TRAMITE')
+  ) {
+    return { categoriaBandeja: categoriaBackend, resultadoTipo: resultadoBackend };
+  }
+  const estado = (estadoRaw || '').trim().toUpperCase();
+  if (ESTADOS_DESFAVORABLES.has(estado)) {
+    return { categoriaBandeja: 'FINALIZADO', resultadoTipo: 'DESFAVORABLE' };
+  }
+  if (ESTADOS_DECISION_FAVORABLE.has(estado)) {
+    return { categoriaBandeja: 'FINALIZADO', resultadoTipo: 'FAVORABLE' };
+  }
+  if (ESTADOS_CIERRE_NEUTRO.has(estado)) {
+    return { categoriaBandeja: 'FINALIZADO', resultadoTipo: 'SIN_CONFIRMAR' };
+  }
+  return { categoriaBandeja: 'EN_PROCESO', resultadoTipo: 'EN_TRAMITE' };
 }
 
 interface SolicitudVinculacion {
@@ -28,8 +100,10 @@ interface SolicitudVinculacion {
 }
 
 export default function MisExpedientesPage() {
+  const navigate = useNavigate();
   const { usuario } = useAuthStore();
   const [expedientes, setExpedientes] = useState<ExpedienteVinculado[]>([]);
+  const [pestanaBandeja, setPestanaBandeja] = useState<'EN_PROCESO' | 'FINALIZADO'>('EN_PROCESO');
   const [solicitudes, setSolicitudes] = useState<SolicitudVinculacion[]>([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -63,18 +137,37 @@ export default function MisExpedientesPage() {
       const rawExp = resExpedientes.data;
       const itemsExp: any[] = Array.isArray(rawExp) ? rawExp : (rawExp?.items ?? []);
       setExpedientes(
-        itemsExp.map((x: any) => ({
-          id: x.id || x.expedienteId || x.expediente_id || x.cut,
-          cut: x.cut || x.codigoExpediente,
-          asunto: x.asunto || 'Solicitud de Trámite',
-          procedimientoNombre: x.procedimientoNombre || x.procedimiento || 'Certificado de Inglés',
-          foliosTotales: x.foliosTotales ?? x.folios_totales ?? 1,
-          estado: x.estado || 'REGISTRADO',
-          fechaIngreso: x.fechaIngreso || x.fecha_ingreso || x.fecha_radicacion || new Date().toISOString(),
-        }))
+        itemsExp.map((x: any) => {
+          const estado = x.estado || 'REGISTRADO';
+          const clasif = clasificarExpedienteCiudadano(estado, x.categoriaBandeja, x.resultadoTipo);
+          return {
+            id: x.id || x.expedienteId || x.expediente_id || x.cut,
+            cut: x.cut || x.codigoExpediente,
+            asunto: x.asunto || 'Solicitud de Trámite',
+            procedimientoNombre: x.procedimientoNombre || x.procedimiento || 'Procedimiento Institucional',
+            foliosTotales: x.foliosTotales ?? x.folios_totales ?? 1,
+            estado,
+            fechaIngreso: x.fechaIngreso || x.fecha_ingreso || x.fecha_radicacion || new Date().toISOString(),
+            categoriaBandeja: clasif.categoriaBandeja,
+            resultadoTipo: clasif.resultadoTipo,
+          };
+        })
       );
       const rawSol = resSolicitudes.data;
-      setSolicitudes(Array.isArray(rawSol) ? rawSol : (rawSol?.items ?? []));
+      const itemsSol: any[] = Array.isArray(rawSol) ? rawSol : (rawSol?.items ?? []);
+      setSolicitudes(
+        itemsSol.map((s: any) => ({
+          id: s.id || s.id_vinculacion,
+          expedienteId: s.expedienteId || s.expediente_id || '',
+          cut: s.cut || s.codigo_expediente || '—',
+          asuntoExpediente: s.asuntoExpediente || s.asunto_expediente || '—',
+          estado: s.estado || 'PENDIENTE',
+          motivoSolicitud: s.motivoSolicitud ?? s.motivo_solicitud ?? null,
+          observacionResolucion: s.observacionResolucion ?? s.motivo_resolucion ?? null,
+          fechaSolicitud: s.fechaSolicitud ?? s.fecha_solicitud ?? '',
+          fechaResolucion: s.fechaResolucion ?? s.fecha_resolucion ?? null,
+        })),
+      );
     } catch (err: any) {
       setError(
         err.response?.data?.problemDetails?.detail ||
@@ -174,6 +267,11 @@ export default function MisExpedientesPage() {
     }
   };
 
+  const expedientesEnProceso = expedientes.filter((e) => e.categoriaBandeja === 'EN_PROCESO');
+  const expedientesFinalizados = expedientes.filter((e) => e.categoriaBandeja === 'FINALIZADO');
+  const expedientesVisibles =
+    pestanaBandeja === 'EN_PROCESO' ? expedientesEnProceso : expedientesFinalizados;
+
   return (
     <main className="min-h-screen bg-slate-100 text-slate-900">
       {/* Cabecera institucional */}
@@ -197,7 +295,13 @@ export default function MisExpedientesPage() {
               </p>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <Link
+                to="/tesoreria"
+                className="inline-flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100"
+              >
+                Mis pagos y recibos
+              </Link>
               <button
                 type="button"
                 onClick={() => {
@@ -243,16 +347,44 @@ export default function MisExpedientesPage() {
           </div>
         )}
 
-        {/* Sección 1: Expedientes Oficiales Vinculados */}
+        {/* Sección 1: Expedientes Oficiales Vinculados (separados en En Proceso vs Finalizados) */}
         <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3">
             <div>
               <h2 className="text-lg font-black text-slate-900">
-                Expedientes Vinculados ({expedientes.length})
+                Mis Trámites y Expedientes ({expedientes.length})
               </h2>
               <p className="text-xs text-slate-500">
-                Expedientes activos o concluidos formalmente asociados a {usuario?.nombreCompleto || 'su cuenta'}
+                Bandeja ciudadana propia de {usuario?.nombreCompleto || 'su cuenta'} — independiente de la Casilla Electrónica institucional; las comunicaciones externas se envían por correo electrónico.
               </p>
+            </div>
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1" role="tablist" aria-label="Estado de mis trámites">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={pestanaBandeja === 'EN_PROCESO'}
+                onClick={() => setPestanaBandeja('EN_PROCESO')}
+                className={`rounded-md px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  pestanaBandeja === 'EN_PROCESO'
+                    ? 'bg-white text-[#004D9E] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                En proceso ({expedientesEnProceso.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={pestanaBandeja === 'FINALIZADO'}
+                onClick={() => setPestanaBandeja('FINALIZADO')}
+                className={`rounded-md px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  pestanaBandeja === 'FINALIZADO'
+                    ? 'bg-white text-[#004D9E] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Finalizados ({expedientesFinalizados.length})
+              </button>
             </div>
           </div>
 
@@ -260,11 +392,17 @@ export default function MisExpedientesPage() {
             <p role="status" className="py-8 text-center text-xs text-slate-500 italic">
               Consultando expedientes vinculados…
             </p>
-          ) : expedientes.length === 0 ? (
+          ) : expedientesVisibles.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-xs text-slate-500">
-              <p className="font-bold text-slate-700">No tiene expedientes vinculados en este momento</p>
+              <p className="font-bold text-slate-700">
+                {pestanaBandeja === 'EN_PROCESO'
+                  ? 'No tiene trámites en proceso en este momento'
+                  : 'No registra trámites finalizados todavía'}
+              </p>
               <p className="mt-1">
-                Si radicó un trámite digital previo sin cuenta, puede solicitar su vinculación utilizando el botón superior.
+                {pestanaBandeja === 'EN_PROCESO'
+                  ? 'Si radicó un trámite digital previo sin cuenta, puede solicitar su vinculación utilizando el botón superior.'
+                  : 'Aquí se conservarán todos sus trámites concluidos, tanto favorables como desfavorables, con acceso a sus documentos y resultados autorizados.'}
               </p>
             </div>
           ) : (
@@ -276,16 +414,28 @@ export default function MisExpedientesPage() {
                     <th className="py-2.5 px-3">Asunto / Petitorio</th>
                     <th className="py-2.5 px-3">Procedimiento</th>
                     <th className="py-2.5 px-3 text-center">Folios</th>
-                    <th className="py-2.5 px-3 text-center">Estado</th>
+                    <th className="py-2.5 px-3 text-center">Estado / Resultado</th>
                     <th className="py-2.5 px-3 text-center">Fecha Ingreso</th>
                     <th className="py-2.5 px-3 text-center">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {expedientes.map((exp) => (
-                    <tr key={exp.id} className="hover:bg-slate-50 transition-colors">
+                  {expedientesVisibles.map((exp) => (
+                    <tr
+                      key={exp.id}
+                      onClick={(e) => {
+                        if ((e.target as HTMLElement).closest('button, a')) return;
+                        navigate(`/consulta/${encodeURIComponent(exp.cut)}#seguimiento`);
+                      }}
+                      className="hover:bg-blue-50/60 cursor-pointer transition-colors"
+                    >
                       <td className="py-3 px-3 font-mono font-bold text-blue-900">
-                        {exp.cut}
+                        <Link
+                          to={`/consulta/${encodeURIComponent(exp.cut)}#seguimiento`}
+                          className="hover:underline text-[#006EC7] font-bold"
+                        >
+                          {exp.cut}
+                        </Link>
                       </td>
                       <td className="py-3 px-3">
                         <div className="font-medium text-slate-900 max-w-xs truncate">
@@ -299,19 +449,40 @@ export default function MisExpedientesPage() {
                         {exp.foliosTotales}
                       </td>
                       <td className="py-3 px-3 text-center">
-                        <span
-                          className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                            exp.estado === 'OBSERVADO'
-                              ? 'bg-amber-100 text-amber-800'
-                              : exp.estado === 'SUBSANADO'
-                              ? 'bg-indigo-100 text-indigo-800'
-                              : exp.estado === 'ATENDIDO'
-                              ? 'bg-teal-100 text-teal-800'
-                              : 'bg-blue-100 text-blue-800'
-                          }`}
-                        >
-                          {exp.estado}
-                        </span>
+                        <div className="inline-flex flex-col items-center gap-1">
+                          <span
+                            className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                              exp.resultadoTipo === 'DESFAVORABLE'
+                                ? 'bg-rose-100 text-rose-800'
+                                : exp.resultadoTipo === 'FAVORABLE'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : exp.estado === 'OBSERVADO'
+                                ? 'bg-amber-100 text-amber-800'
+                                : exp.estado === 'SUBSANADO'
+                                ? 'bg-indigo-100 text-indigo-800'
+                                : 'bg-blue-100 text-blue-800'
+                            }`}
+                          >
+                            {exp.estado}
+                          </span>
+                          {exp.categoriaBandeja === 'FINALIZADO' && (
+                            <span
+                              className={`text-[10px] font-semibold ${
+                                exp.resultadoTipo === 'DESFAVORABLE'
+                                  ? 'text-rose-700'
+                                  : exp.resultadoTipo === 'FAVORABLE'
+                                  ? 'text-emerald-700'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              {exp.resultadoTipo === 'DESFAVORABLE'
+                                ? 'Resultado desfavorable'
+                                : exp.resultadoTipo === 'FAVORABLE'
+                                ? 'Resultado favorable'
+                                : 'Resultado sin confirmar'}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-3 text-center text-slate-500 font-mono text-[11px]">
                         {new Date(exp.fechaIngreso).toLocaleDateString('es-PE')}
@@ -327,10 +498,10 @@ export default function MisExpedientesPage() {
                           </button>
                         )}
                         <Link
-                          to={`/consulta/${exp.cut}`}
+                          to={`/consulta/${encodeURIComponent(exp.cut)}#seguimiento`}
                           className="inline-flex items-center gap-1 font-bold text-[#006EC7] hover:underline"
                         >
-                          <span>Ver Trazabilidad</span>
+                          <span>{exp.categoriaBandeja === 'FINALIZADO' ? 'Ver resultado y descargar' : 'Ver seguimiento'}</span>
                           <span>→</span>
                         </Link>
                       </td>
@@ -403,7 +574,7 @@ export default function MisExpedientesPage() {
                         {sol.observacionResolucion || (sol.estado === 'PENDIENTE' ? 'En evaluación por Mesa de Partes' : '—')}
                       </td>
                       <td className="py-2.5 px-3 text-center text-slate-500 font-mono text-[11px]">
-                        {new Date(sol.fechaSolicitud).toLocaleDateString('es-PE')}
+                        {formatearFechaSegura(sol.fechaSolicitud)}
                       </td>
                     </tr>
                   ))}

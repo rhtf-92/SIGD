@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>SigdSigner.Core</AssemblyName>
+    <RootNamespace>SigdSigner.Core</RootNamespace>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\insignia_suiza.png" LogicalName="SigdSigner.Core.Assets.insignia_suiza.png" />
+    <EmbeddedResource Include="Assets\escudo_nacional_peru.png" LogicalName="SigdSigner.Core.Assets.escudo_nacional_peru.png" />
+  </ItemGroup>
+</Project>

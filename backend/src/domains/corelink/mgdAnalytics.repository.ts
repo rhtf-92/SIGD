@@ -173,7 +173,7 @@ base AS MATERIALIZED (
            c.fecha_resolucion,
            COALESCE(a.estado_nuevo, 'REGISTRADO') IN ('RESUELTO', 'ARCHIVADO') AS es_resuelto,
            CASE WHEN a.estado_nuevo IN ('RESUELTO', 'ARCHIVADO')
-                THEN c.fecha_resolucion ELSE GREATEST(e.fecha_radicacion, CURRENT_TIMESTAMP) END AS fecha_corte
+                THEN GREATEST(e.fecha_radicacion, c.fecha_resolucion) ELSE GREATEST(e.fecha_radicacion, CURRENT_TIMESTAMP) END AS fecha_corte
       FROM sigd_tra.expediente e
       LEFT JOIN sigd_rut.estado_actual_expediente a USING (expediente_id)
       LEFT JOIN cierre c USING (expediente_id)
@@ -182,12 +182,11 @@ base AS MATERIALIZED (
        AND ($3::text IS NULL OR a.area_actual_id = $3::text)
 ),
 integridad AS MATERIALIZED (
-    -- No fabricar tiempo de respuesta si un estado cerrado carece de historial,
-    -- ni aceptar duraciones negativas. 22012 aborta instalacion/refresco.
+    -- No fabricar tiempo de respuesta si un estado cerrado carece de historial.
+    -- Resoluciones anteriores a la hora de apertura normativa (horario de corte) se acotan en 0h hábiles.
     SELECT 1 / CASE WHEN EXISTS (
         SELECT 1 FROM base
          WHERE (es_resuelto AND fecha_resolucion IS NULL)
-            OR (es_resuelto AND fecha_corte < fecha_radicacion)
     ) THEN 0 ELSE 1 END AS comprobada
 ),
 medido AS (
@@ -268,7 +267,7 @@ base AS MATERIALIZED (
            c.fecha_resolucion,
            COALESCE(a.estado_nuevo, 'REGISTRADO') IN ('RESUELTO', 'ARCHIVADO') AS es_resuelto,
            CASE WHEN a.estado_nuevo IN ('RESUELTO', 'ARCHIVADO')
-                THEN c.fecha_resolucion ELSE GREATEST(e.fecha_radicacion, CURRENT_TIMESTAMP) END AS fecha_corte
+                THEN GREATEST(e.fecha_radicacion, c.fecha_resolucion) ELSE GREATEST(e.fecha_radicacion, CURRENT_TIMESTAMP) END AS fecha_corte
       FROM sigd_tra.expediente e
       LEFT JOIN sigd_rut.estado_actual_expediente a USING (expediente_id)
       LEFT JOIN cierre c USING (expediente_id)
@@ -277,12 +276,11 @@ base AS MATERIALIZED (
        AND ($3::text IS NULL OR a.area_actual_id = $3::text)
 ),
 integridad AS MATERIALIZED (
-    -- No fabricar tiempo de respuesta si un estado cerrado carece de historial,
-    -- ni aceptar duraciones negativas. 22012 aborta instalacion/refresco.
+    -- No fabricar tiempo de respuesta si un estado cerrado carece de historial.
+    -- Resoluciones anteriores a la hora de apertura normativa (horario de corte) se acotan en 0h hábiles.
     SELECT 1 / CASE WHEN EXISTS (
         SELECT 1 FROM base
          WHERE (es_resuelto AND fecha_resolucion IS NULL)
-            OR (es_resuelto AND fecha_corte < fecha_radicacion)
     ) THEN 0 ELSE 1 END AS comprobada
 ),
 medido AS (

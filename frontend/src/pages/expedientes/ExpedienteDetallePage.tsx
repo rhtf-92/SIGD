@@ -1,10 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertCircle,
+  Archive,
+  ArrowLeft,
+  ArrowRight,
+  Ban,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  FileBadge2,
+  FileCheck2,
+  FilePlus2,
+  Layers,
+  MoreHorizontal,
+  Paperclip,
+  Scissors,
+  UserCheck,
+} from "lucide-react";
 import { adaptarErrorAccion } from "../../utils/expedienteActions";
 
 import ExpedienteTimeline from "../../components/expedientes/ExpedienteTimeline";
 import ExpedienteClasificacion from "../../components/expedientes/ExpedienteClasificacion";
+import SeccionDesplegableExpediente from "../../components/expedientes/SeccionDesplegableExpediente";
 import { ChecklistTupa } from "../../components/expedientes/ChecklistTupa";
 import ExpedienteVersiones from "../../components/expedientes/ExpedienteVersiones";
 import ExpedienteMetadatos from "../../components/expedientes/ExpedienteMetadatos";
@@ -21,8 +40,11 @@ import { RecepcionFormalModal } from "../../components/expedientes/RecepcionForm
 import { RechazoExpedienteModal } from "../../components/expedientes/RechazoExpedienteModal";
 import { DespachoResolutivoSeccion } from "../../components/expedientes/DespachoResolutivoSeccion";
 import { CertificadoInglesPanel } from "../../components/expedientes/CertificadoInglesPanel";
+import { DisponibilidadExpedientePanel } from "../../components/expedientes/DisponibilidadExpedientePanel";
+import { CentroIdiomasOperativoPanel } from "../../components/expedientes/CentroIdiomasOperativoPanel";
 import { CertificadoEstudiosPanel } from "../../components/expedientes/CertificadoEstudiosPanel";
 import { AnotacionesInternasSeccion } from "../../components/expedientes/AnotacionesInternasSeccion";
+import { DocumentosActuacionesExpedientePanel } from "../../components/docucore/DocumentosActuacionesExpedientePanel";
 import { elevarExpedienteAFirma } from "../../api/expedienteActions";
 import { obtenerEvaluadorActivo, listarHistorialEvaluadores } from "../../api/evaluadoresApi";
 
@@ -33,8 +55,9 @@ import { useTablasMaestras } from "../../hooks/useTablasMaestras";
 import { crearServicioExpedienteActions } from "../../api/expedienteActions";
 import { useAuthStore } from "../../stores/authStore";
 import { apiClient } from "../../api/client";
+import { descargarDocumentoSeguro } from "../../services/descargaDocumentoService";
 import { ApiHttpError } from "../../types/api";
-import type { ClasificacionCCD, ExpedienteDetalleRutaDoc, ExpedienteSGD, VersionDocumento, ItemAcumulacion, ItemDesglose } from "../../types/expediente";
+import { ETIQUETAS_ESTADO_FLUJO, type ClasificacionCCD, type ExpedienteDetalleRutaDoc, type ExpedienteSGD, type VersionDocumento, type ItemAcumulacion, type ItemDesglose } from "../../types/expediente";
 import type { EstadoRecurso } from "../../types/ccdArchivistica";
 import type { UnidadDestino } from "../../types/expedienteActions";
 
@@ -61,6 +84,23 @@ export function esOrigenValidoDescarga(urlStr: string): boolean {
 
     // 2. Si el origen coincide exactamente con la lista cerrada y explícita de almacenamiento autorizado
     if (ORIGENES_STORAGE_CONFIABLES.has(destino.origin.toLowerCase())) {
+      return true;
+    }
+
+    // 3. Almacenamiento S3 persistente compatible con Supabase Storage (HTTPS) o origen explícito de entorno
+    const hostLower = destino.hostname.toLowerCase();
+    if (
+      destino.protocol === "https:" &&
+      (
+        ((hostLower.endsWith(".storage.supabase.co") || hostLower.endsWith(".supabase.co")) &&
+          destino.pathname.startsWith("/storage/v1/")) ||
+        hostLower.endsWith(".r2.cloudflarestorage.com")
+      )
+    ) {
+      return true;
+    }
+    const origenPublicoStorage = (import.meta.env.VITE_STORAGE_PUBLIC_ORIGIN ?? "").trim().toLowerCase().replace(/\/+$/, "");
+    if (origenPublicoStorage && destino.origin.toLowerCase() === origenPublicoStorage) {
       return true;
     }
 
@@ -95,6 +135,7 @@ export function VisorPdfExpediente({
   const [zoom, setZoom] = useState<number | "fit" | "width">("width");
   const [expandido, setExpandido] = useState(false);
   const [descargando, setDescargando] = useState(false);
+  const [errorDescarga, setErrorDescarga] = useState<string | null>(null);
   const indiceActual = seleccionado < pdfs.length ? seleccionado : 0;
   const documento = pdfs[indiceActual] ?? pdfs[0];
   const esResolucion = Boolean(
@@ -107,6 +148,10 @@ export function VisorPdfExpediente({
   const [recurso, setRecurso] = useState<{ estado: "inactivo" | "cargando" | "error" | "listo"; url?: string; mensaje?: string }>({
     estado: abiertoInicial ? "cargando" : "inactivo",
   });
+
+  useEffect(() => {
+    setErrorDescarga(null);
+  }, [documento?.idDocumento]);
 
   useEffect(() => {
     if (!documento || !abierto) return;
@@ -129,10 +174,10 @@ export function VisorPdfExpediente({
         const archivo = await fetch(url, { referrerPolicy: "no-referrer" });
         if (!archivo.ok) {
           if (archivo.status === 403) {
-            throw new Error("El enlace de descarga ha expirado o no es válido. Reintente para generar uno nuevo.");
+            throw new Error("El enlace temporal de descarga ha expirado o fue rechazado por el almacenamiento. Reintente para generar uno nuevo.");
           }
           if (archivo.status === 404) {
-            throw new Error("El archivo digital no fue encontrado en el repositorio de almacenamiento.");
+            throw new Error("El archivo digital no se encuentra disponible en el almacenamiento institucional.");
           }
           if (archivo.status === 503) {
             throw new Error("El servicio de almacenamiento no se encuentra disponible temporalmente.");
@@ -154,7 +199,7 @@ export function VisorPdfExpediente({
           if (err.status === 403) {
             msg = err.problemDetails?.detail || "No cuenta con autorización para visualizar este documento.";
           } else if (err.status === 404) {
-            msg = err.problemDetails?.detail || "Documento no encontrado en el sistema.";
+            msg = err.problemDetails?.detail || "Documento no encontrado o no disponible en el almacenamiento institucional.";
           } else if (err.status === 503) {
             msg = err.problemDetails?.detail || "El servicio de almacenamiento no está disponible temporalmente.";
           } else {
@@ -180,6 +225,7 @@ export function VisorPdfExpediente({
     e.preventDefault();
     if (descargando || !documento) return;
     setDescargando(true);
+    setErrorDescarga(null);
     try {
       const respuesta = await apiClient.get<{ downloadUrl: string }>(
         `/api/v1/storage/documentos/${documento.idDocumento}/download`,
@@ -192,11 +238,29 @@ export function VisorPdfExpediente({
       if (!url || typeof url !== "string" || !esOrigenValidoDescarga(url)) {
         throw new Error("Origen de descarga no autorizado.");
       }
-      const archivo = await fetch(url, { referrerPolicy: "no-referrer" });
+      let archivo: Response;
+      try {
+        archivo = await fetch(url, { referrerPolicy: "no-referrer" });
+      } catch {
+        throw new Error("No se pudo conectar con el servicio de almacenamiento institucional.");
+      }
       if (!archivo.ok) {
+        if (archivo.status === 403) {
+          throw new Error("El enlace temporal de descarga ha expirado o fue rechazado por el almacenamiento. Reintente para generar uno nuevo.");
+        }
+        if (archivo.status === 404) {
+          throw new Error("El archivo digital no se encuentra disponible en el almacenamiento institucional.");
+        }
+        if (archivo.status === 503) {
+          throw new Error("El servicio de almacenamiento no se encuentra disponible temporalmente.");
+        }
         throw new Error(`Error al recuperar el archivo (${archivo.status}).`);
       }
       const pdf = await archivo.blob();
+      const cabecera = await pdf.slice(0, 5).text();
+      if (cabecera !== "%PDF-") {
+        throw new Error("El archivo obtenido no corresponde a un documento PDF íntegro.");
+      }
       const tempUrl = URL.createObjectURL(new Blob([pdf], { type: "application/pdf" }));
       const enlace = document.createElement("a");
       enlace.href = tempUrl;
@@ -206,7 +270,21 @@ export function VisorPdfExpediente({
       document.body.removeChild(enlace);
       setTimeout(() => URL.revokeObjectURL(tempUrl), 1000);
     } catch (err: unknown) {
-      console.error("Error al descargar documento:", err);
+      let msg = "No se pudo descargar el documento PDF.";
+      if (err instanceof ApiHttpError) {
+        if (err.status === 403) {
+          msg = err.problemDetails?.detail || "No cuenta con autorización para descargar este documento.";
+        } else if (err.status === 404) {
+          msg = err.problemDetails?.detail || "Documento no encontrado o no disponible en el almacenamiento institucional.";
+        } else if (err.status === 503) {
+          msg = err.problemDetails?.detail || "El servicio de almacenamiento institucional no se encuentra disponible temporalmente.";
+        } else {
+          msg = err.problemDetails?.detail || err.message;
+        }
+      } else if (err instanceof Error && err.message) {
+        msg = err.message;
+      }
+      setErrorDescarga(msg);
     } finally {
       setDescargando(false);
     }
@@ -409,12 +487,11 @@ export function VisorPdfExpediente({
                   {expandido ? "Restaurar" : "Ampliar"}
                 </button>
 
-                {/* Enlace para abrir en nueva pestaña */}
+                {/* Enlace para abrir en nueva pestaña (sin noopener en blob: para que Chrome/Edge permita abrir el PDF) */}
                 {recurso.estado === "listo" && recurso.url && (
                   <a
                     href={recurso.url}
                     target="_blank"
-                    rel="noopener noreferrer"
                     title="Abrir PDF en pestaña independiente"
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-xs transition"
                   >
@@ -432,8 +509,6 @@ export function VisorPdfExpediente({
               href={recurso.estado === "listo" && recurso.url ? recurso.url : "#"}
               download={documento.nombre}
               onClick={handleDescargar}
-              target={recurso.estado === "listo" && recurso.url ? "_blank" : undefined}
-              rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-xs transition cursor-pointer"
             >
               <svg className="h-3.5 w-3.5 text-blue-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -450,6 +525,12 @@ export function VisorPdfExpediente({
           </div>
         </div>
       </div>
+
+      {errorDescarga && (
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
+          {errorDescarga}
+        </div>
+      )}
 
       {/* Estados del Visor (visibles exclusivamente si el visor está abierto) */}
       {abierto && recurso.estado === "cargando" && (
@@ -556,11 +637,6 @@ export function SeccionClasificacionCCD({
   const [solicitarCatalogo, setSolicitarCatalogo] = useState(consultarAlMontar);
   const { data: ccdData, isLoading, error: ccdError, refetch } = useClasificadorCcd(solicitarCatalogo);
 
-  // 1. Si el expediente ya cuenta con clasificación formal asignada
-  if (clasificacionAsignada) {
-    return <ExpedienteClasificacion clasificacion={clasificacionAsignada} />;
-  }
-
   const estadoNombre =
     "estadoActual" in expediente
       ? expediente.estadoActual
@@ -568,13 +644,46 @@ export function SeccionClasificacionCCD({
       ? expediente.estadoFlujo
       : "inicial");
 
+  const iconoCcd = (
+    <svg className="h-5 w-5 text-[#006EC7]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" />
+    </svg>
+  );
+
+  // 1. Si el expediente ya cuenta con clasificación formal asignada
+  if (clasificacionAsignada) {
+    const codigoCcd = clasificacionAsignada.codigoSubserie ?? clasificacionAsignada.codigoSerie;
+    return (
+      <SeccionDesplegableExpediente
+        titulo="Clasificación Documental - CCD"
+        tituloId="ccd-titulo"
+        icono={iconoCcd}
+        resumenEstado={
+          <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+            Clasificado · <span className="font-mono">{codigoCcd}</span>
+          </span>
+        }
+      >
+        <ExpedienteClasificacion clasificacion={clasificacionAsignada} sinContenedor />
+      </SeccionDesplegableExpediente>
+    );
+  }
+
   // 2. Si se solicitó la consulta y está cargando
   if (solicitarCatalogo && isLoading) {
     return (
-      <section aria-labelledby="ccd-titulo" className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <h2 id="ccd-titulo" className="text-lg font-bold text-slate-900">Clasificación Documental - CCD</h2>
-        <p role="status" className="mt-3 text-sm text-slate-500">Consultando catálogo y clasificación CCD institucional…</p>
-      </section>
+      <SeccionDesplegableExpediente
+        titulo="Clasificación Documental - CCD"
+        tituloId="ccd-titulo"
+        icono={iconoCcd}
+        resumenEstado={
+          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+            Consultando catálogo CCD…
+          </span>
+        }
+      >
+        <p role="status" className="text-sm text-slate-500">Consultando catálogo y clasificación CCD institucional…</p>
+      </SeccionDesplegableExpediente>
     );
   }
 
@@ -583,90 +692,115 @@ export function SeccionClasificacionCCD({
     const status = ccdError instanceof ApiHttpError ? ccdError.status : undefined;
     if (status === 403) {
       return (
-        <section aria-labelledby="ccd-titulo" className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 id="ccd-titulo" className="text-lg font-bold text-slate-900">Clasificación Documental - CCD</h2>
-            <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">
+        <SeccionDesplegableExpediente
+          titulo="Clasificación Documental - CCD"
+          tituloId="ccd-titulo"
+          icono={iconoCcd}
+          resumenEstado={
+            <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
               Sin autorización
             </span>
-          </div>
-          <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-sm text-amber-900">
+          }
+        >
+          <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-sm text-amber-900">
             <p className="font-semibold">Autorización restringida</p>
             <p className="mt-1 text-xs text-amber-800">
               Su cuenta no dispone de los privilegios requeridos para consultar el Cuadro de Clasificación Documental institucional.
             </p>
           </div>
-        </section>
+        </SeccionDesplegableExpediente>
       );
     }
 
     if (status === 401) {
       return (
-        <section aria-labelledby="ccd-titulo" className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-          <h2 id="ccd-titulo" className="text-lg font-bold text-slate-900">Clasificación Documental - CCD</h2>
-          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+        <SeccionDesplegableExpediente
+          titulo="Clasificación Documental - CCD"
+          tituloId="ccd-titulo"
+          icono={iconoCcd}
+          resumenEstado={
+            <span className="rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-xs font-semibold text-red-700">
+              Sesión requerida
+            </span>
+          }
+        >
+          <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
             Debe iniciar sesión para verificar el catálogo CCD institucional.
           </div>
-        </section>
+        </SeccionDesplegableExpediente>
       );
     }
 
     return (
-      <section aria-labelledby="ccd-titulo" className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="ccd-titulo" className="text-lg font-bold text-slate-900">Clasificación Documental - CCD</h2>
-          <button
-            type="button"
-            onClick={() => void refetch()}
-            className="rounded border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-          >
-            Reintentar consulta
-          </button>
+      <SeccionDesplegableExpediente
+        titulo="Clasificación Documental - CCD"
+        tituloId="ccd-titulo"
+        icono={iconoCcd}
+        resumenEstado={
+          <span className="rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-xs font-semibold text-red-700">
+            Servicio no disponible
+          </span>
+        }
+      >
+        <div className="space-y-3">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => void refetch()}
+              className="rounded border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Reintentar consulta
+            </button>
+          </div>
+          <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            <p className="font-semibold">Servicio de Clasificación CCD no disponible</p>
+            <p className="mt-1 text-xs text-red-700">
+              No se pudo consultar el clasificador documental institucional. Verifique la conectividad o intente nuevamente.
+            </p>
+          </div>
         </div>
-        <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-          <p className="font-semibold">Servicio de Clasificación CCD no disponible</p>
-          <p className="mt-1 text-xs text-red-700">
-            No se pudo consultar el clasificador documental institucional. Verifique la conectividad o intente nuevamente.
-          </p>
-        </div>
-      </section>
+      </SeccionDesplegableExpediente>
     );
   }
 
-  // 4. Catálogo sin series configuradas
+  // 4. Catálogo sin series configuradas o con series disponibles
   if (solicitarCatalogo && ccdData) {
     const elementos = ccdData.elementos ?? [];
     if (elementos.length === 0) {
       return (
-        <section aria-labelledby="ccd-titulo" className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 id="ccd-titulo" className="text-lg font-bold text-slate-900">Clasificación Documental - CCD</h2>
-            <span className="rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
+        <SeccionDesplegableExpediente
+          titulo="Clasificación Documental - CCD"
+          tituloId="ccd-titulo"
+          icono={iconoCcd}
+          resumenEstado={
+            <span className="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
               Catálogo vacío
             </span>
-          </div>
-          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+          }
+        >
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
             <p className="font-semibold text-slate-700">Catálogo CCD sin series configuradas</p>
             <p className="mt-1 text-xs text-slate-500">
               El sistema no tiene series ni subseries documentales activas en el Cuadro de Clasificación Documental institucional.
             </p>
           </div>
-        </section>
+        </SeccionDesplegableExpediente>
       );
     }
 
     return (
-      <section aria-labelledby="ccd-titulo" className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 id="ccd-titulo" className="text-lg font-bold text-slate-900">Clasificación Documental - CCD</h2>
-            <p className="mt-1 text-sm text-slate-500">Fondo documental: Instituto de Educación Superior Tecnológico Público "Suiza"</p>
-          </div>
-          <span className="rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-medium text-blue-800">
-            Sin clasificación asignada
+      <SeccionDesplegableExpediente
+        titulo="Clasificación Documental - CCD"
+        tituloId="ccd-titulo"
+        icono={iconoCcd}
+        resumenEstado={
+          <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-800">
+            Sin clasificación asignada · {elementos.length} {elementos.length === 1 ? "serie" : "series"}
           </span>
-        </div>
-        <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-sm text-slate-700">
+        }
+      >
+        <p className="mb-3 text-sm text-slate-500">Fondo documental: Instituto de Educación Superior Tecnológico Público "Suiza"</p>
+        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-sm text-slate-700">
           <p className="font-semibold text-slate-800">Expediente en estado {estadoNombre}</p>
           <p className="mt-1 text-xs leading-relaxed text-slate-600">
             Este expediente todavía no tiene una serie o subserie documental del CCD asignada por la unidad orgánica responsable. La codificación archivística se efectúa durante las etapas de calificación o derivación formal.
@@ -684,23 +818,24 @@ export function SeccionClasificacionCCD({
             </ul>
           </div>
         </div>
-      </section>
+      </SeccionDesplegableExpediente>
     );
   }
 
   // 5. Estado inicial sin consulta de catálogo disparada
   return (
-    <section aria-labelledby="ccd-titulo" className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 id="ccd-titulo" className="text-lg font-bold text-slate-900">Clasificación Documental - CCD</h2>
-          <p className="mt-1 text-sm text-slate-500">Fondo documental: Instituto de Educación Superior Tecnológico Público "Suiza"</p>
-        </div>
-        <span className="rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-medium text-blue-800">
+    <SeccionDesplegableExpediente
+      titulo="Clasificación Documental - CCD"
+      tituloId="ccd-titulo"
+      icono={iconoCcd}
+      resumenEstado={
+        <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-800">
           Sin clasificación asignada
         </span>
-      </div>
-      <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-sm text-slate-700">
+      }
+    >
+      <p className="mb-3 text-sm text-slate-500">Fondo documental: Instituto de Educación Superior Tecnológico Público "Suiza"</p>
+      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-sm text-slate-700">
         <div className="flex items-start gap-3">
           <div className="mt-0.5 rounded-full bg-blue-100 p-1 text-blue-700" aria-hidden="true">
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -724,7 +859,7 @@ export function SeccionClasificacionCCD({
           </div>
         </div>
       </div>
-    </section>
+    </SeccionDesplegableExpediente>
   );
 }
 
@@ -843,6 +978,7 @@ export function SeccionVersionesDocumentales({
 
 export default function ExpedienteDetallePage() {
   const { id } = useParams<{ id: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [recepcionando, setRecepcionando] = useState(false);
@@ -854,9 +990,37 @@ export default function ExpedienteDetallePage() {
   const usuarioArchivo = useAuthStore((state) => state.usuario);
   const [modalArchivar, setModalArchivar] = useState(false);
   const [modalDigitalizar, setModalDigitalizar] = useState(false);
+  const [subsanacionDocId, setSubsanacionDocId] = useState<string | null>(null);
   const [archivando, setArchivando] = useState(false);
   const archivoEnCurso = useRef(false);
   const [datosArchivo, setDatosArchivo] = useState({ estante: "", balda: "", caja: "", observaciones: "" });
+  const { data: checklistArchivo, isLoading: cargandoChecklistArchivo } = useQuery<{
+    aptoParaArchivar: boolean;
+    motivosBloqueo: string[];
+    areaOrigenSugeridaId: string | null;
+    areaOrigenSugeridaNombre: string | null;
+    resultadoFinalEsperado: {
+      codigoInterno: string;
+      nombreResultadoFinal: string;
+      tipoDocumentoResultado: string;
+      requiereFirmaDigital: boolean;
+    } | null;
+    checks: Array<{
+      clave: string;
+      etiqueta: string;
+      cumplido: boolean;
+      bloqueante: boolean;
+      detalle: string;
+    }>;
+  }>({
+    queryKey: ["archivo-checklist", id],
+    enabled: Boolean(modalArchivar && id),
+    queryFn: async () => {
+      const res = await apiClient.get(`/api/v1/expedientes/${encodeURIComponent(id!)}/archivo-checklist`);
+      return res.data;
+    },
+    retry: false,
+  });
 
   const { data, isLoading: cargandoExpediente, isError: errorExpediente, error } = useExpedienteDetalle(id);
   const expediente = errorExpediente ? undefined : data;
@@ -893,7 +1057,24 @@ export default function ExpedienteDetallePage() {
   const puedeRecepcionar = tieneFacultad("EXPEDIENTE_RECEPCIONAR");
   const puedeDigitalizar = tieneFacultad("EXPEDIENTE_ADJUNTAR");
   const puedeDerivar = tieneFacultad("EXPEDIENTE_DERIVAR");
-  const pagoPendiente = Boolean(expediente?.ordenPagoInfo?.pendienteVerificacion);
+  const esArchivoCentral = Boolean(
+    usuarioArchivo?.contextoActivo?.areaCodigo?.toUpperCase() === "AC" ||
+    (usuarioArchivo?.contextoActivo?.areaNombre ?? "").toLowerCase().includes("archivo central")
+  );
+  const puedeArchivar = Boolean(
+    expediente &&
+    expediente.estadoActual === "RESUELTO" &&
+    (
+      tieneFacultad("EXPEDIENTE_RESOLVER") ||
+      tieneFacultad("EXPEDIENTE_ARCHIVAR") ||
+      (esArchivoCentral && permisosEfectivos.some((p) => p && (p.codigo === "EXPEDIENTE_ARCHIVAR" || p.codigo === "EXPEDIENTE_CERRAR")))
+    )
+  );
+  const pagoPendiente = Boolean(
+    (expediente?.ordenPagoInfo && expediente.ordenPagoInfo.importe > 0 && !expediente.ordenPagoInfo.pagoVerificado) ||
+    (expediente?.habilitacionInfo && expediente.habilitacionInfo.requierePago && !expediente.habilitacionInfo.pagoVerificado && expediente.habilitacionInfo.estadoPago !== 'PAGADO' && expediente.habilitacionInfo.estadoPago !== 'VERIFICADO') ||
+    expediente?.ordenPagoInfo?.pendienteVerificacion
+  );
 
   const esGestorApoyo = useMemo(() => {
     const roles = Array.isArray(usuarioArchivo?.roles) ? usuarioArchivo.roles : [];
@@ -917,11 +1098,11 @@ export default function ExpedienteDetallePage() {
     !esGestorApoyo &&
     (tieneFacultad("EXPEDIENTE_RESOLVER") ||
       puedeDerivar ||
-      usuarioArchivo?.roles?.some((r) => ["DIRECTOR", "ADMINISTRADOR", "COORDINADOR_AREA", "SECRETARIO", "SECRETARIA_GENERAL"].includes(r)))
+      usuarioArchivo?.roles?.some((r) => ["DIRECTOR", "COORDINADOR_AREA", "SECRETARIO", "SECRETARIA_GENERAL"].includes(r)))
   );
 
   const esFirmanteAutorizado = Boolean(
-    usuarioArchivo?.roles?.some((r) => ["DIRECTOR", "ADMINISTRADOR"].includes(r)) ||
+    usuarioArchivo?.roles?.some((r) => ["DIRECTOR"].includes(r)) ||
     tieneFacultad("FIRMA_FIRMAR")
   );
 
@@ -933,10 +1114,11 @@ export default function ExpedienteDetallePage() {
       await elevarExpedienteAFirma(expediente.idExpediente, resumen);
       setMensajeAlerta({
         tipo: "exito",
-        texto: "Expediente elevado a Despacho para firma digital con éxito. El expediente pasa a estado EN_FIRMA.",
+        texto: "Expediente elevado a Despacho para firma digital con éxito. El expediente pasa a estado En firma digital.",
       });
-      void queryClient.invalidateQueries({ queryKey: ["expediente", id] });
+      void queryClient.invalidateQueries({ queryKey: ["expedientes", "detalle", id] });
       void queryClient.invalidateQueries({ queryKey: ["expedientes"] });
+      void queryClient.invalidateQueries({ queryKey: ["mesa-partes"] });
       void queryClient.invalidateQueries({ queryKey: ["trazabilidad", id] });
     } catch (err: unknown) {
       let msg = "No fue posible elevar el expediente a Despacho para firma.";
@@ -963,13 +1145,26 @@ export default function ExpedienteDetallePage() {
 
   const [modalDesacumular, setModalDesacumular] = useState<ItemAcumulacion | null>(null);
   const [modalDesglose, setModalDesglose] = useState(false);
+  const [menuMasAcciones, setMenuMasAcciones] = useState(false);
+  const menuMasRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuMasAcciones) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (menuMasRef.current && !menuMasRef.current.contains(event.target as Node)) {
+        setMenuMasAcciones(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [menuMasAcciones]);
 
   const { data: listaAcumulaciones, refetch: recargarAcumulaciones } = useQuery({
     queryKey: ["acumulaciones", id],
     queryFn: async () => {
       if (!id) return [];
       const res = await apiClient.get<{ ok: boolean; acumulaciones: ItemAcumulacion[] }>(
-        `/api/v1/rutadoc/expedientes/${encodeURIComponent(id)}/acumulaciones`
+        `/api/v1/expedientes/${encodeURIComponent(id)}/acumulaciones`
       );
       return res.data.acumulaciones || [];
     },
@@ -981,7 +1176,7 @@ export default function ExpedienteDetallePage() {
     queryFn: async () => {
       if (!id) return [];
       const res = await apiClient.get<{ ok: boolean; desgloses: ItemDesglose[] }>(
-        `/api/v1/rutadoc/expedientes/${encodeURIComponent(id)}/desgloses`
+        `/api/v1/expedientes/${encodeURIComponent(id)}/desgloses`
       );
       return res.data.desgloses || [];
     },
@@ -991,19 +1186,41 @@ export default function ExpedienteDetallePage() {
   const handleExitoDesacumular = (msg: string) => {
     setMensajeAlerta({ tipo: "exito", texto: msg });
     void queryClient.invalidateQueries({ queryKey: ["acumulaciones", id] });
-    void queryClient.invalidateQueries({ queryKey: ["expediente", id] });
+    void queryClient.invalidateQueries({ queryKey: ["expedientes", "detalle", id] });
+    void queryClient.invalidateQueries({ queryKey: ["expedientes"] });
     void recargarAcumulaciones();
   };
 
   const handleExitoDesglose = (msg: string) => {
     setMensajeAlerta({ tipo: "exito", texto: msg });
     void queryClient.invalidateQueries({ queryKey: ["desgloses", id] });
-    void queryClient.invalidateQueries({ queryKey: ["expediente", id] });
+    void queryClient.invalidateQueries({ queryKey: ["expedientes", "detalle", id] });
+    void queryClient.invalidateQueries({ queryKey: ["expedientes"] });
     void recargarDesgloses();
   };
 
   const [modalAsignarEvaluador, setModalAsignarEvaluador] = useState(false);
   const [mostrarHistorialEvaluadores, setMostrarHistorialEvaluadores] = useState(false);
+  const [derivacionSugerida, setDerivacionSugerida] = useState<{ areaId: string; proveido?: string } | null>(null);
+
+  // Al regresar desde EditorDocumentalPage (?abrirDerivacion=1&destinoAreaId=...), reabrir modal de derivación preservando el contexto
+  useEffect(() => {
+    const qs = new URLSearchParams(location.search);
+    if (qs.get("abrirDerivacion") === "1" && expediente) {
+      const destId = qs.get("destinoAreaId");
+      if (destId) {
+        setDerivacionSugerida({ areaId: destId });
+      }
+      setModalActivo("derivacion");
+      navigate(location.pathname, { replace: true });
+    }
+  }, [location.search, location.pathname, expediente, navigate]);
+
+  const esCertificadoEstudiosExp = Boolean(
+    expediente &&
+    (expediente.tipoTramiteCodigo === "SUZ26-035" ||
+      (expediente.tipoTramiteCodigo === "SUZ26-034" && /certificado.*estudios/i.test(expediente.tipoTramiteDenominacion || "")))
+  );
 
   const { data: evaluadorActivo, isLoading: cargandoEvaluador } = useQuery({
     queryKey: ["evaluador-activo", id],
@@ -1019,17 +1236,22 @@ export default function ExpedienteDetallePage() {
 
   const puedeGestionarEvaluador = Boolean(
     usuarioArchivo && (
-      ["ADMINISTRADOR", "DIRECTOR", "JEFE_UNIDAD_ACADEMICA", "COORDINADOR_AREA", "SECRETARIO"].includes(usuarioArchivo.rol) ||
-      usuarioArchivo.roles?.some((r) => ["ADMINISTRADOR", "DIRECTOR", "JEFE_UNIDAD_ACADEMICA", "COORDINADOR_AREA", "SECRETARIO"].includes(r)) ||
+      ["DIRECTOR", "JEFE_UNIDAD_ACADEMICA", "COORDINADOR_AREA", "SECRETARIO"].includes(usuarioArchivo.rol) ||
+      usuarioArchivo.roles?.some((r) => ["DIRECTOR", "JEFE_UNIDAD_ACADEMICA", "COORDINADOR_AREA", "SECRETARIO"].includes(r)) ||
       usuarioArchivo.permisos?.some((p) => ["EXPEDIENTE_ASIGNAR", "EXPEDIENTE_REASIGNAR"].includes(p.codigo)) ||
       usuarioArchivo.contextoActivo?.permisos?.some((p) => ["EXPEDIENTE_ASIGNAR", "EXPEDIENTE_REASIGNAR"].includes(p.codigo))
     )
   );
 
-  const { data: eventos, isLoading: cargandoTimeline, isError: errorTimeline, error: errorActuaciones } =
-    useExpedienteTimeline(expediente?.idExpediente);
+  const {
+    data: eventos,
+    resumen: resumenTrazabilidad,
+    isLoading: cargandoTimeline,
+    isError: errorTimeline,
+    error: errorActuaciones,
+  } = useExpedienteTimeline(expediente?.idExpediente);
 
-  const { areasReales, cargandoAreas, errorAreas } = useTablasMaestras();
+  const { areasReales, cargandoAreas, errorAreas } = useTablasMaestras("/api/v1/expedientes/areas-destino");
 
   const unidadesDestino: UnidadDestino[] = useMemo(
     () =>
@@ -1067,6 +1289,10 @@ export default function ExpedienteDetallePage() {
               proveido: entrada.proveido || "Derivación de expediente",
               tipo_documento_sustento: entrada.tipoDocumentoSustento || "PROVEIDO",
               numero_documento_sustento: entrada.numeroDocumentoSustento || undefined,
+              documento_sustento_id: entrada.documentoSustentoId || undefined,
+              generar_proveido_automatico: entrada.generarProveidoAutomatico ?? false,
+              requiere_conformidad_sustento_fisico: entrada.requiereConformidadSustentoFisico ?? false,
+              idempotency_key: entrada.idempotencyKey || undefined,
               prioridad: entrada.prioridad || "NORMAL",
               plazo_dias: entrada.plazoDias || undefined,
               instrucciones: entrada.instrucciones || undefined,
@@ -1118,7 +1344,8 @@ export default function ExpedienteDetallePage() {
           texto: `Expediente derivado correctamente a ${nombreDestino}. Fecha y hora: ${ahora}. Estado actualizado: DERIVADO.`,
         });
         void queryClient.invalidateQueries({ queryKey: ["expedientes"] });
-        void queryClient.invalidateQueries({ queryKey: ["expediente", id] });
+        void queryClient.invalidateQueries({ queryKey: ["expedientes", "detalle", id] });
+        void queryClient.invalidateQueries({ queryKey: ["mesa-partes"] });
         if (expediente?.idExpediente) {
           void queryClient.invalidateQueries({ queryKey: ["expedientes", expediente.idExpediente, "timeline"] });
           void queryClient.invalidateQueries({ queryKey: ["trazabilidad", expediente.idExpediente] });
@@ -1161,7 +1388,8 @@ export default function ExpedienteDetallePage() {
       setDatosArchivo({ estante: "", balda: "", caja: "", observaciones: "" });
       setMensajeAlerta({ tipo: "exito", texto: "Expediente archivado correctamente en el archivo físico institucional." });
       await queryClient.invalidateQueries({ queryKey: ["expedientes"] });
-      await queryClient.invalidateQueries({ queryKey: ["expediente", id] });
+      await queryClient.invalidateQueries({ queryKey: ["expedientes", "detalle", id] });
+      await queryClient.invalidateQueries({ queryKey: ["mesa-partes"] });
       await queryClient.invalidateQueries({ queryKey: ["trazabilidad", expediente.idExpediente] });
     } catch (err: unknown) {
       const adaptado = adaptarErrorAccion(err);
@@ -1185,11 +1413,12 @@ export default function ExpedienteDetallePage() {
         setMensajeAlerta({
           tipo: "exito",
           texto: resData.nuevoEstado === "RECEPCIONADO"
-            ? "Expediente recepcionado formalmente. Pendiente de calificacion institucional."
+            ? "Expediente recepcionado formalmente. Pendiente de calificación institucional."
             : "Expediente recepcionado formalmente. Estado actualizado a 'En Revisión'.",
         });
         await queryClient.invalidateQueries({ queryKey: ["expedientes"] });
-        await queryClient.invalidateQueries({ queryKey: ["expediente", id] });
+        await queryClient.invalidateQueries({ queryKey: ["expedientes", "detalle", id] });
+        await queryClient.invalidateQueries({ queryKey: ["mesa-partes"] });
         await queryClient.invalidateQueries({ queryKey: ["expedientes", expediente.idExpediente, "timeline"] });
         await queryClient.invalidateQueries({ queryKey: ["trazabilidad", expediente.idExpediente] });
       }
@@ -1201,180 +1430,521 @@ export default function ExpedienteDetallePage() {
     }
   };
 
+  const formatearFechaCorta = (iso: string): string => {
+    const d = new Date(`${iso.slice(0, 10)}T12:00:00`);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString("es-PE", { day: "2-digit", month: "short", year: "numeric" });
+  };
+
+  const pendienteRecepcion = Boolean(
+    expediente &&
+    puedeRecepcionar &&
+    !estadoSinActuacion &&
+    ["REGISTRADO", "DERIVADO", "SUBSANADO"].includes(expediente.estadoActual)
+  );
+  const tieneDesgloseDisponible = Boolean(puedeGestionarDesglose && expediente?.documentos && expediente.documentos.length > 0);
+  const tieneMasAcciones = Boolean(puedeGestionarAcumulacion || tieneDesgloseDisponible);
+
+  const pasoActualVisual = !expediente
+    ? 1
+    : pendienteRecepcion
+    ? 1
+    : expediente.estadoActual === "ARCHIVADO"
+    ? 5
+    : expediente.estadoActual === "RESUELTO"
+    ? 4
+    : ["EN_FIRMA", "LISTO_PARA_FIRMA"].includes(expediente.estadoActual)
+    ? 3
+    : 2;
+
+  const guiaFlujo = (() => {
+    if (!expediente) {
+      return {
+        eyebrow: "DETALLE DE EXPEDIENTE",
+        titulo: "Cargando información del trámite",
+        descripcion: "Consultando estado procesal y custodia actual.",
+        cajaClass: "border-slate-200 bg-slate-50",
+        badgeClass: "border-slate-300 bg-slate-100 text-slate-800",
+      };
+    }
+    const nombreArea = usuarioArchivo?.contextoActivo?.areaNombre || "esta unidad orgánica";
+    if (pendienteRecepcion) {
+      const bloqueoPagoPendiente = expediente.estadoActual === "REGISTRADO" && pagoPendiente;
+      const bloqueadoHabilitacion = expediente.estadoActual === "REGISTRADO" && Boolean(expediente.habilitacionInfo && !expediente.habilitacionInfo.habilitado);
+      if (bloqueoPagoPendiente) {
+        return {
+          eyebrow: "PASO 1 · EN ESPERA DE TESORERÍA",
+          titulo: "Pago pendiente de verificación para recepcionar",
+          descripcion: "Tesorería debe confirmar el comprobante antes de habilitar la recepción formal en esta unidad.",
+          cajaClass: "border-amber-300 bg-amber-50/70",
+          badgeClass: "border-amber-300 bg-amber-50 text-amber-900",
+        };
+      }
+      if (bloqueadoHabilitacion) {
+        return {
+          eyebrow: "PASO 1 · EN ESPERA LEGAL",
+          titulo: "Recepción sujeta a plazo legal de habilitación",
+          descripcion: `Restan ${expediente.habilitacionInfo?.diasHabilesRestantes ?? 0} días hábiles para habilitar la recepción formal.`,
+          cajaClass: "border-amber-300 bg-amber-50/70",
+          badgeClass: "border-amber-300 bg-amber-50 text-amber-900",
+        };
+      }
+      return {
+        eyebrow: "PASO 1 · ACCIÓN REQUERIDA AHORA",
+        titulo: `Confirma que recibes este expediente en ${nombreArea}`,
+        descripcion: "Haz clic en «Recepcionar Expediente» para asumir la custodia y habilitar las acciones de evaluación y derivación.",
+        cajaClass: "border-blue-300 bg-[#EEF6FF]",
+        badgeClass: "border-amber-300 bg-amber-50 text-amber-900",
+      };
+    }
+    if (expediente.estadoActual === "RESUELTO") {
+      return {
+        eyebrow: "PASO FINAL · TRÁMITE RESUELTO",
+        titulo: "Listo para archivar y cerrar el expediente",
+        descripcion: "Si el procedimiento culminó y ya cuenta con sus documentos finales, archívalo; o derívalo si debe pasar a otra unidad.",
+        cajaClass: "border-emerald-200 bg-emerald-50/70",
+        badgeClass: "border-emerald-200 bg-emerald-50 text-emerald-800",
+      };
+    }
+    if (expediente.estadoActual === "ARCHIVADO") {
+      return {
+        eyebrow: "CICLO COMPLETADO · ARCHIVADO",
+        titulo: "Expediente cerrado en archivo institucional",
+        descripcion: "El expediente se encuentra custodiado y finalizado. Puedes consultar su trazabilidad y documentos abajo.",
+        cajaClass: "border-slate-200 bg-slate-50",
+        badgeClass: "border-slate-300 bg-slate-100 text-slate-800",
+      };
+    }
+    if (expediente.estadoActual === "OBSERVADO") {
+      return {
+        eyebrow: "ATENCIÓN PAUSADA · OBSERVADO",
+        titulo: "Pendiente de subsanación documental",
+        descripcion: "Registra la subsanación por ventanilla cuando el solicitante entregue los requisitos pendientes.",
+        cajaClass: "border-amber-300 bg-amber-50/70",
+        badgeClass: "border-amber-300 bg-amber-50 text-amber-900",
+      };
+    }
+    if (expediente.estadoActual === "EN_FIRMA" || expediente.estadoActual === "LISTO_PARA_FIRMA") {
+      return {
+        eyebrow: "PASO 3 · FIRMA DIGITAL",
+        titulo: "Pendiente de firma institucional",
+        descripcion: "Revisa el panel correspondiente más abajo para completar la suscripción digital o deriva según corresponda.",
+        cajaClass: "border-blue-200 bg-[#F0F7FF]",
+        badgeClass: "border-blue-200 bg-blue-50 text-[#004D9E]",
+      };
+    }
+    return {
+      eyebrow: "PASO 2 · EXPEDIENTE RECEPCIONADO EN TU BANDEJA",
+      titulo: "¿Qué deseas hacer ahora con este expediente?",
+      descripcion: "Revisa o atiende el trámite en los paneles inferiores, genera o proyecta el documento oficial y luego derívalo al área correspondiente.",
+      cajaClass: "border-blue-200 bg-[#F0F7FF]",
+      badgeClass: "border-blue-200 bg-blue-50 text-[#004D9E]",
+    };
+  })();
+
   return (
     <main className="min-h-screen bg-slate-100 text-slate-900">
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto max-w-5xl px-6 py-5">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => navigate("/expedientes")}
-              className="mb-4 inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
-            >
-              ← Volver a la Bandeja
-            </button>
-            <p className="text-xs text-slate-500">
-              {expediente?.tipoTramiteCodigo === "SUZ26-006"
-                ? "Procedimiento TUPA SUZ26-006 · Plazo referencial: 5 días hábiles"
-                : "Plazo de atención no disponible"}
-            </p>
+        <div className="mx-auto max-w-5xl px-4 sm:px-6 pt-3.5 pb-0">
+          {/* Fila 1: Navegación superior y SLA */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+            <div className="flex items-center gap-2.5 text-xs">
+              <button
+                type="button"
+                onClick={() => navigate("/expedientes")}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-semibold text-slate-700 transition hover:bg-slate-50 hover:border-slate-300 cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Volver a la Bandeja</span>
+              </button>
+              {usuarioArchivo?.contextoActivo?.areaNombre && (
+                <>
+                  <span className="hidden sm:inline text-slate-300">/</span>
+                  <span className="hidden sm:inline font-semibold text-[#004D9E]">
+                    {usuarioArchivo.contextoActivo.areaNombre}
+                  </span>
+                </>
+              )}
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-600">
+              <Clock className="h-3.5 w-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+              <span>
+                {expediente?.sla
+                  ? (
+                    <>
+                      Plazo ({expediente.sla.plazoFuente === "TUPA" ? "TUPA" : "Referencia LPAG"}):{" "}
+                      <strong className="text-slate-800">{expediente.sla.diasHabilesConsumidos}/{expediente.sla.diasHabilesLimite} días hábiles</strong> · Vence {formatearFechaCorta(expediente.sla.fechaLimite)}
+                    </>
+                  )
+                  : expediente?.tipoTramitePlazoDias
+                  ? `Procedimiento TUPA ${expediente.tipoTramiteCodigo ?? ""} · Plazo: ${expediente.tipoTramitePlazoDias} días hábiles`
+                  : "Plazo referencial legal: hasta 30 días hábiles (LPAG Art. 39)"}
+              </span>
+            </div>
           </div>
 
-          <p className="text-sm font-bold text-blue-700">SIGD · IESTP "Suiza"</p>
-          <div className="flex flex-wrap items-center justify-between gap-4">
+          {/* Fila 2: Identidad del expediente, badges de estado y progreso de 4 pasos */}
+          <div className="pt-3.5 pb-3.5 space-y-3">
             <div>
-              <h1 className="break-words text-2xl font-bold">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#004D9E]">
+                    SIGD · IESTP "Suiza"
+                  </span>
+                  {expediente?.tipoTramiteDenominacion && (
+                    <>
+                      <span className="text-slate-300">•</span>
+                      <span className="text-xs font-medium text-slate-500">
+                        {expediente.tipoTramiteDenominacion}
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                {expediente && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${guiaFlujo.badgeClass}`}>
+                      <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                      Estado documentario: {(ETIQUETAS_ESTADO_FLUJO as Record<string, string>)[expediente.estadoActual] ?? expediente.estadoActual}
+                    </span>
+                    {expediente.ordenPagoInfo?.pagoVerificado || expediente.habilitacionInfo?.estadoPago === 'PAGADO' || expediente.habilitacionInfo?.estadoPago === 'VERIFICADO' || expediente.habilitacionInfo?.pagoVerificado ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-[#004D9E]">
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#004D9E]" /> Pago verificado
+                      </span>
+                    ) : pagoPendiente ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
+                        <span className="h-1.5 w-1.5 rounded-full bg-amber-600" /> Pago pendiente
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                        Sin costo / Gratuito
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <h1 className="mt-1 break-words text-2xl font-extrabold tracking-tight text-slate-900">
                 {expediente ? expediente.cut : "Detalle de Expediente"}
               </h1>
               {expediente && (
-                <p className="mt-1 text-sm text-slate-500">{expediente.asunto}</p>
+                <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-relaxed max-w-4xl">
+                  {expediente.asunto}
+                </p>
               )}
             </div>
 
             {expediente && (
-              <div className="flex items-center gap-2">
+              <>
+                {/* Indicador visual de etapa dentro de la unidad */}
+                <div className="flex flex-wrap items-center gap-1.5 text-xs pt-0.5" aria-label="Progreso del trámite en el área">
+                  {[
+                    { n: 1, label: "Recepcionar" },
+                    { n: 2, label: "Revisar / Atender" },
+                    { n: 3, label: "Derivar o Resolver" },
+                    { n: 4, label: "Archivar" },
+                  ].map((paso, idx, arr) => {
+                    const completado = paso.n < pasoActualVisual;
+                    const actual = paso.n === pasoActualVisual;
+                    return (
+                      <span key={paso.n} className="inline-flex items-center gap-1.5">
+                        <span
+                          className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${
+                            actual
+                              ? "bg-[#004D9E] text-white ring-2 ring-blue-200"
+                              : completado
+                              ? "bg-emerald-600 text-white"
+                              : "bg-slate-200 text-slate-600"
+                          }`}
+                        >
+                          {completado ? "✓" : paso.n}
+                        </span>
+                        <span
+                          className={
+                            actual
+                              ? "font-bold text-[#004D9E]"
+                              : completado
+                              ? "font-semibold text-emerald-700"
+                              : "font-medium text-slate-400"
+                          }
+                        >
+                          {paso.label}
+                        </span>
+                        {idx < arr.length - 1 && (
+                          <span className={`hidden sm:inline-block h-px w-5 mx-0.5 ${completado ? "bg-emerald-400" : "bg-slate-200"}`} />
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
+
+                {/* Bloque guiado principal: qué hacer ahora + acciones de flujo */}
+                <div className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${guiaFlujo.cajaClass}`}>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#004D9E]">
+                      {guiaFlujo.eyebrow}
+                    </p>
+                    <p className="text-sm font-bold text-slate-900 mt-0.5">
+                      {guiaFlujo.titulo}
+                    </p>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      {guiaFlujo.descripcion}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {puedeRecepcionar && !estadoSinActuacion && ["REGISTRADO", "DERIVADO", "SUBSANADO"].includes(expediente.estadoActual) && (
+                      (() => {
+                        const bloqueoPagoPendiente = expediente.estadoActual === "REGISTRADO" && pagoPendiente;
+                        const bloqueadoHabilitacion = expediente.estadoActual === "REGISTRADO" && Boolean(expediente.habilitacionInfo && !expediente.habilitacionInfo.habilitado);
+                        const deshabilitado = recepcionando || bloqueoPagoPendiente || bloqueadoHabilitacion;
+                        return (
+                          <button
+                            type="button"
+                            disabled={deshabilitado}
+                            aria-label={
+                              !recepcionando && !bloqueoPagoPendiente && !bloqueadoHabilitacion
+                                ? "✓ Recepcionar Expediente"
+                                : undefined
+                            }
+                            title={
+                              bloqueoPagoPendiente
+                                ? "Recepción bloqueada: el expediente cuenta con orden de pago pendiente de verificación en Tesorería"
+                                : bloqueadoHabilitacion
+                                ? `Recepción en espera legal: restan ${expediente.habilitacionInfo?.diasHabilesRestantes ?? 0} días hábiles (hasta ${expediente.habilitacionInfo?.fechaHabilitacion ?? ''})`
+                                : "Confirmar la recepción formal del expediente en esta unidad orgánica"
+                            }
+                            onClick={() => {
+                              void ejecutarRecepcion();
+                            }}
+                            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold shadow-sm transition ${
+                              bloqueoPagoPendiente || bloqueadoHabilitacion
+                                ? "bg-slate-300 text-slate-600 cursor-not-allowed"
+                                : "bg-[#004D9E] text-white hover:bg-[#003B7A] disabled:opacity-60 cursor-pointer"
+                            }`}
+                          >
+                            <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                            <span>
+                              {recepcionando ? "Recepcionando…" : bloqueoPagoPendiente ? "⏳ Pago Pendiente en Tesorería" : bloqueadoHabilitacion ? "⏳ En Espera Legal" : "Recepcionar Expediente"}
+                            </span>
+                          </button>
+                        );
+                      })()
+                    )}
+
+                    {puedeRecepcionar && !estadoSinActuacion && expediente.estadoActual === "REGISTRADO" && !pagoPendiente && expediente.habilitacionInfo?.habilitado !== false && (
+                      <button
+                        type="button"
+                        onClick={() => setModalRecepcionFormal(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition cursor-pointer"
+                        title="Emitir cargo oficial de recepción formal con observaciones personalizadas"
+                      >
+                        <FileBadge2 className="h-3.5 w-3.5 text-[#004D9E]" aria-hidden="true" />
+                        <span>Cargo Formal</span>
+                      </button>
+                    )}
+
+                    {!estadoSinActuacion &&
+                      expediente.estadoActual === "EN_REVISION" &&
+                      expediente.tipoTramiteCodigo !== "SUZ26-006" && (
+                      <button
+                        type="button"
+                        title="Proyectar Resolución Directoral para este expediente en DocuCore"
+                        onClick={() => navigate(`/flujos/proyector-resoluciones?expedienteId=${encodeURIComponent(expediente.idExpediente)}`)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#004D9E]/35 bg-white px-3.5 py-2 text-xs font-bold text-[#004D9E] shadow-xs transition hover:bg-blue-50 cursor-pointer"
+                      >
+                        <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Proyectar Resolución</span>
+                      </button>
+                    )}
+
+                    {expediente.estadoActual === "OBSERVADO" && (
+                      <button
+                        type="button"
+                        onClick={() => setModalActivo("subsanacion")}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#004D9E] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#003B7A] cursor-pointer"
+                      >
+                        <span>Subsanar por Ventanilla</span>
+                      </button>
+                    )}
+
+                    {puedeDerivar && (
+                      <button
+                        type="button"
+                        disabled={unidadesDestino.length === 0 || estadoSinActuacion || pagoPendiente}
+                        title={
+                          pagoPendiente
+                            ? "Derivación pausada: el expediente cuenta con una orden de pago pendiente de verificación en Tesorería"
+                            : unidadesDestino.length === 0
+                            ? "No hay unidades de destino disponibles en el catálogo institucional"
+                            : "Derivar expediente a otra unidad orgánica"
+                        }
+                        onClick={() => {
+                          if (!puedeDerivar || pagoPendiente) return;
+                          setModalActivo("derivacion");
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold shadow-sm transition ${
+                          pendienteRecepcion || expediente.estadoActual === "RESUELTO"
+                            ? "border border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
+                            : "bg-[#004D9E] text-white hover:bg-[#003B7A]"
+                        } ${
+                          unidadesDestino.length === 0 || pagoPendiente ? "opacity-60 cursor-not-allowed" : "cursor-pointer"
+                        }`}
+                      >
+                        <span>Derivar Expediente</span>
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+
+                    {!estadoSinActuacion && puedeArchivar && (
+                      <button
+                        type="button"
+                        title="Archivar el expediente en el archivo físico institucional (CIERRE → ARCHIVADO)"
+                        onClick={() => setModalArchivar(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#004D9E] px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#003B7A] cursor-pointer"
+                      >
+                        <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Archivar Expediente</span>
+                      </button>
+                    )}
+
+                    {!estadoSinActuacion && ["REGISTRADO", "RECEPCIONADO", "EN_CALIFICACION", "OBSERVADO"].includes(expediente.estadoActual) && (
+                      <button
+                        type="button"
+                        title="Declarar Inadmisibilidad o Rechazo fundamentado del trámite (Arts. 136 y 142 LPAG)"
+                        onClick={() => setModalRechazo(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-2 text-xs font-semibold text-red-800 shadow-xs transition hover:bg-red-50 cursor-pointer"
+                      >
+                        <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Rechazar / Inadmisible</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Fila 3: Barra discreta de herramientas de apoyo (Documentos, Control y Archivo) */}
+          {expediente && (
+            <div className="-mx-4 sm:-mx-6 px-4 sm:px-6 py-2.5 border-t border-slate-200 bg-slate-50/90 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="hidden md:inline text-[11px] font-semibold uppercase tracking-wider text-slate-400 mr-1">
+                  Herramientas:
+                </span>
+                {!estadoSinActuacion &&
+                  Boolean(id) &&
+                  (usuarioArchivo?.roles ?? []).some((r) =>
+                    ["DIRECTOR", "JEFE_UNIDAD_ACADEMICA", "COORDINADOR_AREA", "SECRETARIO", "MESA_PARTES"].includes(r),
+                  ) && (
+                    <button
+                      type="button"
+                      title="Abrir el editor documental contextual vinculado a este expediente"
+                      onClick={() =>
+                        navigate(
+                          `/documentos/editor?contexto=VINCULADO_TRAMITE&expedienteId=${encodeURIComponent(id ?? "")}&cut=${encodeURIComponent(expediente.cut)}&returnTo=${encodeURIComponent(`/expedientes/${id ?? ""}`)}`,
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:bg-slate-100 hover:border-slate-300 cursor-pointer"
+                    >
+                      <FilePlus2 className="h-3.5 w-3.5 text-[#004D9E]" aria-hidden="true" />
+                      <span>Generar documento</span>
+                    </button>
+                  )}
                 {puedeDigitalizar && (
                   <button
                     type="button"
                     title="Digitalizar e incorporar documentos PDF al expediente"
                     onClick={() => setModalDigitalizar(true)}
-                    className="rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-800 flex items-center gap-1.5"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:bg-slate-100 hover:border-slate-300 cursor-pointer"
                   >
-                    <span>📎 Digitalizar Documentos</span>
+                    <Paperclip className="h-3.5 w-3.5 text-[#004D9E]" aria-hidden="true" />
+                    <span>Digitalizar Documentos</span>
                   </button>
                 )}
-                {puedeGestionarEvaluador && !estadoSinActuacion && (
+                {puedeGestionarEvaluador && !estadoSinActuacion && !esCertificadoEstudiosExp && (
                   <button
                     type="button"
                     title="Asignar o reasignar docente evaluador responsable de la revisión técnica"
                     onClick={() => setModalAsignarEvaluador(true)}
-                    className="rounded-lg bg-indigo-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-800 flex items-center gap-1.5"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:bg-slate-100 hover:border-slate-300 cursor-pointer"
                   >
-                    <span>👤 {evaluadorActivo ? "Reasignar Evaluador" : "Asignar Evaluador"}</span>
-                  </button>
-                )}
-                {puedeRecepcionar && !estadoSinActuacion && ["REGISTRADO", "DERIVADO", "SUBSANADO"].includes(expediente.estadoActual) && (
-                  (() => {
-                    const bloqueadoHabilitacion = expediente.estadoActual === "REGISTRADO" && expediente.habilitacionInfo && !expediente.habilitacionInfo.habilitado;
-                    return (
-                      <button
-                        type="button"
-                        disabled={recepcionando || Boolean(bloqueadoHabilitacion)}
-                        title={
-                          bloqueadoHabilitacion
-                            ? `Recepción en espera legal: restan ${expediente.habilitacionInfo?.diasHabilesRestantes ?? 0} días hábiles (hasta ${expediente.habilitacionInfo?.fechaHabilitacion ?? ''})`
-                            : "Confirmar la recepción formal del expediente en esta unidad orgánica"
-                        }
-                        onClick={() => {
-                          if (expediente.estadoActual === "REGISTRADO") {
-                            setModalRecepcionFormal(true);
-                          } else {
-                            void ejecutarRecepcion();
-                          }
-                        }}
-                        className={`rounded-lg px-3.5 py-2 text-xs font-semibold shadow-sm transition ${
-                          bloqueadoHabilitacion
-                            ? "bg-slate-300 text-slate-500 cursor-not-allowed"
-                            : "bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
-                        }`}
-                      >
-                        {recepcionando ? "Recepcionando…" : (bloqueadoHabilitacion ? "⏳ En Espera Legal" : "✓ Recepcionar Expediente")}
-                      </button>
-                    );
-                  })()
-                )}
-                {!estadoSinActuacion && ["REGISTRADO", "RECEPCIONADO", "EN_CALIFICACION", "OBSERVADO"].includes(expediente.estadoActual) && (
-                  <button
-                    type="button"
-                    title="Declarar Inadmisibilidad o Rechazo fundamentado del trámite (Arts. 136 y 142 LPAG)"
-                    onClick={() => setModalRechazo(true)}
-                    className="rounded-lg bg-rose-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-rose-800 flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <span>🚫 Rechazar / Inadmisible</span>
-                  </button>
-                )}
-                {!estadoSinActuacion &&
-                  expediente.estadoActual === "EN_REVISION" &&
-                  expediente.tipoTramiteCodigo !== "SUZ26-006" && (
-                  <button
-                    type="button"
-                    title="Proyectar Resolución Directoral para este expediente en DocuCore"
-                    onClick={() => navigate(`/flujos/proyector-resoluciones?expedienteId=${encodeURIComponent(expediente.idExpediente)}`)}
-                    className="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700"
-                  >
-                    Proyectar Resolución
-                  </button>
-                )}
-                {!estadoSinActuacion && expediente.estadoActual === "RESUELTO" && tieneFacultad("EXPEDIENTE_RESOLVER") && (
-                  <button
-                    type="button"
-                    title="Archivar el expediente en el archivo físico institucional (CIERRE → ARCHIVADO)"
-                    onClick={() => setModalArchivar(true)}
-                    className="rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-teal-800"
-                  >
-                    📁 Archivar Expediente
-                  </button>
-                )}
-                {puedeDerivar && (
-                  <button
-                    type="button"
-                    disabled={unidadesDestino.length === 0 || estadoSinActuacion || pagoPendiente}
-                    title={
-                      pagoPendiente
-                        ? "Derivación pausada: el expediente cuenta con una orden de pago pendiente de verificación en Tesorería"
-                        : unidadesDestino.length === 0
-                        ? "No hay unidades de destino disponibles en el catálogo institucional"
-                        : "Derivar expediente a otra unidad orgánica"
-                    }
-                    onClick={() => {
-                      if (!puedeDerivar || pagoPendiente) return;
-                      setModalActivo("derivacion");
-                    }}
-                    className={`rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-800 ${
-                      unidadesDestino.length === 0 || pagoPendiente ? "opacity-60 cursor-not-allowed" : ""
-                    }`}
-                  >
-                    Derivar Expediente
-                  </button>
-                )}
-                {expediente.estadoActual === "OBSERVADO" ? (
-                  <button
-                    type="button"
-                    onClick={() => setModalActivo("subsanacion")}
-                    className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-800"
-                  >
-                    Subsanar por Ventanilla
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setModalActivo("observacion")}
-                    className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 transition"
-                  >
-                    Observar / Suspender
-                  </button>
-                )}
-                {puedeGestionarAcumulacion && (
-                  <button
-                    type="button"
-                    onClick={() => setModalActivo("acumulacion")}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Acumular
-                  </button>
-                )}
-                {puedeGestionarDesglose && expediente?.documentos && expediente.documentos.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setModalDesglose(true)}
-                    className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100 transition"
-                  >
-                    Desglose (Art. 170)
+                    <UserCheck className="h-3.5 w-3.5 text-[#004D9E]" aria-hidden="true" />
+                    <span>{evaluadorActivo ? "Reasignar Evaluador" : "Asignar Evaluador"}</span>
                   </button>
                 )}
               </div>
-            )}
-          </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {expediente.estadoActual !== "OBSERVADO" && (
+                  <button
+                    type="button"
+                    onClick={() => setModalActivo("observacion")}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-amber-200 bg-white px-2.5 py-1.5 text-xs font-medium text-amber-800 shadow-2xs transition hover:bg-amber-50 cursor-pointer"
+                  >
+                    <AlertCircle className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
+                    <span>Observar / Suspender</span>
+                  </button>
+                )}
+
+                {tieneMasAcciones && (
+                  <div className="relative" ref={menuMasRef}>
+                    <button
+                      type="button"
+                      aria-expanded={menuMasAcciones}
+                      aria-haspopup="menu"
+                      onClick={() => setMenuMasAcciones((prev) => !prev)}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:bg-slate-100 cursor-pointer"
+                    >
+                      <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Más</span>
+                      <ChevronDown className={`h-3 w-3 transition-transform ${menuMasAcciones ? "rotate-180" : ""}`} aria-hidden="true" />
+                    </button>
+
+                    {menuMasAcciones && (
+                      <div
+                        role="menu"
+                        className="absolute right-0 top-full mt-1.5 w-52 rounded-xl border border-slate-200 bg-white py-1.5 shadow-lg z-30"
+                      >
+                        <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                          Gestión archivística
+                        </div>
+                        {puedeGestionarAcumulacion && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setMenuMasAcciones(false);
+                              setModalActivo("acumulacion");
+                            }}
+                            className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 text-left cursor-pointer"
+                          >
+                            <Layers className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                            <span>Acumular</span>
+                          </button>
+                        )}
+                        {tieneDesgloseDisponible && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setMenuMasAcciones(false);
+                              setModalDesglose(true);
+                            }}
+                            className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 text-left cursor-pointer"
+                          >
+                            <Scissors className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                            <span>Desglose (Art. 170)</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </header>
 
@@ -1396,61 +1966,155 @@ export default function ExpedienteDetallePage() {
             El estado informado no tiene una actuacion documentada coincidente. Requiere reconciliacion institucional antes de continuar.
           </p>
         )}
-        {expediente?.ordenPagoInfo?.pendienteVerificacion && (
+        {pagoPendiente && (
           <div
             role="alert"
             className="rounded-xl border border-amber-400 bg-amber-50 p-4 text-sm text-amber-900 shadow-xs flex items-start gap-3"
           >
             <span className="text-2xl">⚠️</span>
-            <div>
-              <p className="font-bold text-amber-950">
-                TRÁMITE SUJETO A PAGO — CONTROL OBLIGATORIO DE TESORERÍA:
-              </p>
+            <div className="flex-1">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center rounded-full bg-amber-200 text-amber-900 text-xs font-bold px-2.5 py-0.5 border border-amber-400">
+                  PAGO PENDIENTE
+                </span>
+                <p className="font-bold text-amber-950">
+                  TRÁMITE SUJETO A PAGO — CONTROL OBLIGATORIO DE TESORERÍA:
+                </p>
+              </div>
               <p className="mt-1 text-xs text-amber-900 leading-relaxed">
-                Este expediente cuenta con una orden de pago pendiente de verificación en Tesorería
-                {expediente.ordenPagoInfo.importe > 0 ? ` (Monto: S/ ${expediente.ordenPagoInfo.importe.toFixed(2)})` : ""}.
-                La derivación y atención administrativa ordinaria están pausadas hasta la confirmación de la recaudación en caja institucional conforme al Art. 53 del TUPA institucional y la Directiva de Recaudación.
+                Este trámite se encuentra sujeto a tasa según el TUPA institucional. La derivación y atención administrativa están pausadas hasta que Tesorería confirme el cobro correspondiente en Caja Oficial.
+                {expediente?.ordenPagoInfo?.importe ? ` Monto requerido: S/ ${expediente.ordenPagoInfo.importe.toFixed(2)} PEN.` : ""}
               </p>
+              <div className="mt-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!expediente) return;
+                    void descargarDocumentoSeguro(
+                      `/api/v1/tramites/publico/expedientes/${encodeURIComponent(expediente.cut)}/orden-pago/pdf`,
+                      `Orden_Pago_${expediente.cut}.pdf`
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 shadow-xs hover:bg-slate-50 transition cursor-pointer"
+                >
+                  <span>📄 Descargar Orden de Pago (PDF)</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
-        {expediente?.ordenPagoInfo?.pagoVerificado && (
+        {(expediente?.ordenPagoInfo?.pagoVerificado || expediente?.habilitacionInfo?.estadoPago === 'PAGADO' || expediente?.habilitacionInfo?.estadoPago === 'VERIFICADO' || expediente?.habilitacionInfo?.pagoVerificado) && (
           <div
-            className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-900 shadow-xs flex items-center justify-between"
+            className="rounded-xl border border-slate-200 bg-white p-4 text-xs text-slate-800 shadow-xs"
           >
-            <div className="flex items-center gap-2">
-              <span className="text-base text-emerald-600 font-bold">✓</span>
-              <span>
-                <strong>Pago Verificado en Tesorería:</strong> {expediente.ordenPagoInfo.reciboNumero ? `Recibo N° ${expediente.ordenPagoInfo.reciboNumero}` : "Recibo institucional confirmado"}
-                {expediente.ordenPagoInfo.importe > 0 ? ` · Importe: S/ ${expediente.ordenPagoInfo.importe.toFixed(2)}` : ""}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center rounded-full border border-slate-300 bg-slate-100 text-slate-800 text-xs font-semibold px-2.5 py-0.5">
+                  ✓ Pagado
+                </span>
+                <span className="font-bold text-sm text-slate-900">
+                  Condición Económica Verificada por Tesorería
+                </span>
+              </div>
+              <span className="inline-flex items-center rounded-md bg-slate-100 border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700">
+                Caja Institucional Certificada
               </span>
             </div>
-            <span className="inline-flex items-center rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
-              Caja Certificada
-            </span>
+
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+                <p className="text-[10px] uppercase font-bold text-slate-500">Importe Pagado</p>
+                <p className="text-sm font-bold text-slate-900 mt-0.5">
+                  S/ {expediente.ordenPagoInfo?.importe ? expediente.ordenPagoInfo.importe.toFixed(2) : '31.00'} PEN
+                </p>
+              </div>
+              <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+                <p className="text-[10px] uppercase font-bold text-slate-500">Número de Recibo</p>
+                <p className="text-sm font-mono font-bold text-slate-800 mt-0.5">
+                  {expediente.ordenPagoInfo?.reciboNumero ? `Recibo N° ${expediente.ordenPagoInfo.reciboNumero}` : 'Recibo Confirmado'}
+                </p>
+              </div>
+              <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+                <p className="text-[10px] uppercase font-bold text-slate-500">Fecha de Pago</p>
+                <p className="text-sm font-medium text-slate-800 mt-0.5">
+                  {expediente.ordenPagoInfo?.fechaPago
+                    ? new Date(expediente.ordenPagoInfo.fechaPago).toLocaleString('es-PE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+                    : expediente.habilitacionInfo?.fechaConfirmacionPago
+                    ? new Date(expediente.habilitacionInfo.fechaConfirmacionPago).toLocaleString('es-PE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+                    : new Date().toLocaleDateString('es-PE')}
+                </p>
+              </div>
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!expediente) return;
+                    void descargarDocumentoSeguro(
+                      `/api/v1/tesoreria/pasarela/expedientes/${encodeURIComponent(expediente.cut)}/comprobante/pdf`,
+                      `Recibo_Oficial_${expediente.cut}.pdf`
+                    );
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 shadow-xs hover:bg-slate-50 transition cursor-pointer"
+                >
+                  <span>📄 Ver Comprobante Oficial (PDF)</span>
+                </button>
+              </div>
+            </div>
           </div>
         )}
         {expediente?.habilitacionInfo && !expediente.habilitacionInfo.habilitado && expediente.estadoActual === "REGISTRADO" && (
-          <div
-            role="alert"
-            className="rounded-xl border border-blue-300 bg-blue-50/80 p-4 text-sm text-blue-900 shadow-xs flex items-start gap-3"
-          >
-            <span className="text-2xl">⏳</span>
-            <div className="space-y-1">
-              <p className="font-bold text-blue-950">
-                ESTADO: EN ESPERA LEGAL — CÓMPUTO DE 15 DÍAS HÁBILES (ART. 143 LPAG)
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs text-blue-900 mt-2">
-                <div><span className="font-semibold">Fecha de confirmación de pago:</span> {expediente.habilitacionInfo.fechaConfirmacionPago ? new Date(expediente.habilitacionInfo.fechaConfirmacionPago).toLocaleDateString("es-PE") : "Confirmado"}</div>
-                <div><span className="font-semibold">Inicio del cómputo:</span> {expediente.habilitacionInfo.fechaInicioComputo || "Siguiente día hábil"}</div>
-                <div><span className="font-semibold">Fecha de habilitación calculada:</span> <strong>{expediente.habilitacionInfo.fechaHabilitacion}</strong></div>
-                <div><span className="font-semibold">Días hábiles restantes:</span> <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-xs font-bold bg-blue-200 text-blue-900">{expediente.habilitacionInfo.diasHabilesRestantes} días hábiles</span></div>
+          pagoPendiente ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-amber-300 bg-amber-50/90 p-4 text-sm text-amber-950 shadow-xs flex items-start gap-3"
+            >
+              <span className="text-2xl">💳</span>
+              <div className="space-y-1">
+                <p className="font-bold text-amber-950">
+                  ESTADO: PAGO PENDIENTE EN TESORERÍA — VERIFICACIÓN REQUERIDA
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs text-amber-900 mt-2">
+                  <div>
+                    <span className="font-semibold">Estado de pago:</span> Pendiente de verificación en caja
+                  </div>
+                  {expediente.ordenPagoInfo?.numeroOrden && (
+                    <div>
+                      <span className="font-semibold">Orden de pago:</span> {expediente.ordenPagoInfo.numeroOrden} (S/ {expediente.ordenPagoInfo.importe.toFixed(2)})
+                    </div>
+                  )}
+                </div>
+                <p className="mt-1 text-[11px] text-amber-800 italic">
+                  * El trámite requiere confirmación previa del pago en Tesorería antes de habilitar la recepción formal y derivación.
+                </p>
               </div>
-              <p className="mt-1 text-[11px] text-blue-800 italic">
-                * Conforme al Art. 143 del TUO de la Ley N° 27444, se excluyen sábados, domingos y feriados aplicables. La recepción formal en Mesa de Partes permanece bloqueada hasta el cumplimiento íntegro del plazo.
-              </p>
             </div>
-          </div>
+          ) : (
+            <div
+              role="alert"
+              className="rounded-xl border border-blue-300 bg-blue-50/80 p-4 text-sm text-blue-900 shadow-xs flex items-start gap-3"
+            >
+              <span className="text-2xl">⏳</span>
+              <div className="space-y-1">
+                <p className="font-bold text-blue-950">
+                  ESTADO: EN ESPERA LEGAL — CÓMPUTO DE 15 DÍAS HÁBILES (ART. 143 LPAG)
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs text-blue-900 mt-2">
+                  <div>
+                    <span className="font-semibold">Fecha de confirmación de pago:</span>{" "}
+                    {expediente.habilitacionInfo.fechaConfirmacionPago
+                      ? new Date(expediente.habilitacionInfo.fechaConfirmacionPago).toLocaleString("es-PE", { timeZone: "America/Lima", dateStyle: "short", timeStyle: "short" })
+                      : "Exonerado / No aplica"}
+                  </div>
+                  <div><span className="font-semibold">Inicio del cómputo:</span> {expediente.habilitacionInfo.fechaInicioComputo || "Siguiente día hábil"}</div>
+                  <div><span className="font-semibold">Fecha de habilitación calculada:</span> <strong>{expediente.habilitacionInfo.fechaHabilitacion}</strong></div>
+                  <div><span className="font-semibold">Días hábiles restantes:</span> <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-xs font-bold bg-blue-200 text-blue-900">{expediente.habilitacionInfo.diasHabilesRestantes} días hábiles</span></div>
+                </div>
+                <p className="mt-1 text-[11px] text-blue-800 italic">
+                  * Conforme al Art. 143 del TUO de la Ley N° 27444, se excluyen sábados, domingos y feriados aplicables. La recepción formal en Mesa de Partes permanece bloqueada hasta el cumplimiento íntegro del plazo.
+                </p>
+              </div>
+            </div>
+          )
         )}
         {expediente?.habilitacionInfo && expediente.habilitacionInfo.habilitado && expediente.habilitacionInfo.requierePago && expediente.estadoActual === "REGISTRADO" && (
           <div
@@ -1509,7 +2173,8 @@ export default function ExpedienteDetallePage() {
             {/* Sección de Calificación Administrativa (TUPA) */}
             <ChecklistTupa expedienteId={expediente.idExpediente} />
 
-            {/* Sección de Asignación Operativa de Evaluador (RutaDoc) */}
+            {/* Sección de Asignación Operativa de Evaluador (RutaDoc) — no requerida en SUZ26-035 */}
+            {!esCertificadoEstudiosExp && (
             <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-3 mb-4">
                 <div>
@@ -1524,7 +2189,7 @@ export default function ExpedienteDetallePage() {
                   <button
                     type="button"
                     onClick={() => setModalAsignarEvaluador(true)}
-                    className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition"
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition cursor-pointer"
                   >
                     {evaluadorActivo ? "Reasignar a otro docente" : "Asignar docente evaluador"}
                   </button>
@@ -1664,6 +2329,7 @@ export default function ExpedienteDetallePage() {
                 )}
               </div>
             </section>
+            )}
             <SeccionClasificacionCCD expediente={expediente} />
 
             {/* Sección de Anotaciones Internas de Seguimiento Institucional */}
@@ -1672,36 +2338,106 @@ export default function ExpedienteDetallePage() {
               evaluadorActivo={evaluadorActivo}
             />
 
-            {/* Sección especializada SUZ26-006: Certificado de Inglés (Opción A) */}
+            {/* FASE 1: Documentos y Comunicaciones entre Áreas vinculados al expediente */}
+            <DocumentosActuacionesExpedientePanel
+              expedienteId={expediente.idExpediente}
+              cut={expediente.cut}
+              habilitarEmision={Boolean(usuarioArchivo && !usuarioArchivo.roles?.includes("CIUDADANO"))}
+            />
+
+            {/* Panel P1: Verificación de disponibilidad, inventario, reserva, oferta parcial, contrato y entrega */}
+            <DisponibilidadExpedientePanel
+              expedienteId={expediente.idExpediente}
+              areaUsuarioCodigo={usuarioArchivo?.contextoActivo?.areaCodigo}
+              rolesUsuario={usuarioArchivo?.roles ?? []}
+            />
+
+            {/* Panel P3: Gestión operativa de Centro de Idiomas (Cursos SUZ26-007/008 y Examen de Suficiencia SUZ26-009) */}
+            {(expediente.tipoTramiteCodigo === "SUZ26-007" ||
+              expediente.tipoTramiteCodigo === "SUZ26-008" ||
+              expediente.tipoTramiteCodigo === "SUZ26-009") && (
+              <CentroIdiomasOperativoPanel
+                expedienteId={expediente.idExpediente}
+                areaUsuarioCodigo={usuarioArchivo?.contextoActivo?.areaCodigo}
+                rolesUsuario={usuarioArchivo?.roles ?? []}
+              />
+            )}
+
+            {/* Sección especializada SUZ26-006: Certificado de Inglés (Documento Físico Digitalizado) */}
             {expediente.tipoTramiteCodigo === "SUZ26-006" && (
               <CertificadoInglesPanel
                 expediente={expediente}
                 esSecretarioAcademico={Boolean(usuarioArchivo?.roles?.includes("SECRETARIO"))}
+                esResponsableCentroIdiomas={Boolean(
+                  usuarioArchivo?.contextoActivo?.areaCodigo === "CI" &&
+                  !usuarioArchivo?.roles?.includes("ADMINISTRADOR") &&
+                  !usuarioArchivo?.roles?.includes("CIUDADANO")
+                )}
                 esDirectorAutorizado={esFirmanteAutorizado}
                 onElevarAFirma={handleElevarAFirma}
-                onAbrirDerivacion={puedeDerivar && !pagoPendiente ? () => setModalActivo("derivacion") : undefined}
+                onSolicitarDigitalizacion={
+                  puedeDigitalizar
+                    ? (opts) => {
+                        setSubsanacionDocId(opts?.documentoSubsanacionDeId ?? null);
+                        setModalDigitalizar(true);
+                      }
+                    : undefined
+                }
+                onAbrirDerivacion={
+                  puedeDerivar && !pagoPendiente
+                    ? (sugerencia) => {
+                        setDerivacionSugerida(sugerencia ?? null);
+                        setModalActivo("derivacion");
+                      }
+                    : undefined
+                }
               />
             )}
 
-            {/* Sección especializada SUZ26-034: Certificado de Estudios Superiores (6 semestres) */}
-            {(expediente.tipoTramiteCodigo === "SUZ26-034" || expediente.tipoTramiteCodigo === "SUZ26-035") && (
+            {/* Sección especializada SUZ26-035: Certificado de Estudios Superiores (6 semestres) */}
+            {(expediente.tipoTramiteCodigo === "SUZ26-035" ||
+              (expediente.tipoTramiteCodigo === "SUZ26-034" && /certificado.*estudios/i.test(expediente.tipoTramiteDenominacion || ""))) && (
               <CertificadoEstudiosPanel
                 expediente={expediente}
                 esSecretarioAcademico={Boolean(usuarioArchivo?.roles?.includes("SECRETARIO"))}
+                esCoordinadorDsi={Boolean(usuarioArchivo?.roles?.includes("COORDINADOR_AREA"))}
                 esDirectorAutorizado={esFirmanteAutorizado}
+                puedeFirmarDnieDemo={Boolean(
+                  esFirmanteAutorizado ||
+                  usuarioArchivo?.roles?.some((r) => ["DIRECTOR", "COORDINADOR_AREA", "SECRETARIO"].includes(r))
+                )}
                 onElevarAFirma={handleElevarAFirma}
-                onAbrirDerivacion={puedeDerivar && !pagoPendiente ? () => setModalActivo("derivacion") : undefined}
+                onSolicitarDigitalizacion={
+                  puedeDigitalizar
+                    ? (opts) => {
+                        setSubsanacionDocId(opts?.documentoSubsanacionDeId ?? null);
+                        setModalDigitalizar(true);
+                      }
+                    : undefined
+                }
+                onAbrirDerivacion={
+                  puedeDerivar && !pagoPendiente
+                    ? (sugerida) => {
+                        setDerivacionSugerida(sugerida ?? null);
+                        setModalActivo("derivacion");
+                      }
+                    : undefined
+                }
               />
             )}
 
-            {/* Sección de Despacho Resolutivo y Validez Legal (TSK-DEV-05.1) */}
-            <DespachoResolutivoSeccion
-              expediente={expediente}
-              puedeResolver={puedeResolver}
-              esFirmanteAutorizado={esFirmanteAutorizado}
-              onElevarAFirma={handleElevarAFirma}
-              cargandoAccion={elevandoAFirma}
-            />
+            {/* Sección de Despacho Resolutivo y Validez Legal (no aplica a procedimientos de Certificado Oficial SUZ26-035 / SUZ26-006) */}
+            {expediente.tipoTramiteCodigo !== "SUZ26-006" &&
+              expediente.tipoTramiteCodigo !== "SUZ26-035" &&
+              !(expediente.tipoTramiteCodigo === "SUZ26-034" && /certificado.*estudios/i.test(expediente.tipoTramiteDenominacion || "")) && (
+                <DespachoResolutivoSeccion
+                  expediente={expediente}
+                  puedeResolver={puedeResolver}
+                  esFirmanteAutorizado={esFirmanteAutorizado}
+                  onElevarAFirma={handleElevarAFirma}
+                  cargandoAccion={elevandoAFirma}
+                />
+              )}
 
             {/* Visor Oficial de Foliado AGN (ENT-M03-04) */}
             <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -1711,26 +2447,44 @@ export default function ExpedienteDetallePage() {
               <VisorPdfExpediente
                 documentos={expediente.documentos}
                 estadoExpediente={expediente.estadoActual}
-                onSolicitarDigitalizacion={puedeDigitalizar ? () => setModalDigitalizar(true) : undefined}
+                onSolicitarDigitalizacion={
+                  puedeDigitalizar && expediente.tipoTramiteCodigo !== "SUZ26-035"
+                    ? () => {
+                        setSubsanacionDocId(null);
+                        setModalDigitalizar(true);
+                      }
+                    : undefined
+                }
               />
             </section>
 
             {/* Sección de Acumulaciones y Conexidad Procesal (Art. 160 LPAG) */}
-            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 mb-4">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">
-                    Acumulación y Conexidad Procesal (Art. 160 LPAG)
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Tramitación acumulada de expedientes con identidad o íntima conexión sustantiva.
-                  </p>
-                </div>
+            <SeccionDesplegableExpediente
+              titulo="Acumulación y Conexidad Procesal (Art. 160 LPAG)"
+              icono={
+                <svg className="h-5 w-5 text-[#006EC7]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                </svg>
+              }
+              resumenEstado={
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-mono text-slate-600">
+                  {!listaAcumulaciones || listaAcumulaciones.length === 0
+                    ? "Sin expedientes vinculados"
+                    : listaAcumulaciones.length === 1
+                      ? "1 expediente vinculado"
+                      : `${listaAcumulaciones.length} expedientes vinculados`}
+                </span>
+              }
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <p className="text-xs text-slate-500">
+                  Tramitación acumulada de expedientes con identidad o íntima conexión sustantiva.
+                </p>
                 {puedeGestionarAcumulacion && (
                   <button
                     type="button"
                     onClick={() => setModalActivo("acumulacion")}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 transition"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 transition cursor-pointer"
                   >
                     + Acumular Expediente Conexo
                   </button>
@@ -1793,7 +2547,7 @@ export default function ExpedienteDetallePage() {
                                 <button
                                   type="button"
                                   onClick={() => setModalDesacumular(ac)}
-                                  className="rounded border border-rose-300 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition"
+                                  className="rounded border border-rose-300 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
                                 >
                                   Desacumular
                                 </button>
@@ -1806,24 +2560,35 @@ export default function ExpedienteDetallePage() {
                   </table>
                 </div>
               )}
-            </section>
+            </SeccionDesplegableExpediente>
 
             {/* Sección de Desgloses Documentales y Retiros Archivísticos (Art. 170 LPAG) */}
-            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 mb-4">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">
-                    Desgloses Documentales y Retiros Archivísticos (Art. 170 LPAG)
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Registro WORM de piezas documentales originales retiradas con preservación inmutable de la foliación continua.
-                  </p>
-                </div>
+            <SeccionDesplegableExpediente
+              titulo="Desgloses Documentales y Retiros Archivísticos (Art. 170 LPAG)"
+              icono={
+                <svg className="h-5 w-5 text-[#006EC7]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                </svg>
+              }
+              resumenEstado={
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-mono text-slate-600">
+                  {!listaDesgloses || listaDesgloses.length === 0
+                    ? "Sin desgloses registrados"
+                    : listaDesgloses.length === 1
+                      ? "1 desglose registrado"
+                      : `${listaDesgloses.length} desgloses registrados`}
+                </span>
+              }
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <p className="text-xs text-slate-500">
+                  Registro WORM de piezas documentales originales retiradas con preservación inmutable de la foliación continua.
+                </p>
                 {puedeGestionarDesglose && expediente.documentos && expediente.documentos.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setModalDesglose(true)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 shadow-xs hover:bg-indigo-100 transition"
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 shadow-xs hover:bg-indigo-100 transition cursor-pointer"
                   >
                     ✂️ Registrar Desglose Documental
                   </button>
@@ -1881,7 +2646,7 @@ export default function ExpedienteDetallePage() {
                   </table>
                 </div>
               )}
-            </section>
+            </SeccionDesplegableExpediente>
 
             <SeccionVersionesDocumentales expediente={expediente} />
 
@@ -1890,24 +2655,133 @@ export default function ExpedienteDetallePage() {
                 {mensajeErrorExpediente(errorActuaciones)}
               </p>
             ) : (
-              <ExpedienteTimeline eventos={eventos ?? []} cargando={cargandoTimeline} />
+              <ExpedienteTimeline
+                eventos={eventos ?? []}
+                resumen={resumenTrazabilidad}
+                cargando={cargandoTimeline}
+                onVerComprobante={
+                  resumenTrazabilidad?.tieneComprobante && expediente?.cut
+                    ? () =>
+                        void descargarDocumentoSeguro(
+                          `/api/v1/tesoreria/pasarela/expedientes/${encodeURIComponent(expediente.cut)}/comprobante/pdf?formato=80mm`,
+                          `Comprobante_80mm_${expediente.cut}.pdf`,
+                          { abrirEnPestaña: true },
+                        )
+                    : undefined
+                }
+              />
             )}
 
             {modalArchivar && (
-              <div role="dialog" aria-modal="true" aria-labelledby="titulo-archivo" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-                <form className="w-full max-w-lg space-y-4 rounded-xl bg-white p-6" onSubmit={(event) => { event.preventDefault(); void ejecutarArchivar(); }}>
-                  <h2 id="titulo-archivo" className="text-lg font-bold">Archivar expediente</h2>
-                  <p>Indique la ubicaci?n f?sica institucional.</p>
-                  {(["estante", "balda", "caja", "observaciones"] as const).map((campo) => (
-                    <label key={campo} className="block capitalize">{campo}
-                      <input className="block w-full rounded border p-2" name={campo} required={campo !== "observaciones"} disabled={archivando}
-                        value={datosArchivo[campo]} onChange={(event) => setDatosArchivo((prev) => ({ ...prev, [campo]: event.target.value }))} />
-                    </label>
-                  ))}
-                  {mensajeAlerta?.tipo === "error" && <p role="alert">{mensajeAlerta.texto}</p>}
-                  <div className="flex gap-3">
-                    <button type="button" disabled={archivando} onClick={() => setModalArchivar(false)}>Cancelar</button>
-                    <button type="submit" disabled={archivando}>{archivando ? "Archivando..." : "Confirmar archivo"}</button>
+              <div role="dialog" aria-modal="true" aria-labelledby="titulo-archivo" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 overflow-y-auto">
+                <form className="w-full max-w-xl space-y-4 rounded-xl bg-white p-6 shadow-xl" onSubmit={(event) => { event.preventDefault(); void ejecutarArchivar(); }}>
+                  <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+                    <div>
+                      <h2 id="titulo-archivo" className="text-lg font-bold text-slate-900">Archivo Central — Verificación y Archivamiento</h2>
+                      <p className="text-xs text-slate-600">Compruebe la completitud documental antes de asignar ubicación física definitiva.</p>
+                    </div>
+                  </div>
+
+                  {cargandoChecklistArchivo ? (
+                    <p className="text-xs text-slate-500">Verificando integridad del expediente…</p>
+                  ) : checklistArchivo ? (
+                    <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold uppercase tracking-wider text-slate-700">Checklist de Completitud</span>
+                        <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${checklistArchivo.aptoParaArchivar ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}>
+                          {checklistArchivo.aptoParaArchivar ? "APTO PARA ARCHIVAR" : "EXPEDIENTE INCOMPLETO"}
+                        </span>
+                      </div>
+                      {checklistArchivo.resultadoFinalEsperado && (
+                        <p className="text-[11px] text-slate-700">
+                          <strong>Resultado esperado ({checklistArchivo.resultadoFinalEsperado.codigoInterno}):</strong> {checklistArchivo.resultadoFinalEsperado.nombreResultadoFinal}
+                        </p>
+                      )}
+                      <ul className="space-y-1.5">
+                        {checklistArchivo.checks.map((c) => (
+                          <li key={c.clave} className="flex items-start gap-2">
+                            <span className={c.cumplido ? "text-emerald-700 font-bold" : c.bloqueante ? "text-rose-700 font-bold" : "text-amber-700 font-bold"}>
+                              {c.cumplido ? "✓" : c.bloqueante ? "✗" : "!"}
+                            </span>
+                            <div>
+                              <span className="font-semibold text-slate-800">{c.etiqueta}:</span>{" "}
+                              <span className="text-slate-600">{c.detalle}</span>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                      {!checklistArchivo.aptoParaArchivar && puedeDerivar && (
+                        <div className="pt-2 border-t border-slate-200">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModalArchivar(false);
+                              setDerivacionSugerida(
+                                checklistArchivo.areaOrigenSugeridaId
+                                  ? {
+                                      areaId: checklistArchivo.areaOrigenSugeridaId,
+                                      proveido: `Devolución desde Archivo Central por expediente incompleto: ${checklistArchivo.motivosBloqueo.join(" | ")}`,
+                                    }
+                                  : null,
+                              );
+                              setModalActivo("derivacion");
+                            }}
+                            className="rounded-lg border border-amber-400 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                          >
+                            Devolver expediente incompleto {checklistArchivo.areaOrigenSugeridaNombre ? `a ${checklistArchivo.areaOrigenSugeridaNombre}` : "al área emisora"}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+
+                  <p className="text-xs font-semibold text-slate-700">Indique la ubicación física institucional:</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {(["estante", "balda", "caja"] as const).map((campo) => (
+                      <label key={campo} className="block text-xs font-semibold capitalize text-slate-700">
+                        {campo}
+                        <input
+                          className="mt-1 block w-full rounded-lg border border-slate-300 p-2 text-sm"
+                          name={campo}
+                          required
+                          disabled={archivando}
+                          value={datosArchivo[campo]}
+                          onChange={(event) => setDatosArchivo((prev) => ({ ...prev, [campo]: event.target.value }))}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Observaciones de archivo
+                    <input
+                      className="mt-1 block w-full rounded-lg border border-slate-300 p-2 text-sm"
+                      name="observaciones"
+                      disabled={archivando}
+                      value={datosArchivo.observaciones}
+                      onChange={(event) => setDatosArchivo((prev) => ({ ...prev, observaciones: event.target.value }))}
+                    />
+                  </label>
+                  {mensajeAlerta?.tipo === "error" && (
+                    <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs font-medium text-rose-800">
+                      {mensajeAlerta.texto}
+                    </p>
+                  )}
+                  <div className="flex justify-end gap-3 pt-2">
+                    <button
+                      type="button"
+                      disabled={archivando}
+                      onClick={() => setModalArchivar(false)}
+                      className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={archivando || (checklistArchivo ? !checklistArchivo.aptoParaArchivar : false)}
+                      className="rounded-lg bg-[#006EC7] px-4 py-2 text-sm font-bold text-white hover:bg-[#005294] disabled:opacity-50 cursor-pointer"
+                    >
+                      {archivando ? "Archivando..." : "Confirmar archivamiento definitivo"}
+                    </button>
                   </div>
                 </form>
               </div>
@@ -1916,10 +2790,22 @@ export default function ExpedienteDetallePage() {
             {/* Modales de Acciones Procesales */}
             <DerivacionModal
               open={modalActivo === "derivacion" && puedeDerivar}
-              onClose={() => setModalActivo(null)}
+              onClose={() => {
+                setModalActivo(null);
+                setDerivacionSugerida(null);
+              }}
               expediente={expedienteParaAccion}
               unidades={estadoUnidades}
               accion={acciones.derivacion}
+              destinoSugerido={derivacionSugerida}
+              onAbrirDigitalizacion={
+                puedeDigitalizar
+                  ? () => {
+                      setModalActivo(null);
+                      setModalDigitalizar(true);
+                    }
+                  : undefined
+              }
             />
 
             <ObservacionModal
@@ -1973,8 +2859,40 @@ export default function ExpedienteDetallePage() {
               <DigitalizacionModal
                 expediente={expediente}
                 abierto={modalDigitalizar}
-                onCerrar={() => setModalDigitalizar(false)}
+                onCerrar={() => {
+                  setModalDigitalizar(false);
+                  setSubsanacionDocId(null);
+                }}
+                defaultCategoriaFisica={
+                  expediente.tipoTramiteCodigo === "SUZ26-035" || expediente.tipoTramiteCodigo === "SUZ26-006"
+                    ? "CERTIFICADO"
+                    : "DOCUMENTO_FIRMADO_SELLADO"
+                }
+                defaultContieneFirmaManuscrita={true}
+                defaultEsSustentoObligatorio={
+                  expediente.tipoTramiteCodigo === "SUZ26-035" || expediente.tipoTramiteCodigo === "SUZ26-006"
+                }
+                documentoSubsanacionDeId={subsanacionDocId}
+                tituloPersonalizado={
+                  expediente.tipoTramiteCodigo === "SUZ26-035"
+                    ? subsanacionDocId
+                      ? "Subsanar Certificado Físico Digitalizado"
+                      : "Incorporar Certificado Físico Escaneado (SUZ26-035)"
+                    : expediente.tipoTramiteCodigo === "SUZ26-006"
+                    ? subsanacionDocId
+                      ? "Subsanar Certificado de Inglés Digitalizado"
+                      : "Incorporar Certificado de Inglés Físico Escaneado (SUZ26-006)"
+                    : undefined
+                }
+                procedenciaPorDefecto={
+                  expediente.tipoTramiteCodigo === "SUZ26-035"
+                    ? "Certificado físico de estudios superiores elaborado, firmado manuscritamente y sellado"
+                    : expediente.tipoTramiteCodigo === "SUZ26-006"
+                    ? "Certificado físico de idioma inglés elaborado en Centro de Idiomas, firmado manuscritamente y sellado"
+                    : ""
+                }
                 onExito={() => {
+                  setSubsanacionDocId(null);
                   setMensajeAlerta({
                     tipo: "exito",
                     texto: "Documento digitalizado y foliado exitosamente en el expediente.",
@@ -1994,7 +2912,8 @@ export default function ExpedienteDetallePage() {
                   setModalAsignarEvaluador(false);
                   void queryClient.invalidateQueries({ queryKey: ["evaluador-activo", id] });
                   void queryClient.invalidateQueries({ queryKey: ["evaluadores-historial", id] });
-                  void queryClient.invalidateQueries({ queryKey: ["expediente", id] });
+                  void queryClient.invalidateQueries({ queryKey: ["expedientes", "detalle", id] });
+                  void queryClient.invalidateQueries({ queryKey: ["expedientes"] });
                   setMensajeAlerta({
                     tipo: "exito",
                     texto: evaluadorActivo
@@ -2014,7 +2933,8 @@ export default function ExpedienteDetallePage() {
                 onCerrar={() => setModalRecepcionFormal(false)}
                 onExito={() => {
                   void queryClient.invalidateQueries({ queryKey: ["expedientes"] });
-                  void queryClient.invalidateQueries({ queryKey: ["expediente", id] });
+                  void queryClient.invalidateQueries({ queryKey: ["expedientes", "detalle", id] });
+                  void queryClient.invalidateQueries({ queryKey: ["mesa-partes"] });
                   void queryClient.invalidateQueries({ queryKey: ["expedientes", id, "timeline"] });
                   void queryClient.invalidateQueries({ queryKey: ["trazabilidad", id] });
                 }}
@@ -2029,7 +2949,8 @@ export default function ExpedienteDetallePage() {
                 onExito={() => {
                   setModalRechazo(false);
                   void queryClient.invalidateQueries({ queryKey: ["expedientes"] });
-                  void queryClient.invalidateQueries({ queryKey: ["expediente", id] });
+                  void queryClient.invalidateQueries({ queryKey: ["expedientes", "detalle", id] });
+                  void queryClient.invalidateQueries({ queryKey: ["mesa-partes"] });
                   void queryClient.invalidateQueries({ queryKey: ["expedientes", id, "timeline"] });
                   void queryClient.invalidateQueries({ queryKey: ["trazabilidad", id] });
                   setMensajeAlerta({

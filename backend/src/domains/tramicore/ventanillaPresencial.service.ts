@@ -17,7 +17,7 @@ import { calcularFoliacionCorrelativa } from './pdfFoliacion.js';
 import { AppError, ValidationError } from '../../shared/domain/errors/index.js';
 import { validarDni } from '../identicore/modulo11.validator.js';
 import { radicacionVirtualSchema } from './tramites.schemas.js';
-import { CATALOGO_DOCUMENTAL_POR_CODIGO } from './catalogoDocumentalTupa2026.js';
+import { CATALOGO_DOCUMENTAL_POR_CODIGO_INTERNO } from './catalogoDocumentalTupa2026.js';
 
 export const identidadNaturalVentanillaSchema = z.object({
   tipoPersona: z.literal('NATURAL'),
@@ -239,7 +239,7 @@ export class VentanillaPresencialService {
 
       let areaDestinoId = datos.areaDestinoId ?? null;
       if (!areaDestinoId && procedimiento) {
-        const configDoc = CATALOGO_DOCUMENTAL_POR_CODIGO.get(procedimiento.codigo);
+        const configDoc = CATALOGO_DOCUMENTAL_POR_CODIGO_INTERNO.get(procedimiento.codigo.toUpperCase());
         let codigoArea = 'MP'; // Flujo seguro por defecto: Mesa de Partes (MP)
         const entraPorMesaPartes = (configDoc?.unidadRecepcion ?? '').toLowerCase().includes('mesa de partes');
         // Solo asignar automáticamente el área responsable si la recepción no exige ingreso previo por Mesa de Partes
@@ -300,6 +300,22 @@ export class VentanillaPresencialService {
         ],
       );
       const expedienteId = expRes.rows[0].expediente_id;
+      if (procedimiento?.codigo === 'SUZ26-035') {
+        await cliente.query('SAVEPOINT sp_mod_cert_est_vp').catch(() => undefined);
+        try {
+          await cliente.query(
+            `UPDATE sigd_tra.expediente
+                SET modalidad_certificado = 'FISICO_DIGITALIZADO'
+              WHERE expediente_id = $1::uuid
+                AND modalidad_certificado IS NULL`,
+            [expedienteId],
+          );
+          await cliente.query('RELEASE SAVEPOINT sp_mod_cert_est_vp').catch(() => undefined);
+        } catch {
+          await cliente.query('ROLLBACK TO SAVEPOINT sp_mod_cert_est_vp').catch(() => undefined);
+          await cliente.query('RELEASE SAVEPOINT sp_mod_cert_est_vp').catch(() => undefined);
+        }
+      }
 
       if (procedimiento) {
         // Mismo UUID, CUT y solicitante en ambos dominios, como en MPV.
@@ -400,7 +416,14 @@ export class VentanillaPresencialService {
         .update(`${cut}:${ahora.toISOString()}:${datos.dniSolicitante}`)
         .digest('hex');
 
-      const qrUrlSeguimiento = `https://sigd.iestp-suiza.edu.pe/consulta/${encodeURIComponent(cut)}`;
+      const basePublica = (
+        process.env.PUBLIC_APP_URL ||
+        process.env.FRONTEND_URL ||
+        process.env.SIGD_PUBLIC_BASE_URL ||
+        process.env.RENDER_EXTERNAL_URL ||
+        'https://sigd-renato.onrender.com'
+      ).replace(/\/+$/, '');
+      const qrUrlSeguimiento = `${basePublica}/tramites/consulta-publica/${encodeURIComponent(cut)}`;
 
       const ticketImpresion = TicketTermicoUtil.generarTicketVentanilla({
         cut,

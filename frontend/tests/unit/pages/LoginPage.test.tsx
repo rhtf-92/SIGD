@@ -110,9 +110,9 @@ describe("LoginPage con autenticación existente", () => {
   it.each([
     ["SUPER_ADMIN", "/administracion"],
     ["DIRECTOR", "/expedientes"],
-    ["DOCENTE", "/flujos/titulacion"],
-    ["ESTUDIANTE", "/casilla"],
-    ["CIUDADANO", "/"],
+    ["DOCENTE", "/expedientes/mis-evaluaciones"],
+    ["ESTUDIANTE", "/mis-expedientes"],
+    ["CIUDADANO", "/mis-expedientes"],
   ])("utiliza el rol %s del backend para navegar a %s sin asignarle otro rol", async (rol, destino) => {
     apiClient.defaults.adapter = async (config) => response(config, respuestaLogin(rol));
     renderLogin();

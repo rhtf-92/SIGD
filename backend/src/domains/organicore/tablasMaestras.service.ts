@@ -129,12 +129,17 @@ export const CATALOGOS: readonly DefinicionCatalogo[] = [
     soloActivos: true,
     sql: `
       SELECT t.codigo,
-             t.nombre,
+             t.descripcion AS nombre,
              NULL::text AS descripcion,
-             '{}'::jsonb AS extra
+             jsonb_build_object(
+               'id_tipo_documento', t.id_tipo_documento,
+               'requiere_ruc', t.requiere_ruc,
+               'largo', t.largo,
+               'vigente', t.vigente
+             ) AS extra
         FROM sigd_auth.tipos_documento AS t
-       WHERE ($1 = FALSE OR t.estado = TRUE)
-       ORDER BY t.nombre`,
+       WHERE ($1 = FALSE OR t.vigente = TRUE)
+       ORDER BY t.descripcion`,
   },
   {
     clave: 'tipos_documento_tramite',
@@ -143,12 +148,19 @@ export const CATALOGOS: readonly DefinicionCatalogo[] = [
     descripcion: 'Tipos documentales configurables exigidos por los trámites del TUPA.',
     soloActivos: true,
     sql: `
-      SELECT t.codigo_tipo AS codigo,
-             t.nombre      AS nombre,
-             t.descripcion AS descripcion,
-             jsonb_build_object('id_tipo_tramite_tupa', t.id_tipo_tramite_tupa) AS extra
+      SELECT t.codigo   AS codigo,
+             t.nombre   AS nombre,
+             NULL::text AS descripcion,
+             jsonb_build_object(
+               'tipo_documental_id', t.tipo_documental_id,
+               'extension', t.extension,
+               'mime_type', t.mime_type,
+               'tamano_maximo_mb', t.tamano_maximo_mb,
+               'exige_firma', t.exige_firma,
+               'vigente', t.vigente
+             ) AS extra
         FROM sigd_doc.tipo_documento AS t
-       WHERE ($1 = FALSE OR t.activo = TRUE)
+       WHERE ($1 = FALSE OR t.vigente = TRUE)
        ORDER BY t.nombre`,
   },
   {
@@ -180,81 +192,51 @@ export const CATALOGOS: readonly DefinicionCatalogo[] = [
     esquema: 'sigd_rut',
     tabla: 'estado_tramite',
     descripcion: 'Estados de la máquina de estados finita de trámites (RutaDoc).',
-    soloActivos: true,
+    soloActivos: false,
     sql: `
-      SELECT e.codigo            AS codigo,
-             e.nombre            AS nombre,
-             e.descripcion       AS descripcion,
+      SELECT e.codigo AS codigo,
+             e.codigo AS nombre,
+             NULL::text AS descripcion,
              jsonb_build_object('es_terminal', e.es_terminal) AS extra
         FROM sigd_rut.estado_tramite AS e
-       WHERE ($1 = FALSE OR e.activo = TRUE)
-       ORDER BY e.nombre`,
+       WHERE ($1::boolean IS FALSE OR TRUE)
+       ORDER BY e.codigo`,
   },
   {
     clave: 'acciones_tramite',
     esquema: 'sigd_rut',
     tabla: 'accion_tramite',
     descripcion: 'Acciones habilitadas sobre un trámite (RutaDoc).',
-    soloActivos: true,
+    soloActivos: false,
     sql: `
-      SELECT a.codigo      AS codigo,
-             a.nombre      AS nombre,
-             a.descripcion AS descripcion,
-             '{}'::jsonb   AS extra
+      SELECT a.codigo AS codigo,
+             a.codigo AS nombre,
+             NULL::text AS descripcion,
+             '{}'::jsonb AS extra
         FROM sigd_rut.accion_tramite AS a
-       WHERE ($1 = FALSE OR a.activo = TRUE)
-       ORDER BY a.nombre`,
-  },
-  {
-    clave: 'tipos_relacion_movimiento',
-    esquema: 'sigd_rut',
-    tabla: 'tipo_relacion_movimiento',
-    descripcion: 'Relaciones semánticas entre movimientos de trámite.',
-    soloActivos: true,
-    sql: `
-      SELECT r.codigo      AS codigo,
-             r.nombre      AS nombre,
-             r.descripcion AS descripcion,
-             '{}'::jsonb   AS extra
-        FROM sigd_rut.tipo_relacion_movimiento AS r
-       WHERE ($1 = FALSE OR r.activo = TRUE)
-       ORDER BY r.nombre`,
+       WHERE ($1::boolean IS FALSE OR TRUE)
+       ORDER BY a.codigo`,
   },
   {
     clave: 'unidades_organicas',
     esquema: 'sigd_org',
     tabla: 'area',
-    descripcion: 'Unidades orgánicas del IESTP "Suiza" con su nivel jerárquico.',
+    descripcion: 'Unidades orgánicas del IESTP "Suiza" con su nivel y ruta jerárquica ltree.',
     soloActivos: true,
     sql: `
-      SELECT a.sigla        AS codigo,
-             a.nombre       AS nombre,
-             NULL::text     AS descripcion,
-             jsonb_build_object(
-                 'id_area', a.id_area,
-                 'nivel_organizacional', a.nivel_organizacional
-             ) AS extra
-        FROM sigd_org.area AS a
-       WHERE ($1 = FALSE OR a.activo = TRUE)
-       ORDER BY a.nivel_organizacional, a.nombre`,
-  },
-  {
-    clave: 'unidades_organicas_ltree',
-    esquema: 'sigd_org',
-    tabla: 'unidad_organica',
-    descripcion: 'Unidades orgánicas del esquema v6.3 con ruta jerárquica ltree.',
-    soloActivos: true,
-    sql: `
-      SELECT u.sigla  AS codigo,
-             u.nombre AS nombre,
+      SELECT a.codigo   AS codigo,
+             a.nombre   AS nombre,
              NULL::text AS descripcion,
              jsonb_build_object(
-                 'id', u.id,
-                 'path', u.path::text
+                 'area_id', a.area_id,
+                 'area_padre_id', a.area_padre_id,
+                 'nivel', a.nivel,
+                 'path', a.path::text,
+                 'vigente', a.vigente
              ) AS extra
-        FROM sigd_org.unidad_organica AS u
-       WHERE ($1 = FALSE OR u.estado = TRUE)
-       ORDER BY u.path`,
+        FROM sigd_org.area AS a
+       WHERE ($1 = FALSE OR a.vigente = TRUE)
+       ORDER BY a.nivel, a.nombre`,
   },
   {
     clave: 'cargos',
@@ -263,12 +245,16 @@ export const CATALOGOS: readonly DefinicionCatalogo[] = [
     descripcion: 'Cargos de la estructura orgánica institucional.',
     soloActivos: true,
     sql: `
-      SELECT NULL::text AS codigo,
-             c.nombre    AS nombre,
+      SELECT c.codigo      AS codigo,
+             c.nombre      AS nombre,
              c.descripcion AS descripcion,
-             '{}'::jsonb AS extra
+             jsonb_build_object(
+               'cargo_id', c.cargo_id,
+               'vigente', c.vigente,
+               'institucion_id', c.institucion_id
+             ) AS extra
         FROM sigd_org.cargo AS c
-       WHERE ($1 = FALSE OR c.activo = TRUE)
+       WHERE ($1 = FALSE OR c.vigente = TRUE)
        ORDER BY c.nombre`,
   },
   {
@@ -281,25 +267,54 @@ export const CATALOGOS: readonly DefinicionCatalogo[] = [
       SELECT r.codigo      AS codigo,
              r.nombre      AS nombre,
              r.descripcion AS descripcion,
-             '{}'::jsonb   AS extra
+             jsonb_build_object('rol_id', r.rol_id, 'vigente', r.vigente) AS extra
         FROM sigd_org.rol_sistema AS r
-       WHERE ($1 = FALSE OR r.activo = TRUE)
+       WHERE ($1 = FALSE OR r.vigente = TRUE)
        ORDER BY r.codigo`,
   },
   {
     clave: 'permisos_sistema',
     esquema: 'sigd_org',
     tabla: 'permiso_sistema',
-    descripcion: 'Permisos del sistema con su alcance predeterminado (ABAC).',
+    descripcion: 'Permisos del sistema con su alcance predeterminado.',
     soloActivos: true,
     sql: `
       SELECT p.codigo      AS codigo,
-             p.codigo      AS nombre,
+             p.nombre      AS nombre,
              p.descripcion AS descripcion,
-             jsonb_build_object('alcance_predeterminado', p.alcance_predeterminado) AS extra
+             jsonb_build_object('ambito', p.ambito, 'vigente', p.vigente) AS extra
         FROM sigd_org.permiso_sistema AS p
-       WHERE ($1 = FALSE OR p.activo = TRUE)
+       WHERE ($1 = FALSE OR p.vigente = TRUE)
        ORDER BY p.codigo`,
+  },
+  {
+    clave: 'programas_estudio',
+    esquema: 'sigd_org',
+    tabla: 'programa_estudio',
+    descripcion: 'Catálogo institucional de programas de estudio y denominaciones históricas.',
+    soloActivos: true,
+    sql: `
+      SELECT pe.codigo      AS codigo,
+             pe.nombre      AS nombre,
+             pe.descripcion AS descripcion,
+             jsonb_build_object(
+               'programa_id', pe.programa_id,
+               'vigente', pe.vigente,
+               'denominaciones_historicas', COALESCE((
+                 SELECT jsonb_agg(jsonb_build_object(
+                   'denominacion_historica_id', pdh.denominacion_historica_id,
+                   'codigo_historico', pdh.codigo_historico,
+                   'nombre_historico', pdh.nombre_historico,
+                   'vigente', pdh.vigente
+                 ) ORDER BY pdh.nombre_historico)
+                 FROM sigd_org.programa_denominacion_historica pdh
+                 WHERE pdh.programa_id = pe.programa_id
+                   AND ($1 = FALSE OR pdh.vigente = TRUE)
+               ), '[]'::jsonb)
+             ) AS extra
+        FROM sigd_org.programa_estudio AS pe
+       WHERE ($1 = FALSE OR pe.vigente = TRUE)
+       ORDER BY pe.nombre`,
   },
   {
     clave: 'feriados',
@@ -313,67 +328,26 @@ export const CATALOGOS: readonly DefinicionCatalogo[] = [
 ];
 
 // ===========================================================================
-// 3. CONSULTA TOLERANTE A ESQUEMAS NO DESPLEGADOS
+// 3. CONSULTA DIRECTA SIN OCULTAR ERRORES SQL
 // ===========================================================================
 
-/** `42P01` relación inexistente, `42501` permiso denegado, `42703` columna inexistente. */
-const CODIGO_PG_RELACION_INEXISTENTE = '42P01';
-const CODIGO_PG_PERMISO_DENEGADO = '42501';
-const CODIGO_PG_COLUMNA_INEXISTENTE = '42703';
-
-function esErrorCatalogoAusente(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null || !('code' in error)) {
-    return false;
-  }
-  const codigo = (error as { code: string }).code;
-  return (
-    codigo === CODIGO_PG_RELACION_INEXISTENTE ||
-    codigo === CODIGO_PG_PERMISO_DENEGADO ||
-    codigo === CODIGO_PG_COLUMNA_INEXISTENTE
-  );
-}
-
-/**
- * Consulta un catálogo. Ante un esquema, tabla o columna no desplegada devuelve
- * el catálogo vacío con `disponible: false`, para no degradar la respuesta
- * consolidada de `#47 /api/v1/admin/tablas-maestras`. Cualquier otro error
- * (conexión perdida, error de sintaxis) se propaga al middleware.
- */
 async function consultarCatalogo(
   pool: Pool,
   definicion: DefinicionCatalogo,
   soloActivos: boolean,
 ): Promise<CatalogoMaestro> {
-  const base: CatalogoMaestro = {
+  const resultado = await pool.query<ItemCatalogo>(definicion.sql, [
+    soloActivos && definicion.soloActivos,
+  ]);
+  return {
     clave: definicion.clave,
     esquema: definicion.esquema,
     tabla: definicion.tabla,
     descripcion: definicion.descripcion,
-    disponible: false,
-    total: 0,
-    items: [],
+    disponible: true,
+    total: resultado.rowCount ?? resultado.rows.length,
+    items: resultado.rows,
   };
-
-  try {
-    const resultado = await pool.query<ItemCatalogo>(definicion.sql, [
-      soloActivos && definicion.soloActivos,
-    ]);
-    return {
-      ...base,
-      disponible: true,
-      total: resultado.rowCount ?? resultado.rows.length,
-      items: resultado.rows,
-    };
-  } catch (error) {
-    if (esErrorCatalogoAusente(error)) {
-      console.warn(
-        `[TABLAS_MAESTRAS] Catálogo '${definicion.clave}' no disponible: ` +
-          `${definicion.esquema}.${definicion.tabla} aún no está desplegado.`,
-      );
-      return base;
-    }
-    throw error;
-  }
 }
 
 /** Consulta en paralelo todos los catálogos del inventario. */

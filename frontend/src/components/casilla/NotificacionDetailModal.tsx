@@ -73,11 +73,24 @@ export default function NotificacionDetailModal({
           setErrorDescarga("El acuse todavía no está disponible. Intente más tarde.");
         } else if (err.problemDetails?.code === "STORAGE_REFERENCE_UNAVAILABLE") {
           setErrorDescarga("La notificación no tiene una referencia de documento disponible.");
+        } else if (err.status === 403) {
+          setErrorDescarga(err.problemDetails?.detail || "No cuenta con autorización para acceder a este documento.");
+        } else if (err.status === 404) {
+          setErrorDescarga(err.problemDetails?.detail || "El archivo del documento no se encuentra disponible en el almacenamiento institucional.");
+        } else if (err.status === 503) {
+          setErrorDescarga(err.problemDetails?.detail || "El servicio de almacenamiento institucional no se encuentra disponible temporalmente.");
         } else {
           setErrorDescarga(err.problemDetails?.detail || err.message);
         }
-      } else {
+      } else if (
+        err instanceof TypeError ||
+        (err instanceof Error && /^(Failed to fetch|NetworkError|Load failed)/i.test(err.message))
+      ) {
         setErrorDescarga("No se pudo descargar el archivo. Comprueba tu acceso y vuelve a intentarlo.");
+      } else if (err instanceof Error && err.message) {
+        setErrorDescarga(err.message);
+      } else {
+        setErrorDescarga("No se pudo descargar el documento desde el almacenamiento institucional. Vuelve a intentarlo.");
       }
     } finally {
       descargaEnCurso.current = false;

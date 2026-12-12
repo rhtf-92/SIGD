@@ -1,19 +1,34 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
-import type { ActuacionRutaDoc } from "../types/trazabilidadExpediente";
+import type { ActuacionRutaDoc, ResumenTrazabilidadExpediente } from "../types/trazabilidadExpediente";
 
-export function useExpedienteTimeline(expedienteId: string | undefined) {
+export interface RespuestaTrazabilidadCompleta {
+  expedienteId: string;
+  resumen?: ResumenTrazabilidadExpediente | null;
+  actuaciones: ActuacionRutaDoc[];
+}
+
+export function useExpedienteTrazabilidadCompleta(expedienteId: string | undefined) {
   return useQuery({
     queryKey: ["expedientes", expedienteId, "timeline"],
     queryFn: async ({ signal }) => {
-      const { data } = await apiClient.get<{ expedienteId: string; actuaciones: ActuacionRutaDoc[] }>(
-        `/api/v1/expedientes/${encodeURIComponent(expedienteId!)}/trazabilidad`, { signal },
+      const { data } = await apiClient.get<RespuestaTrazabilidadCompleta>(
+        `/api/v1/expedientes/${encodeURIComponent(expedienteId!)}/trazabilidad`,
+        { signal },
       );
-      return data.actuaciones;
+      return data;
     },
     enabled: Boolean(expedienteId),
     staleTime: 0,
     retry: false,
-    // El productor ordena por secuencia, fecha e identificador. Se conserva ese orden.
   });
+}
+
+export function useExpedienteTimeline(expedienteId: string | undefined) {
+  const query = useExpedienteTrazabilidadCompleta(expedienteId);
+  return {
+    ...query,
+    data: query.data?.actuaciones,
+    resumen: query.data?.resumen ?? null,
+  };
 }

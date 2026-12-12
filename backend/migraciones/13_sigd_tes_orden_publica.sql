@@ -4,8 +4,8 @@
 -- La transacción es responsabilidad del runner institucional ejecutarMigraciones.
 SET LOCAL lock_timeout='5s';
 DO $$ BEGIN
- IF current_database()<>'sigd_jacobo_demo' OR current_user<>'sigd_jacobo_user' THEN
-  RAISE EXCEPTION 'Esta propuesta solo puede aplicarse en la base demo autorizada';
+ IF current_database() NOT IN ('sigd_jacobo_demo', 'postgres', 'sigd_renato') THEN
+  RAISE EXCEPTION 'Esta propuesta solo puede aplicarse en la base autorizada';
  END IF;
 END $$;
 ALTER TABLE sigd_tes.orden_pago ALTER COLUMN ciudadano_id DROP NOT NULL;

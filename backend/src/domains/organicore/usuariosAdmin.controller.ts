@@ -16,6 +16,18 @@ import {
   revocarCapacidadParamSchema,
 } from "./dto/usuarioAdmin.dto.js";
 import { getRequestContext } from "../../shared/request-context/request-context.js";
+import { UnauthorizedError } from "../../shared/domain/errors/index.js";
+import {
+  consultarIdentidadUsuarioAdmin,
+  registrarVinculoPendiente,
+  registrarPersonaConVinculoPendiente,
+  verificarEvidenciaVinculo,
+  validarVinculoInstitucional,
+  cambiarEstadoVinculoInstitucional,
+  vinculoParamsSchema,
+} from "../identicore/identidadInstitucional.service.js";
+import { extraerTokenBearer, verificarTokenAcceso } from "../../core/auth/jwt.service.js";
+import type { Pool } from "pg";
 
 import type {
   UsuariosAdminService,
@@ -34,6 +46,7 @@ import type {
 
 export function crearUsuariosAdminController(
   service: UsuariosAdminService,
+  pool?: Pool,
 ) {
   /**
    * GET /api/v1/admin/usuarios
@@ -178,6 +191,168 @@ export function crearUsuariosAdminController(
     } catch (error) { next(error); }
   }
 
+  function extraerContextoActor(req: Request): string | null {
+    const token = extraerTokenBearer(req.get('authorization'));
+    if (!token) return null;
+    try {
+      return verificarTokenAcceso(token).ctx ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  function extraerSesionContextoActor(req: Request): { sid?: string | null; tv?: number | null } {
+    const token = extraerTokenBearer(req.get('authorization'));
+    if (!token) return {};
+    try {
+      const claims = verificarTokenAcceso(token);
+      return { sid: claims.sid ?? null, tv: claims.tv ?? null };
+    } catch {
+      return {};
+    }
+  }
+
+  async function obtenerIdentidadInstitucional(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { id } = usuarioIdParamSchema.parse(req.params);
+      if (!pool) throw new UnauthorizedError({ message: "Pool institucional no disponible." });
+      res.status(200).json(await consultarIdentidadUsuarioAdmin(pool, id, 'USUARIO'));
+    } catch (error) { next(error); }
+  }
+
+  async function obtenerIdentidadPersona(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { id } = usuarioIdParamSchema.parse(req.params);
+      if (!pool) throw new UnauthorizedError({ message: "Pool institucional no disponible." });
+      res.status(200).json(await consultarIdentidadUsuarioAdmin(pool, id, 'PERSONA'));
+    } catch (error) { next(error); }
+  }
+
+  async function registrarPersonaConVinculo(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const actorId = getRequestContext()?.usuario_id ?? (req as any).usuarioId;
+      if (!actorId || !pool) throw new UnauthorizedError({ message: "Identidad administrativa requerida." });
+      const resultado = await registrarPersonaConVinculoPendiente(pool, req.body, actorId);
+      res.status(201).json(resultado);
+    } catch (error) { next(error); }
+  }
+
+  async function registrarVinculo(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { id } = usuarioIdParamSchema.parse(req.params);
+      const actorId = getRequestContext()?.usuario_id ?? (req as any).usuarioId;
+      if (!actorId || !pool) throw new UnauthorizedError({ message: "Identidad administrativa requerida." });
+      const vinculo = await registrarVinculoPendiente(pool, id, req.body, actorId, 'USUARIO');
+      res.status(201).json(vinculo);
+    } catch (error) { next(error); }
+  }
+
+  async function registrarVinculoPersona(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { id } = usuarioIdParamSchema.parse(req.params);
+      const actorId = getRequestContext()?.usuario_id ?? (req as any).usuarioId;
+      if (!actorId || !pool) throw new UnauthorizedError({ message: "Identidad administrativa requerida." });
+      const vinculo = await registrarVinculoPendiente(pool, id, req.body, actorId, 'PERSONA');
+      res.status(201).json(vinculo);
+    } catch (error) { next(error); }
+  }
+
+  async function verificarEvidencia(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { id, vinculoId } = vinculoParamsSchema.parse(req.params);
+      const actorId = getRequestContext()?.usuario_id ?? (req as any).usuarioId;
+      if (!actorId || !pool) throw new UnauthorizedError({ message: "Identidad administrativa requerida." });
+      const vinculo = await verificarEvidenciaVinculo(pool, id, vinculoId, req.body, actorId, 'USUARIO');
+      res.status(200).json(vinculo);
+    } catch (error) { next(error); }
+  }
+
+  async function verificarEvidenciaPersona(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { id, vinculoId } = vinculoParamsSchema.parse(req.params);
+      const actorId = getRequestContext()?.usuario_id ?? (req as any).usuarioId;
+      if (!actorId || !pool) throw new UnauthorizedError({ message: "Identidad administrativa requerida." });
+      const vinculo = await verificarEvidenciaVinculo(pool, id, vinculoId, req.body, actorId, 'PERSONA');
+      res.status(200).json(vinculo);
+    } catch (error) { next(error); }
+  }
+
+  async function validarVinculo(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { id, vinculoId } = vinculoParamsSchema.parse(req.params);
+      const actorId = getRequestContext()?.usuario_id ?? (req as any).usuarioId;
+      if (!actorId || !pool) throw new UnauthorizedError({ message: "Identidad administrativa requerida." });
+      const vinculo = await validarVinculoInstitucional(
+        pool,
+        id,
+        vinculoId,
+        req.body,
+        actorId,
+        'USUARIO',
+        extraerContextoActor(req),
+        extraerSesionContextoActor(req),
+      );
+      res.status(200).json(vinculo);
+    } catch (error) { next(error); }
+  }
+
+  async function validarVinculoPersona(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { id, vinculoId } = vinculoParamsSchema.parse(req.params);
+      const actorId = getRequestContext()?.usuario_id ?? (req as any).usuarioId;
+      if (!actorId || !pool) throw new UnauthorizedError({ message: "Identidad administrativa requerida." });
+      const vinculo = await validarVinculoInstitucional(
+        pool,
+        id,
+        vinculoId,
+        req.body,
+        actorId,
+        'PERSONA',
+        extraerContextoActor(req),
+        extraerSesionContextoActor(req),
+      );
+      res.status(200).json(vinculo);
+    } catch (error) { next(error); }
+  }
+
+  async function cambiarEstadoVinculo(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { id, vinculoId } = vinculoParamsSchema.parse(req.params);
+      const actorId = getRequestContext()?.usuario_id ?? (req as any).usuarioId;
+      if (!actorId || !pool) throw new UnauthorizedError({ message: "Identidad administrativa requerida." });
+      const vinculo = await cambiarEstadoVinculoInstitucional(
+        pool,
+        id,
+        vinculoId,
+        req.body,
+        actorId,
+        'USUARIO',
+        extraerContextoActor(req),
+        extraerSesionContextoActor(req),
+      );
+      res.status(200).json(vinculo);
+    } catch (error) { next(error); }
+  }
+
+  async function cambiarEstadoVinculoPersona(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { id, vinculoId } = vinculoParamsSchema.parse(req.params);
+      const actorId = getRequestContext()?.usuario_id ?? (req as any).usuarioId;
+      if (!actorId || !pool) throw new UnauthorizedError({ message: "Identidad administrativa requerida." });
+      const vinculo = await cambiarEstadoVinculoInstitucional(
+        pool,
+        id,
+        vinculoId,
+        req.body,
+        actorId,
+        'PERSONA',
+        extraerContextoActor(req),
+        extraerSesionContextoActor(req),
+      );
+      res.status(200).json(vinculo);
+    } catch (error) { next(error); }
+  }
+
   return {
     listarUsuarios,
     crearUsuario,
@@ -188,6 +363,17 @@ export function crearUsuariosAdminController(
     revocarRol,
     asignarCapacidad,
     revocarCapacidad,
+    obtenerIdentidadInstitucional,
+    obtenerIdentidadPersona,
+    registrarPersonaConVinculo,
+    registrarVinculo,
+    registrarVinculoPersona,
+    verificarEvidencia,
+    verificarEvidenciaPersona,
+    validarVinculo,
+    validarVinculoPersona,
+    cambiarEstadoVinculo,
+    cambiarEstadoVinculoPersona,
   };
 }
 

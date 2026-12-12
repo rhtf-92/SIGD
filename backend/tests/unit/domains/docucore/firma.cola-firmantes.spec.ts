@@ -3,11 +3,12 @@ import type { Pool, PoolClient } from 'pg';
 import request from 'supertest';
 import express from 'express';
 import { listarPendientesFirma, crearRouterFirma } from '../../../../src/modules/firma/firma.routes.js';
-import { resolverIdentidad, verificarFacultadFirma } from '../../../../src/core/auth/auth.guard.js';
+import { resolverIdentidad, verificarFacultadFirma, obtenerAutorizacionCuenta } from '../../../../src/core/auth/auth.guard.js';
 
 vi.mock('../../../../src/core/auth/auth.guard.js', () => ({
   resolverIdentidad: vi.fn(),
   verificarFacultadFirma: vi.fn(),
+  obtenerAutorizacionCuenta: vi.fn(),
 }));
 
 describe('SIGD FirmaCore — Validación Canónica de Bandeja de Firmas (H-01 y H-02)', () => {
@@ -252,6 +253,12 @@ describe('SIGD FirmaCore — Validación Canónica de Bandeja de Firmas (H-01 y 
         idUsuario: usuarioOperadorId,
         roles: ['OPERADOR'],
         via: 'bearer',
+      });
+      vi.mocked(obtenerAutorizacionCuenta).mockResolvedValue({
+        roles: ['OPERADOR'],
+        permisos: [],
+        contextoRevocado: false,
+        requiereSeleccionContexto: false,
       });
       vi.mocked(verificarFacultadFirma).mockResolvedValue({
         puedeFirmar: false,

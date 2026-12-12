@@ -309,7 +309,7 @@ export async function obtenerOActualizarHabilitacion(
     tiene_devolucion_activa: boolean;
   }>(`
     SELECT o.id IS NOT NULL AS tiene_orden,
-           EXISTS (SELECT 1 FROM sigd_tes.pago p WHERE p.orden_id = o.id AND p.estado = 'VERIFICADO') AS verificado,
+           EXISTS (SELECT 1 FROM sigd_tes.pago p WHERE p.orden_id = o.id AND p.estado = 'VERIFICADO' ${process.env.NODE_ENV === 'production' ? 'AND p.demostracion = FALSE' : ''}) AS verificado,
            EXISTS (SELECT 1 FROM sigd_tes.pago p JOIN sigd_tes.devolucion d ON d.pago_id = p.id WHERE p.orden_id = o.id AND d.estado != 'RECHAZADA') AS tiene_devolucion_activa
       FROM sigd_tes.aplicacion_pago a JOIN sigd_tes.orden_pago o ON o.id = a.orden_id
      WHERE a.expediente_id = $1::uuid
@@ -350,6 +350,7 @@ export async function obtenerOActualizarHabilitacion(
       JOIN sigd_tes.aplicacion_pago a ON a.orden_id = p.orden_id
      WHERE a.expediente_id = $1::uuid
        AND p.estado = 'VERIFICADO'
+       ${process.env.NODE_ENV === 'production' ? "AND p.demostracion = FALSE" : ""}
        AND p.fecha_operacion <= $2::timestamptz
      ORDER BY p.fecha_operacion ASC
      LIMIT 1;
@@ -493,6 +494,22 @@ export async function obtenerOActualizarHabilitacion(
       computo.fechaVencimientoPago,
       fechaConfirmacionIso, // Fecha de habilitación es la fecha en que pagó
     ]);
+
+    // Actualizar requisito COMPROBANTE_PAGO automáticamente al verificarse el pago en Tesorería
+    try {
+      await conexion.query(`
+        INSERT INTO sigd_doc.expediente_requisito (expediente_id, requisito_id, cumplido, verificado_en)
+        SELECT $1::uuid, r.requisito_id, TRUE, now()
+        FROM sigd_doc.requisito r
+        JOIN sigd_doc.expediente e ON e.tipo_tramite_id = r.tipo_tramite_id
+        WHERE e.expediente_id = $1::uuid AND r.codigo = 'COMPROBANTE_PAGO'
+        ON CONFLICT (expediente_id, requisito_id) DO UPDATE
+        SET cumplido = TRUE,
+            verificado_en = now();
+      `, [expedienteId]);
+    } catch (errReq) {
+      console.warn('[ComputoPlazo] No se pudo actualizar automáticamente el requisito COMPROBANTE_PAGO:', errReq);
+    }
 
     // Emitir eventos outbox de pago confirmado y habilitación inmediata
     if (!prev?.evento_habilitacion_emitido) {
@@ -673,6 +690,7 @@ export async function archivarPorFaltaDePago(
         JOIN sigd_tes.aplicacion_pago a ON a.orden_id = p.orden_id
        WHERE a.expediente_id = $1::uuid
          AND p.estado = 'VERIFICADO'
+         ${process.env.NODE_ENV === 'production' ? "AND p.demostracion = FALSE" : ""}
        LIMIT 1;
     `, [expedienteId]);
 

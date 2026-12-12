@@ -100,7 +100,7 @@ describe("ConsultaPublicaPage (TramiCore · Consulta de Expediente)", () => {
     );
 
     // Verifica estado y petitorio
-    expect(screen.getByText("EN_TRAMITE")).toBeInTheDocument();
+    expect(screen.getByText(/Estado documentario:\s*EN_TRAMITE/)).toBeInTheDocument();
     expect(screen.getByText("Solicitud de Certificado de Estudios de DSI")).toBeInTheDocument();
     expect(screen.getByText("TUPA-01 · Emisión de Certificado de Estudios Oficial")).toBeInTheDocument();
 
@@ -213,5 +213,32 @@ describe("ConsultaPublicaPage (TramiCore · Consulta de Expediente)", () => {
     await waitFor(() => expect(consultas).toBe(2));
     await act(async () => { resolver({ data: mockRespuestaConsulta }); });
     expect(screen.queryByText(mockRespuestaConsulta.asunto)).not.toBeInTheDocument();
+  });
+
+  it("limpia el temporizador de desplazamiento al desmontar sin acceder al DOM posteriormente", async () => {
+    vi.spyOn(apiClient, "get").mockResolvedValueOnce({ data: mockRespuestaConsulta });
+    const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/consulta/EXP-2026-000104"]}>
+        <Routes>
+          <Route path="/consulta/:cut" element={<ConsultaPublicaPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("EXP-2026-000104")).toBeInTheDocument();
+    });
+
+    const getElementByIdSpy = vi.spyOn(document, "getElementById");
+    unmount();
+
+    expect(clearTimeoutSpy).toHaveBeenCalled();
+
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect(getElementByIdSpy).not.toHaveBeenCalledWith("seccion-seguimiento");
+    expect(getElementByIdSpy).not.toHaveBeenCalledWith("seccion-detalle-expediente");
   });
 });

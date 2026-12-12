@@ -7,6 +7,10 @@ import { HashIntegrityService } from './hashIntegrity.service.js';
 import { validarFirmaPades, type ResultadoValidacionPades } from './verificadorPades.service.js';
 import { generarDescargaAutorizada } from '../../core/storage/storage.router.js';
 import {
+  consultarCertificadoDigitalizadoPorCvd,
+  consultarDocumentoPublicoPorCvd,
+} from './cvdVerificacion.service.js';
+import {
   NotFoundError,
   ValidationError,
   AppError,
@@ -35,6 +39,7 @@ export function crearVerificadorCvd(
   storage?: GeneradorUrlDescarga,
 ) {
   return async (req: Request, res: Response): Promise<void> => {
+    res.setHeader('Cache-Control', 'no-store');
     const cvd = String(req.params.cvd ?? '').trim().toUpperCase();
 
     if (!/^CVD-[A-Z0-9-]{6,36}$/.test(cvd)) {
@@ -48,6 +53,28 @@ export function crearVerificadorCvd(
       });
     }
 
+    // 1. Consulta pública de documentos institucionales DocuCore (Etapa 2: QR + CVD sin datos personales ni descarga pública)
+    const docPublico = await consultarDocumentoPublicoPorCvd(
+      pool,
+      cvd,
+      storage?.obtenerContenidoDocumento?.bind(storage),
+    );
+    if (docPublico) {
+      res.status(200).json(docPublico);
+      return;
+    }
+
+    const docDigitalizado = await consultarCertificadoDigitalizadoPorCvd(
+      pool,
+      cvd,
+      storage?.obtenerContenidoDocumento?.bind(storage),
+    );
+    if (docDigitalizado) {
+      res.status(200).json(docDigitalizado);
+      return;
+    }
+
+    // 2. Compatibilidad con documentos heredados registrados en sigd_doc.firma_digital_documento
     const resultado = await pool.query<DocumentoFirmado>(
       `SELECT
          f.cvd,
@@ -61,7 +88,7 @@ export function crearVerificadorCvd(
          CASE
            WHEN r.resolucion_id IS NOT NULL THEN r.tipo_resolucion
            WHEN c.certificado_id IS NOT NULL THEN 'Certificado de Idioma Inglés (TUPA SUZ26-006)'
-           WHEN ce.certificado_id IS NOT NULL THEN 'Certificado de Estudios Superiores (TUPA SUZ26-034)'
+           WHEN ce.certificado_id IS NOT NULL THEN 'Certificado de Estudios Superiores (TUPA ' || COALESCE(t_ce.codigo, 'SUZ26-035') || ')'
            ELSE NULL
          END AS tipo_acto,
          COALESCE(r.asunto, c.asunto, ce.asunto) AS asunto_acto
@@ -76,6 +103,10 @@ export function crearVerificadorCvd(
        LEFT JOIN sigd_doc.certificado_estudios_superiores ce
          ON ce.documento_adjunto_id = a.documento_adjunto_id
         AND ce.estado <> 'ANULADO'
+       LEFT JOIN sigd_doc.expediente e_ce
+         ON e_ce.expediente_id = ce.expediente_id
+       LEFT JOIN sigd_doc.tipo_tramite_tupa t_ce
+         ON t_ce.tipo_tramite_id = e_ce.tipo_tramite_id
        WHERE f.cvd = $1`,
       [cvd],
     );
@@ -133,7 +164,11 @@ export function crearVerificadorCvd(
           esValido = validarMagicBytes(contenido, 'PDF')
             && new HashIntegrityService().calculateFromBuffer(contenido).sha256 === documento.sha256_firmado.toLowerCase();
           resultadoPades = await validarFirmaPades(contenido);
-          esValido = esValido && resultadoPades.valido && resultadoPades.validacionCriptografica;
+          const firmaCriptograficaIntegra =
+            resultadoPades.validacionCriptografica &&
+            resultadoPades.integridadBytesProtegidos &&
+            (resultadoPades.valido || resultadoPades.tipoFirma === 'FIRMA_PADES_CONFIANZA_PENDIENTE');
+          esValido = esValido && firmaCriptograficaIntegra;
         }
         if (!esValido) descarga_copia_certificada = '';
       } catch (err: unknown) {

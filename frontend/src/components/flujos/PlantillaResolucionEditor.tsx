@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import type {
   ArticuloResolucion,
   ResolucionDirectoral,
@@ -14,47 +14,37 @@ interface PlantillaResolucionEditorProps {
 }
 
 const PLANTILLA_TITULACION_DEFAULT: ResolucionDirectoral = {
-  id: "RD-TMP-2026-001",
-  numeroResolucion: "RD N.° 0412-2026-DG-IESTP-SUIZA",
-  anio: 2026,
-  tipo: "TITULACION",
-  asunto: "Conferir Título Profesional Técnico en Desarrollo de Sistemas de Información",
-  unidadOrganica: "Dirección General",
+  id: "RD-BORRADOR-NUEVO",
+  numeroResolucion: "RD-PENDIENTE-PROYECCION",
+  anio: new Date().getFullYear(),
+  tipo: "DISPOSICION_GENERAL",
+  asunto: "",
+  unidadOrganica: "Secretaría Académica",
   fechaEmision: new Date().toISOString(),
-  expedienteRelacionado: "EXP-2026-000155",
-  administradoNombre: "Carlos Enrique Mendoza Ríos",
-  administradoDocumento: "74561238",
-  programaEstudios: "Desarrollo de Sistemas de Información",
-  visto:
-    "El Expediente N.° EXP-2026-000155, que contiene el Informe Técnico Favorable N.° 045-2026-SA-IESTP-SUIZA emitido por la Secretaría Académica, respecto al cumplimiento satisfactorio de los requisitos para la obtención del Título Profesional Técnico.",
+  expedienteRelacionado: "",
+  administradoNombre: "",
+  administradoDocumento: "",
+  programaEstudios: "",
+  visto: "",
   considerandos: [
-    "Que, la Ley N.° 30512, Ley de Institutos y Escuelas de Educación Superior y de la Carrera Pública de sus Docentes, establece las condiciones y procedimientos para el otorgamiento de títulos profesionales técnicos.",
-    "Que, mediante Acta de Titulación N.° 018-2026-DSI-IESTP-SUIZA de fecha 28 de febrero de 2026, el jurado calificador aprobó por unanimidad la sustentación del proyecto de titulación presentado por el egresado.",
-    "Que, de la revisión del legajo académico se verifica el cumplimiento de las 120 horas lectivas, créditos reglamentarios y prácticas pre-profesionales acreditadas ante la coordinación de la carrera.",
-    "Que, estando a lo opinado por la Secretaría Académica y de conformidad con las facultades conferidas al Director General por el Reglamento Institucional.",
+    "Que, de la revisión del expediente administrativo y los requisitos TUPA vigentes, el área competente emitió opinión favorable.",
+    "Que, de conformidad con el TUO de la Ley N.° 27444, Ley del Procedimiento Administrativo General, y el Reglamento Institucional del IESTP «Suiza».",
   ],
   articulos: [
     {
       id: "art-1",
       numero: 1,
-      texto:
-        "CONFERIR el TÍTULO PROFESIONAL TÉCNICO en DESARROLLO DE SISTEMAS DE INFORMACIÓN a don CARLOS ENRIQUE MENDOZA RÍOS, identificado con DNI N.° 74561238, por haber cumplido con los requisitos de ley.",
+      texto: "",
     },
     {
       id: "art-2",
       numero: 2,
       texto:
-        "DISPONER la inscripción del referido Título en el Registro Institucional de Títulos y su posterior remisión al Ministerio de Educación para los fines pertinentes.",
-    },
-    {
-      id: "art-3",
-      numero: 3,
-      texto:
-        "NOTIFICAR la presente Resolución Directoral a la Secretaría Académica, Coordinación de Informática y al interesado para su conocimiento y fines.",
+        "NOTIFICAR la presente Resolución Directoral al administrado y a las unidades orgánicas competentes.",
     },
   ],
   firmanteCargo: "Director General",
-  firmanteNombre: "Lic. Julio César Mori Paredes",
+  firmanteNombre: "Director(a) General — IESTP «Suiza»",
   estado: "BORRADOR",
 };
 
@@ -66,6 +56,12 @@ export default function PlantillaResolucionEditor({
 }: PlantillaResolucionEditorProps) {
   const [resolucion, setResolucion] = useState<ResolucionDirectoral>(resolucionInicial);
   const [vistaPrevia, setVistaPrevia] = useState(true);
+
+  useEffect(() => {
+    setResolucion(resolucionInicial);
+  }, [resolucionInicial.id, resolucionInicial.numeroResolucion, resolucionInicial.estado, resolucionInicial.expedienteRelacionado]);
+
+  const esUuidPersistido = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(resolucion.id);
 
   function handleCampoChange(
     campo: keyof ResolucionDirectoral,
@@ -140,12 +136,12 @@ export default function PlantillaResolucionEditor({
     <div className="space-y-6">
       {/* Barra de control superior */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="flex items-center gap-3">
-          <span className="rounded-lg bg-amber-50 px-3 py-1 font-mono text-xs font-bold text-amber-800 border border-amber-200">
-            {resolucion.numeroResolucion} (Borrador Local)
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="rounded-lg bg-slate-100 px-3 py-1 font-mono text-xs font-bold text-slate-800 border border-slate-200">
+            {resolucion.numeroResolucion}
           </span>
-          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-            Estado: Borrador Local (No emitido en PostgreSQL)
+          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${esUuidPersistido ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "bg-slate-100 text-slate-700"}`}>
+            {esUuidPersistido ? `Estado: ${resolucion.estado} (Registrado en BD)` : "Borrador preliminar (pendiente de guardar)"}
           </span>
         </div>
 
@@ -160,7 +156,7 @@ export default function PlantillaResolucionEditor({
           <button
             type="button"
             onClick={() => onGuardarBorrador(resolucion)}
-            className="rounded-lg border border-blue-600 bg-white px-3 py-1.5 text-xs font-semibold text-blue-600 transition hover:bg-blue-50"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-50 cursor-pointer"
           >
             Guardar Borrador
           </button>
@@ -168,10 +164,10 @@ export default function PlantillaResolucionEditor({
             type="button"
             disabled={deshabilitarPaseFirma}
             onClick={() => onProcederFirma(resolucion)}
-            className={`rounded-lg px-4 py-1.5 text-xs font-semibold text-white shadow-sm transition ${
+            className={`rounded-lg px-4 py-1.5 text-xs font-semibold text-white shadow-sm transition cursor-pointer ${
               deshabilitarPaseFirma
                 ? "bg-slate-400 cursor-not-allowed opacity-75"
-                : "bg-blue-700 hover:bg-blue-800"
+                : "bg-[#004D9E] hover:bg-[#003b7a]"
             }`}
           >
             {deshabilitarPaseFirma ? "Elevando a Firma Digital..." : "Aprobar y Pasar a Firma Digital →"}
@@ -422,7 +418,7 @@ export default function PlantillaResolucionEditor({
                   <p className="font-sans text-[11px] text-slate-600">{resolucion.firmanteCargo}</p>
                   <p className="font-sans text-[10px] text-slate-500">IESTP "Suiza" — Pucallpa</p>
                   <div className="mt-2 inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 font-mono text-[9px] text-slate-600">
-                    <span>[Pendiente de Firma Digital Refirma RENIEC]</span>
+                    <span>[Pendiente de Firma Digital — SIGD Signer]</span>
                   </div>
                 </div>
               </div>

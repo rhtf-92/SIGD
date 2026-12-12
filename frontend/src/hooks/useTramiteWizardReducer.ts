@@ -45,6 +45,66 @@ import {
  * Clave oficial en sessionStorage para la persistencia del borrador de trámite.
  */
 export const TRAMITE_WIZARD_STORAGE_KEY = 'SIGD_TRAMITE_WIZARD_DRAFT';
+const LEGACY_WIZARD_STORAGE_KEY = 'sigd_tramite_wizard_borrador_v1';
+
+const DEMO_NOMBRES_RESIDUALES = new Set([
+  'tania flores',
+  'tania flores gomez',
+  'laura bozo',
+  'ciudadano demo',
+  'sr ciudadano administrado demo',
+]);
+
+function normalizarTextoBorrador(valor: string | undefined | null): string {
+  return (valor ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function contieneDatosDemoResiduales(
+  ident?: Partial<IdentificacionData> | null,
+): boolean {
+  if (!ident || typeof ident !== 'object') return false;
+  const correo = (ident.correo ?? '').trim().toLowerCase();
+  const doc = (ident.numeroDocumento ?? '').trim();
+  const nombreCompleto = normalizarTextoBorrador(
+    `${ident.nombres ?? ''} ${ident.apellidos ?? ''}`,
+  );
+  if (
+    correo.endsWith('@sandbox.invalid') ||
+    correo.includes('@sandbox.invalid') ||
+    correo.includes('.demo@') ||
+    correo.startsWith('ciudadano.demo@')
+  ) {
+    return true;
+  }
+  if (doc === '00000050') {
+    return true;
+  }
+  if (nombreCompleto && DEMO_NOMBRES_RESIDUALES.has(nombreCompleto)) {
+    return true;
+  }
+  return false;
+}
+
+export function limpiarBorradoresWizardStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage?.removeItem(TRAMITE_WIZARD_STORAGE_KEY);
+    window.sessionStorage?.removeItem(LEGACY_WIZARD_STORAGE_KEY);
+  } catch {
+    // Ignorar en entornos sin sessionStorage
+  }
+  try {
+    window.localStorage?.removeItem(TRAMITE_WIZARD_STORAGE_KEY);
+    window.localStorage?.removeItem(LEGACY_WIZARD_STORAGE_KEY);
+  } catch {
+    // Ignorar en entornos sin localStorage
+  }
+}
 
 /**
  * Recuperación segura y defensiva del estado persistido en sessionStorage.
@@ -76,6 +136,17 @@ export function getPersistedWizardState(authenticatedUserId: string | null = nul
     // Support both envelope format { version: 1, ownerId, state } and flat format { identificacion, documentos }
     const draftState = (parsed.state && typeof parsed.state === 'object') ? parsed.state : parsed;
 
+    if (contieneDatosDemoResiduales(draftState.identificacion)) {
+      limpiarBorradoresWizardStorage();
+      return INITIAL_WIZARD_STATE;
+    }
+
+    const tieneParamTupa = new URLSearchParams(window.location.search).has('tupa');
+    if (tieneParamTupa && (!authenticatedUserId || authenticatedUserId.startsWith('public:'))) {
+      limpiarBorradoresWizardStorage();
+      return INITIAL_WIZARD_STATE;
+    }
+
     if (parsed.version === 1 && authenticatedUserId && parsed.ownerId && parsed.ownerId !== authenticatedUserId) {
       return INITIAL_WIZARD_STATE;
     }
@@ -88,12 +159,13 @@ export function getPersistedWizardState(authenticatedUserId: string | null = nul
       return INITIAL_WIZARD_STATE;
     }
 
-    // Validación defensiva del paso canónico restaurado
+    // Validación defensiva del paso canónico restaurado (al entrar con ?tupa= nunca saltar Paso 1)
     const validStep: WizardStep =
-      draftState.currentStep === 1 ||
-      draftState.currentStep === 2 ||
-      draftState.currentStep === 3 ||
-      draftState.currentStep === 4
+      !tieneParamTupa &&
+      (draftState.currentStep === 1 ||
+        draftState.currentStep === 2 ||
+        draftState.currentStep === 3 ||
+        draftState.currentStep === 4)
         ? draftState.currentStep
         : 1;
 

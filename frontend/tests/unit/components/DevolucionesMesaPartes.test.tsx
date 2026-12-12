@@ -12,9 +12,34 @@ describe('bandeja de devoluciones de Mesa de Partes',()=>{
   const post=vi.spyOn(apiClient,'post').mockResolvedValue({data:{estado:'EN_EVALUACION'}} as never);
   render(<DevolucionesMesaPartes/>);
   expect(await screen.findByText('DEV-UNIT · SOLICITADA')).toBeInTheDocument();
-  expect(get).toHaveBeenCalledWith('/tramites/devoluciones');
+  expect(get).toHaveBeenCalledWith('/api/v1/tramites/devoluciones');
   fireEvent.change(screen.getByRole('textbox',{name:'Fundamento DEV-UNIT'}),{target:{value:'Inicio de evaluación documentaria.'}});
   fireEvent.click(screen.getByRole('button',{name:'EN EVALUACION'}));
-  await waitFor(()=>expect(post).toHaveBeenCalledWith('/tramites/devoluciones/'+item.id+'/revision',{estado:'EN_EVALUACION',motivo:'Inicio de evaluación documentaria.'}));
+  await waitFor(()=>expect(post).toHaveBeenCalledWith('/api/v1/tramites/devoluciones/'+item.id+'/revision',{estado:'EN_EVALUACION',motivo:'Inicio de evaluación documentaria.'}));
+ });
+
+ it('muestra bandeja vacía legítima y permite refrescar con Actualizar bandeja',async()=>{
+  const get=vi.spyOn(apiClient,'get').mockResolvedValue({data:[]} as never);
+  render(<DevolucionesMesaPartes/>);
+  expect(await screen.findByText('No hay solicitudes de devolución pendientes.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Actualizar bandeja'}));
+  await waitFor(()=>expect(get).toHaveBeenCalledTimes(2));
+ });
+
+ it('diferencia acceso no autorizado (403), error del servidor (500) y error de comunicación sin falsificar lista vacía',async()=>{
+  vi.spyOn(apiClient,'get').mockRejectedValueOnce({status:403});
+  const {unmount}=render(<DevolucionesMesaPartes/>);
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Acceso no autorizado/i);
+  expect(screen.queryByText('No hay solicitudes de devolución pendientes.')).not.toBeInTheDocument();
+  unmount();
+
+  vi.spyOn(apiClient,'get').mockRejectedValueOnce({status:500});
+  const v2=render(<DevolucionesMesaPartes/>);
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Error del servidor/i);
+  v2.unmount();
+
+  vi.spyOn(apiClient,'get').mockRejectedValueOnce(new Error('Network Error'));
+  render(<DevolucionesMesaPartes/>);
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Error de comunicación/i);
  });
 });

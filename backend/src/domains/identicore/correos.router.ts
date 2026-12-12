@@ -3,7 +3,9 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import crypto from 'node:crypto';
 import { extraerTokenBearer, verificarTokenAcceso } from '../../core/auth/jwt.service.js';
+import { verificarSesionYCuentaActiva } from '../../core/auth/auth.guard.js';
 import { UnauthorizedError } from '../../shared/domain/errors/index.js';
+import { setUsuarioId } from '../../shared/request-context/request-context.js';
 import { CorreosService } from './correos.service.js';
 
 export function crearRouterCorreos(pool: Pool): Router {
@@ -50,12 +52,18 @@ export function crearRouterCorreos(pool: Pool): Router {
     res.status(200).send('OK');
   });
 
-  router.use('/correos', (req, res, next) => {
-    const token = extraerTokenBearer(req.get('authorization'));
-    if (!token) throw new UnauthorizedError({ detail: 'Token requerido.' });
-    const claims = verificarTokenAcceso(token);
-    (req as any).user = claims;
-    next();
+  router.use('/correos', async (req, _res, next) => {
+    try {
+      const token = extraerTokenBearer(req.get('authorization'));
+      if (!token) throw new UnauthorizedError({ detail: 'Token requerido.' });
+      const claims = verificarTokenAcceso(token);
+      await verificarSesionYCuentaActiva(pool, claims, { status: 401 });
+      (req as any).user = claims;
+      setUsuarioId(claims.sub);
+      next();
+    } catch (err) {
+      next(err);
+    }
   });
 
   router.get('/correos', async (req, res) => {

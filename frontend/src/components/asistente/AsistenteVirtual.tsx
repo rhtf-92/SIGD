@@ -9,6 +9,7 @@ import CatalogoOrientacion from './CatalogoOrientacion';
 import './asistente.css';
 
 const ROBOT = '/images/asistente-virtual-suiza.png';
+const VENTANA_DEDUPLICACION_MS = 2000;
 
 function OpcionesOrientacion({ elegir }: { elegir: (tema: Tema, texto: string) => void }) {
   return <div className="sigd-assistant-options" aria-label="Opciones de orientación">
@@ -57,9 +58,11 @@ export default function AsistenteVirtual() {
     requestAnimationFrame(() => lanzadorRef.current?.focus({ preventScroll: true }));
   }
   function agregar(texto: string, respuesta: RespuestaOrientacion) {
-    if (ultimoEnvio.current.texto === texto && Date.now() - ultimoEnvio.current.fecha < 500) return;
-    ultimoEnvio.current = { texto, fecha: Date.now() };
-    setMensajes(agregarIntercambio(texto, respuesta));
+    const normalizado = texto.trim();
+    const ahora = Date.now();
+    if (ultimoEnvio.current.texto === normalizado && ahora - ultimoEnvio.current.fecha < VENTANA_DEDUPLICACION_MS) return;
+    ultimoEnvio.current = { texto: normalizado, fecha: ahora };
+    setMensajes(agregarIntercambio(normalizado, respuesta));
   }
   function elegir(tema: Tema, texto: string) { agregar(texto, GUIAS[tema]); }
   function enviar() {
@@ -98,6 +101,7 @@ export default function AsistenteVirtual() {
         <div className="sigd-assistant-tools">
           <button type="button" onClick={() => agregar('Menú principal', BIENVENIDA)}>Menú principal</button>
           <button type="button" onClick={() => {
+            ultimoEnvio.current = { texto: '', fecha: 0 };
             setMensajes(borrarHistorial()); setPregunta('');
           }}>Borrar conversación</button>
         </div>

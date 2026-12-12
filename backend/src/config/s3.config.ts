@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export type StorageMode = 's3' | 'local_demo';
+
 const esquema = z.object({
   S3_ENDPOINT: z.string().url().default('http://localhost:9000'),
   S3_REGION: z.string().min(2).default('us-east-1'),
@@ -21,16 +23,55 @@ export interface ConfiguracionS3 {
   secretKey: string;
   forcePathStyle: boolean;
   presignExpirationSegundos: number;
+  storageMode?: StorageMode;
+}
+
+export function esModoAlmacenamientoLocalDemo(env: NodeJS.ProcessEnv = process.env): boolean {
+  const modo = (env.STORAGE_MODE ?? '').trim().toLowerCase();
+  if (modo !== 'local_demo') return false;
+  if (env.SIGD_ENTORNO_OFICIAL === 'true') {
+    throw new Error(
+      'STORAGE_MODE=local_demo está prohibido en entorno oficial (SIGD_ENTORNO_OFICIAL=true). Configure almacenamiento S3 persistente.',
+    );
+  }
+  return true;
+}
+
+function resolverEndpointLocalDemo(env: NodeJS.ProcessEnv): string {
+  const explicito = (env.S3_ENDPOINT ?? '').trim();
+  if (explicito.length > 0) return explicito;
+
+  const basePublica = (
+    env.SIGD_PUBLIC_BASE_URL ??
+    env.RENDER_EXTERNAL_URL ??
+    env.HOST_PUBLICO ??
+    env.FRONTEND_URL ??
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+
+  if (basePublica) {
+    return `${basePublica}/api/v1/local-s3`;
+  }
+
+  const puerto = (env.PORT ?? '3008').trim() || '3008';
+  return `http://127.0.0.1:${puerto}/api/v1/local-s3`;
 }
 
 export function obtenerConfiguracionS3(env: NodeJS.ProcessEnv = process.env): ConfiguracionS3 {
+  const modoLocal = esModoAlmacenamientoLocalDemo(env);
+  const endpointEfectivo = modoLocal
+    ? resolverEndpointLocalDemo(env)
+    : (env.S3_ENDPOINT && env.S3_ENDPOINT.trim().length > 0 ? env.S3_ENDPOINT.trim() : undefined);
+
   const parseado = esquema.parse({
-    S3_ENDPOINT: env.S3_ENDPOINT,
-    S3_REGION: env.S3_REGION,
-    S3_BUCKET: env.S3_BUCKET,
-    S3_ACCESS_KEY: env.S3_ACCESS_KEY,
-    S3_SECRET_KEY: env.S3_SECRET_KEY,
-    S3_FORCE_PATH_STYLE: env.S3_FORCE_PATH_STYLE,
+    S3_ENDPOINT: endpointEfectivo,
+    S3_REGION: env.S3_REGION && env.S3_REGION.trim().length > 0 ? env.S3_REGION.trim() : undefined,
+    S3_BUCKET: env.S3_BUCKET && env.S3_BUCKET.trim().length > 0 ? env.S3_BUCKET.trim() : undefined,
+    S3_ACCESS_KEY: env.S3_ACCESS_KEY && env.S3_ACCESS_KEY.trim().length > 0 ? env.S3_ACCESS_KEY.trim() : undefined,
+    S3_SECRET_KEY: env.S3_SECRET_KEY && env.S3_SECRET_KEY.trim().length > 0 ? env.S3_SECRET_KEY.trim() : undefined,
+    S3_FORCE_PATH_STYLE: modoLocal ? 'true' : env.S3_FORCE_PATH_STYLE,
     S3_PRESIGN_EXPIRATION_SEGUNDOS: env.S3_PRESIGN_EXPIRATION_SEGUNDOS,
   });
 
@@ -42,5 +83,6 @@ export function obtenerConfiguracionS3(env: NodeJS.ProcessEnv = process.env): Co
     secretKey: parseado.S3_SECRET_KEY,
     forcePathStyle: parseado.S3_FORCE_PATH_STYLE,
     presignExpirationSegundos: parseado.S3_PRESIGN_EXPIRATION_SEGUNDOS,
+    storageMode: modoLocal ? 'local_demo' : 's3',
   };
 }

@@ -48,9 +48,18 @@ describe("ExpedienteTimeline", () => {
     expect(screen.queryByText(/Hash SHA-256|Área destino/)).not.toBeInTheDocument();
     expect(actuacion).not.toHaveProperty("timestamp");
   });
-  it("respeta el orden recibido y muestra los datos esenciales y el hash", () => {
+
+  it("inicia contraído por defecto, respeta el orden recibido y despliega/oculta el historial", () => {
     const entrada = [...eventos];
     render(<ExpedienteTimeline eventos={entrada} />);
+
+    const botonHistorial = screen.getByRole("button", { name: /Ver historial de trazabilidad/i });
+    expect(botonHistorial).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("article")).not.toBeInTheDocument();
+
+    fireEvent.click(botonHistorial);
+    expect(botonHistorial).toHaveAttribute("aria-expanded", "true");
+    expect(botonHistorial).toHaveTextContent("Ocultar historial de trazabilidad");
 
     const tarjetas = screen.getAllByRole("article");
     expect(tarjetas).toHaveLength(2);
@@ -68,6 +77,11 @@ describe("ExpedienteTimeline", () => {
     expect(screen.getByTitle("sha256-evento-1")).toHaveTextContent("sha256-evento-1…");
     expect(screen.getByTitle("sha256-evento-2")).toHaveTextContent("sha256-evento-2…");
     expect(entrada).toEqual(eventos);
+
+    fireEvent.click(botonHistorial);
+    expect(botonHistorial).toHaveAttribute("aria-expanded", "false");
+    expect(botonHistorial).toHaveTextContent("Ver historial de trazabilidad");
+    expect(screen.queryByRole("article")).not.toBeInTheDocument();
   });
 
   it("presenta el estado vacío cuando no hay eventos", () => {
@@ -80,7 +94,11 @@ describe("ExpedienteTimeline", () => {
 
   it("no ofrece controles para editar o borrar eventos", () => {
     render(<ExpedienteTimeline eventos={[...eventos]} />);
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    const botones = screen.getAllByRole("button");
+    expect(botones).toHaveLength(1);
+    expect(botones[0]).toHaveTextContent("Ver historial de trazabilidad");
+    fireEvent.click(botones[0]);
+    expect(screen.getAllByRole("button")).toHaveLength(1);
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.queryByText(/editar|eliminar|borrar/i)).not.toBeInTheDocument();
   });
@@ -90,6 +108,7 @@ describe("ExpedienteTimeline", () => {
     const lista = Object.freeze([evento]);
     const entrada = [...lista];
     expect(() => render(<ExpedienteTimeline eventos={entrada} />)).not.toThrow();
+    fireEvent.click(screen.getByRole("button", { name: /Ver historial de trazabilidad/i }));
     fireEvent.focus(screen.getByRole("article"));
     expect(entrada).toEqual(lista);
     expect(lista[0]).toBe(evento);

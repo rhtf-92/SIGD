@@ -8,6 +8,11 @@ import { TesoreriaRepository } from './tesoreria.repository.js';
 import { exigir, type ActorTesoreria } from './tesoreria.service.js';
 import { centimos, decimal, fallo, validarSaldo } from './tesoreria.rules.js';
 import { hashPagosConfirmados } from './pago.snapshot.js';
+import {
+  consultarInstitucionComprobante,
+  registrarComprobantePagoDocumento,
+  type DatosComprobantePagoPdf,
+} from './comprobantePagoPdf.service.js';
 
 const dinero=z.string().regex(/^(?:0|[1-9]\d{0,11})\.\d{2}$/);
 export const aperturaCajaSchema=z.object({saldoInicial:dinero,claveSolicitud:z.string().uuid()}).strict();
@@ -86,11 +91,15 @@ export class TesoreriaEfectivo {
    const o=(await c.query('SELECT * FROM sigd_tes.orden_pago WHERE id=$1 FOR UPDATE',[d.ordenId])).rows[0];
    if(!o)fallo('NO_ENCONTRADO','No existe la orden.',404);
    if(o.ciudadano_id===actor.usuario)fallo('OPERACION_PROPIA','No puede cobrar una orden propia.',403);
-   const appPrevia = (await c.query<{ expediente_id: string; estado: string; estado_plazo: string | null }>(
-     `SELECT a.expediente_id, e.estado, e.estado_plazo
-      FROM sigd_tes.aplicacion_pago a
-      JOIN sigd_tra.expediente e ON e.expediente_id = a.expediente_id
-      WHERE a.orden_id = $1 LIMIT 1`,
+   const appPrevia = (await c.query<{ expediente_id: string; estado: string | null; estado_plazo: string | null }>(
+     `SELECT COALESCE(a.expediente_id, o.clave_solicitud) AS expediente_id,
+             e.estado,
+             h.estado_plazo
+      FROM sigd_tes.orden_pago o
+      LEFT JOIN sigd_tes.aplicacion_pago a ON a.orden_id = o.id
+      LEFT JOIN sigd_tra.expediente e ON e.expediente_id = COALESCE(a.expediente_id, o.clave_solicitud)
+      LEFT JOIN sigd_tra.expediente_habilitacion h ON h.expediente_id = COALESCE(a.expediente_id, o.clave_solicitud)
+      WHERE o.id = $1 LIMIT 1`,
      [o.id]
    )).rows[0];
    if (appPrevia && (appPrevia.estado === 'ARCHIVADO' || appPrevia.estado_plazo === 'VENCIDO')) {
@@ -116,7 +125,75 @@ export class TesoreriaEfectivo {
    if(caja.demostracion!==demo)fallo('CAJA_INCOMPATIBLE','La caja no corresponde al entorno.',409);
    const numero=(await c.query("SELECT nextval(pg_get_serial_sequence('sigd_tes.pago','numero_recibo'))::text n")).rows[0].n as string;
    const referencia=(demo?'DEMO-':'')+'RC-'+numero;
-   const doc=await this.recibo(c,actor,referencia,['Orden: '+o.codigo,'Concepto: '+o.concepto,'Importe aplicado PEN: '+o.importe,'Efectivo recibido PEN: '+d.efectivoRecibido,'Vuelto PEN: '+vuelto,...(autorizacionId?['PAGO ADICIONAL CONFIRMADO EXPRESAMENTE']:[])],demo);
+   let doc: string;
+   try {
+     const solicitante = (await c.query<{ nombre: string; documento: string }>(
+       `SELECT COALESCE(pn.nombre_completo, pj.razon_social, 'Solicitante Institucional') as nombre,
+               COALESCE(per.id_documento, 'No registrado') as documento
+        FROM sigd_auth.persona per
+        LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = per.id_persona
+        LEFT JOIN sigd_auth.persona_juridica pj ON pj.id_persona = per.id_persona
+        WHERE per.id_persona = $1 LIMIT 1`,
+       [o.persona_id]
+     )).rows[0];
+
+     const tupa = (await c.query<{ codigo: string; denominacion: string }>(
+       `SELECT codigo, denominacion FROM sigd_doc.tipo_tramite_tupa WHERE tipo_tramite_id = $1 LIMIT 1`,
+       [o.tipo_tramite_id]
+     )).rows[0];
+
+     const cajero = (await c.query<{ nombre: string }>(
+       `SELECT COALESCE(pn.nombre_completo, u.usuario, 'Cajero de Turno - Tesorería') as nombre
+        FROM sigd_auth.cuenta_usuario u
+        LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = u.id_persona
+        WHERE u.id_usuario = $1 LIMIT 1`,
+       [actor.usuario]
+     )).rows[0];
+
+     const expTarget = appPrevia?.expediente_id ?? o.clave_solicitud;
+     const cutRow = expTarget ? (await c.query<{ codigo_expediente: string }>(
+       `SELECT codigo_expediente FROM sigd_doc.expediente WHERE expediente_id = $1
+        UNION
+        SELECT codigo_expediente FROM sigd_tra.expediente WHERE expediente_id = $1
+        LIMIT 1`,
+       [expTarget]
+     )).rows[0] : null;
+
+      const cutFinal = cutRow?.codigo_expediente ?? (typeof expTarget === 'string' && expTarget.startsWith('EXP-') ? expTarget : 'EXP-PENDIENTE');
+      const institucion = await consultarInstitucionComprobante(c);
+
+      const datosRecibo: DatosComprobantePagoPdf = {
+        referencia,
+        numeroRecibo: numero,
+        fechaOperacion: new Date(),
+        cut: cutFinal,
+        codigoOrden: o.codigo,
+        solicitanteNombre: solicitante?.nombre ?? 'Solicitante Institucional',
+        solicitanteDocumento: solicitante?.documento ?? 'No registrado',
+        concepto: o.concepto,
+        procedimiento: tupa ? `${tupa.codigo} - ${tupa.denominacion}` : o.concepto,
+        cantidad: 1,
+        precioUnitario: o.importe,
+        importe: o.importe,
+        moneda: o.moneda ?? 'PEN',
+        medio: 'CAJA',
+        medioDetalle: 'Efectivo en Caja de Tesoreria',
+        efectivoRecibido: d.efectivoRecibido,
+        vuelto,
+        estado: 'VERIFICADO',
+        cajeroNombre: cajero?.nombre ?? 'Cajero de Turno - Tesorería',
+        demostracion: demo,
+        institucionNombre: institucion?.nombre ?? null,
+        institucionAbreviatura: institucion?.abreviatura ?? null,
+        institucionRuc: institucion?.ruc ?? null,
+      };
+
+     const reg = await registrarComprobantePagoDocumento(c, actor.usuario, datosRecibo);
+     doc = reg.documentoId;
+   } catch (errRecibo) {
+     console.warn('[TesoreriaEfectivo] Advertencia al generar comprobante institucional, usando fallback:', errRecibo);
+     doc = await this.recibo(c,actor,referencia,['Orden: '+o.codigo,'Concepto: '+o.concepto,'Importe aplicado PEN: '+o.importe,'Efectivo recibido PEN: '+d.efectivoRecibido,'Vuelto PEN: '+vuelto,...(autorizacionId?['PAGO ADICIONAL CONFIRMADO EXPRESAMENTE']:[])],demo);
+   }
    const p=(await c.query(`INSERT INTO sigd_tes.pago(orden_id,medio,entidad,referencia,fecha_operacion,documento_id,registrado_por,estado,verificado_por,verificado_en,caja_id,efectivo_recibido,vuelto,importe_aplicado,numero_recibo,demostracion,autorizacion_adicional_id)
     VALUES($1,'CAJA','IESTP SUIZA - CAJA',$2,clock_timestamp(),$3,$4,'VERIFICADO',$4,clock_timestamp(),$5,$6,$7,$8,$9,$10,$11) RETURNING *`,[o.id,referencia,doc,actor.usuario,caja.id,d.efectivoRecibido,vuelto,o.importe,numero,demo,autorizacionId])).rows[0];
    if(autorizacionId){const consumida=await c.query('UPDATE sigd_tes.autorizacion_pago_adicional SET consumida_en=clock_timestamp() WHERE id=$1 AND confirmada_en IS NOT NULL AND consumida_en IS NULL RETURNING id',[autorizacionId]);if(!consumida.rowCount)fallo('AUTORIZACION_REUTILIZADA','La autorización ya fue consumida.',409);}
@@ -128,6 +205,12 @@ export class TesoreriaEfectivo {
        await obtenerOActualizarHabilitacion(c, appPrevia.expediente_id);
      } catch (err) {
        console.error('[TesoreriaEfectivo] Error al actualizar habilitacion de expediente:', err);
+     }
+     try {
+       const { confirmarReservaPagadaPorExpediente } = await import('../tramicore/disponibilidad.service.js');
+       await confirmarReservaPagadaPorExpediente(c, appPrevia.expediente_id, o.id);
+     } catch (err) {
+       console.error('[TesoreriaEfectivo] Error al confirmar reserva pagada:', err);
      }
    }
    return p;

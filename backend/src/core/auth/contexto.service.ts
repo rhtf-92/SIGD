@@ -1,10 +1,137 @@
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import { ForbiddenError, NotFoundError } from '../../shared/domain/errors/index.js';
+import { AppError, ForbiddenError, NotFoundError } from '../../shared/domain/errors/index.js';
 import { registrarMutacion } from '../../audit/bitacora-auditoria.repository.js';
 import { firmarTokenAcceso } from './jwt.service.js';
 import type { PermisoInstitucional } from './auth.guard.js';
 import type { ContextoUsuario, CambioContextoResult } from './contexto.types.js';
+import { filtrarContextosPorIdentidad } from '../../domains/identicore/identidadInstitucional.service.js';
+import { tieneAsignacionVigenteEnAreaSiExigible } from './vigenciaInstitucional.service.js';
+
+export function construirContextoPersonal(idUsuario: string): ContextoUsuario {
+  return {
+    idAsignacion: idUsuario,
+    tipo: 'PERSONAL',
+    codigo: 'PERSONAL',
+    nombre: 'Contexto Personal (Mis Trámites)',
+    areaId: null,
+    areaCodigo: null,
+    areaNombre: null,
+    permisos: [],
+    vigenteDesde: new Date(0).toISOString(),
+    vigenteHasta: null,
+    activo: true,
+  };
+}
+
+function esContextoDireccionGeneralArea(ctx: Pick<ContextoUsuario, 'areaId' | 'areaCodigo' | 'areaNombre'>): boolean {
+  if (!ctx.areaId) return false;
+  const codigo = (ctx.areaCodigo ?? '').trim().toUpperCase();
+  if (codigo === 'DG') return true;
+  const nombre = (ctx.areaNombre ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase();
+  return nombre === 'DIRECCION GENERAL' || nombre.startsWith('DIRECCION GENERAL ');
+}
+
+/**
+ * Regla A1 (Dirección General):
+ * Colapsa asignaciones redundantes de DIRECTOR (Global + Dirección General) que representan
+ * la misma autoridad efectiva en una sola autoridad canónica (prefiriendo Global para preservar
+ * facultades globales de firma y despacho), sin eliminar ni alterar filas persistidas en BD.
+ */
+export function consolidarAutoridadesEfectivas(contextos: ContextoUsuario[]): ContextoUsuario[] {
+  const directores = contextos.filter((c) => c.tipo === 'ROL' && c.codigo === 'DIRECTOR' && c.activo);
+  if (directores.length <= 1) {
+    return contextos;
+  }
+
+  const directorGlobal = directores.find((c) => c.areaId === null);
+  const directoresDG = directores.filter((c) => esContextoDireccionGeneralArea(c));
+  if (!directorGlobal || directoresDG.length === 0) {
+    return contextos;
+  }
+
+  const idsColapsados = new Set(directoresDG.map((c) => c.idAsignacion));
+  return contextos.filter((c) => !idsColapsados.has(c.idAsignacion));
+}
+
+/**
+ * Regla A1 (Dirección General):
+ * Determina en backend si la cuenta ejerce actualmente Dirección General, ya sea como titular
+ * (rol DIRECTOR vigente) o mediante encargatura vigente de despacho / unidad DG.
+ */
+export async function esDireccionGeneralEnEjercicio(
+  pool: Pool,
+  idUsuario: string,
+  contextosPrecalculados?: readonly ContextoUsuario[],
+): Promise<boolean> {
+  if (contextosPrecalculados?.some((c) => c.activo && c.codigo === 'DIRECTOR')) {
+    return true;
+  }
+  if (!z.string().uuid().safeParse(idUsuario).success) {
+    return false;
+  }
+
+  try {
+    const rolDir = await pool.query<{ ejerce: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+           FROM sigd_org.usuario_rol ur
+           JOIN sigd_org.rol_sistema r ON r.rol_id = ur.rol_id AND r.vigente = TRUE
+          WHERE ur.id_usuario = $1::uuid
+            AND r.codigo = 'DIRECTOR'
+            AND ur.vigente_desde <= now()
+            AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+       ) AS ejerce`,
+      [idUsuario],
+    );
+    if (rolDir.rows[0]?.ejerce === true) return true;
+  } catch {
+    // Entornos mock o sin tablas org
+  }
+
+  try {
+    const encDespacho = await pool.query<{ ejerce: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+           FROM sigd_org.encargatura_despacho ed
+          WHERE ed.encargado_usuario_id = $1::uuid
+            AND ed.vigente = TRUE
+            AND ed.revocado_en IS NULL
+            AND ed.inicio <= now()
+            AND (ed.fin IS NULL OR ed.fin > now())
+       ) AS ejerce`,
+      [idUsuario],
+    );
+    if (encDespacho.rows[0]?.ejerce === true) return true;
+  } catch {
+    // Tabla encargatura_despacho puede no existir en entornos mock
+  }
+
+  try {
+    const encUnidadDG = await pool.query<{ ejerce: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+           FROM sigd_org.unidad_encargatura ue
+           JOIN sigd_org.area a ON a.area_id = ue.area_id
+          WHERE ue.usuario_encargado_id = $1::uuid
+            AND UPPER(a.codigo) = 'DG'
+            AND ue.revocado_en IS NULL
+            AND ue.fecha_inicio <= now()
+            AND ue.fecha_fin > now()
+       ) AS ejerce`,
+      [idUsuario],
+    );
+    if (encUnidadDG.rows[0]?.ejerce === true) return true;
+  } catch {
+    // Tabla unidad_encargatura puede no existir en entornos mock
+  }
+
+  return false;
+}
 
 const PERMISOS_PERMITIDOS_GESTOR_APOYO = new Set([
   'EXPEDIENTE_LEER',
@@ -212,7 +339,19 @@ export async function listarContextosDisponibles(pool: Pool, idUsuario: string):
     }
   }
 
-  return contextos;
+  const contextosPorIdentidad = await filtrarContextosPorIdentidad(pool, idUsuario, contextos);
+  const contextosConAsignacion: ContextoUsuario[] = [];
+  for (const ctx of contextosPorIdentidad) {
+    if (ctx.codigo === 'CIUDADANO' || ctx.codigo === 'PERSONAL' || !ctx.areaId) {
+      contextosConAsignacion.push(ctx);
+      continue;
+    }
+    const okAsignacion = await tieneAsignacionVigenteEnAreaSiExigible(pool, idUsuario, ctx.areaId);
+    if (okAsignacion) {
+      contextosConAsignacion.push(ctx);
+    }
+  }
+  return consolidarAutoridadesEfectivas(contextosConAsignacion);
 }
 
 export async function validarYResolverContexto(
@@ -222,6 +361,24 @@ export async function validarYResolverContexto(
 ): Promise<ContextoUsuario> {
   if (!z.string().uuid().safeParse(idUsuario).success || !z.string().uuid().safeParse(idAsignacion).success) {
     throw new ForbiddenError({ message: 'Identificadores inválidos para resolución de contexto.' });
+  }
+
+  if (idAsignacion === idUsuario) {
+    const cuenta = await pool.query<{ activo: boolean }>(
+      `SELECT activo FROM sigd_auth.cuenta_usuario WHERE id_usuario = $1::uuid AND activo = TRUE`,
+      [idUsuario],
+    );
+    if (cuenta.rows.length !== 1) {
+      throw new ForbiddenError({ message: 'Cuenta institucional inactiva o inexistente para contexto personal.' });
+    }
+    if (await esDireccionGeneralEnEjercicio(pool, idUsuario)) {
+      throw new AppError({
+        status: 403,
+        code: 'CONTEXTO_PERSONAL_PROHIBIDO_DIRECCION',
+        message: 'El Director General en ejercicio opera exclusivamente mediante su contexto institucional y no dispone de contexto PERSONAL.',
+      });
+    }
+    return construirContextoPersonal(idUsuario);
   }
 
   const contextos = await listarContextosDisponibles(pool, idUsuario);
@@ -262,7 +419,41 @@ export async function cambiarContexto(
   idAsignacion: string,
   ipOrigen?: string,
   userAgent?: string,
+  sesionContexto?: { sid?: string; tv?: number },
 ): Promise<CambioContextoResult> {
+  if (sesionContexto?.sid) {
+    if (!z.string().uuid().safeParse(sesionContexto.sid).success) {
+      throw new ForbiddenError({ message: 'Identificador de sesión inválido.' });
+    }
+    const sesRes = await pool.query<{ revocado_en: Date | string | null; expira_en?: Date | string | null }>(
+      `SELECT revocado_en, expira_en
+         FROM sigd_auth.sesion_usuario
+        WHERE id_sesion = $1::uuid AND id_usuario = $2::uuid
+        LIMIT 1`,
+      [sesionContexto.sid, idUsuario],
+    );
+    const sesFila = sesRes.rows[0];
+    if (!sesFila || sesFila.revocado_en !== null || (sesFila.expira_en && new Date(sesFila.expira_en) <= new Date())) {
+      throw new ForbiddenError({ message: 'La sesión actual fue revocada o es inválida y no permite cambiar de contexto.' });
+    }
+  }
+  let tokenVersionActual = sesionContexto?.tv;
+  try {
+    const tvRes = await pool.query<{ token_version?: number | string | null }>(
+      `SELECT token_version FROM sigd_auth.cuenta_usuario WHERE id_usuario = $1::uuid AND activo = TRUE`,
+      [idUsuario],
+    );
+    if (tvRes.rows[0]?.token_version !== undefined && tvRes.rows[0]?.token_version !== null) {
+      const dbTv = Number(tvRes.rows[0].token_version);
+      if (typeof sesionContexto?.tv !== 'number' || !Number.isInteger(sesionContexto.tv) || sesionContexto.tv !== dbTv) {
+        throw new ForbiddenError({ message: 'El token de sesión no coincide con la versión vigente de la cuenta.' });
+      }
+      tokenVersionActual = dbTv;
+    }
+  } catch (err: any) {
+    if (err instanceof ForbiddenError) throw err;
+    if (err?.code !== '42703' && err?.code !== '42P01') throw err;
+  }
   const nuevoContexto = await validarYResolverContexto(pool, idUsuario, idAsignacion);
 
   // Registrar auditoría WORM del cambio de contexto
@@ -290,6 +481,8 @@ export async function cambiarContexto(
     roles: [nuevoContexto.codigo],
     ctx: nuevoContexto.idAsignacion,
     rol: nuevoContexto.codigo,
+    sid: sesionContexto?.sid,
+    tv: tokenVersionActual,
     expiraSegundos: 900,
   });
 

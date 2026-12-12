@@ -107,7 +107,13 @@ describe("Fase 5: Pruebas de Clasificación CCD", () => {
     render(<SeccionClasificacionCCD expediente={expConCCD} />, { wrapper: crearWrapper() });
 
     expect(screen.getByRole("heading", { name: "Clasificación Documental - CCD" })).toBeInTheDocument();
-    expect(screen.getByText("CCD-SA-TIT.01")).toBeInTheDocument();
+    const botonDetalles = screen.getByRole("button", { name: /Ver detalles/i });
+    expect(botonDetalles).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getAllByText("CCD-SA-TIT.01").length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(botonDetalles);
+    expect(botonDetalles).toHaveAttribute("aria-expanded", "true");
+    expect(botonDetalles).toHaveTextContent("Ocultar detalles");
     expect(screen.getByText("Titulación Profesional")).toBeInTheDocument();
     expect(screen.getByText("EXPEDICION_TITULOS")).toBeInTheDocument();
   });
@@ -118,6 +124,11 @@ describe("Fase 5: Pruebas de Clasificación CCD", () => {
     });
 
     expect(screen.getByText("Sin clasificación asignada")).toBeInTheDocument();
+    const botonDetalles = screen.getByRole("button", { name: /Ver detalles/i });
+    expect(botonDetalles).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Consultar catálogo CCD institucional" })).not.toBeInTheDocument();
+
+    fireEvent.click(botonDetalles);
     expect(screen.getByText(/Expediente en estado REGISTRADO/i)).toBeInTheDocument();
     expect(
       screen.getByText(/todavía no tiene una serie o subserie documental del CCD asignada/i)
@@ -171,6 +182,8 @@ describe("Fase 5: Pruebas de Clasificación CCD", () => {
     render(<SeccionClasificacionCCD expediente={mockExpedienteBase} consultarAlMontar={true} />, {
       wrapper: crearWrapper(),
     });
+
+    fireEvent.click(screen.getByRole("button", { name: /Ver detalles/i }));
 
     await waitFor(() => {
       expect(screen.getByText("Servicio de Clasificación CCD no disponible")).toBeInTheDocument();

@@ -1,0 +1,11 @@
+{
+  "allowLocalhostHttp": true,
+  "allowedOrigins": [
+    "https://sigd.iestp-suiza.edu.pe",
+    "https://sigd-renato.onrender.com",
+    "http://localhost:3008",
+    "http://127.0.0.1:3008",
+    "http://localhost:5178",
+    "http://127.0.0.1:5178"
+  ]
+}

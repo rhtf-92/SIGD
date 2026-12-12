@@ -12,6 +12,10 @@ export default function AuditoriaPage() {
   const {
     filtrados,
     resumen,
+    totalServidor,
+    cargando,
+    errorCarga,
+    recargar,
     busqueda,
     setBusqueda,
     modulo,
@@ -86,6 +90,7 @@ export default function AuditoriaPage() {
                 <option>Todos</option>
                 <option>Expedientes</option>
                 <option>Documentos</option>
+                <option>Tesorería</option>
                 <option>Autenticación</option>
                 <option>Seguridad</option>
                 <option>Administración</option>
@@ -112,11 +117,19 @@ export default function AuditoriaPage() {
               </select>
             </div>
 
-            <div className="flex items-end">
+            <div className="flex items-end gap-2">
+              <button
+                type="button"
+                onClick={() => void recargar()}
+                disabled={cargando}
+                className="rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {cargando ? "Cargando…" : "Actualizar"}
+              </button>
               <button
                 type="button"
                 onClick={exportarCsv}
-                className="w-full rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
+                className="flex-1 rounded-lg bg-[#004D9E] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#003a77]"
               >
                 Exportar CSV
               </button>
@@ -124,13 +137,19 @@ export default function AuditoriaPage() {
           </div>
         </section>
 
+        {errorCarga && (
+          <div role="alert" className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            {errorCarga}
+          </div>
+        )}
+
         <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           <div className="border-b border-slate-200 px-6 py-4">
-            <h2 className="font-bold">Registro de eventos</h2>
+            <h2 className="font-bold">Registro de eventos (PostgreSQL WORM)</h2>
             <p className="mt-1 text-xs text-slate-500">
-              {filtrados.length} evento
-              {filtrados.length === 1 ? "" : "s"} encontrado
-              {filtrados.length === 1 ? "" : "s"}
+              {cargando
+                ? "Consultando registros WORM en PostgreSQL…"
+                : `${filtrados.length} evento${filtrados.length === 1 ? "" : "s"} mostrado${filtrados.length === 1 ? "" : "s"}${totalServidor > filtrados.length ? ` (de ${totalServidor} registrados en bitácora)` : ""}`}
             </p>
           </div>
 
@@ -150,6 +169,13 @@ export default function AuditoriaPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
+                {!cargando && filtrados.length === 0 && (
+                  <tr>
+                    <td colSpan={9} className="px-5 py-8 text-center text-sm text-slate-500">
+                      No hay eventos de auditoría que coincidan con los filtros actuales.
+                    </td>
+                  </tr>
+                )}
                 {filtrados.map((registro) => (
                   <tr key={registro.id} className="hover:bg-slate-50">
                     <td className="px-5 py-4">

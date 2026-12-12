@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { reasignarMasivo, listarDocentesElegibles } from "../../api/evaluadoresApi";
 import type { DocenteElegible, ReasignacionMasivaResultado } from "../../types/expediente";
 import { ApiHttpError } from "../../types/api";
@@ -32,6 +32,28 @@ export default function ReasignarMasivoModal({
   const [pasoConfirmacion, setPasoConfirmacion] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resultado, setResultado] = useState<ReasignacionMasivaResultado | null>(null);
+  const enviandoRef = useRef(false);
+  const timerExitoRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exitoNotificadoRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (timerExitoRef.current !== null) {
+        clearTimeout(timerExitoRef.current);
+        timerExitoRef.current = null;
+      }
+    };
+  }, []);
+
+  function notificarExitoUnaVez() {
+    if (timerExitoRef.current !== null) {
+      clearTimeout(timerExitoRef.current);
+      timerExitoRef.current = null;
+    }
+    if (exitoNotificadoRef.current) return;
+    exitoNotificadoRef.current = true;
+    onExito();
+  }
 
   useEffect(() => {
     let cancelado = false;
@@ -95,12 +117,13 @@ export default function ReasignarMasivoModal({
   }
 
   async function handleEjecutarReasignacion() {
-    if (enviando) return;
+    if (enviandoRef.current || enviando) return;
     if (!validarFormulario()) {
       setPasoConfirmacion(false);
       return;
     }
 
+    enviandoRef.current = true;
     setEnviando(true);
     setError(null);
 
@@ -117,8 +140,8 @@ export default function ReasignarMasivoModal({
       setPasoConfirmacion(false);
 
       if (res.ok) {
-        setTimeout(() => {
-          onExito();
+        timerExitoRef.current = setTimeout(() => {
+          notificarExitoUnaVez();
         }, 1500);
       }
     } catch (err) {
@@ -129,6 +152,7 @@ export default function ReasignarMasivoModal({
         setError(err instanceof Error ? err.message : "Error al procesar la reasignación masiva.");
       }
     } finally {
+      enviandoRef.current = false;
       setEnviando(false);
     }
   }
@@ -209,7 +233,11 @@ export default function ReasignarMasivoModal({
               <button
                 type="button"
                 onClick={() => {
-                  onExito();
+                  if (resultado.ok || resultado.exitosos > 0) {
+                    notificarExitoUnaVez();
+                  } else {
+                    onCerrar();
+                  }
                 }}
                 className="rounded-lg bg-indigo-700 px-6 py-2 text-xs font-bold text-white hover:bg-indigo-800 shadow-xs"
               >

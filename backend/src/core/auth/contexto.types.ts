@@ -1,6 +1,6 @@
 import type { PermisoInstitucional } from './auth.guard.js';
 
-export type TipoContexto = 'ROL' | 'CAPACIDAD';
+export type TipoContexto = 'ROL' | 'CAPACIDAD' | 'PERSONAL';
 
 export interface ContextoUsuario {
   idAsignacion: string; // UUID de usuario_rol o usuario_capacidad

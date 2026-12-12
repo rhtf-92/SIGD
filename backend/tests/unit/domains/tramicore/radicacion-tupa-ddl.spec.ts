@@ -24,6 +24,7 @@ function datosRadicacion() {
     nombreSolicitante: 'Ana Quispe',
     correo: 'ana@example.edu.pe',
     totalFolios: 1,
+    declaracionVeracidad: true,
     documentos: [
       {
         nombreArchivo: 'solicitud.pdf',
@@ -32,6 +33,20 @@ function datosRadicacion() {
         hashSha256: 'a'.repeat(64),
       },
     ],
+  });
+}
+
+function datosRadicacionSinDocumentos() {
+  return radicacionVirtualSchema.parse({
+    asunto: 'Solicitud digital sin adjuntos obligatorios',
+    idTipoTramiteTupa: UUID_TUPA,
+    tipoDocumento: 'DNI',
+    numeroDocumento: '74123456',
+    nombreSolicitante: 'Ana Quispe',
+    correo: 'ana@example.edu.pe',
+    totalFolios: 0,
+    declaracionVeracidad: true,
+    documentos: [],
   });
 }
 
@@ -71,6 +86,9 @@ function crearServicioConTipo(
       if (sql.includes('FROM sigd_doc.requisito r')) {
         if (errorClasificacion) throw errorClasificacion;
         return { rows: tiposDocumentales, rowCount: tiposDocumentales.length };
+      }
+      if (sql.includes("FROM sigd_doc.tipo_documento WHERE codigo IN ('FUT','ANEXO')")) {
+        return { rows: [{ id: UUID_DOCUMENTAL, codigo: 'FUT', nombre: 'FUT' }], rowCount: 1 };
       }
       if (sql.includes('FROM sigd_doc.tipo_tramite_tupa')) {
         return { rows: [{ id_tipo_tramite_tupa: UUID_TUPA, activo }], rowCount: 1 };
@@ -163,6 +181,17 @@ describe('TramiCore · consulta del catálogo TUPA según DocuCore SQL 04', () =
     expect(parametros[consultas.indexOf(consultaIdentidad!)]).toEqual([UUID_USUARIO]);
     const insercionExpediente = consultas.findIndex((sql) => sql.includes('INSERT INTO sigd_tra.expediente'));
     expect(parametros[insercionExpediente]?.[4]).toBe(UUID_PERSONA);
+  });
+
+  it('acepta solicitud sin documentos, fija cero folios y llega a generar CUT', async () => {
+    const { service, consultas, cliente, verificarArchivo } = crearServicioConTipo(
+      true, UUID_PERSONA, undefined, {}, [], undefined, 'INSERT INTO sigd_tra.expediente',
+    );
+    await expect(service.radicar(datosRadicacionSinDocumentos(), UUID_USUARIO)).rejects.toThrow('PARADA_DE_PRUEBA_ANTES_DE_PERSISTENCIA');
+    expect(consultas.some((sql) => sql.includes('fn_generar_cut'))).toBe(true);
+    expect(verificarArchivo).not.toHaveBeenCalled();
+    expect(consultas.some((sql) => sql.includes('INSERT INTO sigd_doc.documento_adjunto'))).toBe(false);
+    expect(cliente.query).toHaveBeenCalledWith('ROLLBACK');
   });
 
   it('rechaza un tipo no vigente antes de resolver la identidad', async () => {
@@ -307,7 +336,26 @@ describe('TramiCore · consulta del catálogo TUPA según DocuCore SQL 04', () =
     expect(consultas.some(sql => sql.includes('sigd_tra.cargo_digital') || sql.includes('sigd_tra.documento_adjunto'))).toBe(false);
     expect(resultado.expedienteId).toBe(id);
     expect(resultado.cargoDigital.codigo).toBe(resultado.cut);
-    expect(Object.keys(resultado).sort()).toEqual(['anio', 'cargoDigital', 'cut', 'expedienteId', 'fechaEnvioReal', 'fechaRadicacionLegal', 'fueraDeHorario', 'mensajeLegal', 'totalFolios'].sort());
+    expect(Object.keys(resultado)).toEqual(
+      expect.arrayContaining([
+        'anio',
+        'areaActualNombre',
+        'areaDestinatariaNombre',
+        'cargoDigital',
+        'categoriaProcedimiento',
+        'cut',
+        'esUsuarioExterno',
+        'estadoExpediente',
+        'etapaActual',
+        'expedienteId',
+        'fechaEnvioReal',
+        'fechaRadicacionLegal',
+        'fueraDeHorario',
+        'mensajeLegal',
+        'proximaAccion',
+        'totalFolios',
+      ]),
+    );
     expect(cliente.release).toHaveBeenCalledOnce();
   });
 

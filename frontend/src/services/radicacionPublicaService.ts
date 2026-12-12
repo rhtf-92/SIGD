@@ -31,21 +31,22 @@ export function publicTrackingHeaders(cut: string): Record<string, string> {
   try {
     const hashStr = window.location.hash.slice(1);
     const params = new URLSearchParams(hashStr);
-    const token = params.get('token') ?? params.get('constancia');
+    const constancia = params.get('constancia');
+    const tokenParam = params.get('token');
     const saved = JSON.parse(sessionStorage.getItem('SIGD_PUBLIC_LAST_RECEIPT') ?? 'null');
-    const candidate = token ?? (saved?.cut === cut ? saved.token : null);
-    if (/^[0-9a-f]{64}$/i.test(candidate ?? '')) {
-      return {
-        'X-SIGD-Public-Tracking-Token': candidate!,
-        'X-SIGD-Public-Session': candidate!,
-      };
+    const sessionToken = constancia ?? (saved?.cut === cut ? saved.token : null);
+    if (/^[0-9a-f]{64}$/i.test(sessionToken ?? '')) {
+      return { 'X-SIGD-Public-Session': sessionToken! };
+    }
+    if (/^[0-9a-f]{64}$/i.test(tokenParam ?? '')) {
+      return { 'X-SIGD-Public-Tracking-Token': tokenParam! };
     }
     return {};
   } catch { return {}; }
 }
 export function publicTrackingUrl(cut: string, token?: string): string {
   const t = token ?? memorySession?.token;
-  return `${window.location.origin}/tramites/consulta-publica/${encodeURIComponent(cut)}${t ? `#token=${t}` : ''}`;
+  return `${window.location.origin}/tramites/consulta-publica/${encodeURIComponent(cut)}${t ? `#constancia=${t}` : ''}`;
 }
 export async function publicRequest<T>(path: string, options: RequestInit = {}): Promise<{ status: number; data: T }> {
   const response = await fetch(`${env.apiBaseUrl}${ROOT}${path}`, { ...options, credentials: 'omit',
@@ -88,15 +89,77 @@ export async function publicSession(): Promise<string> {
   try { return await currentPending; } finally { if (pending === currentPending) pending = null; }
 }
 export async function uploadPublicFile(file: File, signal: AbortSignal, procedimiento: string) {
-  const token = await publicSession();
-  return (await publicRequest<{ s3Key: string; sha256: string; tamanoBytes: number; paginas?: number }>('/carga', {
-    method: 'POST', headers: { 'Content-Type': 'application/pdf', 'X-SIGD-Public-Session': token,
-      'X-SIGD-File-Name': encodeURIComponent(file.name), 'X-SIGD-Tupa': procedimiento }, body: file, signal,
-  })).data;
+  const lower = file.name.toLowerCase();
+  const contentType = lower.endsWith('.png')
+    ? 'image/png'
+    : (lower.endsWith('.jpg') || lower.endsWith('.jpeg'))
+    ? 'image/jpeg'
+    : 'application/pdf';
+
+  const intentarCarga = async () => {
+    const token = await publicSession();
+    return (await publicRequest<{ s3Key: string; sha256: string; tamanoBytes: number; paginas?: number }>('/carga', {
+      method: 'POST', headers: { 'Content-Type': contentType, 'X-SIGD-Public-Session': token,
+        'X-SIGD-File-Name': encodeURIComponent(file.name), 'X-SIGD-Tupa': procedimiento }, body: file, signal,
+    })).data;
+  };
+
+  try {
+    return await intentarCarga();
+  } catch (error) {
+    // Si sessionStorage conserva una sesión pública expirada/inválida (p. ej. tras
+    // reinicio de contenedor o cambio de red), renovamos una sola vez con un nuevo reto.
+    if (error instanceof ApiHttpError && (error.status === 410 || error.status === 409 || error.status === 403)) {
+      resetPublicSubmission();
+      return await intentarCarga();
+    }
+    throw error;
+  }
 }
 export async function submitPublicRequest<T>(body: unknown) {
-  return publicRequest<T>('/radicar', { method: 'POST',
-    headers: { 'X-SIGD-Public-Session': await publicSession() }, body: JSON.stringify(body) });
+  try {
+    return await publicRequest<T>('/radicar', { method: 'POST',
+      headers: { 'X-SIGD-Public-Session': await publicSession() }, body: JSON.stringify(body) });
+  } catch (error) {
+    if (error instanceof ApiHttpError && (error.status === 410 || error.status === 409)) {
+      resetPublicSubmission();
+    }
+    throw error;
+  }
+}
+export async function verificarIdentidadPublica(datos: {
+  tipoDocumento: 'DNI' | 'CE';
+  numeroDocumento: string;
+  nombres: string;
+  apellidos: string;
+}): Promise<{ requiereVerificacion: boolean; code?: string; message?: string; detail?: string }> {
+  const intentarVerificacion = async () => {
+    const token = await publicSession();
+    return (
+      await publicRequest<{ requiereVerificacion: boolean; code?: string; message?: string; detail?: string }>(
+        '/verificar-identidad',
+        {
+          method: 'POST',
+          headers: { 'X-SIGD-Public-Session': token },
+          body: JSON.stringify(datos),
+        },
+      )
+    ).data;
+  };
+
+  try {
+    return await intentarVerificacion();
+  } catch (error) {
+    if (error instanceof ApiHttpError && (error.status === 410 || error.status === 409 || error.status === 403)) {
+      resetPublicSubmission();
+      try {
+        return await intentarVerificacion();
+      } catch {
+        return { requiereVerificacion: false };
+      }
+    }
+    return { requiereVerificacion: false };
+  }
 }
 export interface DisponibilidadPublica { id: string; habilitado: boolean; motivo: string; omisionPagoDemo?: boolean;ordenPublicaDisponible?:boolean;condicionFinanciera?:'GRATUITO'|'SUJETO_PAGO'|'PENDIENTE_VALIDACION' }
 export async function publicAvailability(): Promise<DisponibilidadPublica[]> {

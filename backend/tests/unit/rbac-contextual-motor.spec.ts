@@ -189,7 +189,18 @@ describe('TSK-1.0A: Endurecimiento, Corrección y Certificación del Motor RBAC 
           ],
         };
       }
-      if (sql.includes('FROM sigd_auth.cuenta_usuario cu') && sql.includes('JOIN sigd_org.usuario_rol ur')) {
+      if (sql.includes('COALESCE(json_agg')) {
+        return {
+          rows: [
+            {
+              roles: ['COORDINADOR_AREA'],
+              permisos: [{ codigo: 'EXPEDIENTE_DERIVAR', ambito: 'AREA', areaId: areaSistemas }],
+              unidad_organica_id: areaSistemas,
+            },
+          ],
+        };
+      }
+      if (sql.includes('ur.id_usuario_rol::text AS id_asignacion')) {
         return {
           rows: [
             {
@@ -209,9 +220,6 @@ describe('TSK-1.0A: Endurecimiento, Corrección y Certificación del Motor RBAC 
       }
       if (sql.includes('WITH anterior AS') || sql.includes('INSERT INTO sigd_auth.sesion_usuario')) {
         return { rows: [{ id_usuario: usuarioTest }], rowCount: 1 };
-      }
-      if (sql.includes('AS permisos')) {
-        return { rows: [{ roles: ['COORDINADOR_AREA'], permisos: [{ codigo: 'EXPEDIENTE_DERIVAR', ambito: 'AREA', areaId: areaSistemas }] }] };
       }
       return { rows: [] };
     });

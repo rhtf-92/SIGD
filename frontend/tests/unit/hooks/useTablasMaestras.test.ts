@@ -118,7 +118,7 @@ describe("useTablasMaestras - compatibilidad de UUID y catálogo institucional",
     expect(result.current.areasReales.length).toBe(0);
   });
 
-  it("en caso de error de red o fallo de API, conserva el fallback marcado como esReal: false y expone error", async () => {
+  it("en caso de error de red o fallo de API, no inyecta fallback simulado y expone el error", async () => {
     vi.spyOn(apiClient, "get").mockRejectedValueOnce(new Error("Network Error"));
 
     const { result } = renderHook(() => useTablasMaestras());
@@ -127,11 +127,7 @@ describe("useTablasMaestras - compatibilidad de UUID y catálogo institucional",
       expect(result.current.errorAreas).toBe("Network Error");
     });
 
-    // Se mantienen los datos simulados pero ninguno califica como esReal
-    expect(result.current.areasOrganicas.length).toBe(ORGANIGRAMA_MATERIALIZED_PATH.length);
-    expect(result.current.areasReales.length).toBe(0);
-    result.current.areasOrganicas.forEach((area) => {
-      expect(area.esReal).toBe(false);
-    });
+    expect(result.current.areasOrganicas).toEqual([]);
+    expect(result.current.areasReales).toEqual([]);
   });
 });

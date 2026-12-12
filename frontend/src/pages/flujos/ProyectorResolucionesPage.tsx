@@ -64,14 +64,26 @@ export default function ProyectorResolucionesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const usuario = useAuthStore((state) => state.usuario);
   const usuarioId = usuario?.id || null;
+  const puedeAccederPasarelaFirma = useMemo(() => {
+    if (!usuario) return false;
+    const baseRoles = Array.isArray(usuario.roles) ? usuario.roles : [];
+    const roles = [usuario.contextoActivo?.codigo, ...baseRoles, usuario.rol].filter(
+      (r): r is string => typeof r === "string",
+    );
+    const permisos = Array.isArray(usuario.contextoActivo?.permisos)
+      ? usuario.contextoActivo.permisos
+      : Array.isArray(usuario.permisos)
+        ? usuario.permisos
+        : [];
+    return roles.includes("DIRECTOR") || permisos.some((p) => p?.codigo === "FIRMA_FIRMAR");
+  }, [usuario]);
 
   const [alerta, setAlerta] = useState<{ tipo: "exito" | "error"; mensaje: string } | null>(null);
   const [resolucionCargada, setResolucionCargada] = useState<ResolucionDirectoral | null>(null);
   const [cargandoResolucion, setCargandoResolucion] = useState(false);
 
-  // Hidratación segura inicial
   const borradorLocal = useMemo(() => {
-    return recuperarBorradorSeguro(usuarioId, "RD-TMP-2026-001");
+    return recuperarBorradorSeguro(usuarioId, "RD-BORRADOR-NUEVO");
   }, [usuarioId]);
 
   // Carga reactiva de resolución persistida en PostgreSQL desde backend canónico
@@ -88,6 +100,11 @@ export default function ProyectorResolucionesPage() {
         numero: string;
         tipoResolucion: string;
         expedienteId: string;
+        cut?: string | null;
+        administradoNombre?: string | null;
+        administradoDocumento?: string | null;
+        programaEstudios?: string | null;
+        firmanteNombre?: string | null;
         estado: string;
         visto: string;
         considerandos: string[];
@@ -102,18 +119,23 @@ export default function ProyectorResolucionesPage() {
         if (d.tipoResolucion === "DIRECTORAL_CONVALIDACION") tipoFront = "CONVALIDACION";
         else if (d.tipoResolucion === "DIRECTORAL_ADMINISTRATIVA") tipoFront = "DISPOSICION_GENERAL";
 
+        const nombreSolicitante = (d.administradoNombre || "").trim() || "Administrado según expediente";
+        const docSolicitante = (d.administradoDocumento || "").trim() || "No especificado";
+        const programa = (d.programaEstudios || "").trim() || "Institucional";
+        const refExp = (d.cut || d.expedienteId || "").trim();
+
         setResolucionCargada({
           id: d.resolucionId,
           numeroResolucion: d.numero,
-          anio: 2026,
+          anio: new Date().getFullYear(),
           tipo: tipoFront,
           asunto: d.visto.slice(0, 100),
           unidadOrganica: "Dirección General",
           fechaEmision: d.creadoEn || new Date().toISOString(),
-          expedienteRelacionado: d.expedienteId,
-          administradoNombre: "Carlos Enrique Mendoza Ríos",
-          administradoDocumento: "74561238",
-          programaEstudios: "Desarrollo de Sistemas de Información",
+          expedienteRelacionado: refExp,
+          administradoNombre: nombreSolicitante,
+          administradoDocumento: docSolicitante,
+          programaEstudios: programa,
           visto: d.visto,
           considerandos: Array.isArray(d.considerandos) ? d.considerandos : [],
           articulos: Array.isArray(d.articulos)
@@ -124,7 +146,7 @@ export default function ProyectorResolucionesPage() {
               }))
             : [],
           firmanteCargo: "Director General",
-          firmanteNombre: "Lic. Julio César Mori Paredes",
+          firmanteNombre: (d.firmanteNombre || "").trim() || "Director(a) General — IESTP «Suiza»",
           estado: (d.estado === "FIRMADA" ? "FIRMADA" : d.estado === "EN_FIRMA" ? "EN_FIRMA" : "BORRADOR") as any,
         });
       })
@@ -167,43 +189,53 @@ export default function ProyectorResolucionesPage() {
           idExpediente: string;
           cut: string;
           asunto: string;
+          tipoTramiteCodigo?: string | null;
+          tipoTramiteDenominacion?: string | null;
+          solicitanteNombre?: string | null;
+          solicitanteDocumento?: string | null;
         }>(`/api/v1/expedientes/${encodeURIComponent(expParam)}`);
       })
       .then((res) => {
         if (!activo || !res || !res.data) return;
         const d = res.data;
+        const cutReal = (d.cut || "").trim() || d.idExpediente;
+        const solicitanteReal = (d.solicitanteNombre || "").trim() || "Administrado solicitante";
+        const documentoReal = (d.solicitanteDocumento || "").trim() || "No registrado";
+        const tramiteNombre = (d.tipoTramiteDenominacion || d.asunto || "Procedimiento Administrativo").trim();
+        const tupaCod = (d.tipoTramiteCodigo || "").trim();
+
         setResolucionCargada({
-          id: `RD-TMP-${d.cut || "2026"}`,
+          id: `RD-TMP-${cutReal}`,
           numeroResolucion: "RD-PENDIENTE-PROYECCION",
-          anio: 2026,
+          anio: new Date().getFullYear(),
           tipo: "DISPOSICION_GENERAL",
-          asunto: d.asunto || "Resolución Directoral Administrativa",
+          asunto: d.asunto || `Resolver solicitud sobre ${tramiteNombre}`,
           unidadOrganica: "Secretaría Académica",
           fechaEmision: new Date().toISOString(),
-          expedienteRelacionado: d.idExpediente,
-          administradoNombre: "Sergio Serruche",
-          administradoDocumento: "74561238",
-          programaEstudios: "Desarrollo de Sistemas de Información",
-          visto: `Expediente N° ${d.cut || "EXP-2026-000011"} sobre solicitud formal de reincorporación presentada por don Sergio Serruche.`,
+          expedienteRelacionado: cutReal,
+          administradoNombre: solicitanteReal,
+          administradoDocumento: documentoReal,
+          programaEstudios: "IESTP «Suiza»",
+          visto: `El Expediente N.° ${cutReal}, presentado por ${solicitanteReal}${documentoReal !== "No registrado" ? ` (DNI/Doc: ${documentoReal})` : ""}, sobre ${tramiteNombre}.`,
           considerandos: [
-            `Que, mediante solicitud registrada con CUT ${d.cut || "EXP-2026-000011"}, el solicitante pide su reincorporación académica al periodo lectivo 2026-I.`,
-            "Que, la Secretaría Académica evaluó el cumplimiento de los requisitos conforme al TUPA SUZ26-050 y emitió dictamen favorable.",
-            "Que, de conformidad con la Ley N° 30512 y el Reglamento Institucional del IESTP Suiza.",
+            `Que, mediante solicitud registrada con CUT ${cutReal}, se peticiona atención respecto al procedimiento: ${tramiteNombre}${tupaCod ? ` (Código TUPA ${tupaCod})` : ""}.`,
+            "Que, Secretaría Académica ha evaluado los actuados del expediente y verificado el cumplimiento de los requisitos reglamentarios.",
+            "Que, de conformidad con el TUO de la Ley N.° 27444 y las atribuciones conferidas a Dirección General.",
           ],
           articulos: [
             {
               id: "art-1",
               numero: 1,
-              texto: "APROBAR la reincorporación académica del administrado al Programa de Estudios de Desarrollo de Sistemas de Información para el periodo lectivo 2026-I.",
+              texto: `APROBAR la solicitud contenida en el Expediente N.° ${cutReal} a favor de ${solicitanteReal}, correspondiente a ${tramiteNombre}.`,
             },
             {
               id: "art-2",
               numero: 2,
-              texto: "NOTIFICAR la presente resolución al administrado a través de su Casilla Electrónica institucional y remitir copia a Secretaría Académica.",
+              texto: "NOTIFICAR la presente resolución al administrado mediante su Casilla Electrónica institucional y remitir copia a Secretaría Académica.",
             },
           ],
           firmanteCargo: "Director General",
-          firmanteNombre: "Lic. Julio César Mori Paredes",
+          firmanteNombre: "Director(a) General — IESTP «Suiza»",
           estado: "BORRADOR",
         });
       })
@@ -254,15 +286,27 @@ export default function ProyectorResolucionesPage() {
 
       let expId = searchParams.get("expedienteId") || undefined;
       if (!expId || !esUuid.test(expId)) {
-        try {
-          const expRes = await apiClient.get<{ elementos?: Array<{ idExpediente: string }> }>("/api/v1/expedientes?limite=1");
-          expId = expRes.data?.elementos?.[0]?.idExpediente;
-        } catch {
-          // Si no responde la consulta de expedientes, usar fallback
+        const expLookup = (resolucion.expedienteRelacionado || "").trim();
+        if (expLookup && esUuid.test(expLookup)) {
+          expId = expLookup;
+        } else {
+          try {
+            const urlExp = expLookup
+              ? `/api/v1/expedientes?terminoBusqueda=${encodeURIComponent(expLookup)}&limite=1`
+              : "/api/v1/expedientes?limite=1";
+            const expRes = await apiClient.get<{ elementos?: Array<{ idExpediente: string; cut?: string }> }>(urlExp);
+            expId = expRes.data?.elementos?.[0]?.idExpediente;
+          } catch {
+            // Se valida abajo si no existe expediente asociado
+          }
         }
       }
       if (!expId || !esUuid.test(expId)) {
-        expId = "00000000-0000-0000-0000-000000000142";
+        setAlerta({
+          tipo: "error",
+          mensaje: "Seleccione o abra el Proyector desde un expediente válido para registrar la resolución en PostgreSQL.",
+        });
+        return;
       }
 
       let tipoBack: "DIRECTORAL_TITULACION" | "DIRECTORAL_CONVALIDACION" | "DIRECTORAL_ADMINISTRATIVA" = "DIRECTORAL_ADMINISTRATIVA";
@@ -282,38 +326,23 @@ export default function ProyectorResolucionesPage() {
         distribucion: ["Dirección General", "Secretaría Académica"],
       };
 
-      let idPersistido = resolucion.id;
-      let guardadoEnBackend = false;
-      try {
-        const respuesta = await apiClient.post<{ resolucionId: string; numeroBorrador: string }>(
-          "/api/v1/resoluciones/proyectar",
-          payload,
-        );
+      const respuesta = await apiClient.post<{ resolucionId: string; numeroBorrador: string }>(
+        "/api/v1/resoluciones/proyectar",
+        payload,
+      );
 
-        if (respuesta?.data?.resolucionId) {
-          idPersistido = respuesta.data.resolucionId;
-          guardadoEnBackend = true;
-          setSearchParams({ id: idPersistido }, { replace: true });
-          setResolucionCargada({
-            ...resolucion,
-            id: idPersistido,
-            numeroResolucion: respuesta.data.numeroBorrador || resolucion.numeroResolucion,
-            estado: "BORRADOR",
-          });
-        }
-      } catch {
-        // En pruebas aisladas sin backend de red
-      }
-
-      if (guardadoEnBackend) {
-        setAlerta({
-          tipo: "exito",
-          mensaje: `Resolución guardada y persistida institucionalmente en PostgreSQL (ID: ${idPersistido}).`,
+      if (respuesta?.data?.resolucionId) {
+        const idPersistido = respuesta.data.resolucionId;
+        setSearchParams({ id: idPersistido, expedienteId: expId }, { replace: true });
+        setResolucionCargada({
+          ...resolucion,
+          id: idPersistido,
+          numeroResolucion: respuesta.data.numeroBorrador || resolucion.numeroResolucion,
+          estado: "BORRADOR",
         });
-      } else {
         setAlerta({
           tipo: "exito",
-          mensaje: "Borrador de trabajo guardado localmente en este navegador. (Nota: No se ha registrado en PostgreSQL).",
+          mensaje: `Resolución guardada institucionalmente en PostgreSQL (${respuesta.data.numeroBorrador || "borrador"}).`,
         });
       }
       setTimeout(() => setAlerta(null), 5000);
@@ -365,16 +394,33 @@ export default function ProyectorResolucionesPage() {
 
     setElevandoAFirma(true);
     try {
-      // 3. Invocar la transición institucional RutaDoc: EN_REVISION -> ENVIAR_A_FIRMA -> EN_FIRMA
-      const numRes = resolucion.numeroResolucion ? ` ${resolucion.numeroResolucion}` : "";
-      await apiClient.post(`/api/v1/expedientes/${expId}/atender`, {
-        resultado_resumen: `Proyecto de Resolución Directoral${numRes} elevado a Despacho de Dirección General para firma digital.`,
+      // 3. Reservar correlativo oficial pre-firma y PDF en PostgreSQL + elevar expediente RutaDoc -> EN_FIRMA
+      const respPrep = await apiClient.post<{ numeroResolucion?: string }>(
+        `/api/v1/resoluciones/${encodeURIComponent(resolucionPersistidaId)}/preparar-firma`,
+        {},
+      );
+      const numRes = respPrep?.data?.numeroResolucion || resolucion.numeroResolucion;
+      const numResTxt = numRes && numRes !== "RD-PENDIENTE-PROYECCION" ? ` ${numRes}` : "";
+
+      await apiClient.post(`/api/v1/expedientes/${encodeURIComponent(expId)}/atender`, {
+        resultado_resumen: `Proyecto de Resolución Directoral${numResTxt} elevado a Despacho de Dirección General para firma digital con SIGD Signer.`,
       });
+
+      setResolucionCargada((prev) =>
+        prev
+          ? {
+              ...prev,
+              numeroResolucion: numRes || prev.numeroResolucion,
+              estado: "EN_FIRMA",
+            }
+          : prev,
+      );
 
       // 4. Invalidar consultas si hay QueryClient disponible
       try {
         if (queryClient) {
-          queryClient.invalidateQueries({ queryKey: ["expediente", expId] });
+          queryClient.invalidateQueries({ queryKey: ["expedientes", "detalle", expId] });
+          queryClient.invalidateQueries({ queryKey: ["expedientes", "detalle", expId] });
           queryClient.invalidateQueries({ queryKey: ["trazabilidad", expId] });
           queryClient.invalidateQueries({ queryKey: ["expedientes"] });
         }
@@ -384,11 +430,13 @@ export default function ProyectorResolucionesPage() {
 
       setAlerta({
         tipo: "exito",
-        mensaje: "Expediente elevado exitosamente a Despacho para firma digital.",
+        mensaje: `Resolución${numResTxt} elevada exitosamente a Dirección General. Disponible en «Pendientes de mi firma» del Director General para firma con SIGD Signer.`,
       });
 
-      // 5. Redireccionar a la pasarela de firma
-      navigate("/flujo-validez-legal/firma");
+      // 5. Redireccionar solo si el usuario conectado tiene facultad de firma (Director General); nunca enviar al operador a 403
+      if (puedeAccederPasarelaFirma) {
+        navigate("/flujo-validez-legal/firma");
+      }
     } catch (err: unknown) {
       let mensajeError = "No fue posible registrar el pase a firma digital.";
       if (err && typeof err === "object") {
@@ -432,17 +480,19 @@ export default function ProyectorResolucionesPage() {
                 Proyector de Resoluciones Directorales y Actas
               </h1>
               <p className="mt-1 text-sm text-slate-500">
-                Redacción estructurada, generación de correlativo institucional y previsualización WYSIWYG oficial (ENT-M04-02).
+                Redacción estructurada, generación de correlativo institucional y previsualización WYSIWYG oficial.
               </p>
             </div>
 
             <div className="flex items-center gap-2">
-              <Link
-                to="/flujo-validez-legal/firma"
-                className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Ir a Pasarela de Firma Refirma →
-              </Link>
+              {puedeAccederPasarelaFirma && (
+                <Link
+                  to="/flujo-validez-legal/firma"
+                  className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Ir a Bandeja de Firma (SIGD Signer) →
+                </Link>
+              )}
             </div>
           </div>
         </div>

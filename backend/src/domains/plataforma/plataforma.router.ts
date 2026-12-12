@@ -16,7 +16,11 @@ import { Router, type RequestHandler } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { extraerTokenBearer, verificarTokenAcceso } from '../../core/auth/jwt.service.js';
-import { esSuperAdmin } from '../../core/auth/auth.guard.js';
+import {
+  esSuperAdmin,
+  exigirContextoValido,
+  verificarSesionYCuentaActiva,
+} from '../../core/auth/auth.guard.js';
 import { ForbiddenError, UnauthorizedError } from '../../shared/domain/errors/index.js';
 import { setUsuarioId } from '../../shared/request-context/request-context.js';
 import { PlataformaService } from './plataforma.service.js';
@@ -31,6 +35,11 @@ export function exigirSuperAdmin(pool: Pool): RequestHandler {
       const claims = verificarTokenAcceso(token);
       const sub = claims.sub;
       if (!z.string().uuid().safeParse(sub).success) throw new UnauthorizedError();
+
+      await verificarSesionYCuentaActiva(pool, claims, { status: 403 });
+      if (claims.ctx) {
+        await exigirContextoValido(pool, sub, claims.ctx, claims.sid, claims.tv);
+      }
 
       const autorizado = await esSuperAdmin(pool, sub);
       if (!autorizado) {

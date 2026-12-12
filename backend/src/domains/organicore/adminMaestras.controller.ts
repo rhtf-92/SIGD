@@ -126,7 +126,7 @@ export function listarTablasMaestras(deps: DependenciasController) {
       consulta.recargar,
     );
 
-    res.setHeader('Cache-Control', CACHE_CONTROL_TABLAS_MAESTRAS);
+    res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('Vary', 'Accept-Encoding');
     res.setHeader('X-Cache-TTL', String(TTL_TABLAS_MAESTRAS_SEGUNDOS));
     escribirRespuestaComprimida(req, res, payload);

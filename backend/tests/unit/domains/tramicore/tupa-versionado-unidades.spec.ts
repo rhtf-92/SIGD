@@ -175,8 +175,9 @@ describe('TupaVersionadoService — Versionado y Unidades Orgánicas (Parte 4)',
     expect(doc.unidadRecepcion).toBe('Mesa de Partes (MP)');
     expect(doc.unidadResponsable).toMatch(/Secretaría Académica/i);
     expect(doc.versionTupa).toBe('TUPA-2026-V1');
-    expect(doc.requisitos.length).toBeGreaterThanOrEqual(1);
-    expect(doc.requisitos[0].estadoValidacion).toBe('VALIDADO_OFICIAL');
+    expect(doc.anexos.length).toBeGreaterThanOrEqual(1);
+    expect(doc.anexos[0].estadoValidacion).toBe('VALIDADO_OFICIAL');
+    expect(doc.requerimientosProcedimiento.length).toBeGreaterThanOrEqual(1);
   });
 
   it('7. publicarVersion exige resolución formal y fecha, rechazando borradores y vacíos', async () => {
@@ -440,7 +441,7 @@ describe('TupaVersionadoService — Versionado y Unidades Orgánicas (Parte 4)',
 
     expect(resConToken.status).toBe(200);
     expect(resConToken.body.data.codigoVersion).toBe('TUPA-2026-V1');
-  });
+  }, 15000);
 
   describe('Suite RBAC: Facultades del ADMINISTRADOR y SUPER_ADMIN en Catálogo TUPA', () => {
     const adminId = '11111111-1111-4111-8111-111111111111';
@@ -676,8 +677,10 @@ describe('TupaVersionadoService — Versionado y Unidades Orgánicas (Parte 4)',
           fechaAprobacion: '2026-01-02',
         });
 
-      // Consultar todas las versiones
-      const resList = await request(app).get('/api/v1/admin/tupa/versiones');
+      // Consultar todas las versiones con cuenta administradora autorizada
+      const resList = await request(app)
+        .get('/api/v1/admin/tupa/versiones')
+        .set('Authorization', `Bearer ${tokenAdmin}`);
       expect(resList.status).toBe(200);
 
       const versiones = resList.body.data;

@@ -4,7 +4,7 @@ import { Pool } from 'pg';
 import { OutboxWorker, type EventoPendiente, type DespachadorEvento } from '../../../../src/audit/outbox-worker.js';
 
 const URL_BASE = process.env.DATABASE_URL ?? process.env.TEST_DATABASE_URL ?? 'postgres://postgres:postgres_password@127.0.0.1:5433/sigd_jacobo_demo';
-const AGREGADO_TEST = 'test_suite_outbox';
+const AGREGADO_TEST = 'outbox_' + randomUUID().replace(/-/g, '').slice(0, 12);
 
 class DespachadorMemoria implements DespachadorEvento {
   public readonly recibidos: EventoPendiente[] = [];
@@ -183,28 +183,38 @@ describe('OutboxWorker · Entrega at-least-once y concurrencia', () => {
 
   it('la bitácora forense rechaza UPDATE y DELETE con SQLSTATE 23001', async () => {
     const correlationId = randomUUID();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO sigd_audit.bitacora_auditoria
+           (correlation_id, esquema, tabla, operacion, datos_despues)
+         VALUES ($1, 'sigd_tra', 'expediente', 'INSERT', $2::jsonb)`,
+        [correlationId, JSON.stringify({ numero: 'EXP-TEST' })],
+      );
 
-    await pool.query(
-      `INSERT INTO sigd_audit.bitacora_auditoria
-         (correlation_id, esquema, tabla, operacion, datos_despues)
-       VALUES ($1, 'sigd_tra', 'expediente', 'INSERT', $2::jsonb)`,
-      [correlationId, JSON.stringify({ numero: 'EXP-TEST' })],
-    );
+      await client.query('SAVEPOINT sp_worm_update');
+      await expect(
+        client.query(`UPDATE sigd_audit.bitacora_auditoria SET tabla = 'alterada' WHERE correlation_id = $1`, [
+          correlationId,
+        ]),
+      ).rejects.toMatchObject({ code: '23001' });
+      await client.query('ROLLBACK TO SAVEPOINT sp_worm_update');
 
-    await expect(
-      pool.query(`UPDATE sigd_audit.bitacora_auditoria SET tabla = 'alterada' WHERE correlation_id = $1`, [
-        correlationId,
-      ]),
-    ).rejects.toMatchObject({ code: '23001' });
+      await client.query('SAVEPOINT sp_worm_delete');
+      await expect(
+        client.query(`DELETE FROM sigd_audit.bitacora_auditoria WHERE correlation_id = $1`, [correlationId]),
+      ).rejects.toMatchObject({ code: '23001' });
+      await client.query('ROLLBACK TO SAVEPOINT sp_worm_delete');
 
-    await expect(
-      pool.query(`DELETE FROM sigd_audit.bitacora_auditoria WHERE correlation_id = $1`, [correlationId]),
-    ).rejects.toMatchObject({ code: '23001' });
-
-    const verificacion = await pool.query<{ n: number }>(
-      `SELECT COUNT(*)::int AS n FROM sigd_audit.bitacora_auditoria WHERE correlation_id = $1`,
-      [correlationId],
-    );
-    expect(verificacion.rows[0].n).toBe(1);
+      const verificacion = await client.query<{ n: number }>(
+        `SELECT COUNT(*)::int AS n FROM sigd_audit.bitacora_auditoria WHERE correlation_id = $1`,
+        [correlationId],
+      );
+      expect(verificacion.rows[0].n).toBe(1);
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
   });
 });

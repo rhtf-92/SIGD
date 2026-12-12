@@ -115,15 +115,34 @@ export const radicacionVirtualSchema = z
       .toLowerCase()
       .email('El correo electronico no tiene un formato valido.')
       .max(150, 'El correo electronico no puede superar los 150 caracteres.'),
-    totalFolios: z.number().int().min(1).max(5000),
+    totalFolios: z.number().int().min(0).max(5000),
     ordenPagoId: z.string().uuid().optional(),
+    programaId: z.string().uuid('El programa de estudios debe ser un UUID valido.').optional().nullable(),
+    declaracionVeracidad: z.literal(true, {
+      errorMap: () => ({ message: 'Debe aceptar la declaracion jurada de veracidad antes de radicar.' }),
+    }),
+    versionDeclaracionVeracidad: z.string().trim().min(3).max(80).optional(),
+    descripcionSolicitud: z.string().trim().max(4000).optional(),
+    telefono: z.string().trim().max(30).optional(),
+    domicilio: z.string().trim().max(300).optional(),
+    datosProcedimiento: z
+      .record(
+        z.string().max(80),
+        z.union([z.string().max(1000), z.number(), z.boolean(), z.null()]),
+      )
+      .optional(),
     documentos: z
       .array(adjuntoRadicacionSchema)
-      .min(1, 'La radicacion exige al menos un archivo cargado.')
       .max(30, 'Se admiten hasta 30 archivos por radicacion.'),
   })
   .strict()
   .superRefine((valor, ctx) => {
+    if (valor.documentos.length === 0 && valor.totalFolios !== 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['totalFolios'], message: 'Sin documentos adjuntos, el total de folios debe ser 0.' });
+    }
+    if (valor.documentos.length > 0 && valor.totalFolios < 1) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['totalFolios'], message: 'Los documentos adjuntos deben registrar al menos un folio.' });
+    }
     const nombres = new Set(valor.documentos.map((doc) => doc.nombreArchivo.toLowerCase()));
     if (nombres.size !== valor.documentos.length) {
       ctx.addIssue({

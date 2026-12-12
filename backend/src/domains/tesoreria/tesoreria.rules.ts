@@ -19,8 +19,8 @@ export const permisosM10 = [
 
 /**
  * Facultades derivadas de la identidad RBAC ya validada en backend.
- * El administrador supervisa M10 en modo lectura; las mutaciones siguen
- * dependiendo de permisos vigentes asignados al único rol operativo TESORERO.
+ * El administrador supervisa M10 en modo lectura; TESORERO y roles institucionales
+ * personalizados reciben únicamente los permisos TESORERIA_* asignados en PostgreSQL.
  */
 export function permisosM10ParaRoles(
   roles: readonly string[],
@@ -28,11 +28,24 @@ export function permisosM10ParaRoles(
   administradorGlobal = false,
 ): string[] {
   const result = new Set<string>();
-  if (administradorGlobal || roles.includes('ADMINISTRADOR') || roles.includes('SUPER_ADMIN')) {
+  const esAdmin = administradorGlobal || roles.includes('ADMINISTRADOR') || roles.includes('SUPER_ADMIN');
+  if (esAdmin) {
     result.add('TESORERIA_LEER');
     result.add('TESORERIA_REPORTES');
   }
-  if (roles.includes('TESORERO')) {
+  const rolesExcluidosM10 = new Set([
+    'CIUDADANO',
+    'ESTUDIANTE',
+    'PERSONAL',
+    'CAJERO',
+    'SUPERVISOR_TESORERIA',
+    'APROBADOR_DEVOLUCIONES',
+  ]);
+  const esSoloExcluido = roles.length > 0 && roles.every((r) => rolesExcluidosM10.has(r));
+  const tieneRolConPermisosM10 =
+    roles.includes('TESORERO') ||
+    (!esAdmin && !esSoloExcluido && permisosVigentes.length > 0);
+  if (tieneRolConPermisosM10) {
     for (const permiso of permisosM10) {
       if (permisosVigentes.includes(permiso)) result.add(permiso);
     }

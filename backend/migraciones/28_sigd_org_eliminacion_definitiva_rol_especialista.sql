@@ -172,11 +172,25 @@ CREATE TRIGGER tr_rol_permiso_historico_bloquear_truncate
 -- -----------------------------------------------------------------------------
 -- 6. Seguridad DCL: Revocación Estricta de Mutación y Concesión de Solo Lectura
 -- -----------------------------------------------------------------------------
-REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON sigd_audit.usuario_rol_historico_archivado FROM PUBLIC, sigd_app, sigd_jacobo_user;
-REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON sigd_audit.rol_permiso_historico_archivado FROM PUBLIC, sigd_app, sigd_jacobo_user;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON sigd_audit.usuario_rol_historico_archivado FROM PUBLIC, sigd_app;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON sigd_audit.rol_permiso_historico_archivado FROM PUBLIC, sigd_app;
 
-GRANT SELECT ON sigd_audit.usuario_rol_historico_archivado TO sigd_app, sigd_jacobo_user, sigd_auditor, sigd_test_ro;
-GRANT SELECT ON sigd_audit.rol_permiso_historico_archivado TO sigd_app, sigd_jacobo_user, sigd_auditor, sigd_test_ro;
+GRANT SELECT ON sigd_audit.usuario_rol_historico_archivado TO sigd_app, sigd_auditor;
+GRANT SELECT ON sigd_audit.rol_permiso_historico_archivado TO sigd_app, sigd_auditor;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sigd_jacobo_user') THEN
+    REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON sigd_audit.usuario_rol_historico_archivado FROM sigd_jacobo_user;
+    REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON sigd_audit.rol_permiso_historico_archivado FROM sigd_jacobo_user;
+    GRANT SELECT ON sigd_audit.usuario_rol_historico_archivado TO sigd_jacobo_user;
+    GRANT SELECT ON sigd_audit.rol_permiso_historico_archivado TO sigd_jacobo_user;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sigd_test_ro') THEN
+    GRANT SELECT ON sigd_audit.usuario_rol_historico_archivado TO sigd_test_ro;
+    GRANT SELECT ON sigd_audit.rol_permiso_historico_archivado TO sigd_test_ro;
+  END IF;
+END $$;
 
 -- -----------------------------------------------------------------------------
 -- 7. Eliminación Definitiva de Asignaciones y Permisos Operativos en sigd_org
@@ -272,4 +286,13 @@ COMMENT ON VIEW sigd_audit.v_historial_rol_especialista IS
 'Vista forense de consulta de asignaciones históricas del rol descontinuado ESPECIALISTA (HAL-05). Solo lectura.';
 
 REVOKE ALL ON sigd_audit.v_historial_rol_especialista FROM PUBLIC;
-GRANT SELECT ON sigd_audit.v_historial_rol_especialista TO sigd_app, sigd_jacobo_user, sigd_auditor, sigd_test_ro;
+GRANT SELECT ON sigd_audit.v_historial_rol_especialista TO sigd_app, sigd_auditor;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sigd_jacobo_user') THEN
+    GRANT SELECT ON sigd_audit.v_historial_rol_especialista TO sigd_jacobo_user;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sigd_test_ro') THEN
+    GRANT SELECT ON sigd_audit.v_historial_rol_especialista TO sigd_test_ro;
+  END IF;
+END $$;

@@ -188,8 +188,24 @@ async function descargarPdf(endpoint: string, nombreArchivo: string): Promise<vo
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
     throw new Error("El servidor no proporcionó una URL de descarga válida.");
   }
-  const archivo = await fetch(url.href, { credentials: "omit" });
-  if (!archivo.ok) throw new Error("No se pudo obtener el archivo del almacenamiento.");
+  let archivo: Response;
+  try {
+    archivo = await fetch(url.href, { credentials: "omit" });
+  } catch {
+    throw new Error("No se pudo conectar con el servicio de almacenamiento institucional para descargar el archivo.");
+  }
+  if (!archivo.ok) {
+    if (archivo.status === 404) {
+      throw new Error("El archivo digital del acto no se encuentra disponible en el almacenamiento institucional.");
+    }
+    if (archivo.status === 503) {
+      throw new Error("El servicio de almacenamiento institucional no se encuentra disponible temporalmente.");
+    }
+    if (archivo.status === 403) {
+      throw new Error("El enlace temporal de descarga ha expirado o fue rechazado por el almacenamiento. Reintente nuevamente.");
+    }
+    throw new Error(`No se pudo obtener el archivo del almacenamiento institucional (HTTP ${archivo.status}).`);
+  }
   const bytes = await archivo.arrayBuffer();
   const firmaPdf = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 5));
   if (String.fromCharCode(...firmaPdf) !== "%PDF-") {

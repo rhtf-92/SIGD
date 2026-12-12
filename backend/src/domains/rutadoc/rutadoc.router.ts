@@ -19,6 +19,7 @@ import { crearRepositoriosLecturaRutaDoc } from './lecturas.repository.js';
 import { crearRouterDerivaciones } from './derivaciones.controller.js';
 import { crearRouterEvaluadores } from './evaluadores.controller.js';
 import { DigitalizacionService } from './digitalizacion.service.js';
+import { OrganigramaService } from '../organicore/organigrama.service.js';
 import { adjuntarDocumentoSchema } from './digitalizacion.schemas.js';
 import { CalificacionAdministrativaService } from './calificacion.service.js';
 import { crearControladorCalificacion } from './calificacion.controller.js';
@@ -89,6 +90,35 @@ export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDo
 
   router.get('/expedientes', controlador.listar);
   router.get('/expedientes/clasificador-ccd', controladorLecturas.ccd);
+  router.get('/expedientes/areas-destino', async (req, res, next) => {
+    try {
+      const actor = await proveedorActor.obtenerActor(req);
+      if (!actor) throw new UnauthorizedError();
+      const roles = Array.isArray(actor.roles) ? actor.roles : [];
+      const permisos = Array.isArray(actor.permisos) ? actor.permisos : [];
+      const esSoloExterno =
+        roles.length > 0 && roles.every((r) => r === 'CIUDADANO' || r === 'ESTUDIANTE');
+      const tienePermisoOperativo = permisos.some((p) =>
+        [
+          'EXPEDIENTE_LEER',
+          'EXPEDIENTE_DERIVAR',
+          'EXPEDIENTE_REASIGNAR',
+          'EXPEDIENTE_EVALUAR',
+          'EXPEDIENTE_RESOLVER',
+          'TRAMITE_LEER',
+          'ADMIN_USUARIOS',
+        ].includes(p.codigo),
+      );
+      if (esSoloExterno || !tienePermisoOperativo) {
+        throw new ForbiddenError({ detail: 'No cuenta con permisos operativos para consultar áreas de derivación.' });
+      }
+      // Aislamiento multiinstitucional estricto en ruta operativa autenticada: sin fallback global cuando falta vínculo.
+      const areas = await new OrganigramaService(pool).obtenerOrganigrama(actor.id);
+      res.json(areas);
+    } catch (error) {
+      next(error);
+    }
+  });
   router.use('/expedientes', crearRouterEvaluadores(pool, proveedorActor));
   router.get('/expedientes/:id/trazabilidad', controladorLecturas.trazabilidad);
   router.get('/expedientes/:id/foliacion', controladorLecturas.foliacion);
@@ -172,6 +202,9 @@ export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDo
     const isDesglosesList = req.path.endsWith('/desgloses');
     const isRechazar = req.path.endsWith('/rechazar');
     const isConformidad = req.path.endsWith('/declarar-conformidad');
+    const isAtender = req.path.endsWith('/atender');
+    const isArchivar = req.path.endsWith('/archivar');
+    const isArchivoChecklist = req.path.endsWith('/archivo-checklist');
 
     const codigos = isRecepcionar
       ? ['EXPEDIENTE_RECEPCIONAR']
@@ -201,10 +234,27 @@ export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDo
       ? ['EXPEDIENTE_ADJUNTAR', 'EXPEDIENTE_DERIVAR', 'EXPEDIENTE_RESOLVER']
       : isDesglosesList
       ? ['EXPEDIENTE_LEER', 'EXPEDIENTE_ADJUNTAR', 'EXPEDIENTE_DERIVAR', 'EXPEDIENTE_RESOLVER']
+      : isArchivoChecklist
+      ? ['EXPEDIENTE_LEER', 'EXPEDIENTE_ARCHIVAR', 'EXPEDIENTE_RESOLVER', 'EXPEDIENTE_CERRAR']
+      : isArchivar
+      ? ['EXPEDIENTE_ARCHIVAR', 'EXPEDIENTE_RESOLVER', 'EXPEDIENTE_CERRAR']
+      : isAtender
+      ? ['EXPEDIENTE_RESOLVER', 'RESOLUCION_EMITIR']
       : ['EXPEDIENTE_RESOLVER'];
     const permisos = actor.permisos.filter(p => codigos.includes(p.codigo));
     let autorizado = permisos.some(p => p.ambito === 'GLOBAL' && p.areaId === null);
-    if (!autorizado && (isChecklist || isSubsanar || isObservacionesList || isAcumulacionesList || isDesglosesList || isConformidad || isRechazar) && (actor.roles?.includes('MESA_PARTES') || actor.roles?.includes('SECRETARIO') || actor.roles?.includes('ADMINISTRADOR') || actor.roles?.includes('ESTUDIANTE') || actor.roles?.includes('CIUDADANO') || actor.roles?.includes('DOCENTE'))) {
+    if (
+      !autorizado &&
+      (isChecklist || isSubsanar || isObservacionesList || isAcumulacionesList || isDesglosesList || isArchivoChecklist) &&
+      (
+        actor.roles?.includes('MESA_PARTES') ||
+        actor.roles?.includes('SECRETARIO') ||
+        actor.roles?.includes('DIRECTOR') ||
+        actor.roles?.includes('ESTUDIANTE') ||
+        actor.roles?.includes('CIUDADANO') ||
+        actor.roles?.includes('DOCENTE')
+      )
+    ) {
       autorizado = true;
     }
     if (!autorizado && permisos.some(p => p.ambito === 'AREA' && p.areaId !== null)) {
@@ -272,7 +322,12 @@ export function crearRouterRutaDoc(pool: Pool, obtenerActor?: ObtenerActorRutaDo
                        THEN (SELECT area_id::text FROM sigd_org.area WHERE codigo = 'MP')
                   ELSE NULL
                 END
-              ) = ANY($2::text[])) AS autorizado`, [expId, areas]);
+              ) = ANY($2::text[])
+              OR (
+                $3::boolean
+                AND COALESCE(a.estado_nuevo, e.estado) = 'RESUELTO'
+                AND (SELECT area_id::text FROM sigd_org.area WHERE codigo = 'AC' AND vigente = TRUE LIMIT 1) = ANY($2::text[])
+              )) AS autorizado`, [expId, areas, isArchivar]);
           autorizado = acceso.rows[0]?.autorizado === true;
         }
       }

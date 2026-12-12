@@ -67,12 +67,27 @@ export default function BandejaExpedientesPage() {
   const usuario = useAuthStore((state) => state.usuario);
   const [seleccionados, setSeleccionados] = useState<string[]>([]);
   const [modalReasignacionMasiva, setModalReasignacionMasiva] = useState(false);
-  const [vistaMesaPartes, setVistaMesaPartes] = useState(false);
+
+  // Las 12 bandejas especializadas LPAG de Mesa de Partes corresponden exclusivamente
+  // al rol operativo MESA_PARTES (la facultad aislada de devoluciones no habilita recepción general).
+  const puedeVerMesaPartes = Boolean(
+    usuario && (
+      usuario.contextoActivo?.codigo === "MESA_PARTES" ||
+      (!usuario.contextoActivo && (usuario.rol === "MESA_PARTES" || usuario.roles?.includes("MESA_PARTES")))
+    )
+  );
+  const [vistaMesaPartes, setVistaMesaPartes] = useState(() => puedeVerMesaPartes);
+
+  useEffect(() => {
+    if (puedeVerMesaPartes) {
+      setVistaMesaPartes(true);
+    }
+  }, [puedeVerMesaPartes]);
 
   const puedeReasignar = Boolean(
     usuario && (
-      ["ADMINISTRADOR", "DIRECTOR", "JEFE_UNIDAD_ACADEMICA", "COORDINADOR_AREA", "SECRETARIO"].includes(usuario.rol) ||
-      usuario.roles?.some((r) => ["ADMINISTRADOR", "DIRECTOR", "JEFE_UNIDAD_ACADEMICA", "COORDINADOR_AREA", "SECRETARIO"].includes(r)) ||
+      ["DIRECTOR", "JEFE_UNIDAD_ACADEMICA", "COORDINADOR_AREA", "SECRETARIO"].includes(usuario.rol) ||
+      usuario.roles?.some((r) => ["DIRECTOR", "JEFE_UNIDAD_ACADEMICA", "COORDINADOR_AREA", "SECRETARIO"].includes(r)) ||
       usuario.permisos?.some((p) => p.codigo === "EXPEDIENTE_REASIGNAR") ||
       usuario.contextoActivo?.permisos?.some((p) => p.codigo === "EXPEDIENTE_REASIGNAR")
     )
@@ -91,8 +106,14 @@ export default function BandejaExpedientesPage() {
   const conteos = errorBloqueante ? undefined : contadores;
   const expedientesVisibles = useMemo(() => errorBloqueante ? [] : elementos ?? [], [elementos, errorBloqueante]);
   const volumenActivo = conteos ? Object.values(conteos).reduce((a, b) => a + b, 0) : "—";
-  const urgentes = "No disponible";
-  const proximosAVencer = "No disponible";
+  const urgentes = useMemo(() => {
+    const count = expedientesVisibles.filter((e) => (e as { sla?: { estado?: string } }).sla?.estado === "ROJO").length;
+    return `${count} ${count === 1 ? "trámite" : "trámites"}`;
+  }, [expedientesVisibles]);
+  const proximosAVencer = useMemo(() => {
+    const count = expedientesVisibles.filter((e) => (e as { sla?: { estado?: string } }).sla?.estado === "AMARILLO").length;
+    return `${count} ${count === 1 ? "trámite" : "trámites"}`;
+  }, [expedientesVisibles]);
 
   const handleToggleSeleccion = (idExpediente: string) => {
     setSeleccionados((prev) =>
@@ -115,9 +136,9 @@ export default function BandejaExpedientesPage() {
   };
 
   return (
-    <main className="min-h-screen bg-slate-100 text-slate-900">
+    <main className="min-h-screen w-full min-w-0 bg-slate-100 text-slate-900">
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto max-w-7xl px-6 py-5">
+        <div className="mx-auto w-full max-w-[1440px] px-4 py-5 sm:px-6">
           <button
             type="button"
             onClick={() => navigate("/")}
@@ -126,63 +147,75 @@ export default function BandejaExpedientesPage() {
             ← Volver al inicio
           </button>
 
-          <p className="text-sm font-bold text-blue-700">SIGD · IESTP "Suiza"</p>
-          <h1 className="text-2xl font-bold">Bandeja de Trabajo Diario</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Consulta operativa de expedientes y sus actuaciones registradas.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-sm font-bold text-blue-700">SIGD · IESTP "Suiza"</p>
+              <h1 className="text-2xl font-bold">Bandeja de Trabajo Diario</h1>
+              <p className="mt-1 text-sm text-slate-500">
+                Consulta operativa de expedientes y sus actuaciones registradas.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                Sincronización en tiempo real activa
+              </span>
+            </div>
+          </div>
         </div>
       </header>
 
-      <section className="mx-auto max-w-7xl px-6 py-8">
-        {/* Conmutador de Vistas: Operativa General vs Mesa de Partes */}
+      <section className="mx-auto w-full min-w-0 max-w-[1440px] px-4 py-6 sm:px-6 sm:py-8">
+        {/* Conmutador de Vistas: Operativa General vs Mesa de Partes (exclusivo MESA_PARTES) */}
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setVistaMesaPartes(false)}
               className={`rounded-lg px-4 py-2 text-xs font-bold transition cursor-pointer ${
-                !vistaMesaPartes
+                !vistaMesaPartes || !puedeVerMesaPartes
                   ? "bg-blue-700 text-white shadow-sm"
                   : "bg-white text-slate-700 border border-slate-300 hover:bg-slate-50"
               }`}
             >
               📁 Bandeja Operativa General
             </button>
-            <button
-              type="button"
-              onClick={() => setVistaMesaPartes(true)}
-              className={`rounded-lg px-4 py-2 text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
-                vistaMesaPartes
-                  ? "bg-blue-700 text-white shadow-sm"
-                  : "bg-white text-slate-700 border border-slate-300 hover:bg-slate-50"
-              }`}
-            >
-              <span>📋 Mesa de Partes (12 Bandejas LPAG)</span>
-            </button>
+            {puedeVerMesaPartes && (
+              <button
+                type="button"
+                onClick={() => setVistaMesaPartes(true)}
+                className={`rounded-lg px-4 py-2 text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                  vistaMesaPartes
+                    ? "bg-blue-700 text-white shadow-sm"
+                    : "bg-white text-slate-700 border border-slate-300 hover:bg-slate-50"
+                }`}
+              >
+                <span>📋 Mesa de Partes (12 Bandejas LPAG)</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {vistaMesaPartes ? (
+        {vistaMesaPartes && puedeVerMesaPartes ? (
           <BandejaMesaPartesPanel />
         ) : (
           <>
             {/* Panel de KPIs */}
         <div className="mb-6 grid gap-4 sm:grid-cols-3">
           <div className="rounded-xl border border-slate-200 bg-white p-5 text-center shadow-sm">
-            <p className="text-3xl font-bold text-blue-700">{volumenActivo}</p>
+            <p className="text-3xl font-bold text-[#004D9E]">{volumenActivo}</p>
             <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
               Total de expedientes
             </p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-5 text-center shadow-sm">
-            <p className="text-3xl font-bold text-amber-600">{urgentes}</p>
+            <p className="text-2xl font-bold text-slate-800">{urgentes}</p>
             <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
               Trámites Urgentes
             </p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-5 text-center shadow-sm">
-            <p className="text-3xl font-bold text-red-600">{proximosAVencer}</p>
+            <p className="text-2xl font-bold text-slate-800">{proximosAVencer}</p>
             <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
               Próximos a vencer
             </p>

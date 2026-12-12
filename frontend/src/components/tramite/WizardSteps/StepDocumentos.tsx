@@ -32,13 +32,12 @@ import { publicAvailability, resetPublicSubmission, type DisponibilidadPublica }
 import { DocumentacionRequisitos, type DestinoCarga } from '../DocumentacionRequisitos';
 import { ResumenDocumental } from '../ResumenDocumental';
 import { calcularFoliacionFront } from '../../../utils/foliacion';
-import type { DocumentacionTramite, ClasificacionAdjunto } from '../../../types/documentacionTramite';
+import type { DocumentacionTramite } from '../../../types/documentacionTramite';
 import {
   consultarDocumentacion,
+  esRequisitoDni,
   validarAdjuntosRequisitos,
   autoAsociarArchivosRequisitos,
-  verificarIntegridadArchivo,
-  type EstadoCumplimientoRequisito,
 } from '../../../services/documentacionTramiteService';
 
 export interface StepDocumentosProps {
@@ -90,6 +89,21 @@ const CATALOGO_TUPA_INSTITUCIONAL = [
 ] as const;
 
 const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024; // Límite del contrato de radicación.
+
+const PROGRAMAS_OFICIALES_FALLBACK = [
+  { programaId: 'a30f5434-56f6-4277-aae1-6edecba602fb', codigo: 'AOT', nombre: 'Administración de Operaciones Turísticas' },
+  { programaId: '3f813404-3adb-49dd-b8e1-43ff6282b059', codigo: 'ASAD', nombre: 'Asistencia Administrativa' },
+  { programaId: 'dae65e99-4dc6-41d6-9051-957e1dddc17b', codigo: 'CCIV', nombre: 'Construcción Civil' },
+  { programaId: '48c473b2-d115-43fd-b92b-580df720de45', codigo: 'CONT', nombre: 'Contabilidad' },
+  { programaId: '8b923f4d-2dd0-4ec4-a59c-4a2d372a696a', codigo: 'DSI', nombre: 'Desarrollo de Sistemas de Información' },
+  { programaId: '47b466ae-0b73-467b-8006-392b7043e176', codigo: 'EIND', nombre: 'Electricidad Industrial' },
+  { programaId: '043182e6-573f-470e-bd62-31ba5d19ae18', codigo: 'ENF', nombre: 'Enfermería Técnica' },
+  { programaId: '2ce8c852-e21d-43da-8202-f15761f28365', codigo: 'ADE', nombre: 'Gestión Administrativa (ADE)' },
+  { programaId: 'ea162378-45fc-4a04-a89d-8f8a1057ab0a', codigo: 'MAUT', nombre: 'Mecatrónica Automotriz' },
+  { programaId: '85b6bfb6-0b03-44a1-8f30-88ce53f67442', codigo: 'MFOR', nombre: 'Manejo Forestal' },
+  { programaId: 'aba693e2-34f9-4e93-9c1c-ba6ae565e125', codigo: 'PAGR', nombre: 'Producción Agropecuaria' },
+];
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface TipoDocumentalFormal {
@@ -106,11 +120,30 @@ interface TipoTramiteFormal {
   codigoInterno?: string;
   denominacion: string;
   unidad_organica: string | null;
+  unidadResponsable?: string;
+  categoriaVisible?: string;
+  familiaFuncional?: string;
+  modalidadAtencion?: string;
+  requiereDisponibilidad?: boolean;
+  tarifaVisible?: string;
+  esTarifaVariable?: boolean;
+  unidadCobro?: string;
+  plazoVisible?: string;
+  asuntoSugerido?: string;
   descripcion?: string | null;
   vigente: true;
   costoFuente?: string;
   tipos_documentales?: TipoDocumentalFormal[] | null;
 }
+
+const CATEGORIAS_VISIBLES_ORDEN = [
+  'Trámites Documentarios',
+  'Servicios Académicos',
+  'Alquileres y Servicios',
+  'Venta de Productos',
+  'Pagos Directos en Caja',
+  'Gestión Interna Académica',
+] as const;
 
 function validarTiposFormales(data: unknown): TipoTramiteFormal[] | null {
   if (!Array.isArray(data)) return null;
@@ -162,6 +195,16 @@ function validarTiposFormales(data: unknown): TipoTramiteFormal[] | null {
       codigoInterno,
       denominacion: item.denominacion.trim(),
       unidad_organica: item.unidad_organica,
+      unidadResponsable: typeof itemObj.unidadResponsable === 'string' ? itemObj.unidadResponsable : undefined,
+      categoriaVisible: typeof itemObj.categoriaVisible === 'string' ? itemObj.categoriaVisible : undefined,
+      familiaFuncional: typeof itemObj.familiaFuncional === 'string' ? itemObj.familiaFuncional : undefined,
+      modalidadAtencion: typeof itemObj.modalidadAtencion === 'string' ? itemObj.modalidadAtencion : undefined,
+      requiereDisponibilidad: typeof itemObj.requiereDisponibilidad === 'boolean' ? itemObj.requiereDisponibilidad : undefined,
+      tarifaVisible: typeof itemObj.tarifaVisible === 'string' ? itemObj.tarifaVisible : undefined,
+      esTarifaVariable: typeof itemObj.esTarifaVariable === 'boolean' ? itemObj.esTarifaVariable : undefined,
+      unidadCobro: typeof itemObj.unidadCobro === 'string' ? itemObj.unidadCobro : undefined,
+      plazoVisible: typeof itemObj.plazoVisible === 'string' ? itemObj.plazoVisible : undefined,
+      asuntoSugerido: typeof itemObj.asuntoSugerido === 'string' ? itemObj.asuntoSugerido : undefined,
       descripcion: 'descripcion' in item ? item.descripcion as string | null : undefined,
       vigente: true,
       costoFuente,
@@ -173,6 +216,7 @@ function validarTiposFormales(data: unknown): TipoTramiteFormal[] | null {
 
 export const StepDocumentos: React.FC<StepDocumentosProps> = ({
   data,
+  identidadPublica,
   dispatch,
   onNext,
   onBack,
@@ -189,10 +233,89 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
   const [documentacion, setDocumentacion] = useState<DocumentacionTramite | null>(null);
   const [falloDocumentacion, setErrorDocumentacion] = useState<{ id: string; mensaje: string } | null>(null);
   const errorDocumentacion = falloDocumentacion?.id === data.tipoTramiteId ? falloDocumentacion.mensaje : null;
-  const [clasificacionNueva, setClasificacionNueva] = useState<ClasificacionAdjunto>('EXPEDIENTE');
   const esPublico = !useAuthStore(auth => auth.isAuthenticated);
   const [disponibilidad, setDisponibilidad] = useState<DisponibilidadPublica[]>([]);
   const [errorDisponibilidad, setErrorDisponibilidad] = useState<string | null>(null);
+  const esCertificadoEstudios = useMemo(() => {
+    if (!documentacion) return false;
+    return (
+      documentacion.codigo === 'SUZ26-035' ||
+      /certificado\s+de\s+estudios\s+superiores/i.test(documentacion.denominacion)
+    );
+  }, [documentacion]);
+
+  const [programasEstudio, setProgramasEstudio] = useState<Array<{
+    programaId: string;
+    codigo: string;
+    nombre: string;
+  }>>([]);
+  const [cargandoProgramas, setCargandoProgramas] = useState(false);
+
+  const vinculosAcademicos = useMemo(
+    () => identidadPublica?.vinculosAcademicos ?? [],
+    [identidadPublica?.vinculosAcademicos],
+  );
+
+  const programasDisponibles = useMemo(() => {
+    const catalogoBase = programasEstudio.length > 0 ? programasEstudio : PROGRAMAS_OFICIALES_FALLBACK;
+    if (!esPublico && vinculosAcademicos.length > 0) {
+      const idsVinculados = new Set(vinculosAcademicos.map((v) => v.programaId));
+      const codigosVinculados = new Set(vinculosAcademicos.map((v) => v.programaCodigo.toUpperCase()));
+      const filtrados = catalogoBase.filter(
+        (p) =>
+          idsVinculados.has(p.programaId) ||
+          codigosVinculados.has(p.codigo.toUpperCase()) ||
+          (p.codigo.toUpperCase() === 'GAD' && codigosVinculados.has('ADE')) ||
+          (p.codigo.toUpperCase() === 'ADE' && codigosVinculados.has('GAD')),
+      );
+      if (filtrados.length > 0) return filtrados;
+    }
+    return catalogoBase;
+  }, [programasEstudio, esPublico, vinculosAcademicos]);
+
+  // Autocompletar automáticamente la carrera cuando el usuario autenticado tiene 1 programa vinculado
+  useEffect(() => {
+    if (esCertificadoEstudios && !esPublico && vinculosAcademicos.length === 1 && programasDisponibles.length > 0) {
+      const yaValido = Boolean(data.programaId) && programasDisponibles.some((p) => p.programaId === data.programaId);
+      if (!yaValido) {
+        const match = programasDisponibles.find(
+          (p) =>
+            p.programaId === vinculosAcademicos[0].programaId ||
+            p.codigo.toUpperCase() === vinculosAcademicos[0].programaCodigo.toUpperCase(),
+        ) ?? programasDisponibles[0];
+        if (match?.programaId) {
+          dispatch({ type: 'UPDATE_DOCUMENTOS', payload: { programaId: match.programaId } });
+        }
+      }
+    }
+  }, [esCertificadoEstudios, esPublico, data.programaId, vinculosAcademicos, programasDisponibles, dispatch]);
+
+  useEffect(() => {
+    let activo = true;
+    if (esCertificadoEstudios && programasEstudio.length === 0) {
+      setCargandoProgramas(true);
+      const url = esPublico
+        ? '/api/v1/tramites/publico/programas-estudio'
+        : '/api/v1/tramites/programas-estudio';
+      apiClient.get<Array<{
+        programaId: string;
+        codigo: string;
+        nombre: string;
+      }>>(url)
+        .then((res) => {
+          if (activo && Array.isArray(res.data) && res.data.length > 0) {
+            setProgramasEstudio(res.data);
+          }
+        })
+        .catch(() => {
+          // Fallback a catálogo canónico
+        })
+        .finally(() => {
+          if (activo) setCargandoProgramas(false);
+        });
+    }
+    return () => { activo = false; };
+  }, [esCertificadoEstudios, esPublico, programasEstudio.length]);
   useEffect(() => {
     let vigente = true;
     publicAvailability().then(result => { if (vigente) setDisponibilidad(result); })
@@ -217,24 +340,77 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
     vistasPdf.current = {}; setVistas({});
   }, [data.tipoTramiteId, cancelarSubida]);
   const [tiposFormalesBase, setTiposFormales] = useState<TipoTramiteFormal[]>([]);
-  const tiposFormales = useMemo(() => tiposFormalesBase.map(tipo => {
-    const conOrden = tipo.id === data.tipoTramiteId && Boolean(data.ordenPagoId);
-    const gratis=disponibilidad.find(d=>d.id===tipo.id)?.condicionFinanciera==='GRATUITO';
-    const originales = tipo.tipos_documentales ?? [];
-    const tipos = originales.filter(t => t.codigo !== 'COMPROBANTE_PAGO');
-    if (!tipos.length && originales.some(t => t.codigo === 'COMPROBANTE_PAGO')) {
-      tipos.push({ codigo: 'FUT', nombre: gratis ? 'Solicitud (FUT); procedimiento gratuito' : conOrden ? 'Solicitud (FUT); pago gestionado en Tesorería' : 'Solicitud demostrativa (FUT), sin comprobante de pago', obligatorio: true });
+  const tiposFormales = useMemo(() => tiposFormalesBase.map(tipo => ({
+    ...tipo,
+    tipos_documentales: (tipo.tipos_documentales ?? []).filter(t => t.codigo !== 'COMPROBANTE_PAGO' && t.codigo !== 'FUT'),
+  })), [tiposFormalesBase]);
+  const [busquedaProcedimiento, setBusquedaProcedimiento] = useState('');
+  const [categoriaActiva, setCategoriaActiva] = useState<string>('Todos');
+  const asuntoEditadoManualmenteRef = useRef<boolean>(false);
+  const ultimoAsuntoSugeridoRef = useRef<string>('');
+
+  const conteosPorCategoria = useMemo(() => {
+    const mapa: Record<string, number> = { Todos: tiposFormales.length };
+    for (const cat of CATEGORIAS_VISIBLES_ORDEN) mapa[cat] = 0;
+    for (const t of tiposFormales) {
+      if (t.categoriaVisible && t.categoriaVisible in mapa) {
+        mapa[t.categoriaVisible] += 1;
+      }
     }
-    return { ...tipo, tipos_documentales: tipos };
-  }), [tiposFormalesBase, disponibilidad, data.tipoTramiteId, data.ordenPagoId]);
-  const [busquedaProcedimiento,setBusquedaProcedimiento]=useState('');
-  const tiposVisibles=useMemo(()=>tiposFormales.filter(t=>`${t.codigo} ${t.numeroVisible ?? ''} ${t.codigoInterno ?? ''} ${t.denominacion}`.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().includes(busquedaProcedimiento.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase())),[tiposFormales,busquedaProcedimiento]);
+    return mapa;
+  }, [tiposFormales]);
+
+  const tieneCategoriasCatalogo = useMemo(
+    () => tiposFormales.some((t) => Boolean(t.categoriaVisible)),
+    [tiposFormales],
+  );
+
+  const tiposVisibles = useMemo(() => {
+    const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const q = norm(busquedaProcedimiento.trim());
+    return tiposFormales.filter((t) => {
+      const matchCat = categoriaActiva === 'Todos' || !t.categoriaVisible || t.categoriaVisible === categoriaActiva;
+      if (!matchCat) return false;
+      if (!q) return true;
+      return norm(`${t.codigo} ${t.numeroVisible ?? ''} ${t.codigoInterno ?? ''} ${t.denominacion} ${t.unidadResponsable ?? ''} ${t.categoriaVisible ?? ''}`).includes(q);
+    });
+  }, [tiposFormales, busquedaProcedimiento, categoriaActiva]);
   const [cargandoCatalogo, setCargandoCatalogo] = useState(true);
   const [errorCatalogo, setErrorCatalogo] = useState<string | null>(null);
   const [intentoCatalogo, setIntentoCatalogo] = useState(0);
   const reintentarConsulta = () => {
     setCargandoCatalogo(true); setErrorCatalogo(null); setIntentoCatalogo(i => i+1);
   };
+  const [camposFut, setCamposFut] = useState<Array<{
+    clave: string;
+    etiqueta: string;
+    placeholder?: string;
+    tipo: 'texto' | 'numero' | 'fecha' | 'select' | 'textarea';
+    opciones?: string[];
+    ayuda?: string;
+  }>>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    if (!UUID_RE.test(data.tipoTramiteId)) {
+      setCamposFut([]);
+      return () => controller.abort();
+    }
+    const ruta = esPublico
+      ? `/api/v1/tramites/publico/procedimientos/${encodeURIComponent(data.tipoTramiteId)}/campos-fut`
+      : `/api/v1/tramites/procedimientos/${encodeURIComponent(data.tipoTramiteId)}/campos-fut`;
+    apiClient
+      .get<{ campos?: Array<{ clave: string; etiqueta: string; placeholder?: string; tipo: 'texto' | 'numero' | 'fecha' | 'select' | 'textarea'; opciones?: string[]; ayuda?: string }> }>(ruta, { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted && Array.isArray(res.data?.campos)) {
+          setCamposFut(res.data.campos);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCamposFut([]);
+      });
+    return () => controller.abort();
+  }, [data.tipoTramiteId, esPublico]);
+
   useEffect(() => {
     const controller = new AbortController();
     if (UUID_RE.test(data.tipoTramiteId)) {
@@ -277,17 +453,39 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
   }, [indiceResaltado, desplegableAbierto]);
 
   const seleccionarOpcion = (id: string) => {
-    if (id !== data.tipoTramiteId) {
+    const cambioProcedimiento = id !== data.tipoTramiteId;
+    if (cambioProcedimiento) {
       if (esPublico) resetPublicSubmission();
       procedimientoActualRef.current = id;
       subida.cancel();
       setFileError(null);
-      setClasificacionNueva('EXPEDIENTE');
       Object.values(vistasPdf.current).forEach(url => URL.revokeObjectURL(url));
       vistasPdf.current = {}; setVistas({});
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
-    handleFieldChange('tipoTramiteId', id);
+    const elegido = tiposFormales.find((t) => t.id === id);
+    const payloadActualizacion: Partial<DocumentosData> = {
+      tipoTramiteId: id,
+    };
+    if (cambioProcedimiento) {
+      // Limpiar campos particulares y carrera para que nunca se mezclen entre procedimientos
+      payloadActualizacion.datosProcedimiento = {};
+      payloadActualizacion.programaId = '';
+      const asuntoActual = data.asunto.trim();
+      const puedeAutocompletar =
+        !asuntoEditadoManualmenteRef.current ||
+        asuntoActual.length === 0 ||
+        asuntoActual === ultimoAsuntoSugeridoRef.current;
+      if (puedeAutocompletar && elegido?.asuntoSugerido) {
+        payloadActualizacion.asunto = elegido.asuntoSugerido;
+        ultimoAsuntoSugeridoRef.current = elegido.asuntoSugerido;
+        asuntoEditadoManualmenteRef.current = false;
+      } else if (!id && !asuntoEditadoManualmenteRef.current) {
+        payloadActualizacion.asunto = '';
+        ultimoAsuntoSugeridoRef.current = '';
+      }
+    }
+    dispatch({ type: 'UPDATE_DOCUMENTOS', payload: payloadActualizacion });
     markTouched('tipoTramiteId');
     setDesplegableAbierto(false);
     setBusquedaProcedimiento('');
@@ -330,6 +528,28 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
           return;
         }
         setTiposFormales(tipos);
+        const paramTupa =
+          typeof window !== 'undefined'
+            ? new URLSearchParams(window.location.search).get('tupa')?.trim().toUpperCase()
+            : undefined;
+        if (paramTupa && !data.tipoTramiteId) {
+          const match = tipos.find(
+            (t) =>
+              t.codigoInterno?.toUpperCase() === paramTupa ||
+              t.codigo.toUpperCase() === paramTupa ||
+              t.codigoVisible?.toUpperCase() === paramTupa ||
+              t.id.toUpperCase() === paramTupa,
+          );
+          if (match) {
+            const payloadPre: Partial<DocumentosData> = { tipoTramiteId: match.id };
+            if (!data.asunto.trim() && match.asuntoSugerido) {
+              payloadPre.asunto = match.asuntoSugerido;
+              ultimoAsuntoSugeridoRef.current = match.asuntoSugerido;
+              asuntoEditadoManualmenteRef.current = false;
+            }
+            dispatch({ type: 'UPDATE_DOCUMENTOS', payload: payloadPre });
+          }
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted) {
@@ -359,6 +579,11 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
       errs.tipoTramiteId = 'La selección guardada no pertenece al catálogo formal vigente. Seleccione nuevamente un tipo disponible.';
     }
 
+    // 1B. Carrera / Programa de Estudios para Certificado de Estudios
+    if (esCertificadoEstudios && !data.programaId) {
+      errs.programaId = 'Debe seleccionar la carrera o programa de estudios correspondiente al certificado solicitado.';
+    }
+
     // 2. Asunto / Petitorio sucinto
     const asuntoTrim = data.asunto.trim();
     if (!asuntoTrim) {
@@ -370,17 +595,16 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
     }
 
     // 3. Cantidad de Folios
-    if (!Number.isInteger(data.numeroFolios) || data.numeroFolios < 1) {
-      errs.numeroFolios = 'La cantidad de folios debe ser al menos 1 folio útil.';
+    if (!Number.isInteger(data.numeroFolios) ||
+      (data.archivos.length === 0 ? data.numeroFolios !== 0 : data.numeroFolios < 1)) {
+      errs.numeroFolios = data.archivos.length === 0 ? 'Sin documentos adjuntos, la cantidad de folios debe ser 0.' : 'La cantidad de folios debe ser al menos 1 folio útil.';
     } else if (data.numeroFolios > 5000) {
       errs.numeroFolios = 'La cantidad máxima por expediente es de 5000 folios.';
     }
 
     // 4. Archivos adjuntos obligatorios
-    if (data.archivos.length === 0) {
-      errs.archivos = 'El contrato de envío requiere al menos un archivo PDF.';
-    } else if (data.archivos.some((archivo) =>
-      !archivo.storageUrl || !/^expedientes\/\d{4}\/[0-9a-f-]+\.pdf$/i.test(archivo.storageUrl) ||
+    if (data.archivos.some((archivo) =>
+      !archivo.storageUrl || !/^expedientes\/\d{4}\/[0-9a-f-]+\.(pdf|jpe?g|png)$/i.test(archivo.storageUrl) ||
       !/^[0-9a-f]{64}$/i.test(archivo.hashSha256) ||
       !Number.isInteger(archivo.peso) || archivo.peso <= 0 || archivo.peso > MAX_FILE_SIZE_BYTES
     )) {
@@ -395,7 +619,7 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
     }
 
     return errs;
-  }, [data, cargandoCatalogo, errorCatalogo, tiposFormales, documentacion, errorDocumentacion]);
+  }, [data, cargandoCatalogo, errorCatalogo, tiposFormales, documentacion, errorDocumentacion, esCertificadoEstudios]);
 
   const isValid = Object.keys(errors).length === 0 && !bloqueoPublico;
   const tipoSeleccionado = tiposFormales.find((tipo) => tipo.id === data.tipoTramiteId);
@@ -417,7 +641,7 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
   }, [data.archivos]);
 
   useEffect(() => {
-    if (data.archivos.length > 0 && totalFolios > 0 && data.numeroFolios !== totalFolios) {
+    if (data.numeroFolios !== totalFolios) {
       dispatch({
         type: 'UPDATE_DOCUMENTOS',
         payload: { numeroFolios: totalFolios },
@@ -425,29 +649,74 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
     }
   }, [data.archivos.length, totalFolios, data.numeroFolios, dispatch]);
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, destino: DestinoCarga = { clasificacion: clasificacionNueva }) => {
+  const procesarArchivosSeleccionados = async (
+    files: File[],
+    destino: DestinoCarga = { clasificacion: 'ANEXO' },
+  ) => {
     if (bloqueoPublico) { setFileError(bloqueoPublico); return; }
     if (cargandoArchivo || cargaEnCurso.current) return;
     setFileError(null);
-    const input = e.currentTarget;
-    const files = Array.from(input.files ?? []);
     if (!files.length) return;
     const procedimientoDeCarga = data.tipoTramiteId;
     let archivosActuales = data.archivos.filter(a => !destino.sustituir || a.storageUrl !== destino.sustituir);
     cargaEnCurso.current = true;
     try {
-      if (archivosActuales.length + files.length > (esPublico ? 5 : 30)) throw new Error(esPublico ? 'Se admiten hasta 5 PDF por solicitud pública.' : 'Se admiten hasta 30 PDF por solicitud.');
-      if (esPublico && archivosActuales.reduce((s,a) => s+a.peso,0) + files.reduce((s,f) => s+f.size,0) > 50*1024*1024) throw new Error('Los PDF no pueden superar 50 MB en total.');
+      if (archivosActuales.length + files.length > (esPublico ? 8 : 30)) {
+        throw new Error(esPublico ? 'Se admiten hasta 8 archivos por solicitud pública.' : 'Se admiten hasta 30 archivos por solicitud.');
+      }
+      if (esPublico && archivosActuales.reduce((s,a) => s+a.peso,0) + files.reduce((s,f) => s+f.size,0) > 50*1024*1024) {
+        throw new Error('Los archivos adjuntos no pueden superar 50 MB en total.');
+      }
       for (const file of files) {
-        if (!file.name.toLowerCase().endsWith('.pdf') || (file.type && file.type !== 'application/pdf')) throw new Error('Solo se permiten archivos PDF.');
+        const lower = file.name.toLowerCase();
+        const reqDestino = documentacion
+          ? [...documentacion.requisitos, ...documentacion.anexos].find((r) => r.id === destino.requisitoId)
+          : undefined;
+        const esDniDestino = Boolean(reqDestino && esRequisitoDni(reqDestino));
+        const admiteImagenes = Boolean(
+          (esDniDestino && destino.caraDocumento !== 'AMBAS_CARAS') ||
+          reqDestino?.formatosAdmitidos?.some((f) => f === 'image/jpeg' || f === 'image/png')
+        );
+        const esPdf = lower.endsWith('.pdf') && (!file.type || file.type === 'application/pdf');
+        const esImg =
+          admiteImagenes &&
+          (lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.png')) &&
+          (!file.type || file.type === 'image/jpeg' || file.type === 'image/png');
+        if (!esPdf && !esImg) {
+          throw new Error(
+            destino.caraDocumento === 'AMBAS_CARAS'
+              ? 'El archivo seleccionado no tiene un formato permitido. Para presentar ambas caras en un solo archivo, adjunta un PDF.'
+              : admiteImagenes
+                ? 'El archivo seleccionado no tiene un formato permitido. Usa PDF, JPG, JPEG o PNG.'
+                : 'El archivo seleccionado no tiene un formato permitido. Usa formato PDF.'
+          );
+        }
+        if (destino.requisitoId) {
+          if (destino.caraDocumento === 'FRONTAL' || destino.caraDocumento === 'POSTERIOR') {
+            archivosActuales = archivosActuales.filter(
+              (a) =>
+                a.requisitoId !== destino.requisitoId ||
+                (a.caraDocumento !== destino.caraDocumento && a.caraDocumento !== 'AMBAS_CARAS' && Boolean(a.caraDocumento)),
+            );
+          } else if (destino.caraDocumento === 'AMBAS_CARAS' || esDniDestino) {
+            archivosActuales = archivosActuales.filter((a) => a.requisitoId !== destino.requisitoId);
+          } else if (destino.sustituir) {
+            archivosActuales = archivosActuales.filter((a) => a.storageUrl !== destino.sustituir);
+          }
+        }
         if (file.size <= 0 || file.size > MAX_FILE_SIZE_BYTES) throw new Error('El archivo debe tener contenido y no superar 20 MB.');
-        if (archivosActuales.some(a => a.nombre.toLowerCase() === file.name.toLowerCase())) throw new Error(`Ya adjuntó un archivo llamado ${file.name}. Utilice Sustituir.`);
+        if (archivosActuales.some(a => a.nombre.toLowerCase() === file.name.toLowerCase())) throw new Error(`Ya adjuntaste un archivo llamado ${file.name}. Usa Sustituir si deseas reemplazarlo.`);
         const archivoSubido = await subida.upload(file);
         if (!archivoSubido || procedimientoActualRef.current !== procedimientoDeCarga) return;
-        if (archivosActuales.some(a => a.hashSha256 === archivoSubido.sha256)) throw new Error('Este PDF ya está adjuntado; no lo duplique.');
+        if (archivosActuales.some(a => a.hashSha256 === archivoSubido.sha256)) throw new Error('Este archivo ya se encuentra adjunto; no es necesario duplicarlo.');
         const nuevoArchivo: ArchivoTramite = {
-          nombre: file.name, peso: file.size, hashSha256: archivoSubido.sha256, storageUrl: archivoSubido.s3Key,
-          clasificacion: destino.clasificacion, requisitoId: destino.requisitoId,
+          nombre: file.name,
+          peso: file.size,
+          hashSha256: archivoSubido.sha256,
+          storageUrl: archivoSubido.s3Key,
+          clasificacion: destino.clasificacion,
+          requisitoId: destino.requisitoId,
+          ...(destino.caraDocumento ? { caraDocumento: destino.caraDocumento } : {}),
           paginas: (archivoSubido as any).paginas ?? 1,
         };
         if (typeof URL.createObjectURL === 'function') {
@@ -465,73 +734,32 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
       }
     } catch (error) {
       if (procedimientoActualRef.current === procedimientoDeCarga) {
-        setFileError(error instanceof Error ? error.message : 'No se pudo completar la carga del archivo seleccionado. Reintente antes de continuar.');
+        setFileError(error instanceof Error ? error.message : 'No se pudo completar la carga del archivo seleccionado. Inténtalo nuevamente.');
       }
     } finally {
       cargaEnCurso.current = false;
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, destino: DestinoCarga = { clasificacion: 'ANEXO' }) => {
+    const input = e.currentTarget;
+    const files = Array.from(input.files ?? []);
+    try {
+      await procesarArchivosSeleccionados(files, destino);
+    } finally {
       input.value = '';
     }
   };
 
-  const handleAsignarRequisito = (archivoIndex: number, nuevoRequisitoId: string) => {
-    const todosRequisitos = documentacion ? [...documentacion.requisitos, ...documentacion.anexos] : [];
-    const reqSeleccionado = todosRequisitos.find((r) => r.id === nuevoRequisitoId);
-
-    const actualizados = data.archivos.map((archivo, idx) => {
-      if (idx === archivoIndex) {
-        if (!reqSeleccionado) {
-          return {
-            ...archivo,
-            requisitoId: undefined,
-            tipoDocumentalId: undefined,
-            tipoDocumentalCodigo: undefined,
-          };
-        }
-        const tipo = reqSeleccionado.tipos.length === 1 ? reqSeleccionado.tipos[0] : undefined;
-        return {
-          ...archivo,
-          requisitoId: reqSeleccionado.id,
-          clasificacion: reqSeleccionado.clasificacion,
-          tipoDocumentalId: tipo?.id,
-          tipoDocumentalCodigo: tipo?.codigo,
-        };
-      }
-      // Evitar que un mismo requisito se asigne a dos archivos distintos (asociación 1 a 1)
-      if (reqSeleccionado && archivo.requisitoId === reqSeleccionado.id) {
-        return {
-          ...archivo,
-          requisitoId: undefined,
-          tipoDocumentalId: undefined,
-          tipoDocumentalCodigo: undefined,
-        };
-      }
-      return archivo;
-    });
-
-    const foliacion = calcularFoliacionFront(actualizados);
-    dispatch({
-      type: 'UPDATE_DOCUMENTOS',
-      payload: { archivos: foliacion.documentosFoliados, numeroFolios: foliacion.totalFolios },
-    });
-  };
-
-  const handleCambiarClasificacion = (archivoIndex: number, nuevaClasificacion: ClasificacionAdjunto) => {
-    const todosRequisitos = documentacion ? [...documentacion.requisitos, ...documentacion.anexos] : [];
-    const actualizados = data.archivos.map((archivo, idx) => {
-      if (idx === archivoIndex) {
-        const reqActual = todosRequisitos.find((r) => r.id === archivo.requisitoId);
-        const conservaRequisito = reqActual && reqActual.clasificacion === nuevaClasificacion;
-        return {
-          ...archivo,
-          clasificacion: nuevaClasificacion,
-          requisitoId: conservaRequisito ? archivo.requisitoId : undefined,
-          tipoDocumentalId: conservaRequisito ? archivo.tipoDocumentalId : undefined,
-          tipoDocumentalCodigo: conservaRequisito ? archivo.tipoDocumentalCodigo : undefined,
-        };
-      }
-      return archivo;
-    });
-    const foliacion = calcularFoliacionFront(actualizados);
+  const handleEliminarPorStorageUrl = (storageUrl: string) => {
+    setFileError(null);
+    const filtrados = data.archivos.filter((a) => a.storageUrl !== storageUrl);
+    if (vistasPdf.current[storageUrl]) {
+      URL.revokeObjectURL(vistasPdf.current[storageUrl]);
+      delete vistasPdf.current[storageUrl];
+      setVistas({ ...vistasPdf.current });
+    }
+    const foliacion = calcularFoliacionFront(filtrados);
     dispatch({
       type: 'UPDATE_DOCUMENTOS',
       payload: { archivos: foliacion.documentosFoliados, numeroFolios: foliacion.totalFolios },
@@ -554,6 +782,7 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
     e.preventDefault();
     setTouched({
       tipoTramiteId: true,
+      programaId: true,
       asunto: true,
       numeroFolios: true,
       archivos: true,
@@ -579,7 +808,7 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
           Documentos del Trámite
         </h2>
         <p className="mt-1 text-sm text-slate-500">
-          Seleccione el procedimiento TUPA formal, describa el petitorio y adjunte los documentos probatorios escaneados en PDF.
+          Seleccione el procedimiento TUPA formal y describa el petitorio. Adjunte en PDF los requisitos documentales que correspondan al procedimiento.
         </p>
       </header>
 
@@ -617,12 +846,12 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
                 : undefined
             }
             value={data.tipoTramiteId}
-            onChange={(e) => handleFieldChange('tipoTramiteId', e.target.value)}
+            onChange={(e) => seleccionarOpcion(e.target.value)}
             onBlur={() => markTouched('tipoTramiteId')}
             disabled={isSubmitting}
             className="sr-only"
           >
-            <option value="" disabled>{cargandoCatalogo ? 'Cargando tipos formales…' : '-- Seleccione un tipo disponible (72 vigentes) --'}</option>
+            <option value="" disabled>{cargandoCatalogo ? 'Cargando procedimientos…' : '-- Seleccione un procedimiento (72 vigentes) --'}</option>
             {data.tipoTramiteId && !tiposFormales.some((tipo) => tipo.id === data.tipoTramiteId) && (
               <option value={data.tipoTramiteId} disabled>
                 Selección guardada pendiente de revalidación: {CATALOGO_TUPA_INSTITUCIONAL.find((tipo) => tipo.id === data.tipoTramiteId)?.nombre ?? data.tipoTramiteId}
@@ -630,12 +859,43 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
             )}
             {tiposFormales.map((tipo) => (
               <option key={tipo.id} value={tipo.id}>
-                {tipo.codigo} — {tipo.denominacion}{tipo.costoFuente ? ` — ${tipo.costoFuente}` : ''}
+                {tipo.codigoInterno || tipo.codigo} — {tipo.denominacion}{tipo.tarifaVisible ? ` — ${tipo.tarifaVisible}` : tipo.costoFuente ? ` — ${tipo.costoFuente}` : ''}
               </option>
             ))}
           </select>
 
-          <input type="search" aria-label="Buscar procedimiento" placeholder="Buscar por código o nombre" value={busquedaProcedimiento}
+          {tieneCategoriasCatalogo && (
+            <div className="mb-2.5 flex flex-wrap gap-1.5" role="group" aria-label="Filtrar procedimientos por categoría">
+              {(['Todos', ...CATEGORIAS_VISIBLES_ORDEN] as const).map((cat) => {
+                const count = conteosPorCategoria[cat] ?? 0;
+                const activa = categoriaActiva === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    aria-pressed={activa}
+                    onClick={() => {
+                      setCategoriaActiva(cat);
+                      setIndiceResaltado(0);
+                      setDesplegableAbierto(true);
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold transition cursor-pointer border ${
+                      activa
+                        ? 'bg-[#003B8B] text-white border-[#003B8B] shadow-2xs'
+                        : 'bg-white text-slate-700 border-slate-300 hover:border-[#006EC7] hover:text-[#003B8B]'
+                    }`}
+                  >
+                    <span>{cat}</span>
+                    <span className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${activa ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <input type="search" aria-label="Buscar procedimiento" placeholder="Buscar procedimiento, área o servicio..." value={busquedaProcedimiento}
             onChange={e=>{setBusquedaProcedimiento(e.target.value);setIndiceResaltado(0);setDesplegableAbierto(true);}}
             className="mb-2 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           {/* Selector visual personalizado: compacto, con scrollbar y ~5 opciones visibles */}
@@ -673,12 +933,21 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
               <div className="min-w-0 flex-1 truncate">
                 {tipoSeleccionado ? (
                   <span className="font-medium text-slate-900 truncate block">
-                    <span>{tipoSeleccionado.codigo} — {tipoSeleccionado.denominacion}{tipoSeleccionado.costoFuente ? ` — ${tipoSeleccionado.costoFuente}` : ''}</span>
+                    <span>
+                      <span className="font-mono font-bold text-[#004D9E]">{tipoSeleccionado.codigoInterno || tipoSeleccionado.codigo}</span>
+                      {' — '}
+                      {tipoSeleccionado.denominacion}
+                      {tipoSeleccionado.tarifaVisible
+                        ? ` — ${tipoSeleccionado.tarifaVisible}${tipoSeleccionado.unidadCobro && tipoSeleccionado.unidadCobro !== 'por trámite' ? ` (${tipoSeleccionado.unidadCobro})` : ''}`
+                        : tipoSeleccionado.costoFuente
+                          ? ` — ${tipoSeleccionado.costoFuente}`
+                          : ''}
+                    </span>
                   </span>
                 ) : cargandoCatalogo ? (
-                  <span className="text-slate-400 italic">Cargando tipos formales…</span>
+                  <span className="text-slate-400 italic">Cargando procedimientos…</span>
                 ) : (
-                  <span className="text-slate-500">-- Seleccione un tipo disponible (72 vigentes) --</span>
+                  <span className="text-slate-500">-- Seleccione un procedimiento ({tiposVisibles.length} disponibles) --</span>
                 )}
               </div>
               <svg
@@ -745,10 +1014,23 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
                       >
                         <div className="min-w-0 flex-1">
                           <div className="text-xs sm:text-sm leading-snug">
-                            <span className={isSelected ? 'text-[#005bb5] font-semibold' : 'text-slate-900'}>
-                              {tipo.codigo} — {tipo.denominacion}
+                            <span className="mr-1.5 font-mono text-[11px] font-bold text-[#004D9E]">
+                              {tipo.codigoInterno || tipo.codigo}
                             </span>
-                            {tipo.costoFuente && <span className="block text-xs text-slate-600">{tipo.costoFuente}</span>}
+                            <span className={isSelected ? 'text-[#004D9E] font-semibold' : 'text-slate-900 font-medium'}>
+                              {tipo.denominacion}
+                            </span>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                              {tipo.numeroVisible && <span>Ítem {tipo.numeroVisible}</span>}
+                              {tipo.unidadResponsable && <span>· {tipo.unidadResponsable}</span>}
+                              {(tipo.tarifaVisible || tipo.costoFuente) && (
+                                <span className="font-semibold text-slate-700">
+                                  · {tipo.tarifaVisible ?? tipo.costoFuente}
+                                  {tipo.unidadCobro && tipo.unidadCobro !== 'por trámite' ? ` (${tipo.unidadCobro})` : ''}
+                                </span>
+                              )}
+                              {tipo.plazoVisible && <span>· {tipo.plazoVisible}</span>}
+                            </div>
                           </div>
                         </div>
                         {isSelected && (
@@ -771,10 +1053,32 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
           </div>
           {tipoSeleccionado && (
             <div className="mt-2 space-y-1 text-xs text-slate-600">
-              {tipoSeleccionado.descripcion && <p>{tipoSeleccionado.descripcion}</p>}
-              <p>La API disponible no informa los requisitos documentales ni su obligatoriedad para este procedimiento. La descripción no constituye una lista de adjuntos exigibles.</p>
-              {documentacion?.id === data.tipoTramiteId && <DocumentacionRequisitos detalle={documentacion} archivos={data.archivos}
-                disabled={isSubmitting || cargandoArchivo || Boolean(bloqueoPublico)} adjuntar={handleFileChange} />}
+              {!esCertificadoEstudios && documentacion?.id !== data.tipoTramiteId && !cargandoCatalogo && errorDocumentacion && (
+                <p>No se pudieron cargar los requisitos documentales desde el servidor.</p>
+              )}
+              {documentacion?.id === data.tipoTramiteId && (
+                <>
+                  <DocumentacionRequisitos
+                    detalle={documentacion}
+                    archivos={data.archivos}
+                    disabled={isSubmitting || cargandoArchivo || Boolean(bloqueoPublico)}
+                    adjuntar={handleFileChange}
+                    adjuntarArchivos={procesarArchivosSeleccionados}
+                    eliminarArchivo={handleEliminarPorStorageUrl}
+                    vistas={vistas}
+                  />
+                  {cargandoArchivo && (
+                    <p role="status" className="mt-1.5 text-xs font-medium text-blue-800">
+                      Subiendo archivo: {subida.progress}%…
+                    </p>
+                  )}
+                  {(fileError || subida.error) && (
+                    <p role="alert" className="mt-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                      ⚠️ {fileError ?? subida.error?.message}
+                    </p>
+                  )}
+                </>
+              )}
               {!documentacion && !errorDocumentacion && <p role="status">Consultando requisitos y tarifa…</p>}
               {errorDocumentacion && <div role="alert"><p>{errorDocumentacion}</p><button type="button" className="underline" onClick={reintentarConsulta}>Reintentar requisitos</button></div>}
             </div>
@@ -802,14 +1106,58 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
           )}
         </div>
 
-        {/* 2. Asunto / Petitorio Sucinto */}
+        {/* 1B. Selector Obligatorio de Carrera para Certificado de Estudios */}
+        {esCertificadoEstudios && (
+          <div className="rounded-lg border border-sky-200 bg-sky-50/50 p-4">
+            <label
+              htmlFor={`${formId}-programaId`}
+              className="block text-xs font-bold uppercase tracking-wider text-sky-900"
+            >
+              Carrera o Programa de Estudios <span className="text-red-600">*</span>
+            </label>
+            <p className="mt-0.5 text-xs text-sky-700">
+              {!esPublico && vinculosAcademicos.length > 0
+                ? 'Programa de estudios recuperado automáticamente desde su vínculo académico institucional.'
+                : 'Seleccione la carrera oficial sobre la cual solicita el Certificado de Estudios Superiores (11 carreras oficiales).'}
+            </p>
+            <select
+              id={`${formId}-programaId`}
+              aria-label="Carrera o Programa de Estudios"
+              value={data.programaId || ''}
+              disabled={isSubmitting || cargandoProgramas}
+              onChange={(e) => {
+                handleFieldChange('programaId', e.target.value);
+                markTouched('programaId');
+              }}
+              className="mt-2 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 shadow-xs focus:border-[#006EC7] focus:outline-hidden focus:ring-1 focus:ring-[#006EC7]"
+            >
+              <option value="">-- Seleccione una carrera oficial --</option>
+              {programasDisponibles.map((prog) => (
+                <option key={prog.programaId} value={prog.programaId}>
+                  {prog.codigo} — {prog.nombre}
+                </option>
+              ))}
+            </select>
+            {touched.programaId && errors.programaId && (
+              <p
+                id={`${formId}-programaId-error`}
+                role="alert"
+                className="mt-1.5 text-xs text-red-600 font-medium"
+              >
+                {errors.programaId}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* 2. Asunto de la solicitud */}
         <div>
           <div className="flex justify-between items-center mb-1.5">
             <label
               htmlFor={`${formId}-asunto`}
               className="block text-xs font-bold uppercase tracking-wider text-slate-700"
             >
-              Asunto o Petitorio Sucinto <span className="text-red-600">*</span>
+              Asunto de la solicitud <span className="text-red-600">*</span>
             </label>
             <span
               className={`text-[11px] font-mono ${
@@ -818,13 +1166,13 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
                   : 'text-slate-400'
               }`}
             >
-              {data.asunto.length}/300 caracteres (mínimo 10)
+              {data.asunto.length}/300
             </span>
           </div>
           <textarea
             id={`${formId}-asunto`}
             name="asunto"
-            rows={3}
+            rows={2}
             maxLength={300}
             required
             aria-required="true"
@@ -832,9 +1180,13 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
             aria-describedby={
               touched.asunto && errors.asunto ? `${formId}-asunto-error` : undefined
             }
-            placeholder="Describa claramente su solicitud dirigida a la Dirección del Instituto de Educación Superior Tecnológico Público Suiza..."
+            placeholder="Describe brevemente lo que solicitas..."
             value={data.asunto}
-            onChange={(e) => handleFieldChange('asunto', e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              asuntoEditadoManualmenteRef.current = val.trim().length > 0 && val.trim() !== ultimoAsuntoSugeridoRef.current;
+              handleFieldChange('asunto', val);
+            }}
             onBlur={() => markTouched('asunto')}
             disabled={isSubmitting}
             className={`w-full rounded-lg border px-3.5 py-2.5 text-sm shadow-xs focus:outline-none focus:ring-2 transition ${
@@ -854,280 +1206,236 @@ export const StepDocumentos: React.FC<StepDocumentosProps> = ({
           )}
         </div>
 
-                {/* 3. Cantidad de Folios */}
+        {/* 2B. Información adicional (opcional) */}
         <div>
           <div className="flex justify-between items-center mb-1.5">
             <label
-              htmlFor={`${formId}-numeroFolios`}
+              htmlFor={`${formId}-descripcionSolicitud`}
               className="block text-xs font-bold uppercase tracking-wider text-slate-700"
             >
-              Cantidad de Folios <span className="text-red-600">*</span>
+              Información adicional{' '}
+              <span className="font-normal normal-case text-slate-400">(opcional)</span>
             </label>
-            <span className="text-[11px] text-slate-400">
-              {data.archivos.length > 0 ? "Sincronizado con foliación de adjuntos" : "Mínimo 1, máximo 5000 folios"}
+            <span className="text-[11px] font-mono text-slate-400">
+              {(data.descripcionSolicitud ?? '').length}/4000
             </span>
           </div>
-          <input
-            id={`${formId}-numeroFolios`}
-            name="numeroFolios"
-            type="number"
-            min={1}
-            max={5000}
-            required
-            aria-required="true"
-            aria-invalid={touched.numeroFolios && Boolean(errors.numeroFolios)}
-            aria-describedby={
-              touched.numeroFolios && errors.numeroFolios
-                ? `${formId}-numeroFolios-error`
-                : undefined
-            }
-            value={data.numeroFolios || ""}
-            onChange={(e) =>
-              handleFieldChange("numeroFolios", parseInt(e.target.value, 10) || 0)
-            }
-            onBlur={() => markTouched("numeroFolios")}
+          <textarea
+            id={`${formId}-descripcionSolicitud`}
+            name="descripcionSolicitud"
+            rows={2}
+            maxLength={4000}
+            placeholder="Agrega detalles o precisiones útiles para atender tu solicitud (opcional)..."
+            value={data.descripcionSolicitud ?? ''}
+            onChange={(e) => handleFieldChange('descripcionSolicitud', e.target.value)}
             disabled={isSubmitting}
-            className={`w-full sm:w-48 rounded-lg border px-3.5 py-2.5 text-sm shadow-xs focus:outline-none focus:ring-2 transition ${
-              touched.numeroFolios && errors.numeroFolios
-                ? "border-red-500 bg-red-50/30 text-red-900 focus:border-red-500 focus:ring-red-200"
-                : "border-slate-300 bg-white text-slate-900 focus:border-[#006EC7] focus:ring-[#006EC7]/20"
-            } disabled:bg-slate-100`}
+            className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-xs focus:border-[#006EC7] focus:outline-none focus:ring-2 focus:ring-[#006EC7]/20 disabled:bg-slate-100 placeholder:text-slate-400"
           />
-          {touched.numeroFolios && errors.numeroFolios && (
-            <p
-              id={`${formId}-numeroFolios-error`}
-              role="alert"
-              className="mt-1.5 text-xs text-red-600 font-medium"
-            >
-              {errors.numeroFolios}
-            </p>
-          )}
         </div>
 
-        {/* 3. Resumen Documental Oficial y Foliación Correlativa Automática */}
-        <ResumenDocumental
-          documentos={documentosFoliados.map((doc) => ({
-            nombre: doc.nombre,
-            paginas: doc.paginas,
-            folioInicio: doc.folioInicio,
-            folioFin: doc.folioFin,
-            clasificacion: doc.clasificacion,
-            requisitoNombre: [...(documentacion?.requisitos ?? []), ...(documentacion?.anexos ?? [])].find(
-              (r) => r.id === doc.requisitoId
-            )?.nombre,
-            peso: doc.peso,
-          }))}
-          totalFolios={data.archivos.length > 0 ? totalFolios : 0}
-        />
-
-        {/* 4. Carga Documentaria con cálculo de SHA-256 */}
-        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5 space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        {/* 2C. Campos particulares del procedimiento */}
+        {camposFut.length > 0 && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
             <div>
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-                Archivos adjuntos en PDF <span className="text-red-600">*</span>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#006EC7]">
+                Datos del procedimiento
               </h3>
-              <p className="text-xs text-slate-500">
-                El envío requiere al menos un archivo PDF (máximo 20 MB por archivo). Esta exigencia técnica no determina qué documentos son requisitos institucionales del procedimiento.
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Completa los datos aplicables a este procedimiento. Se incluirán automáticamente en tu FUT.
               </p>
             </div>
-          </div>
-
-          {/* Zona de Drop / Carga de Archivo */}
-          {documentacion?.id === data.tipoTramiteId && <label className="block text-xs font-semibold">Clasificación del nuevo archivo
-            <select aria-label="Clasificación del nuevo archivo" value={clasificacionNueva} disabled={isSubmitting || cargandoArchivo}
-              onChange={e => setClasificacionNueva(e.target.value as ClasificacionAdjunto)} className="ml-2 rounded border border-slate-300 p-2">
-              <option value="EXPEDIENTE">EXPEDIENTE</option><option value="ANEXO">ANEXO</option>
-            </select>
-          </label>}
-          <label
-            htmlFor={`${formId}-file-upload`}
-            className="flex flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 bg-white p-5 text-center cursor-pointer hover:border-[#006EC7] hover:bg-blue-50/20 transition"
-          >
-            <svg
-              className="h-8 w-8 text-slate-400 mb-1.5"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              aria-hidden="true"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={1.5}
-                d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
-              />
-            </svg>
-            <span className="text-sm font-semibold text-[#006EC7]">
-              Haga clic aquí para seleccionar su archivo PDF
-            </span>
-            <span className="text-xs text-slate-400 mt-0.5">
-              Cálculo de integridad criptográfica SHA-256 en navegador
-            </span>
-            <input
-              id={`${formId}-file-upload`}
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept=".pdf,application/pdf"
-              className="sr-only"
-              onChange={e => handleFileChange(e)}
-              disabled={isSubmitting || cargandoArchivo || Boolean(bloqueoPublico)}
-            />
-          </label>
-
-          {/* Error de archivo */}
-          {cargandoArchivo && <p role="status">Subiendo archivo: {subida.progress}%</p>}
-          {(fileError || subida.error) && (
-            <p role="alert" className="text-xs font-semibold text-red-600">
-              ⚠️ {fileError ?? subida.error?.message}
-            </p>
-          )}
-
-          {/* Alerta si no hay archivos y el paso fue tocado */}
-          {(touched.archivos || data.archivos.length > 0) && errors.archivos && (
-            <p role="alert" className="text-xs font-semibold text-red-600">
-              ⚠️ {errors.archivos}
-            </p>
-          )}
-
-          {/* Listado de archivos cargados */}
-          {data.archivos.length > 0 && (
-            <div className="space-y-3 pt-2">
-              <p className="text-xs font-bold text-slate-700">
-                Archivos adjuntados al expediente ({data.archivos.length}):
-              </p>
-              {data.archivos.map((archivo, index) => {
-                const todosRequisitos = documentacion ? [...documentacion.requisitos, ...documentacion.anexos] : [];
-                const reqAsociado = todosRequisitos.find((r) => r.id === archivo.requisitoId);
-                const integridad = verificarIntegridadArchivo(archivo);
-                const estadoArchivo: EstadoCumplimientoRequisito = !integridad.valido
-                  ? 'OBSERVADO'
-                  : reqAsociado
-                  ? 'PRESENTADO'
-                  : 'PENDIENTE';
-
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {camposFut.map((campo) => {
+                const valorActual = data.datosProcedimiento?.[campo.clave] ?? '';
+                const inputId = `${formId}-campo-fut-${campo.clave}`;
                 return (
-                  <div
-                    key={`${archivo.nombre}-${index}`}
-                    className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-white p-3 text-xs shadow-xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
-                      <div className="flex items-center gap-3 overflow-hidden min-w-[200px] flex-1">
-                        <span className="shrink-0 rounded bg-red-100 px-2 py-0.5 font-bold text-red-700 text-[11px]">
-                          PDF
-                        </span>
-                        <div className="truncate">
-                          <p className="font-semibold text-slate-900 truncate">
-                            {archivo.nombre}
-                          </p>
-                          <p className="text-slate-400 font-mono text-[10px] truncate">
-                            SHA-256: {archivo.hashSha256.substring(0, 24)}... • {(archivo.peso / 1024).toFixed(1)} KB • {archivo.paginas ?? 1} pág.
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        {estadoArchivo === 'PRESENTADO' && (
-                          <span className="inline-flex items-center gap-1 rounded bg-emerald-100 text-emerald-800 px-2.5 py-0.5 font-bold text-[11px] border border-emerald-300">
-                            <svg className="w-3.5 h-3.5 text-emerald-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
-                            </svg>
-                            PRESENTADO
-                          </span>
-                        )}
-                        {estadoArchivo === 'OBSERVADO' && (
-                          <span className="inline-flex items-center gap-1 rounded bg-amber-100 text-amber-900 px-2.5 py-0.5 font-bold text-[11px] border border-amber-300" title={integridad.motivo}>
-                            ⚠️ OBSERVADO
-                          </span>
-                        )}
-                        {estadoArchivo === 'PENDIENTE' && (
-                          <span className="inline-flex items-center gap-1 rounded bg-slate-100 text-slate-700 px-2 py-0.5 font-semibold text-[11px] border border-slate-300">
-                            PENDIENTE DE ASOCIACIÓN
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-3 pt-1">
-                      {/* Selector de requisito asociado */}
-                      <div className="flex-1 min-w-[240px]">
-                        <label htmlFor={`${formId}-req-${index}`} className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
-                          Requisito institucional asociado
-                        </label>
-                        <select
-                          id={`${formId}-req-${index}`}
-                          aria-label={`Requisito asociado a ${archivo.nombre}`}
-                          value={archivo.requisitoId ?? ''}
-                          disabled={isSubmitting || cargandoArchivo}
-                          onChange={(e) => handleAsignarRequisito(index, e.target.value)}
-                          className="w-full rounded border border-slate-300 p-1.5 text-xs bg-white text-slate-800 focus:border-[#006EC7]"
-                        >
-                          <option value="">-- Sin requisito asociado (Documento libre) --</option>
-                          {todosRequisitos.map((r) => (
-                            <option key={r.id} value={r.id}>
-                              [{r.clasificacion}] {r.codigo} — {r.nombre.length > 55 ? `${r.nombre.substring(0, 52)}…` : r.nombre}{r.obligatorio ? ' (Obligatorio)' : ''}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      {/* Clasificación */}
-                      <div className="w-32">
-                        <label htmlFor={`${formId}-clasif-${index}`} className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
-                          Clasificación
-                        </label>
-                        <select
-                          id={`${formId}-clasif-${index}`}
-                          aria-label={`Clasificación de ${archivo.nombre}`}
-                          value={archivo.clasificacion ?? 'EXPEDIENTE'}
-                          disabled={isSubmitting || cargandoArchivo}
-                          onChange={(e) => handleCambiarClasificacion(index, e.target.value as ClasificacionAdjunto)}
-                          className="w-full rounded border border-slate-300 p-1.5 text-xs bg-white text-slate-800"
-                        >
-                          <option value="EXPEDIENTE">EXPEDIENTE</option>
-                          <option value="ANEXO">ANEXO</option>
-                        </select>
-                      </div>
-
-                      {/* Acciones: Ver, Sustituir, Eliminar */}
-                      <div className="flex items-center gap-2 self-end pb-0.5">
-                        {archivo.storageUrl && vistas[archivo.storageUrl] && (
-                          <a href={vistas[archivo.storageUrl]} target="_blank" rel="noreferrer" className="text-blue-800 underline text-xs font-medium">
-                            Ver PDF
-                          </a>
-                        )}
-                        <label className="text-xs text-blue-800 font-medium cursor-pointer hover:underline border border-blue-200 bg-blue-50/50 rounded px-2 py-1">
-                          Sustituir
-                          <input
-                            type="file"
-                            accept="application/pdf,.pdf"
-                            aria-label={`Sustituir ${archivo.nombre}`}
-                            disabled={isSubmitting || cargandoArchivo}
-                            className="sr-only"
-                            onChange={(e) => handleFileChange(e, { clasificacion: archivo.clasificacion ?? 'EXPEDIENTE', requisitoId: archivo.requisitoId, sustituir: archivo.storageUrl })}
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveArchivo(index)}
-                          disabled={isSubmitting || cargandoArchivo}
-                          className="shrink-0 rounded px-2 py-1 font-bold text-red-600 hover:bg-red-50 cursor-pointer border border-red-200"
-                        >
-                          Eliminar
-                        </button>
-                      </div>
-                    </div>
+                  <div key={campo.clave} className={campo.tipo === 'textarea' ? 'sm:col-span-2' : ''}>
+                    <label
+                      htmlFor={inputId}
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
+                      {campo.etiqueta}
+                    </label>
+                    {campo.tipo === 'select' && Array.isArray(campo.opciones) ? (
+                      <select
+                        id={inputId}
+                        value={valorActual}
+                        disabled={isSubmitting}
+                        onChange={(e) =>
+                          handleFieldChange('datosProcedimiento', {
+                            ...(data.datosProcedimiento ?? {}),
+                            [campo.clave]: e.target.value,
+                          })
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-[#006EC7] focus:outline-none focus:ring-2 focus:ring-[#006EC7]/20 disabled:bg-slate-100"
+                      >
+                        <option value="">-- Seleccione (opcional) --</option>
+                        {campo.opciones.map((opt) => (
+                          <option key={opt} value={opt}>{opt}</option>
+                        ))}
+                      </select>
+                    ) : campo.tipo === 'textarea' ? (
+                      <textarea
+                        id={inputId}
+                        rows={2}
+                        maxLength={1000}
+                        placeholder={campo.placeholder}
+                        value={valorActual}
+                        disabled={isSubmitting}
+                        onChange={(e) =>
+                          handleFieldChange('datosProcedimiento', {
+                            ...(data.datosProcedimiento ?? {}),
+                            [campo.clave]: e.target.value,
+                          })
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-[#006EC7] focus:outline-none focus:ring-2 focus:ring-[#006EC7]/20 disabled:bg-slate-100"
+                      />
+                    ) : (
+                      <input
+                        id={inputId}
+                        type={campo.tipo === 'numero' ? 'number' : campo.tipo === 'fecha' ? 'date' : 'text'}
+                        maxLength={campo.tipo === 'texto' ? 300 : undefined}
+                        placeholder={campo.placeholder}
+                        value={valorActual}
+                        disabled={isSubmitting}
+                        onChange={(e) =>
+                          handleFieldChange('datosProcedimiento', {
+                            ...(data.datosProcedimiento ?? {}),
+                            [campo.clave]: e.target.value,
+                          })
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-[#006EC7] focus:outline-none focus:ring-2 focus:ring-[#006EC7]/20 disabled:bg-slate-100"
+                      />
+                    )}
+                    {campo.ayuda && (
+                      <p className="mt-0.5 text-[11px] text-slate-400">{campo.ayuda}</p>
+                    )}
                   </div>
                 );
               })}
             </div>
+          </div>
+        )}
+
+        {/* Aviso conciso de FUT automático y folios */}
+        <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-3.5 py-2.5 text-xs text-sky-900 flex flex-wrap items-center justify-between gap-2">
+          <span>Tu FUT se generará automáticamente al presentar la solicitud.</span>
+          <span className="font-semibold text-[#003B8B]">
+            Folios de anexos:{' '}
+            <strong data-testid="folios-preliminares">{data.archivos.length > 0 ? totalFolios : 0}</strong>.
+          </span>
+        </div>
+
+        {data.archivos.length > 0 && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <ResumenDocumental
+              documentos={documentosFoliados.map((doc) => ({
+                nombre: doc.nombre,
+                paginas: doc.paginas,
+                folioInicio: doc.folioInicio,
+                folioFin: doc.folioFin,
+                clasificacion: doc.clasificacion,
+                requisitoNombre: [...(documentacion?.requisitos ?? []), ...(documentacion?.anexos ?? [])].find(
+                  (r) => r.id === doc.requisitoId
+                )?.nombre,
+                peso: doc.peso,
+              }))}
+              totalFolios={totalFolios}
+            />
+          </div>
+        )}
+
+        {/* 4. Documentos adicionales opcionales (espacio independiente, sin selectores técnicos ni obligación) */}
+        <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                Documentos adicionales opcionales
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Solo si deseas adjuntar documentación complementaria adicional (PDF, máx. 20 MB). No es obligatorio.
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer transition">
+              <span>+ Adjuntar documento opcional</span>
+              <input
+                id={`${formId}-file-upload`}
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept=".pdf,application/pdf"
+                className="sr-only"
+                onChange={e => handleFileChange(e, { clasificacion: 'ANEXO' })}
+                disabled={isSubmitting || cargandoArchivo || Boolean(bloqueoPublico)}
+              />
+            </label>
+          </div>
+
+          {(touched.archivos || data.archivos.length > 0) && errors.archivos && (
+            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              ⚠️ {errors.archivos}
+            </p>
+          )}
+
+          {data.archivos.filter((a) => !a.requisitoId).length > 0 && (
+            <ul className="space-y-2 pt-1">
+              {data.archivos
+                .map((archivo, index) => ({ archivo, index }))
+                .filter(({ archivo }) => !archivo.requisitoId)
+                .map(({ archivo, index }) => (
+                  <li
+                    key={`${archivo.storageUrl ?? archivo.nombre}-${index}`}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-slate-900 truncate">{archivo.nombre}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {(archivo.peso / 1024).toFixed(1)} KB · {archivo.paginas ?? 1} {(archivo.paginas ?? 1) === 1 ? 'folio preliminar' : 'folios preliminares'} · Documento complementario opcional
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {archivo.storageUrl && vistas[archivo.storageUrl] && (
+                        <a href={vistas[archivo.storageUrl]} target="_blank" rel="noreferrer" className="text-blue-800 underline font-semibold">
+                          Visualizar
+                        </a>
+                      )}
+                      <label className="text-blue-800 font-semibold cursor-pointer hover:underline">
+                        Sustituir
+                        <input
+                          type="file"
+                          accept="application/pdf,.pdf"
+                          aria-label={`Sustituir ${archivo.nombre}`}
+                          disabled={isSubmitting || cargandoArchivo}
+                          className="sr-only"
+                          onChange={(e) => handleFileChange(e, { clasificacion: 'ANEXO', sustituir: archivo.storageUrl })}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveArchivo(index)}
+                        disabled={isSubmitting || cargandoArchivo}
+                        className="rounded px-2 py-0.5 font-semibold text-red-700 hover:bg-red-50 cursor-pointer border border-red-200 bg-white"
+                      >
+                        Eliminar
+                      </button>
+                    </div>
+                  </li>
+                ))}
+            </ul>
           )}
         </div>
       </div>
 
+      {/* Indicador claro cuando faltan campos requeridos para habilitar Siguiente */}
+      {!isValid && !cargandoArchivo && (bloqueoPublico || Object.keys(errors).length > 0) && (
+        <div role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50/80 px-4 py-2.5 text-xs text-amber-900">
+          <span className="font-bold">Pendiente para habilitar «Siguiente»:</span>{' '}
+          {bloqueoPublico ?? Object.values(errors).join(' · ')}
+        </div>
+      )}
+
       {/* BOTONERA DE NAVEGACIÓN ACCESIBLE */}
-      <footer className="mt-8 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-slate-200 pt-5">
+      <footer className="mt-6 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-slate-200 pt-5">
         <button
           type="button"
           onClick={onBack}

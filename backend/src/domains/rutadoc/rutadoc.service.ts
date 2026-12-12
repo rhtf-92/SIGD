@@ -3,10 +3,35 @@ import { ESTADOS_POR_PESTANA, type ActorRutaDoc, type ContadoresRutaDoc, type Fi
 import { codificarCursor, decodificarCursor } from './rutadoc.cursor.js';
 import type { RepositorioRutaDoc } from './rutadoc.repository.js';
 
+const ROLES_BANDEJA_ADMINISTRATIVA = new Set([
+  'DIRECTOR',
+  'JEFE_UNIDAD_ACADEMICA',
+  'COORDINADOR_AREA',
+  'SECRETARIO',
+  'MESA_PARTES',
+  'GESTOR_APOYO_AREA',
+  'RECEPTOR_AREA',
+  'ADMINISTRADOR',
+]);
+
 export class ServicioRutaDoc {
   constructor(private readonly repositorio: RepositorioRutaDoc) {}
 
   async listar(filtros: FiltrosRutaDoc, actor: ActorRutaDoc): Promise<ResultadoBandeja> {
+    const rolesActor = Array.isArray(actor.roles) ? actor.roles : [];
+    if (rolesActor.includes('PERSONAL')) {
+      throw new ForbiddenError({
+        detail: 'En contexto personal debe consultar sus expedientes mediante Mis Expedientes y no desde la bandeja administrativa.',
+      });
+    }
+    if (
+      rolesActor.includes('DOCENTE') &&
+      !rolesActor.some((r) => ROLES_BANDEJA_ADMINISTRATIVA.has(r))
+    ) {
+      throw new ForbiddenError({
+        detail: 'Un docente sin asignación operativa administrativa solo puede acceder a los expedientes asignados para evaluación.',
+      });
+    }
     if (!actor.obtenerAlcanceBandeja) throw new ForbiddenError();
     const alcance = await actor.obtenerAlcanceBandeja();
     if (!alcance || (!alcance.accesoGlobal && !alcance.solicitanteId)) throw new ForbiddenError();

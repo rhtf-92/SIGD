@@ -311,10 +311,10 @@ export const CATALOGO_DOCUMENTAL_TUPA_2026: readonly ConfiguracionDocumentalProc
     "costoFuente": "S/ 100.00",
     "estadoValidacion": "VALIDADO",
     "sinAnexosEspecificos": true,
-    "observacionInstitucional": "Opción A — Emisión de certificado por estudios de inglés culminados y aprobados en el propio IESTP Suiza. El ciudadano radica FUT en Mesa de Partes y cancela el derecho en Tesorería (S/ 100.00 — B/V). Secretaría Académica verifica internamente los antecedentes académicos institucionales y Dirección General aprueba y suscribe digitalmente el certificado. Parámetro operativo: plazo referencial 5 días hábiles y silencio positivo (el TUPA 2026 pág. 1 consigna derecho de pago S/ 100.00 en Tesorería y emisión de B/V).",
+    "observacionInstitucional": "Procedimiento SUZ26-006 conforme al TUPA 2026 (Página 1). Certificado de Inglés, derecho de tramitación S/ 100.00 en Tesorería (B/V). En SIGD se gestiona como documento físico elaborado, firmado manuscritamente y sellado en el Centro de Idiomas (CI) fuera de SIGD, incorporado en formato PDF digitalizado para revisión documental y entrega formal por Secretaría Académica (SEC), sin generar notas internas, sin exigir examen adicional ni requerir firma DNIe o intervención de Dirección General dentro de SIGD.",
     "unidadRecepcion": "Mesa de Partes (MP)",
     "unidadResponsable": "Secretaría Académica (SEC)",
-    "autoridadResolutiva": "Dirección General (DG)",
+    "autoridadResolutiva": "Secretaría Académica (SEC)",
     "plazoDias": 5,
     "silencioAdministrativo": "POSITIVO",
     "versionTupa": "TUPA-2026-V1",
@@ -3037,10 +3037,28 @@ export const CATALOGO_DOCUMENTAL_TUPA_2026: readonly ConfiguracionDocumentalProc
   }
 ] as const;
 
-export const CATALOGO_DOCUMENTAL_POR_CODIGO: ReadonlyMap<string, ConfiguracionDocumentalProcedimiento> = new Map(
-  CATALOGO_DOCUMENTAL_TUPA_2026.flatMap(c => [
-    [c.codigoInterno, c],
-    [c.codigoVisible, c],
-    [c.numeroVisible, c],
-  ])
-);
+export const CATALOGO_DOCUMENTAL_POR_CODIGO_INTERNO: ReadonlyMap<string, ConfiguracionDocumentalProcedimiento> =
+  new Map(CATALOGO_DOCUMENTAL_TUPA_2026.map((c) => [c.codigoInterno.toUpperCase(), c]));
+
+export const CATALOGO_DOCUMENTAL_POR_CODIGO_VISIBLE: ReadonlyMap<string, ConfiguracionDocumentalProcedimiento> =
+  new Map(CATALOGO_DOCUMENTAL_TUPA_2026.map((c) => [c.codigoVisible.toUpperCase(), c]));
+
+export const CATALOGO_DOCUMENTAL_POR_NUMERO_ITEM: ReadonlyMap<string, ConfiguracionDocumentalProcedimiento> =
+  new Map(CATALOGO_DOCUMENTAL_TUPA_2026.map((c) => [c.numeroVisible, c]));
+
+export const CATALOGO_DOCUMENTAL_POR_CODIGO: ReadonlyMap<string, ConfiguracionDocumentalProcedimiento> = (() => {
+  const map = new Map<string, ConfiguracionDocumentalProcedimiento>();
+  for (const c of CATALOGO_DOCUMENTAL_TUPA_2026) {
+    map.set(c.codigoInterno.toUpperCase(), c);
+  }
+  for (const c of CATALOGO_DOCUMENTAL_TUPA_2026) {
+    if (!map.has(c.numeroVisible)) {
+      map.set(c.numeroVisible, c);
+    }
+    const vis = c.codigoVisible.toUpperCase();
+    if (!map.has(vis)) {
+      map.set(vis, c);
+    }
+  }
+  return map;
+})();

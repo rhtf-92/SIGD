@@ -168,4 +168,19 @@ describe("Directorio UUID: formulario existente y API original",()=>{
   await user.click(within(modal).getByRole('button',{name:'Guardar cambios'}));
   await waitFor(()=>expect(put).toHaveBeenCalledWith('/api/v1/admin/usuarios/'+U,{correo:'nuevo@iestpsuiza.edu.pe'}));
  });
+ it("permite cambiar el alcance del directorio (incl. ciudadanos/externos y vínculos validados) diferenciando condición institucional de rol operativo",async()=>{
+  const ciudadano={...segundo,id:U2,nombre:"Demostracion Activacion Controlada",dni:"00000971",correo:"demo@sandbox.invalid",
+    area:"",cargo:"",rol:"Ciudadano",tipoMembresia:"INTERNO_VALIDADO" as const,vinculosActivos:["PRACTICANTE_INTERNO"]};
+  get.mockResolvedValue({data:respuesta([primero,ciudadano as typeof primero],1,2)});
+  const user=userEvent.setup();montar();
+  expect(await screen.findByText("Demostracion Activacion Controlada")).toBeInTheDocument();
+  expect(screen.getByText("Interno validado")).toBeInTheDocument();
+  expect(screen.getByText("PRACTICANTE_INTERNO")).toBeInTheDocument();
+  await user.selectOptions(screen.getByLabelText("Alcance del directorio"),"CIUDADANOS_EXTERNOS");
+  await waitFor(()=>expect(get.mock.calls.at(-1)?.[1].params).toMatchObject({alcance:"CIUDADANOS_EXTERNOS",pagina:1}));
+  await user.selectOptions(screen.getByLabelText("Alcance del directorio"),"PERSONAL_INSTITUCIONAL");
+  await waitFor(()=>expect(get.mock.calls.at(-1)?.[1].params).toMatchObject({alcance:"PERSONAL_INSTITUCIONAL",pagina:1}));
+  await user.selectOptions(screen.getByLabelText("Alcance del directorio"),"CON_VINCULO_VALIDADO");
+  await waitFor(()=>expect(get.mock.calls.at(-1)?.[1].params).toMatchObject({alcance:"CON_VINCULO_VALIDADO",pagina:1}));
+ });
 });

@@ -12,30 +12,54 @@ function montar() {
     <Route path='/acceso-denegado' element={<p>Acceso denegado</p>}/>
   </Routes></MemoryRouter>);
 }
-beforeEach(() => { localStorage.clear(); });
-function permiso(areaId: string | null = null) {
-  localStorage.setItem('sigd_facultades', JSON.stringify([{ codigo: 'ADMIN_USUARIOS', ambito: 'GLOBAL', areaId }]));
+beforeEach(() => {
+  localStorage.clear();
+  useAuthStore.setState({ accessToken: null, refreshToken: null, usuario: null, isAuthenticated: false, sesionVerificada: false });
+});
+function autenticarPerfil(permisos: Array<{ codigo: string; ambito: 'GLOBAL' | 'AREA'; areaId: string | null }>, rol = 'ADMINISTRADOR') {
+  useAuthStore.setState({
+    accessToken: 'sesion-unitaria',
+    refreshToken: 'refresh-unitario',
+    isAuthenticated: true,
+    sesionVerificada: true,
+    usuario: {
+      id: 'usr-admin-test',
+      nombreCompleto: 'Admin Test',
+      correo: 'admin@iestp.edu.pe',
+      rol,
+      roles: [rol],
+      permisos,
+    },
+  });
 }
 describe('Navegación administrativa según facultades institucionales', () => {
-  it('permite el directorio cuando el perfil publica ADMIN_USUARIOS GLOBAL', () => {
-    localStorage.setItem('sigd_token','sesion-unitaria'); localStorage.setItem('sigd_rol','ADMINISTRADOR');
-    permiso(); montar(); expect(screen.getByText('Directorio protegido')).toBeInTheDocument();
+  it('permite el directorio cuando el perfil verificado publica ADMIN_USUARIOS GLOBAL', () => {
+    autenticarPerfil([{ codigo: 'ADMIN_USUARIOS', ambito: 'GLOBAL', areaId: null }]);
+    montar(); expect(screen.getByText('Directorio protegido')).toBeInTheDocument();
   });
-  it('continúa exigiendo sesión', () => { permiso(); montar(); expect(screen.getByText('Login requerido')).toBeInTheDocument(); });
+  it('continúa exigiendo sesión y no acepta facultades manipuladas en localStorage', () => {
+    localStorage.setItem('sigd_token', 'jwt-falso');
+    localStorage.setItem('sigd_rol', 'ADMINISTRADOR');
+    localStorage.setItem('sigd_facultades', JSON.stringify([{ codigo: 'ADMIN_USUARIOS', ambito: 'GLOBAL', areaId: null }]));
+    montar();
+    expect(screen.queryByText('Directorio protegido')).not.toBeInTheDocument();
+    expect(screen.getByText('Login requerido')).toBeInTheDocument();
+  });
   it('no concede acceso por un nombre SUPER_ADMIN o una matriz editada localmente', () => {
-    localStorage.setItem('sigd_token','sesion-unitaria'); localStorage.setItem('sigd_rol','SUPER_ADMIN');
-    localStorage.setItem('sigd_permisos',JSON.stringify({SUPER_ADMIN:[{modulo:'Administración',ver:true,editar:true}]}));
+    autenticarPerfil([], 'SUPER_ADMIN');
+    localStorage.setItem('sigd_permisos', JSON.stringify({ SUPER_ADMIN: [{ modulo: 'Administración', ver: true, editar: true }] }));
     montar(); expect(screen.getByText('Acceso denegado')).toBeInTheDocument();
   });
   it('una asignación de área no se convierte en permiso global', () => {
-    localStorage.setItem('sigd_token','sesion-unitaria'); permiso('11111111-1111-4111-8111-111111111111');
+    autenticarPerfil([{ codigo: 'ADMIN_USUARIOS', ambito: 'AREA', areaId: '11111111-1111-4111-8111-111111111111' }]);
     montar(); expect(screen.getByText('Acceso denegado')).toBeInTheDocument();
   });
   it('no extiende ADMIN_USUARIOS a las operaciones documentales', () => {
-    permiso(); expect(tienePermisoAlmacenado('Expedientes','editar')).toBe(false);
+    autenticarPerfil([{ codigo: 'ADMIN_USUARIOS', ambito: 'GLOBAL', areaId: null }]);
+    expect(tienePermisoAlmacenado('Expedientes', 'editar')).toBe(false);
   });
   it('retira la pantalla protegida cuando la renovación revoca la facultad, sin navegar manualmente', () => {
-    localStorage.setItem('sigd_token', 'sesion-unitaria'); permiso();
+    autenticarPerfil([{ codigo: 'ADMIN_USUARIOS', ambito: 'GLOBAL', areaId: null }]);
     montar(); expect(screen.getByText('Directorio protegido')).toBeInTheDocument();
     act(() => useAuthStore.getState().setToken('sesion-renovada-unitaria', null, { roles: [], permisos: [] }));
     expect(screen.queryByText('Directorio protegido')).not.toBeInTheDocument();

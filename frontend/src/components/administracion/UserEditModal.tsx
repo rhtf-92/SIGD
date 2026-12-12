@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { extraerInvalidParams } from "../../services/adminUsuariosService";
 import { ApiHttpError } from "../../types/api";
+import UserEditModalSectionVinculos from "./VinculosInstitucionalesPanel";
 import type { Usuario, OpcionDirectorio, UpdateUsuarioDTO } from "../../types/usuarioAdmin";
 
 interface UserEditModalProps {
@@ -575,6 +576,8 @@ export default function UserEditModal({
             {errorCredenciales && <p role="alert" className="mt-2 text-sm text-red-700 font-medium">{errorCredenciales}</p>}
           </section>
         )}
+
+        <UserEditModalSectionVinculos usuarioId={usuario.id} />
       </div>
     </div>
   );

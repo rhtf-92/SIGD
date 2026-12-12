@@ -48,8 +48,9 @@ describe('HomePage — Portada Institucional y Visibilidad de Módulos por Rol',
     expect(tituloPrincipal).toHaveTextContent('Sistema Integral de');
     expect(tituloPrincipal).toHaveTextContent('Gestión Documentaria');
 
-    // Sección de servicios digitales
+    // Sección de servicios digitales sin botón TUPA adicional en portada
     expect(screen.getByRole('heading', { name: 'Servicios digitales' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Consultar Catálogo TUPA/i })).not.toBeInTheDocument();
 
     // Exactamente 4 tarjetas principales
     expect(screen.getByRole('heading', { name: 'Mesa de Partes Virtual' })).toBeInTheDocument();
@@ -71,14 +72,14 @@ describe('HomePage — Portada Institucional y Visibilidad de Módulos por Rol',
 
     // Módulos privados NUNCA expuestos en portada
     expect(screen.queryByRole('heading', { name: 'Panel de Administración' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Bandeja de Expedientes' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Gestión de Expedientes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Reportes y Tableros de Control' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Firma Digital' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Resoluciones' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Sesión institucional activa/i)).not.toBeInTheDocument();
   });
 
-  it('Escenario 2: Rol CIUDADANO ve casilla, nuevo trámite, consulta y CVD en gestión autorizada', () => {
+  it('Escenario 2: Rol CIUDADANO externo ve Mis Expedientes, nuevo trámite, consulta y CVD, SIN Casilla Electrónica', () => {
     useAuthStore.setState({
       isAuthenticated: true,
       accessToken: 'token-ciudadano',
@@ -93,20 +94,24 @@ describe('HomePage — Portada Institucional y Visibilidad de Módulos por Rol',
 
     montar();
 
-    // Banner de identidad
-    expect(screen.getByText(/Sesión institucional activa/i)).toBeInTheDocument();
+    // Banner de identidad (IMP-01A.4 Corrección C: portal externo ciudadano)
+    expect(screen.getByText(/Sesión ciudadana activa/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Sesión institucional activa/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Servicios disponibles' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Módulos de Gestión Autorizados' })).not.toBeInTheDocument();
     expect(screen.getByText(/Juan Pérez Ciudadano/i)).toBeInTheDocument();
     expect(screen.getByText('CIUDADANO')).toBeInTheDocument();
 
-    // Módulos autorizados al ciudadano
-    expect(screen.getByRole('heading', { name: 'Casilla Electrónica' })).toBeInTheDocument();
+    // Módulos autorizados al ciudadano externo (IMP-01A.4: sin Casilla Electrónica institucional)
+    expect(screen.queryByRole('heading', { name: 'Casilla Electrónica' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Mis Expedientes' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Nuevo Trámite' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Consulta de Trámite' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Validador CVD' })).toBeInTheDocument();
 
     // Bloqueo de módulos internos de gestión
     expect(screen.queryByRole('heading', { name: 'Panel de Administración' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Bandeja de Expedientes' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Gestión de Expedientes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Reportes y Tableros de Control' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Firma Digital' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Resoluciones' })).not.toBeInTheDocument();
@@ -186,7 +191,7 @@ describe('HomePage — Portada Institucional y Visibilidad de Módulos por Rol',
     montar();
 
     expect(screen.getByRole('heading', { name: 'Firma Digital' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Bandeja de Expedientes' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Gestión de Expedientes' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Reportes y Tableros de Control' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Validador CVD' })).toBeInTheDocument();
 
@@ -210,7 +215,7 @@ describe('HomePage — Portada Institucional y Visibilidad de Módulos por Rol',
 
     montar();
 
-    expect(screen.getByRole('heading', { name: 'Bandeja de Expedientes' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Gestión de Expedientes' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Resoluciones' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Validador CVD' })).toBeInTheDocument();
 
@@ -234,7 +239,7 @@ describe('HomePage — Portada Institucional y Visibilidad de Módulos por Rol',
 
     montar();
 
-    expect(screen.getByRole('heading', { name: 'Bandeja de Expedientes' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Gestión de Expedientes' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Resoluciones' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Validador CVD' })).toBeInTheDocument();
 
@@ -274,7 +279,7 @@ describe('HomePage — Portada Institucional y Visibilidad de Módulos por Rol',
     montar();
 
     expect(screen.getByRole('heading', { name: 'Ventanilla Presencial' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Bandeja de Expedientes' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Gestión de Expedientes' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Validador CVD' })).toBeInTheDocument();
 
     expect(screen.queryByRole('heading', { name: 'Panel de Administración' })).not.toBeInTheDocument();

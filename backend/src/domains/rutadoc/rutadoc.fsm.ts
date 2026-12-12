@@ -37,7 +37,7 @@ export const EVENTOS_RUTADOC = Object.freeze([
   'CIERRE',
 ] as const);
 
-export const EVENTOS_COMPLEMENTARIOS = Object.freeze(['ATENCION_TECNICA'] as const);
+export const EVENTOS_COMPLEMENTARIOS = Object.freeze(['ATENCION_TECNICA', 'RESOLUCION_AREA'] as const);
 
 export type EventoRutaDoc = (typeof EVENTOS_RUTADOC)[number] | (typeof EVENTOS_COMPLEMENTARIOS)[number];
 
@@ -82,6 +82,7 @@ export const TRANSICIONES_COMPLEMENTARIAS: Readonly<
   ATENDIDO: Object.freeze({
     DERIVACION: 'DERIVADO',
     ENVIAR_A_FIRMA: 'EN_FIRMA',
+    RESOLUCION_AREA: 'RESUELTO',
   }),
 });
 
@@ -90,12 +91,12 @@ export function esEstadoRutaDoc(valor: unknown): valor is EstadoRutaDoc {
 }
 
 export function esEventoRutaDoc(valor: unknown): valor is EventoRutaDoc {
-  return typeof valor === 'string' && (EVENTOS_RUTADOC.some((evento) => evento === valor) || valor === 'ATENCION_TECNICA');
+  return typeof valor === 'string' && (EVENTOS_RUTADOC.some((evento) => evento === valor) || valor === 'ATENCION_TECNICA' || valor === 'RESOLUCION_AREA');
 }
 
 export function puedeTransicionar(estadoActual: unknown, evento: unknown): boolean {
-  if (estadoActual === 'EN_REVISION' && evento === 'ATENCION_TECNICA') return true;
-  if (estadoActual === 'ATENDIDO' && (evento === 'ENVIAR_A_FIRMA' || evento === 'DERIVACION')) return true;
+  if (estadoActual === 'EN_REVISION' && (evento === 'ATENCION_TECNICA' || evento === 'RESOLUCION_AREA')) return true;
+  if (estadoActual === 'ATENDIDO' && (evento === 'ENVIAR_A_FIRMA' || evento === 'DERIVACION' || evento === 'RESOLUCION_AREA')) return true;
   return (
     esEstadoRutaDoc(estadoActual) &&
     esEventoRutaDoc(evento) &&
@@ -117,6 +118,7 @@ export class EstadoTransicionInvalidaError extends AppError {
 /** Función pura: devuelve el destino o rechaza toda pareja no definida. */
 export function obtenerSiguienteEstado(estadoActual: unknown, evento: unknown): EstadoRutaDoc {
   if (estadoActual === 'EN_REVISION' && evento === 'ATENCION_TECNICA') return 'ATENDIDO';
+  if ((estadoActual === 'EN_REVISION' || estadoActual === 'ATENDIDO') && evento === 'RESOLUCION_AREA') return 'RESUELTO';
   if (estadoActual === 'ATENDIDO' && evento === 'ENVIAR_A_FIRMA') return 'EN_FIRMA';
   if (estadoActual === 'ATENDIDO' && evento === 'DERIVACION') return 'DERIVADO';
 

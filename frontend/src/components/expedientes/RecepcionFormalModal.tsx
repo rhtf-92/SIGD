@@ -1,6 +1,11 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { apiClient } from '../../api/client';
-import { CheckCircle2, QrCode, ShieldCheck, Printer } from 'lucide-react';
+import { CheckCircle2, QrCode, ShieldCheck, Printer, FileText } from 'lucide-react';
+import {
+  descargarCargoRecepcionSeguro,
+  reenviarCorreoCargoRecepcionSeguro,
+} from '../../services/descargaDocumentoService';
+import type { NotificacionCorreoFutEstado } from '../../types/tramiteWizardState';
 
 interface CargoRecepcion {
   numeroCargo: string;
@@ -11,6 +16,12 @@ interface CargoRecepcion {
   folios: number;
   documentos: number;
   operador: string;
+  operadorNombreCompleto?: string;
+  operadorCargo?: string;
+  areaAtencionNombre?: string;
+  documentoAdjuntoId?: string;
+  folioInicio?: number | null;
+  folioFin?: number | null;
 }
 
 interface Props {
@@ -37,11 +48,17 @@ export const RecepcionFormalModal: React.FC<Props> = ({
   const [documentos, setDocumentos] = useState<number>(2);
   const [observaciones, setObservaciones] = useState<string>('Recepción formal y verificación de folios en Mesa de Partes');
   const [cargando, setCargando] = useState(false);
+  const [descargandoPdf, setDescargandoPdf] = useState(false);
+  const [reenviandoCorreo, setReenviandoCorreo] = useState(false);
+  const [notificacionCorreo, setNotificacionCorreo] = useState<NotificacionCorreoFutEstado | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cargoEmitido, setCargoEmitido] = useState<CargoRecepcion | null>(null);
+  const envioEnCursoRef = useRef(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (cargando || envioEnCursoRef.current) return;
+    envioEnCursoRef.current = true;
     setCargando(true);
     setError(null);
     try {
@@ -49,6 +66,7 @@ export const RecepcionFormalModal: React.FC<Props> = ({
         ok: boolean;
         mensaje: string;
         cargo?: CargoRecepcion;
+        notificacionCorreo?: NotificacionCorreoFutEstado;
       }>(`/api/v1/expedientes/${encodeURIComponent(expedienteId)}/recepcionar`, {
         canalRecepcion: canal,
         cantidadFolios: folios,
@@ -57,20 +75,12 @@ export const RecepcionFormalModal: React.FC<Props> = ({
         generarCargo: true,
       });
 
-      if (res.data?.cargo) {
-        setCargoEmitido(res.data.cargo);
-      } else {
-        // Fallback cargo metadata
-        setCargoEmitido({
-          numeroCargo: `CRG-2026-${cut.slice(-6)}`,
-          hashSha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
-          qrUrl: `https://sigd.iestp-suiza.edu.pe/consulta/${cut}`,
-          fechaHora: new Date().toISOString(),
-          canal,
-          folios,
-          documentos,
-          operador: 'MESA_PARTES_OFICIAL',
-        });
+      if (!res.data?.cargo) {
+        throw new Error('El servidor no devolvió el Cargo de Recepción oficial.');
+      }
+      setCargoEmitido(res.data.cargo);
+      if (res.data.notificacionCorreo) {
+        setNotificacionCorreo(res.data.notificacionCorreo);
       }
       onExito();
     } catch (err: any) {
@@ -78,6 +88,38 @@ export const RecepcionFormalModal: React.FC<Props> = ({
       setError(msg);
     } finally {
       setCargando(false);
+      envioEnCursoRef.current = false;
+    }
+  };
+
+  const handleDescargarCargoPdf = async () => {
+    if (descargandoPdf) return;
+    setDescargandoPdf(true);
+    setError(null);
+    try {
+      const res = await descargarCargoRecepcionSeguro(expedienteId, cut, {
+        publico: false,
+        abrirEnPestaña: true,
+      });
+      if (!res.ok) setError(res.detalle || res.mensaje);
+    } finally {
+      setDescargandoPdf(false);
+    }
+  };
+
+  const handleReintentarCorreoCargo = async () => {
+    if (reenviandoCorreo) return;
+    setReenviandoCorreo(true);
+    setError(null);
+    try {
+      const res = await reenviarCorreoCargoRecepcionSeguro(expedienteId, cut, { publico: false });
+      if (res.ok && res.data) {
+        setNotificacionCorreo(res.data);
+      } else {
+        setError(res.error || 'No se pudo reintentar el envío de correo.');
+      }
+    } finally {
+      setReenviandoCorreo(false);
     }
   };
 
@@ -219,8 +261,30 @@ export const RecepcionFormalModal: React.FC<Props> = ({
                 <span className="font-semibold text-slate-800">{cargoEmitido.canal}</span>
               </div>
               <div className="flex justify-between items-center">
+                <span className="text-slate-500 font-sans">Operador que atendió:</span>
+                <span className="font-bold font-sans text-slate-900">
+                  {cargoEmitido.operadorNombreCompleto || cargoEmitido.operador}
+                </span>
+              </div>
+              {cargoEmitido.operadorCargo && (
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500 font-sans">Cargo institucional:</span>
+                  <span className="font-sans text-slate-800">{cargoEmitido.operadorCargo}</span>
+                </div>
+              )}
+              {cargoEmitido.areaAtencionNombre && (
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500 font-sans">Área de atención:</span>
+                  <span className="font-sans text-slate-800">{cargoEmitido.areaAtencionNombre}</span>
+                </div>
+              )}
+              <div className="flex justify-between items-center">
                 <span className="text-slate-500 font-sans">Folios / Documentos:</span>
-                <span>{cargoEmitido.folios} folios · {cargoEmitido.documentos} doc(s)</span>
+                <span>
+                  {cargoEmitido.folioInicio
+                    ? `Folio ${cargoEmitido.folioInicio}${cargoEmitido.folioFin && cargoEmitido.folioFin !== cargoEmitido.folioInicio ? `-${cargoEmitido.folioFin}` : ''}`
+                    : `${cargoEmitido.folios} folios`}
+                </span>
               </div>
               <div className="pt-2 border-t border-slate-200">
                 <span className="text-slate-500 font-sans block mb-1">Hash SHA-256 de Integridad:</span>
@@ -241,7 +305,50 @@ export const RecepcionFormalModal: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+            {notificacionCorreo && (
+              <div
+                role="status"
+                className={`rounded-xl border p-3 text-xs space-y-1 ${
+                  notificacionCorreo.enviado
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+                    : 'border-amber-200 bg-amber-50 text-amber-950'
+                }`}
+              >
+                <p className="font-bold">
+                  {notificacionCorreo.enviado
+                    ? '✓ Notificación de recepción aceptada por Gmail (Cargo PDF adjunto)'
+                    : '⚠ Correo de recepción no enviado'}
+                </p>
+                <p className="text-[11px]">{notificacionCorreo.mensaje}</p>
+                {!notificacionCorreo.enviado && notificacionCorreo.puedeReintentar && (
+                  <button
+                    type="button"
+                    onClick={handleReintentarCorreoCargo}
+                    disabled={reenviandoCorreo}
+                    className="mt-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    {reenviandoCorreo ? 'Reintentando…' : '↻ Reintentar envío de correo'}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {error && (
+              <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs font-semibold text-rose-800">
+                {error}
+              </div>
+            )}
+
+            <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={handleDescargarCargoPdf}
+                disabled={descargandoPdf}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#003B8B] px-4 py-2 text-xs font-bold text-white hover:bg-[#002d6b] disabled:opacity-50"
+              >
+                <FileText className="h-4 w-4" />
+                {descargandoPdf ? 'Descargando…' : 'Descargar Cargo (PDF)'}
+              </button>
               <button
                 type="button"
                 onClick={() => window.print()}

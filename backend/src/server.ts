@@ -7,6 +7,7 @@ import { construirApp } from './app.js';
 import { API_PREFIX } from './config/rutas.js';
 import { BusSse, HEARTBEAT_SEGUNDOS } from './modules/corelink/sseStream.service.js';
 import { ejecutarMigraciones } from './db/migrate.js';
+import { inicializarCuentasDemoSeguras, inicializarEstructuraInstitucional } from './db/seed-demo-seguro.js';
 import { OutboxWorker } from './audit/outbox-worker.js';
 import { crearDespachadorPorDefecto } from './audit/despachador-notificaciones.js';
 import { BridgeNotificacion } from './core/realtime/bridge-notificacion.js';
@@ -28,7 +29,6 @@ function validarArranqueSeguro(env: NodeJS.ProcessEnv): 'local' | 'docker' {
   } catch {
     throw new Error('[SAFE_BOOT] DATABASE_URL no es una URL válida.');
   }
-  // Sin parámetros: pg puede usarlos para sustituir el host, puerto o base.
   const destinoLocal =
     destino.hostname === '127.0.0.1' &&
     ((destino.port === '5434' || destino.port === '5433') && destino.pathname === '/sigd_jacobo_demo');
@@ -63,11 +63,17 @@ if (process.env.MIGRATE_ON_BOOT !== 'false') {
   await ejecutarMigraciones(pool);
 }
 
+await inicializarEstructuraInstitucional(pool);
+
+if (process.env.SEED_DEMO_ON_BOOT === 'true') {
+  await inicializarCuentasDemoSeguras(pool);
+}
+
 const app = construirApp(pool, busSse);
 const anunciarInicio = (): void => {
-  console.log(`SIGD Backend escuchando en http://localhost:${port}`);
-  console.log(`API canónica: http://localhost:${port}${API_PREFIX}`);
-  console.log(`Sondas: http://localhost:${port}/health · http://localhost:${port}/ready`);
+  const hostEscucha = modoSeguro ? (destinoSeguro === 'docker' ? '0.0.0.0' : '127.0.0.1') : (process.env.HOST ?? '0.0.0.0');
+  console.log(`SIGD Backend escuchando en http://${hostEscucha}:${port}`);
+  console.log(`API canónica: ${API_PREFIX} · Sondas: /health · /ready`);
 };
 const servidor = modoSeguro
   ? app.listen(port, destinoSeguro === 'docker' ? '0.0.0.0' : '127.0.0.1', anunciarInicio)
@@ -79,8 +85,6 @@ const intervaloHeartbeat = setInterval(
 );
 intervaloHeartbeat.unref?.();
 
-// Reparto de eventos entre réplicas: cada instancia suscribe su propio listener
-// de NOTIFY y publica los eventos que su Outbox despacha.
 const bridge = new BridgeNotificacion(databaseUrl, busSse);
 await bridge.iniciar();
 
@@ -114,14 +118,13 @@ const apagar = (senal: string): void => {
   setTimeout(() => process.exit(0), 5000).unref?.();
 };
 
-// En desarrollo, iniciar concurrentemente el servidor Vite del Frontend en el puerto 5173
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const frontendDir = path.resolve(__dirname, '../../frontend');
 const viteBin = path.resolve(frontendDir, 'node_modules/vite/bin/vite.js');
 
 let viteProc: ReturnType<typeof spawn> | null = null;
-if (!modoSeguro && process.env.VITE_AUTOSTART !== 'false') {
+if (process.env.NODE_ENV !== 'production' && !modoSeguro && process.env.VITE_AUTOSTART !== 'false') {
   try {
     viteProc = spawn(process.execPath, [viteBin, '--port', '5173', '--host', '0.0.0.0'], {
       cwd: frontendDir,

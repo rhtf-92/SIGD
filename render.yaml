@@ -1,0 +1,134 @@
+# =============================================================================
+# SIGD-RENATO — Render Blueprint (100% Render Free — Workspace Hobby propio)
+# - Web Service Free (Docker): Frontend SPA + Backend Express en un solo HTTPS
+# - PostgreSQL Free propio: sigd-renato-db (NO toca otros proyectos ni Supabase)
+# - Key Value / Redis Free: sigd-renato-redis (requerido por OTP, radicación pública y rate limit)
+# - Almacenamiento temporal DEMO: STORAGE_MODE=local_demo (/tmp, solo demostración académica)
+# - Correo electrónico: Gmail API por HTTPS (OAuth 2.0)
+# NO colocar secretos reales en este archivo: configurar en Render Environment.
+# =============================================================================
+
+databases:
+  - name: sigd-renato-db
+    plan: free
+    databaseName: sigd_renato
+    user: sigd_renato_user
+
+services:
+  - type: keyvalue
+    name: sigd-renato-redis
+    plan: free
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+
+  - type: web
+    name: sigd-renato
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: VITE_AUTOSTART
+        value: "false"
+      - key: SERVE_FRONTEND_STATIC
+        value: "true"
+      - key: MIGRATE_ON_BOOT
+        value: "true"
+      - key: MIGRATE_ALLOW_MANAGED_DB
+        value: "true"
+      - key: DATABASE_SSL
+        value: "true"
+      - key: PG_POOL_MAX
+        value: "10"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: sigd-renato-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: sigd-renato-redis
+          property: connectionString
+
+      # Seguridad JWT y sesiones (Render genera secretos criptográficos aleatorios)
+      - key: AUTH_JWT_SECRET
+        generateValue: true
+      - key: JWT_SECRET
+        generateValue: true
+      - key: REFIRMA_WEBHOOK_SECRET
+        generateValue: true
+      - key: SESSION_SECRET
+        generateValue: true
+
+      # Almacenamiento temporal interno (SOLO DEMOSTRACIÓN ACADÉMICA — efímero en /tmp)
+      - key: STORAGE_MODE
+        value: local_demo
+      - key: S3_REGION
+        value: us-east-1
+      - key: S3_BUCKET
+        value: sigd-expedientes
+      - key: S3_ACCESS_KEY
+        generateValue: true
+      - key: S3_SECRET_KEY
+        generateValue: true
+      - key: S3_FORCE_PATH_STYLE
+        value: "true"
+      - key: S3_PRESIGN_EXPIRATION_SEGUNDOS
+        value: "900"
+
+      # Dominio público HTTPS (opcional al crear: Render inyecta RENDER_EXTERNAL_URL automáticamente;
+      # recomendable fijar con https://<tu-servicio>.onrender.com tras el primer deploy)
+      - key: SIGD_PUBLIC_BASE_URL
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: HOST_PUBLICO
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: REFIRMA_HOSTS_PERMITIDOS
+        sync: false
+      - key: REFIRMA_EXIGIR_HTTPS
+        value: "true"
+
+      # Correo electrónico por HTTPS (Gmail API OAuth 2.0 — sin SMTP en Render gratuito)
+      - key: EMAIL_PROVIDER
+        value: gmail_api
+      - key: EMAIL_FROM_NAME
+        value: "SIGD RENATO - IESTP Suiza"
+      - key: EMAIL_TEST_ONLY
+        value: "false"
+      - key: GMAIL_USER
+        sync: false
+      - key: GMAIL_CLIENT_ID
+        sync: false
+      - key: GMAIL_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_REFRESH_TOKEN
+        sync: false
+
+      # Bootstrap estructural siempre activo; seeds operativos e historiales sintéticos desactivados
+      - key: SIGD_ENTORNO_OFICIAL
+        value: "false"
+      - key: SEED_DEMO_ON_BOOT
+        value: "false"
+      - key: SIGD_DEMO_HISTORIAL_AUTO
+        value: "false"
+      - key: SIGD_DEMO_MULTI_DNIE_ENABLED
+        value: "true"
+      - key: SIGD_DEMO_SINGLE_DNIE_ENABLED
+        sync: false
+      - key: DEMO_SEED_PASSWORD
+        sync: false
+      - key: DEMO_CITIZEN_REAL_EMAIL
+        sync: false
+      - key: DEMO_SIGNER_DNI
+        sync: false
+      - key: DEMO_SIGNER_EMAIL
+        sync: false

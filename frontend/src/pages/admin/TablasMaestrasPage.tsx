@@ -87,7 +87,7 @@ export default function TablasMaestrasPage() {
               onClick={() => cambiarTipo(tipo)}
               className={`rounded-lg px-4 py-2 text-sm font-semibold transition cursor-pointer ${
                 tipoActivo === tipo
-                  ? "bg-blue-700 text-white shadow-sm"
+                  ? "bg-[#004D9E] text-white shadow-sm"
                   : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
               }`}
             >
@@ -161,7 +161,7 @@ export default function TablasMaestrasPage() {
                           setErrorPublicar("");
                           setModalPublicar(true);
                         }}
-                        className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 transition cursor-pointer"
+                        className="rounded-lg bg-[#004D9E] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#003B7A] transition cursor-pointer"
                       >
                         Publicar Versión Oficial
                       </button>
@@ -172,22 +172,22 @@ export default function TablasMaestrasPage() {
 
               {/* Tarjeta de Certificación y Auditoría de los 197 Expedientes */}
               {auditoriaTupa && (
-                <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs space-y-1.5">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-emerald-950 flex items-center gap-1.5">
-                      <svg className="w-4 h-4 text-emerald-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <span className="font-bold text-slate-900 flex items-center gap-1.5">
+                      <svg className="w-4 h-4 text-[#004D9E]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                       </svg>
                       Auditoría de Integridad: {auditoriaTupa.estadoIntegridad}
                     </span>
-                    <span className="rounded bg-emerald-100 px-2 py-0.5 font-bold text-emerald-800 text-[11px]">
+                    <span className="rounded bg-slate-200 px-2 py-0.5 font-semibold text-slate-800 text-[11px]">
                       0 reasignaciones arbitrarias • 0 costos alterados
                     </span>
                   </div>
-                  <p className="text-emerald-900 text-[11px] leading-relaxed">
+                  <p className="text-slate-700 text-[11px] leading-relaxed">
                     {auditoriaTupa.detalle}
                   </p>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-[11px] text-emerald-900">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-[11px] text-slate-800">
                     <div>Doc: <strong>{auditoriaTupa.totalExpedientesDoc}</strong> expedientes</div>
                     <div>TUPA 2026: <strong>{auditoriaTupa.expedientesTupaVigente2026}</strong></div>
                     <div>Históricos: <strong>{auditoriaTupa.expedientesAuditoriaHistoricaPre2026}</strong></div>
@@ -204,7 +204,7 @@ export default function TablasMaestrasPage() {
                     onClick={() => setFiltroValidacion("TODOS")}
                     className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                       filtroValidacion === "TODOS"
-                        ? "bg-slate-900 text-white"
+                        ? "bg-[#004D9E] text-white"
                         : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                     }`}
                   >
@@ -215,8 +215,8 @@ export default function TablasMaestrasPage() {
                     onClick={() => setFiltroValidacion("VALIDADOS")}
                     className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                       filtroValidacion === "VALIDADOS"
-                        ? "bg-emerald-700 text-white"
-                        : "border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                        ? "bg-[#004D9E] text-white"
+                        : "border border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
                     }`}
                   >
                     Validados oficial (36)
@@ -226,8 +226,8 @@ export default function TablasMaestrasPage() {
                     onClick={() => setFiltroValidacion("PENDIENTES")}
                     className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                       filtroValidacion === "PENDIENTES"
-                        ? "bg-amber-700 text-white"
-                        : "border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                        ? "bg-[#004D9E] text-white"
+                        : "border border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
                     }`}
                   >
                     Pendientes de validación institucional (36)
@@ -276,7 +276,7 @@ export default function TablasMaestrasPage() {
                     {tramitesTupa.map((t) => (
                       <tr key={t.codigoInterno} className="hover:bg-slate-50/80 transition">
                         <td className="px-4 py-3 font-mono font-bold text-blue-900 whitespace-nowrap">
-                          {t.numeroVisible} — {t.codigoVisible}
+                          {t.codigoInterno} <span className="text-[10px] font-normal text-slate-500">(Ítem {t.numeroVisible})</span>
                         </td>
                         <td className="px-4 py-3 font-medium text-slate-900 max-w-xs">
                           <p className="truncate font-semibold">{t.nombre}</p>
@@ -334,7 +334,7 @@ export default function TablasMaestrasPage() {
                   <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
                     <div>
                       <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 font-mono">
-                        {tramiteModalDetalle.numeroVisible} — {tramiteModalDetalle.codigoVisible}
+                        {tramiteModalDetalle.codigoInterno} · Ítem TUPA {tramiteModalDetalle.numeroVisible}
                       </span>
                       <h3 id="modal-tramite-title" className="text-base font-bold text-slate-900">
                         {tramiteModalDetalle.nombre}
@@ -702,7 +702,7 @@ export default function TablasMaestrasPage() {
                       </button>
                       <button
                         type="submit"
-                        className="rounded-lg bg-emerald-700 px-4 py-2 font-bold text-white hover:bg-emerald-800 cursor-pointer"
+                        className="rounded-lg bg-[#004D9E] px-4 py-2 font-bold text-white hover:bg-[#003B7A] cursor-pointer"
                       >
                         Confirmar y Publicar
                       </button>
@@ -734,7 +734,7 @@ export default function TablasMaestrasPage() {
                 <button
                   type="button"
                   onClick={() => setMostrarFormulario((actual) => !actual)}
-                  className="rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
+                  className="rounded-lg bg-[#004D9E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#003B7A] cursor-pointer"
                 >
                   + Nuevo registro
                 </button>
@@ -824,8 +824,8 @@ export default function TablasMaestrasPage() {
                           <span
                             className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
                               registro.estado === "Activo"
-                                ? "bg-emerald-100 text-emerald-700"
-                                : "bg-slate-200 text-slate-700"
+                                ? "border border-slate-300 bg-slate-100 text-slate-800"
+                                : "bg-slate-200 text-slate-600"
                             }`}
                           >
                             {registro.estado}

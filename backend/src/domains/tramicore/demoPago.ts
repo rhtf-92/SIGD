@@ -102,6 +102,20 @@ async function _consultarEstadoEnTesoreria(
 
   // Sin orden de pago activa (tramite gratuito según columna o sin orden emitida)
   if (!row?.tiene_orden) {
+    const habCheck = await conexion.query<{ requiere_pago: boolean; estado_pago: string; habilitado: boolean }>(
+      `SELECT requiere_pago, estado_pago, habilitado FROM sigd_tra.expediente_habilitacion WHERE expediente_id = $1::uuid LIMIT 1`,
+      [expedienteId]
+    ).catch(() => ({ rows: [] }));
+    if (habCheck.rows[0]?.requiere_pago && habCheck.rows[0]?.estado_pago !== 'PAGADO' && habCheck.rows[0]?.estado_pago !== 'VERIFICADO') {
+      return {
+        tieneOrden: true,
+        estado: 'PENDIENTE',
+        importe: 0,
+        importePagado: 0,
+        permiteDerivacion: false,
+        mensajeBloqueo: 'Expediente con trámite sujeto a pago: el pago NO ha sido verificado en Tesorería. Mesa de Partes no puede derivar expedientes pendientes de pago.',
+      };
+    }
     // Verificar si hay orden con importe 0 (EXONERADO)
     const importe = parseFloat(row?.importe ?? '0');
     if (importe === 0 && row?.importe !== null && row?.importe !== undefined) {

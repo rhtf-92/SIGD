@@ -2,13 +2,14 @@ import { memo, useCallback, useEffect, useMemo, useState, type FormEvent } from 
 import { apiClient } from "../../api/client";
 import { extraerInvalidParams } from "../../services/adminUsuariosService";
 import { resolverModulo, resolverDescripcion, type RolInstitucional, type PermisoInstitucional } from "../../hooks/useRbacConfig";
-import type { CrearUsuarioDTO, OpcionDirectorio, TipoDocumentoDirectorio } from "../../types/usuarioAdmin";
+import type { CrearUsuarioDTO, OpcionDirectorio, ProgramaDirectorio, TipoDocumentoDirectorio } from "../../types/usuarioAdmin";
 
 interface Props {
   areas: OpcionDirectorio[];
   cargos: OpcionDirectorio[];
   roles?: OpcionDirectorio[];
   tiposDocumento: TipoDocumentoDirectorio[];
+  programas?: ProgramaDirectorio[];
   pending: boolean;
   onClose: () => void;
   onSave: (datos: CrearUsuarioDTO, rolesSeleccionados?: string[]) => Promise<unknown>;
@@ -22,6 +23,27 @@ const labelBase = "block text-xs font-bold uppercase tracking-wider text-slate-7
 const helperBase = "mt-1.5 text-xs text-slate-500";
 const errorBase = "mt-1.5 text-xs font-medium text-red-600";
 
+type TipoVinculoFormulario =
+  | "ADMINISTRATIVO"
+  | "DOCENTE_NOMBRADO"
+  | "DOCENTE_CONTRATADO"
+  | "DIRECTIVO"
+  | "ESTUDIANTE"
+  | "EGRESADO"
+  | "TITULADO";
+
+const OPCIONES_VINCULO_CREACION: ReadonlyArray<{ value: TipoVinculoFormulario; label: string }> = [
+  { value: "ADMINISTRATIVO", label: "Administrativo" },
+  { value: "DOCENTE_NOMBRADO", label: "Docente nombrado" },
+  { value: "DOCENTE_CONTRATADO", label: "Docente contratado" },
+  { value: "DIRECTIVO", label: "Directivo" },
+  { value: "ESTUDIANTE", label: "Estudiante activo" },
+  { value: "EGRESADO", label: "Egresado" },
+  { value: "TITULADO", label: "Titulado" },
+];
+
+const CICLOS_ACADEMICOS = ["I", "II", "III", "IV", "V", "VI"] as const;
+
 const initialForm = {
   tipoDocumentoId: "",
   numeroDocumento: "",
@@ -29,10 +51,16 @@ const initialForm = {
   apellidoPaterno: "",
   apellidoMaterno: "",
   telefono: "",
+  direccion: "",
   correo: "",
   username: "",
   passwordInicial: "",
   confirmarPassword: "",
+  tipoVinculoInstitucional: "ADMINISTRATIVO" as TipoVinculoFormulario,
+  programaCodigo: "",
+  codigoMatricula: "",
+  cicloAcademico: "",
+  estadoCuenta: "ACTIVO" as "ACTIVO" | "INACTIVO",
   areaId: "",
   cargoId: "",
 };
@@ -284,6 +312,7 @@ export default function CrearUsuarioModal({
   cargos,
   roles: rolesProps = [],
   tiposDocumento,
+  programas: programasProps = [],
   pending,
   onClose,
   onSave,
@@ -302,10 +331,46 @@ export default function CrearUsuarioModal({
   );
 
   const [form, setForm] = useState(initialForm);
+  const [programasCatalogo, setProgramasCatalogo] = useState<ProgramaDirectorio[]>(programasProps);
   const [errorGeneral, setErrorGeneral] = useState("");
   const [invalidos, setInvalidos] = useState<Record<string, string>>({});
   const [mostrarPassword, setMostrarPassword] = useState(false);
   const [mostrarConfirmarPassword, setMostrarConfirmarPassword] = useState(false);
+
+  const esPerfilNoLaboral =
+    form.tipoVinculoInstitucional === "ESTUDIANTE" ||
+    form.tipoVinculoInstitucional === "EGRESADO" ||
+    form.tipoVinculoInstitucional === "TITULADO";
+  const esEstudianteActivo = form.tipoVinculoInstitucional === "ESTUDIANTE";
+
+  useEffect(() => {
+    if (programasProps.length > 0) {
+      setProgramasCatalogo(programasProps);
+      return;
+    }
+    if (!esPerfilNoLaboral) return;
+    let cancelado = false;
+    Promise.resolve(
+      apiClient.get<Array<{ programaId: string; codigoOficial?: string; codigo: string; nombre: string }>>(
+        "/api/v1/tramites/programas-estudio",
+      ),
+    )
+      .then((res) => {
+        if (!cancelado && Array.isArray(res?.data) && res.data.length > 0) {
+          setProgramasCatalogo(
+            res.data.map((p) => ({
+              id: p.programaId,
+              codigo: p.codigoOficial || p.codigo,
+              nombre: p.nombre,
+            })),
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelado = true;
+    };
+  }, [programasProps, esPerfilNoLaboral]);
 
   // Estado de roles y permisos institucionales inicializado con rolesProps o rolesCatalogo
   const [rolesRbac, setRolesRbac] = useState<RolInstitucional[]>(() => {
@@ -332,16 +397,11 @@ export default function CrearUsuarioModal({
 
   const valorTipo = form.tipoDocumentoId || defaultTipo;
 
-  // Carga del catálogo completo de roles y permisos desde la API únicamente si no vienen provistos
+  // Carga del catálogo completo de roles y permisos desde la API para incluir roles personalizados vigentes
   useEffect(() => {
     if (rolesCatalogo && permisosCatalogo) {
       setRolesRbac(rolesCatalogo);
       setPermisosRbac(permisosCatalogo);
-      return;
-    }
-
-    // Si ya disponemos de roles por props o inicialización, no realizamos llamada de red adicional
-    if (rolesRbac.length > 0) {
       return;
     }
 
@@ -362,7 +422,7 @@ export default function CrearUsuarioModal({
     return () => {
       cancelado = true;
     };
-  }, [rolesCatalogo, permisosCatalogo, rolesRbac.length]);
+  }, [rolesCatalogo, permisosCatalogo]);
 
   function updateField(campo: keyof typeof initialForm, valor: string) {
     setForm(prev => ({ ...prev, [campo]: valor }));
@@ -435,20 +495,30 @@ export default function CrearUsuarioModal({
       return;
     }
 
-    if (!form.areaId) {
-      setInvalidos(prev => ({
-        ...prev,
-        areaId: "Seleccione el área o unidad orgánica de desempeño.",
-      }));
-      return;
-    }
+    if (esPerfilNoLaboral) {
+      if (esEstudianteActivo && !form.programaCodigo) {
+        setInvalidos(prev => ({
+          ...prev,
+          programaCodigo: "Seleccione el programa de estudios oficial del estudiante.",
+        }));
+        return;
+      }
+    } else {
+      if (!form.areaId) {
+        setInvalidos(prev => ({
+          ...prev,
+          areaId: "Seleccione el área o unidad orgánica de desempeño.",
+        }));
+        return;
+      }
 
-    if (!form.cargoId) {
-      setInvalidos(prev => ({
-        ...prev,
-        cargoId: "Seleccione el cargo institucional asignado.",
-      }));
-      return;
+      if (!form.cargoId) {
+        setInvalidos(prev => ({
+          ...prev,
+          cargoId: "Seleccione el cargo institucional asignado.",
+        }));
+        return;
+      }
     }
 
     if (!form.username.trim() || form.username.trim().length < 4) {
@@ -476,22 +546,49 @@ export default function CrearUsuarioModal({
     }
 
     try {
-      await onSave(
-        {
-          tipoDocumentoId: idTipoDoc,
-          numeroDocumento: form.numeroDocumento.trim(),
-          nombres: form.nombres.trim(),
-          apellidoPaterno: form.apellidoPaterno.trim(),
-          apellidoMaterno: form.apellidoMaterno.trim() || undefined,
-          telefono: form.telefono.trim() || undefined,
-          correo: correoLimpio,
-          username: form.username.trim(),
-          passwordInicial: form.passwordInicial,
-          areaId: form.areaId,
-          cargoId: form.cargoId,
-        },
-        rolesSeleccionados,
-      );
+      if (esPerfilNoLaboral) {
+        await onSave(
+          {
+            tipoDocumentoId: idTipoDoc,
+            numeroDocumento: form.numeroDocumento.trim(),
+            nombres: form.nombres.trim(),
+            apellidoPaterno: form.apellidoPaterno.trim(),
+            apellidoMaterno: form.apellidoMaterno.trim() || undefined,
+            telefono: form.telefono.trim() || undefined,
+            direccion: form.direccion.trim() || undefined,
+            correo: correoLimpio,
+            username: form.username.trim(),
+            passwordInicial: form.passwordInicial,
+            tipoVinculoInstitucional: form.tipoVinculoInstitucional,
+            programaCodigo: form.programaCodigo || undefined,
+            codigoMatricula: form.codigoMatricula.trim() || undefined,
+            cicloAcademico: form.cicloAcademico || undefined,
+            estado: form.estadoCuenta,
+          },
+          [],
+        );
+      } else {
+        await onSave(
+          {
+            tipoDocumentoId: idTipoDoc,
+            numeroDocumento: form.numeroDocumento.trim(),
+            nombres: form.nombres.trim(),
+            apellidoPaterno: form.apellidoPaterno.trim(),
+            apellidoMaterno: form.apellidoMaterno.trim() || undefined,
+            telefono: form.telefono.trim() || undefined,
+            ...(form.direccion.trim() ? { direccion: form.direccion.trim() } : {}),
+            ...(form.tipoVinculoInstitucional !== "ADMINISTRATIVO"
+              ? { tipoVinculoInstitucional: form.tipoVinculoInstitucional }
+              : {}),
+            correo: correoLimpio,
+            username: form.username.trim(),
+            passwordInicial: form.passwordInicial,
+            areaId: form.areaId,
+            cargoId: form.cargoId,
+          },
+          rolesSeleccionados,
+        );
+      }
     } catch (cause) {
       const erroresCampos: Record<string, string> = {};
       const params = extraerInvalidParams(cause);
@@ -550,7 +647,7 @@ export default function CrearUsuarioModal({
                 CONFIGURACIÓN DE ACCESO INSTITUCIONAL
               </p>
               <p className="mt-0.5">
-                Selecciona los roles que tendrá el trabajador. La cuenta se registrará inicialmente como <strong>INACTIVA</strong>. Después de verificar sus asignaciones, un administrador autorizado podrá habilitar su acceso al SIGD.
+                Selecciona los roles que tendrá el trabajador. La cuenta se registrará inicialmente como <strong>ACTIVA</strong> si seleccionas al menos un rol institucional, o como <strong>INACTIVA</strong> si se registra sin roles (después de verificar sus asignaciones, un administrador autorizado podrá habilitar su acceso al SIGD).
               </p>
             </div>
           </div>
@@ -721,6 +818,24 @@ export default function CrearUsuarioModal({
                   </p>
                 )}
               </div>
+
+              {esPerfilNoLaboral && (
+                <div className="sm:col-span-2">
+                  <label htmlFor="crear-direccion" className={labelBase}>
+                    Dirección domiciliaria (opcional)
+                  </label>
+                  <input
+                    id="crear-direccion"
+                    aria-label="Dirección domiciliaria"
+                    disabled={pending}
+                    maxLength={255}
+                    className={inputBase}
+                    value={form.direccion}
+                    onChange={e => updateField("direccion", e.target.value)}
+                    placeholder="Ej. Av. Túpac Amaru Km 4.5, Manantay, Pucallpa"
+                  />
+                </div>
+              )}
             </div>
           </fieldset>
 
@@ -735,79 +850,211 @@ export default function CrearUsuarioModal({
               </legend>
             </div>
             <p className="text-xs text-slate-500 mb-5 ml-8.5">
-              Área o dependencia orgánica de desempeño y cargo laboral asignado.
+              {esPerfilNoLaboral
+                ? "Vínculo académico institucional y programa de estudios oficial (no requiere cargo laboral ni unidad administrativa)."
+                : "Tipo de vínculo institucional, área o dependencia orgánica de desempeño y cargo laboral asignado."}
             </p>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor="crear-area" className={labelBase}>
-                  Unidad orgánica <span aria-hidden="true" className="text-red-500">*</span>
+              <div className="sm:col-span-2">
+                <label htmlFor="crear-tipo-vinculo" className={labelBase}>
+                  Tipo de vínculo institucional <span aria-hidden="true" className="text-red-500">*</span>
                 </label>
                 <select
-                  id="crear-area"
-                  aria-label="Unidad orgánica"
-                  required
+                  id="crear-tipo-vinculo"
+                  aria-label="Tipo de vínculo institucional"
                   disabled={pending}
-                  className={`${inputBase} ${invalidos.areaId ? "border-red-500 ring-2 ring-red-100" : ""}`}
-                  value={form.areaId}
-                  onChange={e => updateField("areaId", e.target.value)}
+                  className={inputBase}
+                  value={form.tipoVinculoInstitucional}
+                  onChange={e => {
+                    const nuevoTipo = e.target.value as TipoVinculoFormulario;
+                    updateField("tipoVinculoInstitucional", nuevoTipo);
+                    if (nuevoTipo === "ESTUDIANTE" || nuevoTipo === "EGRESADO" || nuevoTipo === "TITULADO") {
+                      setRolesSeleccionados([]);
+                    }
+                  }}
                 >
-                  <option value="">Seleccione una unidad orgánica</option>
-                  {areas.map(a => (
-                    <option key={a.id} value={a.id}>
-                      {a.nombre}
+                  {OPCIONES_VINCULO_CREACION.map(op => (
+                    <option key={op.value} value={op.value}>
+                      {op.label}
                     </option>
                   ))}
                 </select>
-                {invalidos.areaId ? (
-                  <p className={errorBase}>{invalidos.areaId}</p>
-                ) : (
-                  <p className={helperBase}>Dependencia orgánica donde labora el trabajador.</p>
-                )}
+                <p className={helperBase}>
+                  Reutiliza los tipos de vínculo registrados en el modelo institucional del SIGD.
+                </p>
               </div>
 
-              <div>
-                <label htmlFor="crear-cargo" className={labelBase}>
-                  Cargo institucional <span aria-hidden="true" className="text-red-500">*</span>
-                </label>
-                <select
-                  id="crear-cargo"
-                  aria-label="Cargo"
-                  required
-                  disabled={pending}
-                  className={`${inputBase} ${invalidos.cargoId ? "border-red-500 ring-2 ring-red-100" : ""}`}
-                  value={form.cargoId}
-                  onChange={e => updateField("cargoId", e.target.value)}
-                >
-                  <option value="">Seleccione un cargo institucional</option>
-                  {cargos.map(c => (
-                    <option key={c.id} value={c.id}>
-                      {c.nombre}
-                    </option>
-                  ))}
-                </select>
-                {invalidos.cargoId ? (
-                  <p className={errorBase}>{invalidos.cargoId}</p>
-                ) : (
-                  <p className={helperBase}>Función laboral en el instituto (no otorga privilegios RBAC).</p>
-                )}
-              </div>
+              {esPerfilNoLaboral ? (
+                <>
+                  <div className="sm:col-span-2">
+                    <label htmlFor="crear-programa" className={labelBase}>
+                      Programa de estudios {esEstudianteActivo && <span aria-hidden="true" className="text-red-500">*</span>}
+                    </label>
+                    <select
+                      id="crear-programa"
+                      aria-label="Programa de estudios"
+                      required={esEstudianteActivo}
+                      disabled={pending}
+                      className={`${inputBase} ${invalidos.programaCodigo ? "border-red-500 ring-2 ring-red-100" : ""}`}
+                      value={form.programaCodigo}
+                      onChange={e => updateField("programaCodigo", e.target.value)}
+                    >
+                      <option value="">Seleccione un programa de estudios oficial</option>
+                      {programasCatalogo.map(p => (
+                        <option key={p.id} value={p.codigo}>
+                          {p.codigo === "GAD" ? "ADE" : p.codigo} — {p.nombre}
+                        </option>
+                      ))}
+                    </select>
+                    {invalidos.programaCodigo ? (
+                      <p className={errorBase}>{invalidos.programaCodigo}</p>
+                    ) : (
+                      <p className={helperBase}>Catálogo oficial de los 11 programas de estudio en PostgreSQL.</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label htmlFor="crear-codigo-matricula" className={labelBase}>
+                      Código de matrícula
+                    </label>
+                    <input
+                      id="crear-codigo-matricula"
+                      aria-label="Código de matrícula"
+                      disabled={pending}
+                      maxLength={40}
+                      className={inputBase}
+                      value={form.codigoMatricula}
+                      onChange={e => updateField("codigoMatricula", e.target.value)}
+                      placeholder="Ej. 2026-DSI-0145"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="crear-ciclo-academico" className={labelBase}>
+                      Ciclo académico
+                    </label>
+                    <select
+                      id="crear-ciclo-academico"
+                      aria-label="Ciclo académico"
+                      disabled={pending}
+                      className={inputBase}
+                      value={form.cicloAcademico}
+                      onChange={e => updateField("cicloAcademico", e.target.value)}
+                    >
+                      <option value="">Seleccione ciclo (opcional)</option>
+                      {CICLOS_ACADEMICOS.map(ciclo => (
+                        <option key={ciclo} value={ciclo}>
+                          Ciclo {ciclo}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <label htmlFor="crear-area" className={labelBase}>
+                      Unidad orgánica <span aria-hidden="true" className="text-red-500">*</span>
+                    </label>
+                    <select
+                      id="crear-area"
+                      aria-label="Unidad orgánica"
+                      required
+                      disabled={pending}
+                      className={`${inputBase} ${invalidos.areaId ? "border-red-500 ring-2 ring-red-100" : ""}`}
+                      value={form.areaId}
+                      onChange={e => updateField("areaId", e.target.value)}
+                    >
+                      <option value="">Seleccione una unidad orgánica</option>
+                      {areas.map(a => (
+                        <option key={a.id} value={a.id}>
+                          {a.nombre}
+                        </option>
+                      ))}
+                    </select>
+                    {invalidos.areaId ? (
+                      <p className={errorBase}>{invalidos.areaId}</p>
+                    ) : (
+                      <p className={helperBase}>Dependencia orgánica donde labora el trabajador.</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label htmlFor="crear-cargo" className={labelBase}>
+                      Cargo institucional <span aria-hidden="true" className="text-red-500">*</span>
+                    </label>
+                    <select
+                      id="crear-cargo"
+                      aria-label="Cargo"
+                      required
+                      disabled={pending}
+                      className={`${inputBase} ${invalidos.cargoId ? "border-red-500 ring-2 ring-red-100" : ""}`}
+                      value={form.cargoId}
+                      onChange={e => updateField("cargoId", e.target.value)}
+                    >
+                      <option value="">Seleccione un cargo institucional</option>
+                      {cargos.map(c => (
+                        <option key={c.id} value={c.id}>
+                          {c.nombre}
+                        </option>
+                      ))}
+                    </select>
+                    {invalidos.cargoId ? (
+                      <p className={errorBase}>{invalidos.cargoId}</p>
+                    ) : (
+                      <p className={helperBase}>Función laboral en el instituto (no otorga privilegios RBAC).</p>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           </fieldset>
 
           {/* =========================================================
               SECCIÓN 3: ASIGNACIÓN DE ROLES Y PERMISOS (MEMOIZADA)
               ========================================================= */}
-          <SeccionRolesPermisos
-            rolesRbac={rolesRbac}
-            permisosRbac={permisosRbac}
-            rolesSeleccionados={rolesSeleccionados}
-            rolASeleccionar={rolASeleccionar}
-            pending={pending}
-            onSelectRolASeleccionar={setRolASeleccionar}
-            onAgregarRol={agregarRol}
-            onRetirarRol={retirarRol}
-          />
+          {esPerfilNoLaboral ? (
+            <fieldset className="rounded-2xl border border-sky-200 bg-sky-50/40 p-5 shadow-xs sm:p-6">
+              <div className="flex items-center gap-2.5 mb-1">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-600 text-white text-xs font-bold">3</span>
+                <legend className="text-base font-bold tracking-tight text-slate-900">
+                  SECCIÓN 3. ROL Y ALCANCE DEL PERFIL ACADÉMICO
+                </legend>
+              </div>
+              <p className="text-xs text-slate-600 mt-2 leading-relaxed">
+                Rol asignado automáticamente: <strong>{esEstudianteActivo ? "ESTUDIANTE" : "CIUDADANO"}</strong>.
+                Habilita acceso exclusivo a su contexto personal (Nuevo Trámite con FUT autocompletado, Mis Expedientes, consulta de pagos y descargas propias). La Casilla Electrónica Institucional se habilita según validación formal del vínculo institucional. No otorga permisos administrativos ni acceso a expedientes de terceros.
+              </p>
+              <div className="mt-4 max-w-xs">
+                <label htmlFor="crear-estado-cuenta" className={labelBase}>
+                  Estado de la cuenta
+                </label>
+                <select
+                  id="crear-estado-cuenta"
+                  aria-label="Estado de la cuenta"
+                  disabled={pending}
+                  className={inputBase}
+                  value={form.estadoCuenta}
+                  onChange={e => updateField("estadoCuenta", e.target.value)}
+                >
+                  <option value="ACTIVO">ACTIVO (habilitado para iniciar sesión)</option>
+                  <option value="INACTIVO">INACTIVO (pendiente de activación posterior)</option>
+                </select>
+              </div>
+            </fieldset>
+          ) : (
+            <SeccionRolesPermisos
+              rolesRbac={rolesRbac}
+              permisosRbac={permisosRbac}
+              rolesSeleccionados={rolesSeleccionados}
+              rolASeleccionar={rolASeleccionar}
+              pending={pending}
+              onSelectRolASeleccionar={setRolASeleccionar}
+              onAgregarRol={agregarRol}
+              onRetirarRol={retirarRol}
+            />
+          )}
 
           {/* =========================================================
               SECCIÓN 4: CREDENCIALES DEFINITIVAS DE ACCESO
@@ -958,8 +1205,7 @@ export default function CrearUsuarioModal({
               disabled={
                 pending ||
                 !tiposFiltrados.length ||
-                !areas.length ||
-                !cargos.length
+                (!esPerfilNoLaboral && (!areas.length || !cargos.length))
               }
               className="inline-flex items-center justify-center rounded-lg bg-blue-700 px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-blue-800 disabled:opacity-50"
             >
@@ -978,12 +1224,14 @@ export default function CrearUsuarioModal({
                       d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
                     ></path>
                   </svg>
-                  Registrando trabajador y asignando roles…
+                  {esPerfilNoLaboral ? "Registrando cuenta académica…" : "Registrando trabajador y asignando roles…"}
                 </>
               ) : (
-                rolesSeleccionados.length > 0
-                  ? `Registrar trabajador y asignar ${rolesSeleccionados.length} rol(es)`
-                  : "Registrar trabajador y crear cuenta"
+                esPerfilNoLaboral
+                  ? (esEstudianteActivo ? "Registrar estudiante y crear cuenta" : "Registrar usuario académico")
+                  : rolesSeleccionados.length > 0
+                    ? `Registrar trabajador y asignar ${rolesSeleccionados.length} rol(es)`
+                    : "Registrar trabajador y crear cuenta"
               )}
             </button>
           </div>

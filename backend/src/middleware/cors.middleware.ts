@@ -7,16 +7,32 @@ const ORIGENES_DEFAULT = [
 
 const METODOS_PERMITIDOS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD';
 const CABECERAS_PERMITIDAS =
-  'Authorization, Content-Type, X-Correlation-ID, x-correlation-id, X-Usuario-ID, x-usuario-id, Accept, X-SIGD-Public-Session, X-SIGD-File-Name, X-SIGD-Tupa';
+  'Authorization, Content-Type, X-Correlation-ID, x-correlation-id, X-Usuario-ID, x-usuario-id, Accept, X-SIGD-Public-Session, X-SIGD-File-Name, X-SIGD-Tupa, X-SIGD-Public-Tracking-Token, x-sigd-public-tracking-token, X-SIGD-Tracking-Token, x-sigd-tracking-token';
 const CABECERAS_EXPUESTAS = 'X-Correlation-ID, x-correlation-id, Date';
 
 function parsearOrigenesPermitidos(): string[] {
-  const origenesEnv = process.env.CORS_ORIGIN;
-  if (!origenesEnv) return ORIGENES_DEFAULT;
+  const origenesEnv = process.env.CORS_ORIGIN ?? '';
   const configurados = origenesEnv
     .split(',')
     .map((o) => o.trim())
     .filter((o) => o.length > 0);
+
+  for (const candidata of [
+    process.env.RENDER_EXTERNAL_URL,
+    process.env.SIGD_PUBLIC_BASE_URL,
+    process.env.FRONTEND_URL,
+    process.env.HOST_PUBLICO,
+  ]) {
+    if (candidata && candidata.trim().length > 0) {
+      try {
+        configurados.push(new URL(candidata.trim()).origin);
+      } catch {
+        // Ignorar valores que no sean URL válidas
+      }
+    }
+  }
+
+  if (configurados.length === 0) return ORIGENES_DEFAULT;
   return Array.from(new Set([...ORIGENES_DEFAULT, ...configurados]));
 }
 

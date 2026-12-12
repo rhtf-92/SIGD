@@ -138,13 +138,19 @@ describe('Auditoría Integral de Migración 17 e Integridad de Usuarios (SIGD B_
 
     it('7. La ruta DELETE /api/v1/admin/usuarios/:id responde 405 METHOD_NOT_ALLOWED prohibiendo la eliminación física', async () => {
       const router = crearUsuariosAdminRouter({} as Pool) as any;
-      // Inspeccionar las capas del router para ubicar el handler DELETE
+      // Inspeccionar las capas del router para ubicar la ruta DELETE y verificar guarda previo + handler 405
       const deleteLayer = router.stack.find(
         (s: any) => s.route && s.route.path === '/:id' && s.route.methods.delete
       );
       expect(deleteLayer).toBeDefined();
+      expect(deleteLayer.route.stack.length).toBeGreaterThanOrEqual(2);
 
-      const handler = deleteLayer.route.stack[0].handle;
+      const authMiddleware = deleteLayer.route.stack[0].handle;
+      await expect(
+        authMiddleware({ params: { id: USER_ID }, get: () => undefined }, {}, () => {})
+      ).rejects.toMatchObject({ status: 401 });
+
+      const handler = deleteLayer.route.stack[deleteLayer.route.stack.length - 1].handle;
       const req = { params: { id: USER_ID } };
       const res = {};
       expect(() => handler(req, res, () => {})).toThrowError(

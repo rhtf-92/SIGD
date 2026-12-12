@@ -1,42 +1,36 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../api/client";
 import type { ExpedienteDetalleRutaDoc } from "../../types/expediente";
+import type { DocumentoDigitalizadoCertificado } from "./CertificadoEstudiosPanel";
 
-interface ModuloInglesAcreditado {
-  modulo: string;
-  periodo: string;
-  horas: number;
-  nota: number;
+interface CertificadoInglesDTO {
+  certificadoId: string;
+  expedienteId: string;
+  modalidadDocumento: "FISICO_DIGITALIZADO" | "ELECTRONICO_PADES_HISTORICO";
+  numeroBorrador: string;
+  numeroCertificado: string | null;
+  referenciaCertificadoFisico?: string | null;
+  fechaEmisionFisica?: string | null;
+  titularNombre: string;
+  titularDocumento: string;
+  programaOCentro: string;
+  asunto: string;
   estado: string;
-}
-
-interface RegistroEstudiosIngles {
-  registroEstudioId: string;
-  tipoDocumentoIdentidad: string;
-  numeroDocumentoIdentidad: string;
-  apellidosNombres: string;
-  codigoMatricula: string | null;
-  programaEstudios: string;
-  modalidadEstudio: string;
-  nivelAlcanzado: string;
-  ciclosModulosAprobados: ModuloInglesAcreditado[];
-  horasAcademicasTotales: number;
-  creditosTotales: number | null;
-  promedioFinal: number;
-  notaMinimaAprobatoria: number;
-  fechaInicio: string;
-  fechaTermino: string | null;
-  culminado: boolean;
-  aprobado: boolean;
-  numeroActaFinal: string | null;
-  estadoAcademico: "CULMINADO_APROBADO" | "INCOMPLETO" | "DESAPROBADO" | "ANULADO";
-  observaciones: string | null;
+  documentoAdjuntoId: string | null;
+  fechaProyeccion: string;
+  hashPades: string | null;
+  cvd: string | null;
+  revisadoPorNombre?: string | null;
+  revisadoEn?: string | null;
+  entregadoPorNombre?: string | null;
+  entregadoEn?: string | null;
+  archivoDigitalizado?: DocumentoDigitalizadoCertificado | null;
 }
 
 interface EstadoCertificadoInglesResponse {
   esCertificadoIngles: boolean;
+  modalidadDocumento?: "FISICO_DIGITALIZADO" | "ELECTRONICO_PADES_HISTORICO";
   codigoProcedimiento: string | null;
   procedimientoNombre: string | null;
   expediente: {
@@ -60,54 +54,22 @@ interface EstadoCertificadoInglesResponse {
   };
   checklistObligatorioCompleto: boolean;
   observacionesPendientes: number;
-  registrosAcademicosDisponibles: RegistroEstudiosIngles[];
-  verificacionAcademica: {
-    verificacionId: string;
-    registroEstudioId: string | null;
-    dniVerificado: string;
-    culminadoVerificado: boolean;
-    aprobadoVerificado: boolean;
-    pagoTesoreriaVerificado: boolean;
-    numeroReciboTesoreria: string | null;
-    numeroActaReferencia: string | null;
-    nivelAcreditado: string | null;
-    horasAcademicas: number | null;
-    promedioFinal: number | null;
-    detalleModulosVerificados: ModuloInglesAcreditado[];
-    resultado: "FAVORABLE" | "OBSERVADO" | "IMPROCEDENTE";
-    observacionesAcademicas: string;
-    verificadorNombre: string | null;
-    verificadoEn: string;
-  } | null;
-  certificado: {
-    certificadoId: string;
-    numeroBorrador: string;
-    numeroCertificado: string | null;
-    titularNombre: string;
-    titularDocumento: string;
-    programaOCentro: string;
-    nivelEstudios: string;
-    horasAcademicas: number;
-    promedioFinal: number;
-    periodoEstudios: string;
-    numeroActa: string;
-    asunto: string;
-    estado: "BORRADOR_PENDIENTE_FIRMA" | "EN_FIRMA" | "EMITIDO_FIRMADO" | "NOTIFICADO" | "ANULADO";
-    documentoAdjuntoId: string | null;
-    fechaProyeccion: string;
-    firmanteNombre: string | null;
-    firmadoEn: string | null;
-    hashPades: string | null;
-    cvd: string | null;
-  } | null;
+  certificado: CertificadoInglesDTO | null;
+  digitalizadosDisponibles?: DocumentoDigitalizadoCertificado[];
+  rutasSimplificadas?: {
+    areaSecId: string | null;
+    areaCiId: string | null;
+  };
 }
 
 export interface CertificadoInglesPanelProps {
   expediente: ExpedienteDetalleRutaDoc;
   esSecretarioAcademico: boolean;
-  esDirectorAutorizado: boolean;
-  onElevarAFirma: (resumen?: string) => Promise<void>;
-  onAbrirDerivacion?: () => void;
+  esResponsableCentroIdiomas?: boolean;
+  esDirectorAutorizado?: boolean;
+  onElevarAFirma?: (resumen?: string) => Promise<void>;
+  onAbrirDerivacion?: (sugerencia?: { areaId: string; proveido?: string }) => void;
+  onSolicitarDigitalizacion?: (opts?: { documentoSubsanacionDeId?: string }) => void;
 }
 
 function extraerMensajeError(err: unknown, fallback: string): string {
@@ -118,19 +80,51 @@ function extraerMensajeError(err: unknown, fallback: string): string {
   return fallback;
 }
 
+function formatearFechaHora(iso?: string | null): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString("es-PE", { dateStyle: "short", timeStyle: "short" });
+}
+
+function etiquetaEstadoCertificado(estado?: string): { texto: string; clase: string } {
+  switch (estado) {
+    case "DIGITALIZADO_PENDIENTE_REVISION":
+      return { texto: "Digitalizado · Pendiente de revisión SEC", clase: "bg-amber-100 text-amber-900 border-amber-300" };
+    case "DIGITALIZADO_OBSERVADO":
+      return { texto: "Digitalizado · Observado (requiere subsanación)", clase: "bg-red-100 text-red-900 border-red-300" };
+    case "DIGITALIZADO_CONFORME":
+      return { texto: "Conforme SEC · Listo para entrega", clase: "bg-blue-100 text-blue-900 border-blue-300" };
+    case "NOTIFICADO":
+      return { texto: "Entregado y notificado al solicitante", clase: "bg-emerald-100 text-emerald-900 border-emerald-300" };
+    default:
+      return { texto: "Pendiente de incorporación PDF", clase: "bg-slate-100 text-slate-700 border-slate-300" };
+  }
+}
+
 export function CertificadoInglesPanel({
   expediente,
   esSecretarioAcademico,
-  esDirectorAutorizado,
-  onElevarAFirma,
+  esResponsableCentroIdiomas = false,
   onAbrirDerivacion,
+  onSolicitarDigitalizacion,
 }: CertificadoInglesPanelProps) {
   const queryClient = useQueryClient();
-  const [registroSeleccionadoId, setRegistroSeleccionadoId] = useState<string>("");
-  const [resultadoVerificacion, setResultadoVerificacion] = useState<"FAVORABLE" | "OBSERVADO" | "IMPROCEDENTE">("FAVORABLE");
-  const [observacionesAcademicas, setObservacionesAcademicas] = useState("");
+  const [documentoSeleccionadoId, setDocumentoSeleccionadoId] = useState("");
+  const [referenciaFisica, setReferenciaFisica] = useState("");
+  const [fechaEmisionFisica, setFechaEmisionFisica] = useState("");
+  const [observacionRevision, setObservacionRevision] = useState("");
+  const [observacionEntrega, setObservacionEntrega] = useState("");
+  const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
+  const [cargandoPreview, setCargandoPreview] = useState(false);
   const [mensajeLocal, setMensajeLocal] = useState<{ tipo: "exito" | "error"; texto: string } | null>(null);
-  const [elevando, setElevando] = useState(false);
+  const entregandoLockRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (previewBlobUrl) URL.revokeObjectURL(previewBlobUrl);
+    };
+  }, [previewBlobUrl]);
 
   const { data, isLoading, error } = useQuery<EstadoCertificadoInglesResponse>({
     queryKey: ["certificado-ingles", expediente.idExpediente],
@@ -143,74 +137,153 @@ export function CertificadoInglesPanel({
     retry: false,
   });
 
-  const verificarMutation = useMutation({
-    mutationFn: async () => {
-      const idElegido =
-        registroSeleccionadoId ||
-        data?.registrosAcademicosDisponibles.find((r) => r.estadoAcademico === "CULMINADO_APROBADO")?.registroEstudioId ||
-        data?.registrosAcademicosDisponibles[0]?.registroEstudioId ||
-        null;
+  useEffect(() => {
+    const activos = (data?.digitalizadosDisponibles ?? []).filter(
+      (d) => d.estadoRevision !== "OBSERVADO" && d.estadoRevision !== "SUBSANADO"
+    );
+    if (!documentoSeleccionadoId && activos.length > 0) {
+      setDocumentoSeleccionadoId(activos[0].documentoAdjuntoId);
+    }
+    if (!referenciaFisica && data?.certificado?.referenciaCertificadoFisico) {
+      setReferenciaFisica(data.certificado.referenciaCertificadoFisico);
+    }
+    if (!fechaEmisionFisica && data?.certificado?.fechaEmisionFisica) {
+      setFechaEmisionFisica(data.certificado.fechaEmisionFisica);
+    }
+  }, [data, documentoSeleccionadoId, referenciaFisica, fechaEmisionFisica]);
 
+  const invalidarConsultas = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["certificado-ingles", expediente.idExpediente] }),
+      queryClient.invalidateQueries({ queryKey: ["expediente"] }),
+      queryClient.invalidateQueries({ queryKey: ["expedientes"] }),
+      queryClient.invalidateQueries({ queryKey: ["trazabilidad", expediente.idExpediente] }),
+    ]);
+  };
+
+  const vincularMutation = useMutation({
+    mutationFn: async () => {
       const res = await apiClient.post(
-        `/api/v1/certificados-ingles/expediente/${encodeURIComponent(expediente.idExpediente)}/verificar-antecedentes`,
+        `/api/v1/certificados-ingles/expediente/${encodeURIComponent(expediente.idExpediente)}/vincular-digitalizado`,
         {
-          registroEstudioId: idElegido,
-          resultado: resultadoVerificacion,
-          observacionesAcademicas: observacionesAcademicas.trim(),
+          documentoAdjuntoId: documentoSeleccionadoId,
+          referenciaCertificadoFisico: referenciaFisica.trim(),
+          fechaEmisionFisica: fechaEmisionFisica.trim() || null,
         }
       );
       return res.data;
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       setMensajeLocal({
         tipo: "exito",
-        texto: "Verificación académica de idioma inglés registrada con trazabilidad WORM.",
+        texto: "Certificado de Inglés físico digitalizado vinculado al expediente. Queda pendiente de revisión y conformidad en Secretaría Académica.",
       });
-      void queryClient.invalidateQueries({ queryKey: ["certificado-ingles", expediente.idExpediente] });
-      void queryClient.invalidateQueries({ queryKey: ["expediente", expediente.idExpediente] });
-      void queryClient.invalidateQueries({ queryKey: ["trazabilidad", expediente.idExpediente] });
+      await invalidarConsultas();
     },
     onError: (err) => {
       setMensajeLocal({
         tipo: "error",
-        texto: extraerMensajeError(err, "No fue posible registrar la verificación académica."),
+        texto: extraerMensajeError(err, "No se pudo vincular el certificado de inglés digitalizado."),
       });
     },
   });
 
-  const proyectarMutation = useMutation({
-    mutationFn: async () => {
+  const revisarMutation = useMutation({
+    mutationFn: async (payload: { documentoAdjuntoId: string; resultado: "CONFORME" | "OBSERVADO"; observacion?: string }) => {
       const res = await apiClient.post(
-        `/api/v1/certificados-ingles/expediente/${encodeURIComponent(expediente.idExpediente)}/proyectar`,
-        {}
+        `/api/v1/docucore/documentos-digitalizados/${encodeURIComponent(payload.documentoAdjuntoId)}/revisar`,
+        {
+          resultado: payload.resultado,
+          observacion: payload.observacion?.trim() || undefined,
+        }
       );
       return res.data;
     },
-    onSuccess: () => {
+    onSuccess: async (_res, vars) => {
+      setObservacionRevision("");
       setMensajeLocal({
         tipo: "exito",
-        texto: "Borrador oficial de Certificado de Inglés (PDF A4) generado, foliado y almacenado en MinIO.",
+        texto:
+          vars.resultado === "CONFORME"
+            ? "Conformidad documental registrada por Secretaría Académica. Puede proceder con la entrega formal al solicitante."
+            : "Documento observado. El Centro de Idiomas deberá incorporar la versión corregida para subsanación.",
       });
-      void queryClient.invalidateQueries({ queryKey: ["certificado-ingles", expediente.idExpediente] });
-      void queryClient.invalidateQueries({ queryKey: ["expediente", expediente.idExpediente] });
-      void queryClient.invalidateQueries({ queryKey: ["trazabilidad", expediente.idExpediente] });
+      await invalidarConsultas();
     },
     onError: (err) => {
       setMensajeLocal({
         tipo: "error",
-        texto: extraerMensajeError(err, "No se pudo proyectar el Certificado de Inglés."),
+        texto: extraerMensajeError(err, "No fue posible registrar la revisión documental."),
       });
     },
   });
 
-  const descargarDocumentoPdf = async (documentoAdjuntoId: string, nombreArchivo: string) => {
+  const entregarMutation = useMutation({
+    mutationFn: async () => {
+      if (entregandoLockRef.current) throw new Error("Entrega en curso, aguarde un instante.");
+      entregandoLockRef.current = true;
+      const res = await apiClient.post<{
+        ok: boolean;
+        numeroCertificado?: string | null;
+        cvd?: string | null;
+        correoDestinatario?: string | null;
+      }>(`/api/v1/certificados-ingles/expediente/${encodeURIComponent(expediente.idExpediente)}/entregar`, {
+        observacionEntrega: observacionEntrega.trim() || undefined,
+      });
+      return res.data;
+    },
+    onSuccess: async (res) => {
+      const dest = res.correoDestinatario ? ` (notificación a ${res.correoDestinatario})` : "";
+      setMensajeLocal({
+        tipo: "exito",
+        texto: `Entrega formal registrada (${res.numeroCertificado ?? "Certificado"}, CVD ${res.cvd ?? "—"})${dest}. Expediente concluido y listo para Archivo Central.`,
+      });
+      setObservacionEntrega("");
+      await invalidarConsultas();
+    },
+    onError: (err) => {
+      setMensajeLocal({
+        tipo: "error",
+        texto: extraerMensajeError(err, "No se pudo registrar la entrega formal ni concluir el expediente."),
+      });
+    },
+    onSettled: () => {
+      entregandoLockRef.current = false;
+    },
+  });
+
+  const obtenerBlobPdf = async (documentoAdjuntoId: string): Promise<Blob> => {
+    const res = await apiClient.get<{ downloadUrl: string }>(
+      `/api/v1/storage/documentos/${encodeURIComponent(documentoAdjuntoId)}/download`
+    );
+    const respuesta = await fetch(res.data.downloadUrl, { credentials: "omit" });
+    if (!respuesta.ok) throw new Error("Archivo PDF no disponible.");
+    return respuesta.blob();
+  };
+
+  const toggleVistaPreviaPdf = async (documentoAdjuntoId: string) => {
+    if (previewBlobUrl) {
+      URL.revokeObjectURL(previewBlobUrl);
+      setPreviewBlobUrl(null);
+      return;
+    }
+    setCargandoPreview(true);
     try {
-      const res = await apiClient.get<{ downloadUrl: string }>(
-        `/api/v1/storage/documentos/${encodeURIComponent(documentoAdjuntoId)}/download`
-      );
-      const respuesta = await fetch(res.data.downloadUrl, { credentials: "omit" });
-      if (!respuesta.ok) throw new Error("Descarga no disponible.");
-      const blob = await respuesta.blob();
+      const blob = await obtenerBlobPdf(documentoAdjuntoId);
+      setPreviewBlobUrl(URL.createObjectURL(blob));
+    } catch (err) {
+      setMensajeLocal({
+        tipo: "error",
+        texto: extraerMensajeError(err, "No se pudo cargar la vista previa del PDF."),
+      });
+    } finally {
+      setCargandoPreview(false);
+    }
+  };
+
+  const descargarPdf = async (documentoAdjuntoId: string, nombreArchivo: string) => {
+    try {
+      const blob = await obtenerBlobPdf(documentoAdjuntoId);
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -220,15 +293,15 @@ export function CertificadoInglesPanel({
     } catch (err) {
       setMensajeLocal({
         tipo: "error",
-        texto: extraerMensajeError(err, "No se pudo descargar el PDF del certificado."),
+        texto: extraerMensajeError(err, "No se pudo descargar el archivo PDF."),
       });
     }
   };
 
   if (isLoading) {
     return (
-      <section className="rounded-2xl border border-indigo-200 bg-white p-6 shadow-sm">
-        <p className="text-sm text-slate-500">Consultando verificación académica y estado del Certificado de Inglés…</p>
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <p className="text-sm text-slate-600">Cargando módulo documental de Certificado de Inglés...</p>
       </section>
     );
   }
@@ -237,446 +310,524 @@ export function CertificadoInglesPanel({
     return null;
   }
 
-  const areaEsSec = data.expediente.areaActualCodigo === "SEC";
-  const areaEsDg = data.expediente.areaActualCodigo === "DG";
-  const estadoEnRevision = data.expediente.estadoActual === "EN_REVISION";
-  const puedeVerificarSec = esSecretarioAcademico && areaEsSec && estadoEnRevision;
+  const esHistoricoPades =
+    data.modalidadDocumento === "ELECTRONICO_PADES_HISTORICO" ||
+    data.certificado?.modalidadDocumento === "ELECTRONICO_PADES_HISTORICO";
   const cert = data.certificado;
-  const certBloqueadoParaCambio = cert && ["EN_FIRMA", "EMITIDO_FIRMADO", "NOTIFICADO"].includes(cert.estado);
-  const verif = data.verificacionAcademica;
-  const verifFavorable = Boolean(verif && verif.resultado === "FAVORABLE" && verif.culminadoVerificado && verif.aprobadoVerificado);
-  const registroAptoDefault = data.registrosAcademicosDisponibles.find((r) => r.estadoAcademico === "CULMINADO_APROBADO");
+
+  if (esHistoricoPades) {
+    return (
+      <section
+        aria-label="Certificado de Inglés — Registro Histórico PAdES"
+        className="rounded-2xl border border-slate-300 bg-white p-6 shadow-sm space-y-4"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
+          <div>
+            <span className="rounded bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-800">
+              SUZ26-006 · Registro Histórico PAdES (Solo lectura)
+            </span>
+            <h2 className="mt-2 text-lg font-bold text-slate-900">
+              Certificado de Idioma Inglés — Modalidad Electrónica Histórica
+            </h2>
+          </div>
+          <span className="rounded-full border border-slate-300 bg-slate-100 px-3 py-1 text-xs font-bold text-slate-800">
+            {cert?.estado || data.expediente.estadoActual}
+          </span>
+        </div>
+        <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+          <div>
+            <dt className="text-xs text-slate-500">Solicitante</dt>
+            <dd className="font-semibold text-slate-900">{cert?.titularNombre || data.expediente.solicitanteNombre}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-slate-500">Número / Correlativo</dt>
+            <dd className="font-mono font-semibold text-slate-900">
+              {cert?.numeroCertificado || cert?.numeroBorrador || "—"}
+            </dd>
+          </div>
+          {cert?.cvd && (
+            <div>
+              <dt className="text-xs text-slate-500">CVD</dt>
+              <dd className="font-mono text-slate-800">{cert.cvd}</dd>
+            </div>
+          )}
+          {cert?.hashPades && (
+            <div className="sm:col-span-3">
+              <dt className="text-xs text-slate-500">SHA-256 PAdES conservado</dt>
+              <dd className="break-all font-mono text-xs text-slate-700">{cert.hashPades}</dd>
+            </div>
+          )}
+        </dl>
+      </section>
+    );
+  }
+
+  const areaActual = (data.expediente.areaActualCodigo || "").toUpperCase();
+  const pagoVerificado = data.pagoTesoreria.estado === "VERIFICADO";
+  const montoSoles = Number(data.pagoTesoreria.importe) || 100;
+  const digitalizados = data.digitalizadosDisponibles ?? [];
+  const docArchivoVinculado = cert?.archivoDigitalizado ?? null;
+  const etiquetaCert = etiquetaEstadoCertificado(cert?.estado);
+  const enCustodiaPermitidaCarga = areaActual === "CI" || areaActual === "SEC";
+  const puedeCargarPdf =
+    Boolean(onSolicitarDigitalizacion) &&
+    enCustodiaPermitidaCarga &&
+    cert?.estado !== "NOTIFICADO" &&
+    data.expediente.estadoActual !== "ARCHIVADO";
+  const puedeVincular =
+    enCustodiaPermitidaCarga &&
+    (esResponsableCentroIdiomas || esSecretarioAcademico) &&
+    digitalizados.length > 0 &&
+    cert?.estado !== "DIGITALIZADO_CONFORME" &&
+    cert?.estado !== "NOTIFICADO";
+  const puedeRevisarSec =
+    esSecretarioAcademico &&
+    areaActual === "SEC" &&
+    Boolean(docArchivoVinculado) &&
+    cert?.estado !== "NOTIFICADO" &&
+    docArchivoVinculado?.estadoRevision !== "CONFORME";
+  const puedeEntregarSec =
+    esSecretarioAcademico &&
+    areaActual === "SEC" &&
+    pagoVerificado &&
+    data.checklistObligatorioCompleto &&
+    data.observacionesPendientes === 0 &&
+    cert?.estado === "DIGITALIZADO_CONFORME";
 
   return (
     <section
-      aria-labelledby="titulo-certificado-ingles"
-      className="rounded-2xl border border-indigo-200 bg-white p-6 shadow-sm space-y-5"
+      aria-label="Certificado de Inglés — Documento Físico Digitalizado"
+      className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-5"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
         <div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <h2 id="titulo-certificado-ingles" className="text-base font-bold text-slate-900">
-              Tramitación Especializada SUZ26-006 — Certificado de Inglés (Opción A)
-            </h2>
-            {cert?.estado === "EMITIDO_FIRMADO" || cert?.estado === "NOTIFICADO" ? (
-              <span className="rounded-full bg-emerald-100 border border-emerald-300 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
-                Emitido y Firmado Digitalmente
-              </span>
-            ) : cert?.estado === "EN_FIRMA" ? (
-              <span className="rounded-full bg-indigo-100 border border-indigo-300 px-2.5 py-0.5 text-xs font-bold text-indigo-800">
-                En Despacho DG para Firma Digital
-              </span>
-            ) : cert?.estado === "BORRADOR_PENDIENTE_FIRMA" ? (
-              <span className="rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-xs font-bold text-amber-800">
-                Certificado Proyectado ({cert.numeroBorrador})
-              </span>
-            ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded bg-blue-100 px-2.5 py-0.5 text-xs font-bold text-blue-900">
+              SUZ26-006 · Documento Físico Digitalizado
+            </span>
+            <span className="rounded bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
+              Demostración académica · Sin validez institucional oficial
+            </span>
           </div>
+          <h2 className="mt-2 text-lg font-bold text-slate-900">
+            Certificado de Idioma Inglés (Centro de Idiomas)
+          </h2>
           <p className="mt-1 text-xs text-slate-600">
-            Emisión por estudios de idioma inglés culminados y aprobados en el propio IESTP &ldquo;Suiza&rdquo;.
+            Modalidad única documentaria: certificado físico elaborado, firmado manuscritamente y sellado en Centro de
+            Idiomas fuera de SIGD, incorporado en PDF escaneado y verificado por Secretaría Académica para su entrega.
           </p>
         </div>
+        <span className={`rounded-full border px-3 py-1 text-xs font-bold ${etiquetaCert.clase}`}>
+          {etiquetaCert.texto}
+        </span>
       </div>
 
       {mensajeLocal && (
         <div
-          role="alert"
-          className={`rounded-xl border p-3.5 text-xs font-semibold ${
-            mensajeLocal.tipo === "exito"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-              : "border-red-200 bg-red-50 text-red-900"
+          role={mensajeLocal.tipo === "error" ? "alert" : "status"}
+          className={`rounded-xl border px-4 py-3 text-sm ${
+            mensajeLocal.tipo === "error"
+              ? "border-red-200 bg-red-50 text-red-900"
+              : "border-emerald-200 bg-emerald-50 text-emerald-900"
           }`}
         >
           {mensajeLocal.texto}
         </div>
       )}
 
-      {/* 1. Estado de Tesorería y Requisitos Administrativos */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-        <div
-          className={`rounded-xl border p-3.5 ${
-            data.pagoTesoreria.estado === "VERIFICADO"
-              ? "border-emerald-200 bg-emerald-50/70"
-              : "border-amber-200 bg-amber-50/70"
-          }`}
-        >
-          <span className="block font-bold uppercase tracking-wider text-slate-500 text-[11px]">
-            Pago TUPA en Tesorería (S/ 100.00)
-          </span>
-          <p className="mt-1 font-bold text-slate-900">
-            {data.pagoTesoreria.estado === "VERIFICADO"
-              ? `VERIFICADO (S/ ${data.pagoTesoreria.importe ?? "100.00"})`
-              : data.pagoTesoreria.estado === "PENDIENTE_PAGO"
-              ? `PENDIENTE DE COBRO (${data.pagoTesoreria.ordenCodigo})`
-              : "SIN ORDEN DE PAGO"}
-          </p>
-          {data.pagoTesoreria.numeroRecibo && (
-            <p className="mt-0.5 text-emerald-800 font-mono">Recibo Caja N° {data.pagoTesoreria.numeroRecibo}</p>
+      {/* 1. Datos del solicitante, área competente y estado del trámite */}
+      <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+        <div>
+          <span className="block text-xs font-medium text-slate-500">Solicitante</span>
+          <span className="font-semibold text-slate-900">{data.expediente.solicitanteNombre}</span>
+          {data.expediente.solicitanteDocumento && (
+            <span className="block font-mono text-xs text-slate-600">
+              DNI: {data.expediente.solicitanteDocumento}
+            </span>
           )}
         </div>
-
-        <div
-          className={`rounded-xl border p-3.5 ${
-            data.checklistObligatorioCompleto && data.observacionesPendientes === 0
-              ? "border-emerald-200 bg-emerald-50/70"
-              : "border-slate-200 bg-slate-50"
-          }`}
-        >
-          <span className="block font-bold uppercase tracking-wider text-slate-500 text-[11px]">
-            Calificación TUPA (FUT + Pago)
-          </span>
-          <p className="mt-1 font-bold text-slate-900">
-            {data.checklistObligatorioCompleto
-              ? "Requisitos obligatorios cumplidos"
-              : "Calificación administrativa pendiente"}
-          </p>
-          {data.observacionesPendientes > 0 && (
-            <p className="mt-0.5 text-amber-800">{data.observacionesPendientes} observación(es) pendiente(s)</p>
-          )}
+        <div>
+          <span className="block text-xs font-medium text-slate-500">Área académica competente</span>
+          <span className="font-semibold text-slate-900">Centro de Idiomas (CI)</span>
         </div>
-
-        <div
-          className={`rounded-xl border p-3.5 ${
-            verifFavorable
-              ? "border-emerald-200 bg-emerald-50/70"
-              : verif?.resultado === "OBSERVADO" || verif?.resultado === "IMPROCEDENTE"
-              ? "border-red-200 bg-red-50/70"
-              : "border-slate-200 bg-slate-50"
-          }`}
-        >
-          <span className="block font-bold uppercase tracking-wider text-slate-500 text-[11px]">
-            Verificación Académica (SEC)
+        <div>
+          <span className="block text-xs font-medium text-slate-500">Estado del expediente</span>
+          <span className="font-semibold text-slate-900">{data.expediente.estadoActual}</span>
+          <span className="block text-xs text-slate-600">Custodia actual: {areaActual || "—"}</span>
+        </div>
+        <div>
+          <span className="block text-xs font-medium text-slate-500">Requisitos TUPA y Tesorería</span>
+          <span className={`block text-xs font-semibold ${pagoVerificado ? "text-emerald-700" : "text-amber-700"}`}>
+            Pago S/ {montoSoles.toFixed(2)}: {pagoVerificado ? "Verificado" : "Pendiente"}
+            {pagoVerificado && data.pagoTesoreria.numeroRecibo ? ` (Recibo N.° ${data.pagoTesoreria.numeroRecibo})` : ""}
           </span>
-          <p className="mt-1 font-bold text-slate-900">
-            {verif ? `Dictamen: ${verif.resultado}` : "Pendiente de verificación académica"}
-          </p>
-          {verif?.numeroActaReferencia && (
-            <p className="mt-0.5 font-mono text-slate-700">Acta: {verif.numeroActaReferencia}</p>
-          )}
+          <span className="block text-xs text-slate-600">
+            Checklist: {data.checklistObligatorioCompleto ? "Completo" : "Pendiente"} · Obs. pendientes:{" "}
+            {data.observacionesPendientes ?? 0}
+          </span>
         </div>
       </div>
 
-      {/* 2. Antecedentes Académicos Institucionales (IESTP Suiza) */}
-      <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-slate-900">
-            Antecedentes de Estudios de Inglés en el IESTP &ldquo;Suiza&rdquo;
-          </h3>
-          <span className="text-xs font-mono text-slate-600">
-            Titular: {data.expediente.solicitanteNombre} · Doc: {data.expediente.solicitanteDocumento || "—"}
-          </span>
-        </div>
-
-        {data.registrosAcademicosDisponibles.length === 0 ? (
-          <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
-            No se encontraron registros académicos de estudios de inglés culminados y aprobados en el IESTP Suiza asociados a este titular. Corresponde formular observación o declarar improcedente según corresponda.
+      {/* 2. Derivación SEC ↔ Centro de Idiomas (CI) */}
+      {onAbrirDerivacion && cert?.estado !== "NOTIFICADO" && data.expediente.estadoActual !== "ARCHIVADO" && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+          <div className="text-xs text-slate-600">
+            <p className="font-semibold text-slate-900">Coordinación inter-áreas (SEC ↔ Centro de Idiomas)</p>
+            <p>
+              Secretaría Académica deriva al Centro de Idiomas (CI) para emitir el certificado físico e incorporar el PDF
+              escaneado; luego retorna a SEC para revisión documental y entrega formal.
+            </p>
           </div>
-        ) : (
-          <div className="space-y-3">
-            {data.registrosAcademicosDisponibles.map((reg) => {
-              const seleccionado =
-                (registroSeleccionadoId || registroAptoDefault?.registroEstudioId || data.registrosAcademicosDisponibles[0]?.registroEstudioId) ===
-                reg.registroEstudioId;
-              const esApto = reg.estadoAcademico === "CULMINADO_APROBADO" && reg.culminado && reg.aprobado;
-
-              return (
-                <div
-                  key={reg.registroEstudioId}
-                  className={`rounded-lg border p-3.5 bg-white ${
-                    seleccionado ? "border-indigo-400 ring-1 ring-indigo-300" : "border-slate-200"
-                  }`}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="flex items-start gap-2.5">
-                      {puedeVerificarSec && !certBloqueadoParaCambio && (
-                        <input
-                          type="radio"
-                          name="registro-estudio-ingles"
-                          checked={seleccionado}
-                          onChange={() => setRegistroSeleccionadoId(reg.registroEstudioId)}
-                          aria-label={`Seleccionar acta ${reg.numeroActaFinal ?? reg.registroEstudioId}`}
-                          className="mt-1 accent-indigo-600"
-                        />
-                      )}
-                      <div>
-                        <p className="text-xs font-bold text-slate-900">
-                          {reg.nivelAlcanzado} · {reg.programaEstudios}
-                        </p>
-                        <p className="text-[11px] text-slate-600 mt-0.5">
-                          Matrícula: <span className="font-mono">{reg.codigoMatricula || "—"}</span> · Acta:{" "}
-                          <span className="font-mono font-semibold">{reg.numeroActaFinal || "—"}</span> · Periodo:{" "}
-                          {reg.fechaInicio} a {reg.fechaTermino || "En curso"}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="font-semibold text-slate-700">{reg.horasAcademicasTotales} h</span>
-                      <span className="font-semibold text-slate-700">Prom: {reg.promedioFinal.toFixed(2)}</span>
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                          esApto
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-rose-100 text-rose-800"
-                        }`}
-                      >
-                        {reg.estadoAcademico}
-                      </span>
-                    </div>
-                  </div>
-
-                  {reg.ciclosModulosAprobados.length > 0 && (
-                    <div className="mt-3 overflow-x-auto rounded border border-slate-200">
-                      <table className="min-w-full divide-y divide-slate-200 text-[11px]">
-                        <thead className="bg-slate-50 text-slate-600 font-semibold">
-                          <tr>
-                            <th className="px-2.5 py-1.5 text-left">Módulo / Nivel</th>
-                            <th className="px-2.5 py-1.5 text-left">Periodo</th>
-                            <th className="px-2.5 py-1.5 text-right">Horas</th>
-                            <th className="px-2.5 py-1.5 text-right">Nota</th>
-                            <th className="px-2.5 py-1.5 text-center">Estado</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 bg-white">
-                          {reg.ciclosModulosAprobados.map((m, idx) => (
-                            <tr key={`${reg.registroEstudioId}-${idx}`}>
-                              <td className="px-2.5 py-1.5 font-medium text-slate-800">{m.modulo}</td>
-                              <td className="px-2.5 py-1.5 text-slate-600">{m.periodo}</td>
-                              <td className="px-2.5 py-1.5 text-right text-slate-700">{m.horas}</td>
-                              <td className="px-2.5 py-1.5 text-right font-mono font-semibold text-slate-800">
-                                {Number(m.nota).toFixed(2)}
-                              </td>
-                              <td className="px-2.5 py-1.5 text-center">
-                                <span
-                                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                                    m.estado === "APROBADO"
-                                      ? "bg-emerald-50 text-emerald-700"
-                                      : "bg-amber-50 text-amber-800"
-                                  }`}
-                                >
-                                  {m.estado}
-                                </span>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* 3. Verificación Académica Registrada o Formulario de Secretaría Académica */}
-      {verif && (
-        <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-bold text-slate-900">Verificación Académica Persistida</span>
-            <span className="text-slate-500">
-              Por {verif.verificadorNombre || "Secretaría Académica"} · {new Date(verif.verificadoEn).toLocaleString("es-PE")}
-            </span>
-          </div>
-          <p className="text-slate-700">{verif.observacionesAcademicas}</p>
-          <div className="flex flex-wrap gap-2 text-[11px]">
-            <span className={`px-2 py-0.5 rounded font-semibold ${verif.culminadoVerificado ? "bg-emerald-50 text-emerald-800" : "bg-rose-50 text-rose-800"}`}>
-              {verif.culminadoVerificado ? "✓ Estudios culminados" : "✗ No culminado"}
-            </span>
-            <span className={`px-2 py-0.5 rounded font-semibold ${verif.aprobadoVerificado ? "bg-emerald-50 text-emerald-800" : "bg-rose-50 text-rose-800"}`}>
-              {verif.aprobadoVerificado ? "✓ Estudios aprobados" : "✗ No aprobado"}
-            </span>
-            <span className={`px-2 py-0.5 rounded font-semibold ${verif.pagoTesoreriaVerificado ? "bg-emerald-50 text-emerald-800" : "bg-rose-50 text-rose-800"}`}>
-              {verif.pagoTesoreriaVerificado ? "✓ Pago Tesorería verificado" : "✗ Pago pendiente"}
-            </span>
-          </div>
-        </div>
-      )}
-
-      {puedeVerificarSec && !certBloqueadoParaCambio && (
-        <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-950">
-            Registro de Verificación Académica — Secretaría Académica (SEC)
-          </h3>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-            <label className="block font-semibold text-slate-700">
-              Resultado de verificación
-              <select
-                value={resultadoVerificacion}
-                onChange={(e) => setResultadoVerificacion(e.target.value as "FAVORABLE" | "OBSERVADO" | "IMPROCEDENTE")}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-              >
-                <option value="FAVORABLE">FAVORABLE — Estudios culminados y aprobados</option>
-                <option value="OBSERVADO">OBSERVADO — Requiere subsanación / aclaración</option>
-                <option value="IMPROCEDENTE">IMPROCEDENTE — No acredita estudios en IESTP Suiza</option>
-              </select>
-            </label>
-
-            <label className="md:col-span-2 block font-semibold text-slate-700">
-              Informe / Observaciones de Secretaría Académica (mín. 10 caracteres)
-              <input
-                type="text"
-                value={observacionesAcademicas}
-                onChange={(e) => setObservacionesAcademicas(e.target.value)}
-                placeholder="Ej. Verificado el historial en Actas de Idiomas IESTP Suiza: 360 horas aprobadas con promedio 17.50."
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal"
-              />
-            </label>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              disabled={verificarMutation.isPending || observacionesAcademicas.trim().length < 10}
-              onClick={() => verificarMutation.mutate()}
-              className="rounded-lg bg-indigo-700 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-800 disabled:opacity-50 cursor-pointer transition"
-            >
-              {verificarMutation.isPending ? "Registrando verificación..." : "Confirmar Verificación Académica"}
-            </button>
-
-            {verifFavorable && (
+          <div className="flex flex-wrap gap-2">
+            {esSecretarioAcademico && areaActual === "SEC" && data.rutasSimplificadas?.areaCiId && cert?.estado !== "DIGITALIZADO_CONFORME" && (
               <button
                 type="button"
-                disabled={proyectarMutation.isPending}
-                onClick={() => proyectarMutation.mutate()}
-                className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-800 disabled:opacity-50 cursor-pointer transition"
+                disabled={!pagoVerificado}
+                onClick={() =>
+                  onAbrirDerivacion({
+                    areaId: data.rutasSimplificadas!.areaCiId!,
+                    proveido:
+                      "Gestionar certificado físico de idioma inglés firmado y sellado e incorporarlo digitalizado en PDF.",
+                  })
+                }
+                className="rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-900 hover:bg-blue-100 disabled:opacity-50"
               >
-                {proyectarMutation.isPending
-                  ? "Generando PDF A4..."
-                  : cert
-                  ? "Actualizar Borrador de Certificado (PDF A4)"
-                  : "Proyectar Certificado de Inglés (PDF A4)"}
+                Derivar a Centro de Idiomas (CI)
+              </button>
+            )}
+            {areaActual === "CI" && data.rutasSimplificadas?.areaSecId && (
+              <button
+                type="button"
+                onClick={() =>
+                  onAbrirDerivacion({
+                    areaId: data.rutasSimplificadas!.areaSecId!,
+                    proveido:
+                      "Certificado de inglés físico digitalizado e incorporado en PDF. Remito a Secretaría Académica para conformidad y entrega.",
+                  })
+                }
+                className="rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-900 hover:bg-blue-100"
+              >
+                Remitir a Secretaría Académica (SEC)
               </button>
             )}
           </div>
         </div>
       )}
 
-      {/* 4. Certificado Proyectado / Elevación a DG / Firma Digital */}
-      {cert && (
-        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+      {/* 3. Incorporación y vinculación del certificado escaneado */}
+      <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">1. Certificado físico digitalizado (PDF intacto)</h3>
+            <p className="text-xs text-slate-600">
+              Incorpore el PDF escaneado del certificado de inglés ya firmado y sellado (sin alterar bytes) y vincúlelo
+              con su referencia física.
+            </p>
+          </div>
+          {puedeCargarPdf && (
+            <button
+              type="button"
+              onClick={() => onSolicitarDigitalizacion?.({})}
+              className="rounded-lg bg-[#006EC7] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0059a3]"
+            >
+              Incorporar certificado físico escaneado (PDF)
+            </button>
+          )}
+        </div>
+
+        {digitalizados.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
+            Aún no se ha incorporado un archivo PDF escaneado del certificado físico de inglés en este expediente.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {puedeVincular && (
+              <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">PDF digitalizado incorporado</label>
+                  <select
+                    value={documentoSeleccionadoId}
+                    onChange={(e) => setDocumentoSeleccionadoId(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                  >
+                    {digitalizados
+                      .filter((d) => d.estadoRevision !== "OBSERVADO" && d.estadoRevision !== "SUBSANADO")
+                      .map((d) => (
+                        <option key={d.documentoAdjuntoId} value={d.documentoAdjuntoId}>
+                          {d.nombreArchivo} ({d.paginas} pág.)
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Referencia física del certificado *
+                  </label>
+                  <input
+                    type="text"
+                    value={referenciaFisica}
+                    onChange={(e) => setReferenciaFisica(e.target.value)}
+                    placeholder="Ej. CI-CERT-2026-0001"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Fecha de emisión física (opcional)
+                  </label>
+                  <div className="mt-1 flex gap-2">
+                    <input
+                      type="date"
+                      value={fechaEmisionFisica}
+                      onChange={(e) => setFechaEmisionFisica(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    />
+                    <button
+                      type="button"
+                      disabled={
+                        vincularMutation.isPending || !documentoSeleccionadoId || referenciaFisica.trim().length < 3
+                      }
+                      onClick={() => vincularMutation.mutate()}
+                      className="shrink-0 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      {vincularMutation.isPending ? "Vinculando..." : "Vincular PDF"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 4. Vista previa, revisión y conformidad SEC */}
+      {docArchivoVinculado && (
+        <div className="space-y-3 rounded-xl border border-slate-200 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                {cert.numeroCertificado ? "Certificado Oficial de Inglés Emitido" : "Borrador de Certificado de Inglés"}
-              </p>
-              <p className="text-sm font-mono font-bold text-blue-900 mt-0.5">
-                {cert.numeroCertificado || cert.numeroBorrador}
+              <h3 className="text-sm font-bold text-slate-900">
+                2. Revisión documental y conformidad en Secretaría Académica
+              </h3>
+              <p className="text-xs text-slate-600">
+                Verifique que el PDF corresponda al solicitante y contenga páginas, firmas manuscritas y sellos requeridos.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {cert.documentoAdjuntoId && (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={cargandoPreview}
+                onClick={() => toggleVistaPreviaPdf(docArchivoVinculado.documentoAdjuntoId)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+              >
+                {previewBlobUrl ? "Ocultar vista previa" : cargandoPreview ? "Cargando PDF..." : "Vista previa PDF"}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  descargarPdf(
+                    docArchivoVinculado.documentoAdjuntoId,
+                    docArchivoVinculado.nombreArchivo || "certificado-ingles.pdf"
+                  )
+                }
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+              >
+                Descargar PDF
+              </button>
+              {docArchivoVinculado.estadoRevision === "OBSERVADO" && puedeCargarPdf && (
                 <button
                   type="button"
                   onClick={() =>
-                    void descargarDocumentoPdf(
-                      cert.documentoAdjuntoId!,
-                      `${cert.numeroCertificado || cert.numeroBorrador}.pdf`
-                    )
+                    onSolicitarDigitalizacion?.({
+                      documentoSubsanacionDeId: docArchivoVinculado.documentoAdjuntoId,
+                    })
                   }
-                  className="rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-50 cursor-pointer transition"
+                  className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
                 >
-                  Descargar PDF
+                  Subsanar PDF observado
                 </button>
               )}
+            </div>
+          </div>
 
-              {puedeVerificarSec && cert.estado === "BORRADOR_PENDIENTE_FIRMA" && onAbrirDerivacion && (
+          <dl className="grid grid-cols-1 gap-2 rounded-lg bg-slate-50 p-3 text-xs sm:grid-cols-3">
+            <div>
+              <dt className="text-slate-500">Archivo / Referencia física</dt>
+              <dd className="font-semibold text-slate-900">
+                {docArchivoVinculado.nombreArchivo} ({cert?.referenciaCertificadoFisico || "—"})
+              </dd>
+            </div>
+            <div>
+              <dt className="text-slate-500">Foliación y páginas</dt>
+              <dd className="font-mono text-slate-800">
+                {docArchivoVinculado.paginas} pág.
+                {docArchivoVinculado.folioInicio
+                  ? ` · Folios ${docArchivoVinculado.folioInicio}–${docArchivoVinculado.folioFin}`
+                  : ""}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-slate-500">SHA-256 bajo custodia</dt>
+              <dd className="truncate font-mono text-slate-700" title={docArchivoVinculado.sha256}>
+                {docArchivoVinculado.sha256}
+              </dd>
+            </div>
+          </dl>
+
+          {previewBlobUrl && (
+            <div className="overflow-hidden rounded-xl border border-slate-300 bg-slate-900">
+              <iframe
+                title="Vista previa del certificado de inglés digitalizado"
+                src={previewBlobUrl}
+                className="h-[520px] w-full bg-white"
+              />
+            </div>
+          )}
+
+          {puedeRevisarSec && (
+            <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50/70 p-3">
+              <label className="block text-xs font-semibold text-slate-800">
+                Observación o nota de verificación SEC
+              </label>
+              <input
+                type="text"
+                value={observacionRevision}
+                onChange={(e) => setObservacionRevision(e.target.value)}
+                placeholder="Ej. Verificado nombres, documento, nivel acreditado, firmas manuscritas y sellos completos."
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+              />
+              <div className="flex flex-wrap gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={onAbrirDerivacion}
-                  className="rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-blue-800 cursor-pointer transition"
+                  disabled={revisarMutation.isPending}
+                  onClick={() =>
+                    revisarMutation.mutate({
+                      documentoAdjuntoId: docArchivoVinculado.documentoAdjuntoId,
+                      resultado: "CONFORME",
+                      observacion: observacionRevision,
+                    })
+                  }
+                  className="rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                 >
-                  Derivar a Dirección General (DG) →
+                  Dar conformidad documental
                 </button>
-              )}
+                <button
+                  type="button"
+                  disabled={revisarMutation.isPending || observacionRevision.trim().length < 5}
+                  onClick={() =>
+                    revisarMutation.mutate({
+                      documentoAdjuntoId: docArchivoVinculado.documentoAdjuntoId,
+                      resultado: "OBSERVADO",
+                      observacion: observacionRevision,
+                    })
+                  }
+                  className="rounded-lg border border-red-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-red-800 hover:bg-red-50 disabled:opacity-50"
+                >
+                  Observar documento
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
-              {esDirectorAutorizado &&
-                areaEsDg &&
-                estadoEnRevision &&
-                cert.estado === "BORRADOR_PENDIENTE_FIRMA" && (
+      {/* 5. Entrega formal al solicitante */}
+      {cert && (
+        <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+          <h3 className="text-sm font-bold text-slate-900">3. Entrega formal y cierre documental</h3>
+
+          {cert.estado === "NOTIFICADO" ? (
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-950 space-y-1.5">
+              <p className="font-bold">
+                Certificado de Inglés entregado formalmente ({cert.numeroCertificado || cert.numeroBorrador})
+              </p>
+              <p>
+                Entregado por: {cert.entregadoPorNombre || "Secretaría Académica"} el{" "}
+                {formatearFechaHora(cert.entregadoEn)}
+              </p>
+              {cert.cvd && (
+                <p>
+                  CVD de custodia e integridad:{" "}
+                  <a
+                    href={`/validador-cvd?cvd=${encodeURIComponent(cert.cvd)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono font-bold underline text-emerald-900"
+                  >
+                    {cert.cvd}
+                  </a>{" "}
+                  <span className="text-emerald-800">
+                    (verifica integridad SHA-256 bajo custodia; sin firma digital criptográfica PAdES)
+                  </span>
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {!puedeEntregarSec && (
+                <p className="text-xs text-slate-600">
+                  La entrega formal se habilita únicamente en Secretaría Académica (SEC) cuando el pago esté verificado,
+                  el certificado digitalizado cuente con conformidad documental, el checklist esté completo y no existan
+                  observaciones pendientes.
+                </p>
+              )}
+              {puedeEntregarSec && (
+                <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+                  <input
+                    type="text"
+                    value={observacionEntrega}
+                    onChange={(e) => setObservacionEntrega(e.target.value)}
+                    placeholder="Observación de entrega (opcional)"
+                    className="w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                  />
                   <button
                     type="button"
-                    disabled={elevando}
-                    onClick={async () => {
-                      setElevando(true);
-                      try {
-                        await onElevarAFirma(
-                          `Aprobación directoral del Certificado de Inglés ${cert.numeroBorrador} para suscripción digital ReFirma`
-                        );
-                        void queryClient.invalidateQueries({ queryKey: ["certificado-ingles", expediente.idExpediente] });
-                      } finally {
-                        setElevando(false);
-                      }
-                    }}
-                    className="rounded-lg bg-indigo-700 px-4 py-1.5 text-xs font-bold text-white hover:bg-indigo-800 disabled:opacity-50 cursor-pointer transition"
+                    disabled={entregarMutation.isPending}
+                    onClick={() => entregarMutation.mutate()}
+                    className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                   >
-                    {elevando ? "Elevando a firma..." : "Aprobar y Elevar a Firma Digital (DG)"}
+                    {entregarMutation.isPending
+                      ? "Registrando entrega..."
+                      : "Registrar entrega formal y concluir trámite"}
                   </button>
-                )}
-
-              {esDirectorAutorizado && cert.estado === "EN_FIRMA" && (
-                <Link
-                  to="/flujo-validez-legal/firma"
-                  className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 transition"
-                >
-                  Firmar Digitalmente en ReFirma →
-                </Link>
-              )}
-
-              {(cert.estado === "EMITIDO_FIRMADO" || cert.estado === "NOTIFICADO") && cert.cvd && (
-                <Link
-                  to="/validador-cvd"
-                  className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition"
-                >
-                  Validar CVD Público →
-                </Link>
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5 text-xs">
-            <div className="rounded-lg bg-white border border-slate-200 p-2.5">
-              <span className="text-slate-400 block">Nivel Acreditado</span>
-              <span className="font-semibold text-slate-800">{cert.nivelEstudios}</span>
-            </div>
-            <div className="rounded-lg bg-white border border-slate-200 p-2.5">
-              <span className="text-slate-400 block">Carga Horaria / Promedio</span>
-              <span className="font-semibold text-slate-800">
-                {cert.horasAcademicas} h · Nota {cert.promedioFinal.toFixed(2)}
-              </span>
-            </div>
-            <div className="rounded-lg bg-white border border-slate-200 p-2.5">
-              <span className="text-slate-400 block">Acta Académica</span>
-              <span className="font-mono font-semibold text-slate-800">{cert.numeroActa}</span>
-            </div>
-            <div className="rounded-lg bg-white border border-slate-200 p-2.5">
-              <span className="text-slate-400 block">Estado del Certificado</span>
-              <span className="font-bold text-slate-800">{cert.estado}</span>
-            </div>
-          </div>
-
-          {(cert.estado === "EMITIDO_FIRMADO" || cert.estado === "NOTIFICADO") && (
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold text-emerald-900">
-                  Suscrito con Firma Digital PAdES — {cert.firmanteNombre || "Dirección General"}
-                </span>
-                {cert.cvd && (
-                  <span className="font-mono font-bold text-blue-800 bg-white px-2 py-0.5 rounded border border-blue-200">
-                    CVD: {cert.cvd}
-                  </span>
-                )}
-              </div>
-              {cert.hashPades && (
-                <p className="font-mono text-[11px] text-slate-700 break-all">
-                  SHA-256 (PAdES): {cert.hashPades}
-                </p>
+                </div>
               )}
             </div>
           )}
         </div>
       )}
+
+      {/* 6. Historial documental */}
+      <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+        <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600">Historial documental</h3>
+        <ul className="space-y-1 text-xs text-slate-700">
+          <li>
+            • <strong>Incorporación PDF:</strong>{" "}
+            {docArchivoVinculado
+              ? `${docArchivoVinculado.incorporadoPorNombre} · ${formatearFechaHora(docArchivoVinculado.fechaIncorporacion)}`
+              : "Pendiente"}
+          </li>
+          <li>
+            • <strong>Vinculación al trámite:</strong>{" "}
+            {cert
+              ? `${cert.numeroCertificado || cert.numeroBorrador} (Ref. ${cert.referenciaCertificadoFisico || "—"}) · ${formatearFechaHora(cert.fechaProyeccion)}`
+              : "Pendiente"}
+          </li>
+          <li>
+            • <strong>Revisión SEC:</strong>{" "}
+            {cert?.revisadoEn || docArchivoVinculado?.revisadoEn
+              ? `${cert?.revisadoPorNombre || docArchivoVinculado?.revisadoPorNombre || "SEC"} · ${docArchivoVinculado?.estadoRevision || cert?.estado} · ${formatearFechaHora(cert?.revisadoEn || docArchivoVinculado?.revisadoEn)}`
+              : "Pendiente de revisión"}
+          </li>
+          <li>
+            • <strong>Entrega al solicitante:</strong>{" "}
+            {cert?.entregadoEn
+              ? `${cert.entregadoPorNombre || "SEC"} · ${formatearFechaHora(cert.entregadoEn)}`
+              : "Pendiente"}
+          </li>
+        </ul>
+      </div>
     </section>
   );
 }
+
+export default CertificadoInglesPanel;

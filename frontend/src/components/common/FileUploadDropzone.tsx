@@ -10,6 +10,7 @@ interface FileUploadDropzoneProps {
   onUploaded?: (file: UploadedFile) => void;
   categoria?: string;
   demoMode?: boolean;
+  diferirRegistroAdjunto?: boolean;
   onStatusChange?: (status: UploadStatus) => void;
 }
 
@@ -17,13 +18,14 @@ export default function FileUploadDropzone({
   onUploaded,
   categoria,
   demoMode = false,
+  diferirRegistroAdjunto = false,
   onStatusChange,
 }: FileUploadDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const { upload, cancel, status, progress, error, result } =
-    usePresignedUpload({ categoria, demoMode });
+    usePresignedUpload({ categoria, demoMode, diferirRegistroAdjunto });
   const isBusy =
     status === "validating" ||
     status === "hashing" ||

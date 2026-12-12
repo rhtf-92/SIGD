@@ -274,7 +274,7 @@ describe("Consumidores reales de RutaDoc: respuestas HTTP simuladas sin PostgreS
   it.each([401, 403, 404])("muestra el error %i del detalle sin datos ni trazabilidad ajenos", async (status) => {
     const get = vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
       const urlStr = String(url);
-      if (urlStr.includes("/api/v1/admin/organigrama")) {
+      if (urlStr.includes("/api/v1/expedientes/areas-destino")) {
         if (status === 403) {
           throw errorApi(403);
         }
@@ -296,7 +296,7 @@ describe("Consumidores reales de RutaDoc: respuestas HTTP simuladas sin PostgreS
       `/api/v1/expedientes/${idApi}`,
       expect.objectContaining({ signal: expect.any(AbortSignal) })
     );
-    expect(get).toHaveBeenCalledWith("/api/v1/admin/organigrama");
+    expect(get).toHaveBeenCalledWith("/api/v1/expedientes/areas-destino");
     expect(get).not.toHaveBeenCalledWith(
       expect.stringContaining("/trazabilidad"),
       expect.anything()
@@ -307,7 +307,7 @@ describe("Consumidores reales de RutaDoc: respuestas HTTP simuladas sin PostgreS
   it("muestra detalle y actuaciones desde sus endpoints, sin PDF, nombres ni hashes ficticios", async () => {
     const get = vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
       const urlStr = String(url);
-      if (urlStr.includes("/api/v1/admin/organigrama")) {
+      if (urlStr.includes("/api/v1/expedientes/areas-destino")) {
         return { data: [] } as AxiosResponse;
       }
       if (urlStr.endsWith("/trazabilidad")) {
@@ -336,7 +336,9 @@ describe("Consumidores reales de RutaDoc: respuestas HTTP simuladas sin PostgreS
     </MemoryRouter>, { wrapper });
     expect(await screen.findAllByText(detalleApi.asunto)).toHaveLength(2);
     expect(await screen.findByText("RECEPCIONAR")).toBeInTheDocument();
-    expect(screen.getByText(actuacionApi.usuarioOperadorId)).toBeInTheDocument();
+    const operadorNodo = screen.getByText("Usuario registrado del sistema");
+    expect(operadorNodo).toBeInTheDocument();
+    expect(operadorNodo).toHaveAttribute("title", `Ref.: ${actuacionApi.usuarioOperadorId}`);
     expect(screen.queryByText(/Hash SHA-256/)).not.toBeInTheDocument();
     expect(document.querySelector('img[src*="folio-ejemplo"]')).toBeNull();
 
@@ -344,7 +346,7 @@ describe("Consumidores reales de RutaDoc: respuestas HTTP simuladas sin PostgreS
       `/api/v1/expedientes/${idApi}`,
       expect.objectContaining({ signal: expect.any(AbortSignal) })
     );
-    expect(get).toHaveBeenCalledWith("/api/v1/admin/organigrama");
+    expect(get).toHaveBeenCalledWith("/api/v1/expedientes/areas-destino");
     expect(get).toHaveBeenCalledWith(
       `/api/v1/expedientes/${idApi}/trazabilidad`,
       expect.objectContaining({ signal: expect.any(AbortSignal) })

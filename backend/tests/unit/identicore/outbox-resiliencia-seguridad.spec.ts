@@ -257,7 +257,7 @@ describe('MATRIZ DE PRUEBAS DE RESILIENCIA Y SEGURIDAD OUTBOX (16 CASOS OBLIGATO
     const emailService = new EmailService('', '');
     emailService.simularFallo(true, new Error('503 Service Unavailable: Resend Gateway Down'));
 
-    const mockPool = { query: vi.fn() } as unknown as Pool;
+    const mockPool = { query: vi.fn().mockResolvedValue({ rows: [] }) } as unknown as Pool;
     const destinoEmail = new DestinoEmail(mockPool, emailService);
 
     const evento: EventoPendiente = {

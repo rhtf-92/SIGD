@@ -13,6 +13,7 @@ const datos = { documento_id: 'cb0af3db-614e-4379-975f-5547a8018e5a', sha256_fir
 function cliente(anterior?: { cvd: string; coincide: boolean }) {
   const query = vi.fn().mockImplementation(async (sql: string) => {
     if (sql.includes('FROM sigd_doc.documento_adjunto')) return { rowCount: 1, rows: [{ documento_adjunto_id: datos.documento_id, s3_bucket: datos.s3_bucket }] };
+    if (sql.includes('tiene_autoridad_firma')) return { rowCount: 1, rows: [{ id_usuario: 'u-test', activo: true, tiene_autoridad_firma: true }] };
     if (sql.includes('FROM sigd_doc.firma_digital_documento')) return { rowCount: anterior ? 1 : 0, rows: anterior ? [anterior] : [] };
     if (sql.includes('INSERT INTO')) return { rowCount: 1, rows: [{ cvd: 'CVD-TEST-RETURNED-BY-DATABASE' }] };
     throw Error('Consulta inesperada');
@@ -222,6 +223,9 @@ describe('Persistencia del callback autenticado de Refirma', () => {
       }
       if (sql.includes('SELECT COALESCE(ultimo.estado_nuevo')) {
         return { rowCount: 1, rows: [{ estado_actual: 'EN_FIRMA' }] };
+      }
+      if (sql.includes('tiene_autoridad_firma')) {
+        return { rowCount: 1, rows: [{ id_usuario: 'u-1', activo: true, tiene_autoridad_firma: true }] };
       }
       if (sql.includes('FROM sigd_auth.cuenta_usuario cu')) {
         return { rowCount: 1, rows: [{ operador_id: '990000002' }] };

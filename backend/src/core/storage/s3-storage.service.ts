@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { reintentar } from '../../utils/backoff.util.js';
 import type { ConfiguracionS3 } from '../../config/s3.config.js';
 
-export type MetodoS3 = 'GET' | 'PUT' | 'HEAD';
+export type MetodoS3 = 'GET' | 'PUT' | 'HEAD' | 'DELETE';
 
 export interface OpcionesPresign {
   metodo?: MetodoS3;
@@ -63,8 +63,10 @@ export function generarUrlPresigned(
 
   const url = new URL(config.endpoint);
   const host = url.host;
+  const prefijoRuta = url.pathname.replace(/\/+$/, '');
   const ruta = `/${codificarSegmentoRuta(config.bucket)}/${codificarSegmentoRuta(clave)}`;
-  const uri = config.forcePathStyle ? ruta : `/${codificarSegmentoRuta(clave)}`;
+  const rutaObjeto = config.forcePathStyle ? ruta : `/${codificarSegmentoRuta(clave)}`;
+  const uri = `/${prefijoRuta.replace(/^\/+/, '')}${rutaObjeto}`.replace(/^\/\//, '/');
 
   const cabecerasFirmadas: Record<string, string> = { host };
   // En una URL prefirmada, la fecha viaja en la query y UNSIGNED-PAYLOAD
@@ -100,7 +102,7 @@ export function generarUrlPresigned(
   const firma = hmac(claveDeFirma(config.secretKey, amzFecha, config.region, 's3'), cadenaASignar).toString('hex');
 
   const separador = url.search ? '&' : '?';
-  return `${config.endpoint}${uri}${separador}${canonicalizarQuery(consulta)}&X-Amz-Signature=${firma}`;
+  return `${url.origin}${uri}${separador}${canonicalizarQuery(consulta)}&X-Amz-Signature=${firma}`;
 }
 
 export interface ResultadoHeadObject {

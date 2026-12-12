@@ -4,11 +4,15 @@ import type { Pool } from 'pg';
 import { createHash } from 'node:crypto';
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { crearFirmaRouter } from '../../../../src/domains/docucore/firma.controller.js';
-import { resolverIdentidad, verificarFacultadFirma } from '../../../../src/core/auth/auth.guard.js';
+import { resolverIdentidad, verificarFacultadFirma, obtenerAutorizacionCuenta } from '../../../../src/core/auth/auth.guard.js';
 import { UnauthorizedError } from '../../../../src/shared/domain/errors/index.js';
 import type { ServicioFirmaService } from '../../../../src/domains/docucore/firma.service.js';
 
-vi.mock('../../../../src/core/auth/auth.guard.js', () => ({ resolverIdentidad: vi.fn(), verificarFacultadFirma: vi.fn() }));
+vi.mock('../../../../src/core/auth/auth.guard.js', () => ({
+  resolverIdentidad: vi.fn(),
+  verificarFacultadFirma: vi.fn(),
+  obtenerAutorizacionCuenta: vi.fn(),
+}));
 
 const pdf = Buffer.from('%PDF-1.7\nDocumento original de prueba');
 const id = 'cb0af3db-614e-4379-975f-5547a8018e5a';
@@ -22,6 +26,9 @@ function appFixture({
   esResolucionValida = true,
 } = {}) {
   const query = vi.fn().mockImplementation(async (sql: string) => {
+    if (sql.includes('AS cuenta_valida') || sql.includes('AS es_propio')) {
+      return { rows: [{ cuenta_valida: activo, expediente_existe: true, es_propio: false }] };
+    }
     if (sql.includes('cuenta_usuario')) return { rows: activo ? [{ nombre: 'Operador persistido', documento: '99000002' }] : [] };
     if (sql.includes('estado_actual_expediente')) return { rows: estadoExpediente ? [{ estado_nuevo: estadoExpediente }] : [] };
     if (sql.includes('sigd_doc.resolucion')) return { rows: esResolucionValida ? [{ resolucion_id: 'cb0af3db-614e-4379-975f-5547a8018e5c', numero_borrador: 'RD-2026-000001' }] : [] };
@@ -51,6 +58,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv('S3_BUCKET', 'sigd-seguridad-aislada');
   vi.mocked(resolverIdentidad).mockReturnValue({ idUsuario: '11111111-1111-4111-8111-111111111111', roles: [], via: 'bearer' });
+  vi.mocked(obtenerAutorizacionCuenta).mockResolvedValue({
+    roles: ['DIRECTOR'],
+    permisos: [{ codigo: 'FIRMA_FIRMAR', ambito: 'GLOBAL', areaId: null }],
+    requiereSeleccionContexto: false,
+    contextoRevocado: false,
+  });
   vi.mocked(verificarFacultadFirma).mockResolvedValue({ puedeFirmar: true, facultadGlobal: true, tiposAutorizados: [], roles: [], motivo: null });
   vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(pdf)));
 });

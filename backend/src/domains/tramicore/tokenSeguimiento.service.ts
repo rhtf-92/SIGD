@@ -72,7 +72,7 @@ export class TokenSeguimientoService {
    * garantizar que solo exista un token activo a la vez.
    */
   async emitirToken(
-    cliente: PoolClient,
+    cliente: PoolClient | Pool,
     expedienteId: string,
     ttlDias?: number
   ): Promise<TokenSeguimientoEmitido> {
@@ -85,6 +85,12 @@ export class TokenSeguimientoService {
       // Si la migración aún no ha sido aplicada a la BD, retornar el token generado en memoria
       return { token, tokenHash, expiraEn };
     }
+
+    // 0. Bloqueo pesimista para serializar solicitudes concurrentes sobre el mismo expediente
+    await cliente.query(
+      `SELECT expediente_id FROM sigd_tra.expediente WHERE expediente_id = $1::uuid FOR UPDATE`,
+      [expedienteId]
+    );
 
     // 1. Revocar tokens activos previos del mismo expediente (Rotación atómica)
     await cliente.query(

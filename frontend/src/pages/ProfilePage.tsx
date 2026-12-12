@@ -57,12 +57,52 @@ export default function ProfilePage() {
     fetchCorreos();
   };
 
+  const etiquetaMembresia = (tipo?: string) => {
+    if (tipo === "INTERNO_VALIDADO") return "Interno validado";
+    if (tipo === "EXTERNO_PORTAL") return "Ciudadano externo";
+    return "Sin clasificar (sin validación interna)";
+  };
+
   return (
     <div className="p-6">
       <h1 className="text-2xl font-bold mb-4">Perfil de Usuario</h1>
-      <div className="bg-white p-4 rounded shadow mb-6">
+      <div className="bg-white p-4 rounded shadow mb-6 space-y-2">
         <p><strong>Usuario:</strong> {usuario?.nombreCompleto}</p>
         <p><strong>Correo principal:</strong> {usuario?.correo}</p>
+        {usuario?.identidadInstitucional && (
+          <div className="mt-3 pt-3 border-t text-sm space-y-1">
+            <p>
+              <strong>Identidad institucional:</strong>{" "}
+              <span data-testid="membresia-badge">
+                {etiquetaMembresia(usuario.identidadInstitucional.tipoMembresia)}
+              </span>
+            </p>
+            <p>
+              <strong>Portal asignado:</strong> {usuario.identidadInstitucional.portalRecomendado}
+            </p>
+            {usuario.identidadInstitucional.politicaEgresadosPendiente && (
+              <p className="text-amber-800 text-xs bg-amber-50 border border-amber-200 rounded p-2">
+                Vínculo de egreso/titulación registrado: la política de alcance específico permanece pendiente de aprobación institucional.
+              </p>
+            )}
+            {usuario.identidadInstitucional.vinculosActivos.length > 0 ? (
+              <div>
+                <strong>Vínculos institucionales activos:</strong>
+                <ul className="list-disc pl-5 mt-1">
+                  {usuario.identidadInstitucional.vinculosActivos.map((v) => (
+                    <li key={v.vinculoId}>
+                      {v.tipoVinculo}{v.programaCodigo ? ` (${v.programaCodigo})` : ""} · Validado por {v.fuenteValidacion ?? "institución"}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <p className="text-slate-600">
+                Sin vínculo interno validado activo (los ciudadanos externos y postulantes operan sin vínculo interno automático).
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       <h2 className="text-xl font-bold mb-3">Correos electrónicos vinculados</h2>

@@ -29,6 +29,7 @@ export interface UploadedFile {
   file: File;
   sha256: string;
   s3Key: string;
+  paginas?: number;
 }
 
 export type UploadStatus =
@@ -130,7 +131,24 @@ export function usePresignedUpload(
         if ((options.publicMode || options.diferirRegistroAdjunto) && file.size > 20 * 1024 * 1024) {
           throw new UploadError('El PDF supera el máximo permitido de 20 MB.', 'invalid-file');
         }
-        const validation = await validatePdfFile(file);
+        const lowerName = file.name.toLowerCase();
+        const resolvedMime = lowerName.endsWith('.png')
+          ? 'image/png'
+          : (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg'))
+          ? 'image/jpeg'
+          : 'application/pdf';
+        const esImagen = resolvedMime === 'image/jpeg' || resolvedMime === 'image/png';
+        let validation: { valid: true } | { valid: false; reason: string };
+        if (esImagen) {
+          const headerBytes = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+          const esJpegValido = resolvedMime === 'image/jpeg' && headerBytes.length >= 3 && headerBytes[0] === 0xff && headerBytes[1] === 0xd8 && headerBytes[2] === 0xff;
+          const esPngValido = resolvedMime === 'image/png' && headerBytes.length >= 4 && headerBytes[0] === 0x89 && headerBytes[1] === 0x50 && headerBytes[2] === 0x4e && headerBytes[3] === 0x47;
+          validation = esJpegValido || esPngValido
+            ? { valid: true }
+            : { valid: false, reason: 'El archivo seleccionado no tiene una firma binaria válida de imagen JPG/PNG.' };
+        } else {
+          validation = await validatePdfFile(file);
+        }
         if (!validation.valid) {
           throw new UploadError(
             validation.reason,
@@ -166,8 +184,8 @@ export function usePresignedUpload(
           const uploaded = await uploadPublicFile(file, controller.signal, options.publicProcedureId);
           if (uploaded.sha256 !== sha256 || uploaded.tamanoBytes !== file.size) throw new UploadError('El almacenamiento no confirmó la integridad del PDF.', 'confirmation');
           if (controller.signal.aborted) throw new UploadError('La carga fue cancelada.', 'cancelled');
-          if (!/^expedientes\/\d{4}\/[0-9a-f-]+\.pdf$/i.test(uploaded.s3Key)) {
-            throw new UploadError('El almacenamiento no confirmó una referencia válida para el PDF.', 'confirmation');
+          if (!/^expedientes\/\d{4}\/[0-9a-f-]+\.(pdf|jpe?g|png)$/i.test(uploaded.s3Key)) {
+            throw new UploadError('El almacenamiento no confirmó una referencia válida para el archivo.', 'confirmation');
           }
           const result: UploadResult = { file, sha256, s3Key: uploaded.s3Key, paginas: uploaded.paginas ?? 1 };
           setResult(result); setProgress(100); setStatus('success');
@@ -198,7 +216,7 @@ export function usePresignedUpload(
               "/api/v1/storage/presigned-url",
               {
                 nombreArchivo: file.name,
-                mimeType: "application/pdf",
+                mimeType: resolvedMime,
                 tamanoBytes: file.size,
                 checksumSha256: sha256,
                 sha256Hash: sha256,
@@ -209,7 +227,7 @@ export function usePresignedUpload(
             presigned = response.data;
             if (!presigned || typeof presigned.uploadUrl !== 'string' ||
                 typeof presigned.s3Key !== 'string' ||
-                !/^expedientes\/\d{4}\/[0-9a-f-]+\.pdf$/i.test(presigned.s3Key)) {
+                !/^expedientes\/\d{4}\/[0-9a-f-]+\.(pdf|jpe?g|png)$/i.test(presigned.s3Key)) {
               throw new Error('El almacenamiento no devolvió una referencia válida para el archivo.');
             }
           } catch (cause) {
@@ -249,7 +267,7 @@ export function usePresignedUpload(
               presigned.uploadUrl,
               file,
               {
-                "Content-Type": "application/pdf",
+                "Content-Type": resolvedMime,
                 ...presigned.requiredHeaders,
               },
               controller.signal,
@@ -293,12 +311,21 @@ export function usePresignedUpload(
         }
 
         let paginas = 1;
-try {
-  const form = new FormData();
-  form.append("archivo", file);
-  const res = await apiClient.post<{ paginas: number }>("/api/v1/tramites/analizar-pdf", form, { signal: controller.signal });
-  if (res.data?.paginas) paginas = res.data.paginas;
-} catch { paginas = 1; }
+        if (!esImagen) {
+          try {
+            const res = await apiClient.post<{ paginas: number }>(
+              "/api/v1/tramites/analizar-pdf",
+              file,
+              {
+                signal: controller.signal,
+                headers: { "Content-Type": "application/pdf" },
+              },
+            );
+            if (res.data?.paginas) paginas = res.data.paginas;
+          } catch {
+            paginas = 1;
+          }
+        }
 const uploaded: UploadResult = { file, sha256, s3Key: presigned.s3Key, paginas };
         setProgress(100);
         setResult(uploaded);

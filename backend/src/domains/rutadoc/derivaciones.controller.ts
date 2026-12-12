@@ -5,13 +5,16 @@ import { DerivarExpedienteSchema } from './dto/derivarExpediente.dto.js';
 import { AtenderExpedienteSchema } from './dto/atenderExpediente.dto.js';
 import { ArchivarExpedienteSchema } from './dto/archivarExpediente.dto.js';
 import { RecepcionarExpedienteSchema } from './dto/recepcionarExpediente.dto.js';
-import { derivarExpediente, atenderExpediente, archivarExpediente, recepcionarExpediente, rechazarExpediente } from './derivaciones.service.js';
+import { derivarExpediente, atenderExpediente, archivarExpediente, obtenerChecklistArchivoCentral, recepcionarExpediente, rechazarExpediente } from './derivaciones.service.js';
 import { insertarEvento } from '../../audit/evento-outbox.repository.js';
 import { obtenerSiguienteEstado } from './rutadoc.fsm.js';
 import { AppError, NotFoundError, ValidationError, UnauthorizedError, ConflictError } from '../../shared/domain/errors/index.js';
 import { servicioObservacionesRutaDoc } from './observaciones.service.js';
 import type { ActorProviderRutaDoc } from './rutadoc.actor-provider.js';
 import type { ActorRutaDoc } from './rutadoc.types.js';
+import { getRequestContext } from '../../shared/request-context/request-context.js';
+import { crearAlmacenAdjuntosMinioPorDefecto } from '../docucore/documentoAdjuntos.service.js';
+import { enviarCorreoCargoRecepcion } from '../tramicore/cargoRecepcion.service.js';
 
 export function crearRouterDerivaciones(pool: Pool, proveedorActor?: ActorProviderRutaDoc): Router {
   const router = Router();
@@ -22,7 +25,7 @@ export function crearRouterDerivaciones(pool: Pool, proveedorActor?: ActorProvid
       if (actor) return actor;
     }
     const u = (req as any).user;
-    if (u && u.id) {
+    if (u && typeof u.id === 'string' && z.string().uuid().safeParse(u.id).success) {
       return {
         id: u.id,
         roles: u.roles || [],
@@ -30,14 +33,9 @@ export function crearRouterDerivaciones(pool: Pool, proveedorActor?: ActorProvid
         unidadOrganicaId: u.unidadOrganicaId || null,
       };
     }
-    return {
-      id: '00000000-0000-0000-0000-000000000000',
-      roles: ['MESA_PARTES'],
-      permisos: [
-        { codigo: 'EXPEDIENTE_OBSERVAR', ambito: 'GLOBAL', areaId: null },
-        { codigo: 'EXPEDIENTE_SUBSANAR', ambito: 'GLOBAL', areaId: null },
-      ] as any,
-    };
+    throw new UnauthorizedError({
+      detail: 'Autenticación institucional requerida para ejecutar actuaciones en RutaDoc.',
+    });
   }
 
   // Endpoint #24 (T-BE-RD-06) - Derivación Documentaria
@@ -54,8 +52,10 @@ export function crearRouterDerivaciones(pool: Pool, proveedorActor?: ActorProvid
       try {
         await cliente.query('BEGIN');
 
-        // 3. Ejecución de la lógica de negocio
-        await derivarExpediente(cliente, expedienteId, datos);
+        // 3. Ejecución de la lógica de negocio (sustento documental REAL y obligatorio)
+        const resultado = await derivarExpediente(cliente, expedienteId, datos, {
+          exigirSustentoReal: true,
+        });
 
         // 4. Confirmar transacción
         await cliente.query('COMMIT');
@@ -64,8 +64,11 @@ export function crearRouterDerivaciones(pool: Pool, proveedorActor?: ActorProvid
           ok: true,
           mensaje: 'Derivación procesada y registrada exitosamente.',
           expediente_id: expedienteId,
-          derivacionId: expedienteId,
-          nuevoEstado: 'DERIVADO',
+          derivacionId: resultado.derivacionId,
+          nuevoEstado: resultado.nuevoEstado,
+          documentoSustentoId: resultado.documentoSustentoId ?? null,
+          numeroDocumentoSustento: resultado.numeroDocumentoSustento ?? null,
+          reutilizadoPorIdempotencia: resultado.reutilizadoPorIdempotencia ?? false,
         });
       } catch (error) {
         await cliente.query('ROLLBACK').catch(() => {});
@@ -90,6 +93,11 @@ export function crearRouterDerivaciones(pool: Pool, proveedorActor?: ActorProvid
         proveido: DerivarExpedienteSchema.shape.proveido,
         tipo_documento_sustento: DerivarExpedienteSchema.shape.tipo_documento_sustento,
         numero_documento_sustento: DerivarExpedienteSchema.shape.numero_documento_sustento,
+        documento_sustento_id: DerivarExpedienteSchema.shape.documento_sustento_id,
+        comunicacion_sustento_id: DerivarExpedienteSchema.shape.comunicacion_sustento_id,
+        generar_proveido_automatico: DerivarExpedienteSchema.shape.generar_proveido_automatico,
+        requiere_conformidad_sustento_fisico: DerivarExpedienteSchema.shape.requiere_conformidad_sustento_fisico,
+        idempotency_key: DerivarExpedienteSchema.shape.idempotency_key,
         prioridad: DerivarExpedienteSchema.shape.prioridad,
         plazo_dias: DerivarExpedienteSchema.shape.plazo_dias,
         instrucciones: DerivarExpedienteSchema.shape.instrucciones,
@@ -104,7 +112,7 @@ export function crearRouterDerivaciones(pool: Pool, proveedorActor?: ActorProvid
         const resultados: Array<{ expedienteId: string; ok: boolean }> = [];
 
         for (const expId of expedienteIds) {
-          await derivarExpediente(cliente, expId, datosDerivacion);
+          await derivarExpediente(cliente, expId, datosDerivacion, { exigirSustentoReal: true });
           resultados.push({ expedienteId: expId, ok: true });
         }
 
@@ -143,30 +151,52 @@ export function crearRouterDerivaciones(pool: Pool, proveedorActor?: ActorProvid
       }
 
       const cliente = await pool.connect();
+      let resultado: Awaited<ReturnType<typeof recepcionarExpediente>> | null = null;
       try {
         await cliente.query('BEGIN');
         const fechaHeader = req.headers['x-fecha-controlada'];
         const fechaReferencia = typeof fechaHeader === 'string' && !isNaN(Date.parse(fechaHeader))
           ? new Date(fechaHeader)
           : new Date();
-        const resultado = await recepcionarExpediente(cliente, expedienteId, datos, fechaReferencia);
+        resultado = await recepcionarExpediente(cliente, expedienteId, datos, fechaReferencia);
         await cliente.query('COMMIT');
-
-        res.status(200).json({
-          ok: true,
-          mensaje: 'Recepción formal registrada exitosamente.',
-          expediente_id: expedienteId,
-          movimientoId: resultado.movimientoId,
-          nuevoEstado: resultado.nuevoEstado,
-          secuencia: resultado.secuencia,
-          cargo: resultado.cargo,
-        });
       } catch (error) {
         await cliente.query('ROLLBACK').catch(() => {});
+        if (resultado?.cargoS3Subido) {
+          await crearAlmacenAdjuntosMinioPorDefecto()
+            .eliminar(resultado.cargoS3Subido.s3Key, resultado.cargoS3Subido.bucket)
+            .catch(() => undefined);
+        }
         throw error;
       } finally {
         cliente.release();
       }
+
+      // FASE 2 (Momento B): Segundo correo institucional con Cargo de Recepción PDF adjunto tras COMMIT
+      let notificacionCorreo = null;
+      if (resultado.cargoRecepcion && !resultado.cargoRecepcion.reutilizado) {
+        try {
+          notificacionCorreo = await enviarCorreoCargoRecepcion(pool, {
+            expedienteId,
+            pdfBytesPrecargados: resultado.cargoPdfBytes,
+            solicitadoPorUsuarioId: getRequestContext()?.usuario_id ?? null,
+          });
+        } catch (errCorreo) {
+          console.warn('[derivaciones] Advertencia al enviar correo de Cargo de Recepción (recepción preservada):', errCorreo);
+        }
+      }
+
+      res.status(200).json({
+        ok: true,
+        mensaje: 'Recepción formal registrada exitosamente.',
+        expediente_id: expedienteId,
+        movimientoId: resultado.movimientoId,
+        nuevoEstado: resultado.nuevoEstado,
+        secuencia: resultado.secuencia,
+        cargo: resultado.cargo,
+        ...(resultado.cargoRecepcion ? { cargoRecepcion: resultado.cargoRecepcion } : {}),
+        ...(notificacionCorreo ? { notificacionCorreo } : {}),
+      });
     } catch (error) {
       next(error);
     }
@@ -215,7 +245,7 @@ export function crearRouterDerivaciones(pool: Pool, proveedorActor?: ActorProvid
       const cliente = await pool.connect();
       try {
         await cliente.query('BEGIN');
-        await atenderExpediente(cliente, expedienteId, datos);
+        await atenderExpediente(cliente, expedienteId, datos, { verificarConformidadFisicos: true });
         await cliente.query('COMMIT');
         res.status(200).json({
           ok: true,
@@ -228,6 +258,17 @@ export function crearRouterDerivaciones(pool: Pool, proveedorActor?: ActorProvid
       } finally {
         cliente.release();
       }
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Checklist de completitud para Archivo Central (antes del archivamiento definitivo)
+  router.get('/:id/archivo-checklist', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const expedienteId = z.string().uuid().parse(req.params.id);
+      const checklist = await obtenerChecklistArchivoCentral(pool, expedienteId);
+      res.status(200).json(checklist);
     } catch (error) {
       next(error);
     }

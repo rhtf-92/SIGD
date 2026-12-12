@@ -54,6 +54,10 @@ export interface SesionFirma {
   creadaEn: string;
   /** Momento exacto de expiracion, en ISO-8601. */
   expiraEn: string;
+  /** Metadatos opcionales para documentos institucionales M42 (C1). */
+  versionAprobada?: number;
+  numeroOficial?: string;
+  origenDocumento?: "DOCUMENTO_INSTITUCIONAL" | "DOCUMENTO_ADJUNTO";
 }
 
 /**
@@ -77,6 +81,9 @@ export interface FirmaSessionStore {
 
   /** Verifica si un token sigue vigente, sin consumirlo. */
   existe(token: string): Promise<boolean>;
+
+  /** Obtiene la sesion activa sin consumirla (solo lectura para metadatos de confirmacion C2.4). */
+  obtener?(token: string): Promise<SesionFirma | null>;
 
   /** Libera los recursos de conexion. */
   cerrar(): Promise<void>;
@@ -186,6 +193,19 @@ export class RedisFirmaSessionStore implements FirmaSessionStore {
     return resultado === 1;
   }
 
+  async obtener(token: string): Promise<SesionFirma | null> {
+    const fnGet = (this.redis as { get?: (k: string) => Promise<string | null> }).get;
+    if (typeof fnGet !== "function") return null;
+    const crudo = await fnGet.call(this.redis, claveSesionFirma(token, this.prefijo));
+    if (crudo === null) return null;
+    try {
+      const sesion = JSON.parse(crudo) as SesionFirma;
+      return igualesEnTiempoConstante(sesion.token, token) ? sesion : null;
+    } catch {
+      return null;
+    }
+  }
+
   async cerrar(): Promise<void> {
     await this.redis.quit();
   }
@@ -236,6 +256,14 @@ export class InMemoryFirmaSessionStore implements FirmaSessionStore {
       return false;
     }
     return registro.expiraEnMs > this.reloj();
+  }
+
+  async obtener(token: string): Promise<SesionFirma | null> {
+    const registro = this.sesiones.get(claveSesionFirma(token));
+    if (registro === undefined || registro.expiraEnMs <= this.reloj()) {
+      return null;
+    }
+    return igualesEnTiempoConstante(registro.sesion.token, token) ? registro.sesion : null;
   }
 
   async cerrar(): Promise<void> {

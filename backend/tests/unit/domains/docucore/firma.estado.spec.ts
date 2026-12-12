@@ -11,9 +11,9 @@ import { crearRouterDocuCore } from '../../../../src/domains/docucore/docucore.r
 import { InMemoryFirmaSessionStore } from '../../../../src/domains/docucore/firmaSession.store.js';
 import { InMemoryAlmacenDocumentosFirmables } from '../../../../src/domains/docucore/documentoFirmable.store.js';
 import { RefirmaGatewayService } from '../../../../src/domains/docucore/refirmaGateway.service.js';
-import { resolverIdentidad, verificarFacultadFirma } from '../../../../src/core/auth/auth.guard.js';
+import { resolverIdentidad, verificarFacultadFirma, obtenerAutorizacionCuenta } from '../../../../src/core/auth/auth.guard.js';
 import { UnauthorizedError } from '../../../../src/shared/domain/errors/index.js';
-vi.mock('../../../../src/core/auth/auth.guard.js', () => ({ resolverIdentidad: vi.fn(), verificarFacultadFirma: vi.fn() }));
+vi.mock('../../../../src/core/auth/auth.guard.js', () => ({ resolverIdentidad: vi.fn(), verificarFacultadFirma: vi.fn(), obtenerAutorizacionCuenta: vi.fn() }));
 const id = 'cb0af3db-614e-4379-975f-5547a8018e5a';
 const pdf = Buffer.from('%PDF-1.7\nPrueba de contrato, sin firma criptografica');
 const evidencia = { estado: 'FIRMADO_DIGITALMENTE', cvd: 'CVD-2026-0123456789ABCDEF', sha256_firmado: createHash('sha256').update(pdf).digest('hex'), firmante: 'Proveedor unitario', fecha_sello_tsa: '2026-10-19T12:00:00Z', s3_bucket: 'sigd-seguridad-aislada', s3_key: 'firmados/prueba.pdf' };
@@ -40,6 +40,7 @@ const ruta = `/documento/${id}/estado`;
 beforeEach(() => {
   vi.clearAllMocks(); vi.stubEnv('S3_BUCKET', evidencia.s3_bucket); vi.stubEnv('S3_ENDPOINT', 'http://127.0.0.1:9000');
   vi.mocked(resolverIdentidad).mockReturnValue({ idUsuario: '11111111-1111-4111-8111-111111111111', roles: [], via: 'bearer' });
+  vi.mocked(obtenerAutorizacionCuenta).mockResolvedValue({ roles: ['DIRECTOR'], permisos: [{ codigo: 'FIRMA_FIRMAR', ambito: 'GLOBAL', areaId: null }], contextoRevocado: false, requiereSeleccionContexto: false });
   vi.mocked(verificarFacultadFirma).mockResolvedValue({ puedeFirmar: true, facultadGlobal: true, tiposAutorizados: [], roles: [], motivo: null });
   vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(pdf)));
 });

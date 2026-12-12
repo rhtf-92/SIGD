@@ -76,22 +76,23 @@ describe('Visibilidad de módulos por rol institucional en HeaderInstitucional',
     expect(screen.getByRole('button', { name: 'Consulta de Trámite' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Iniciar Sesión' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Administración' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Bandeja' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Gestión de Expedientes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reportes' })).not.toBeInTheDocument();
   });
 
-  it('rol CIUDADANO ve casilla, nuevo trámite y consulta, sin módulos internos de gestión', () => {
+  it('rol CIUDADANO externo ve Mis Expedientes, Nuevo Trámite y Consulta, SIN Casilla Electrónica ni módulos internos', () => {
     useAuthStore.setState({
       isAuthenticated: true,
       usuario: { id: 'usr-1', nombreCompleto: 'Ciudadano Demo', correo: 'ciu@demo.pe', rol: 'CIUDADANO', roles: ['CIUDADANO'] },
     });
     montar();
-    expect(screen.getByRole('button', { name: 'Casilla Electrónica' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Casilla Electrónica' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mis Expedientes' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Nuevo Trámite' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Consulta de Trámite' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cerrar sesión' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Administración' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Bandeja' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Gestión de Expedientes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reportes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Ventanilla Presencial' })).not.toBeInTheDocument();
   });
@@ -103,7 +104,7 @@ describe('Visibilidad de módulos por rol institucional en HeaderInstitucional',
     });
     montar();
     expect(screen.getByRole('button', { name: 'Ventanilla Presencial' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Bandeja' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Gestión de Expedientes' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cerrar sesión' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Administración' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Firma Digital' })).not.toBeInTheDocument();
@@ -120,14 +121,14 @@ describe('Visibilidad de módulos por rol institucional en HeaderInstitucional',
     });
     montar();
     expect(screen.getByRole('button', { name: 'Firma Digital' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Bandeja' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Gestión de Expedientes' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reportes' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cerrar sesión' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Administración' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Ventanilla Presencial' })).not.toBeInTheDocument();
   });
 
-  it('rol ADMINISTRADOR ve Bandeja, Reportes y Administración institucional', () => {
+  it('rol ADMINISTRADOR ve Reportes y Administración institucional sin acceso a módulos operativos', () => {
     useAuthStore.setState({
       isAuthenticated: true,
       usuario: {
@@ -136,11 +137,24 @@ describe('Visibilidad de módulos por rol institucional en HeaderInstitucional',
       },
     });
     montar();
-    expect(screen.getByRole('button', { name: 'Bandeja' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reportes' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Administración' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cerrar sesión' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Gestión de Expedientes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Ventanilla Presencial' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Firma Digital' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Resoluciones' })).not.toBeInTheDocument();
+  });
+
+  it('ignora claves manipuladas en localStorage sin sesión verificada por /auth/me', () => {
+    localStorage.setItem('sigd_rol', 'ADMINISTRADOR');
+    localStorage.setItem('sigd_roles', JSON.stringify(['ADMINISTRADOR', 'DIRECTOR']));
+    localStorage.setItem('sigd_facultades', JSON.stringify([{ codigo: 'ADMIN_USUARIOS', ambito: 'GLOBAL', areaId: null }]));
+    useAuthStore.setState({ isAuthenticated: false, sesionVerificada: false, usuario: null });
+    montar();
+    expect(screen.queryByRole('button', { name: 'Administración' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Firma Digital' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Iniciar Sesión' })).toBeInTheDocument();
   });
 
   it('rol SECRETARIO ve Resoluciones y Bandeja', () => {
@@ -150,7 +164,7 @@ describe('Visibilidad de módulos por rol institucional en HeaderInstitucional',
     });
     montar();
     expect(screen.getByRole('button', { name: 'Resoluciones' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Bandeja' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Gestión de Expedientes' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cerrar sesión' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Administración' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Firma Digital' })).not.toBeInTheDocument();
@@ -164,7 +178,7 @@ describe('Visibilidad de módulos por rol institucional en HeaderInstitucional',
     });
     montar();
     expect(screen.getByRole('button', { name: 'Resoluciones' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Bandeja' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Gestión de Expedientes' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cerrar sesión' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Administración' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Firma Digital' })).not.toBeInTheDocument();
@@ -179,7 +193,7 @@ describe('Visibilidad de módulos por rol institucional en HeaderInstitucional',
     });
     montar();
     expect(screen.getByRole('button', { name: 'Tesorería' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Bandeja' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Gestión de Expedientes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Resoluciones' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Administración' })).not.toBeInTheDocument();
   });
@@ -191,6 +205,6 @@ describe('Visibilidad de módulos por rol institucional en HeaderInstitucional',
     });
     montar();
     expect(screen.queryByRole('button', { name: 'Resoluciones' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Bandeja' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Gestión de Expedientes' })).not.toBeInTheDocument();
   });
 });

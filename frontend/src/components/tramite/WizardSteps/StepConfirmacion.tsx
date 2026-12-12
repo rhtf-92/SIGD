@@ -25,26 +25,47 @@ import type {
   WizardAction,
   WizardStep,
   CargoDigitalResponse,
+  FutExpedienteResumen,
+  NotificacionCorreoFutEstado,
 } from '../../../types/tramiteWizardState';
 import QrCodeView from '../../common/QrCodeView';
 import { apiClient } from '../../../api/client';
 import { useAuthStore } from '../../../stores/authStore';
 import { ApiHttpError } from '../../../types/api';
-import { TRAMITE_WIZARD_STORAGE_KEY } from '../../../hooks/useTramiteWizardReducer';
+import { contieneDatosDemoResiduales, TRAMITE_WIZARD_STORAGE_KEY } from '../../../hooks/useTramiteWizardReducer';
+import { publicDraftOwner } from '../../../services/radicacionPublicaService';
 import { submitPublicRequest, completePublicSubmission, publicTrackingUrl, publicAvailability } from '../../../services/radicacionPublicaService';
+import { descargarDocumentoSeguro, descargarFutSeguro, reenviarCorreoFutSeguro } from '../../../services/descargaDocumentoService';
 import { Link, useLocation } from 'react-router-dom';
 import { OrdenPosteriorRadicacion, type EstadoOrdenPosterior } from '../OrdenPosteriorRadicacion';
+import { VerificacionIdentidadCard } from '../VerificacionIdentidadCard';
+import { formatearFechaPeru, formatearHoraPeru } from '../../../utils/fechaPeru';
 
 interface RadicacionVirtualResponse {
   tesoreria?: EstadoOrdenPosterior;
   expedienteId: string;
   cut: string;
+  numeroExpediente?: string;
   anioFiscal: number;
   fechaEnvioReal: string;
   fechaRadicacionLegal: string;
   diferidoPorCorte: boolean;
   totalFolios: number;
   qrSeguimientoUrl: string;
+  tokenSeguimiento?: string;
+  enlaceSeguro?: string;
+  categoriaProcedimiento?: 'TRAMITE' | 'VENTA' | 'ALQUILER';
+  areaDestinatariaNombre?: string;
+  areaActualNombre?: string;
+  etapaActual?: string;
+  estadoExpediente?: string;
+  proximaAccion?: string;
+  esUsuarioExterno?: boolean;
+  recursoSolicitado?: string | null;
+  fechaSolicitada?: string | null;
+  horarioSolicitado?: string | null;
+  fut?: FutExpedienteResumen;
+  notificacionCorreo?: NotificacionCorreoFutEstado;
   cargoDigital: {
     codigo: string;
     hashSha256: string;
@@ -99,6 +120,8 @@ export interface StepConfirmacionProps {
   onGoToStep?: (step: WizardStep) => void;
   /** Callback opcional ejecutado al completar satisfactoriamente la radicación */
   onSuccess?: (cargo: CargoDigitalResponse, cutGenerado: string) => void;
+  /** Evita duplicar la constancia en pantalla mientras CargoDigitalModal está abierto */
+  ocultarConstancia?: boolean;
 }
 
 function EnlaceInicioSesionParaRetomar(): React.ReactElement {
@@ -132,6 +155,7 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
   onBack,
   onGoToStep,
   onSuccess,
+  ocultarConstancia = false,
 }) => {
   const queryClient = useQueryClient();
   const isAuthenticated = useAuthStore(auth => auth.isAuthenticated);
@@ -139,7 +163,14 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
   const esPublico = !isAuthenticated && disponiblePublico;
   const esCiudadano = useAuthStore(auth => auth.usuario?.rol === 'CIUDADANO' || Boolean(auth.usuario?.roles?.includes('CIUDADANO')));
   const envioEnCurso = useRef(false);
+  const alertaEnvioRef = useRef<HTMLDivElement>(null);
   const [copiado, setCopiado] = useState(false);
+  const [descargandoFut, setDescargandoFut] = useState(false);
+  const [descargandoOrden, setDescargandoOrden] = useState(false);
+  const [errorFut, setErrorFut] = useState<string | null>(null);
+  const [reenviandoCorreo, setReenviandoCorreo] = useState(false);
+  const [correoEstadoLocal, setCorreoEstadoLocal] = useState<NotificacionCorreoFutEstado | null>(null);
+  const [requiereVerificacionIdentidad, setRequiereVerificacionIdentidad] = useState(false);
   const [tiposFormales, setTiposFormales] = useState<TipoTramiteFormal[]>([]);
   const [ordenPosterior,setOrdenPosterior]=useState<{expedienteId:string;inicial?:EstadoOrdenPosterior}|null>(null);
   const [estadoCatalogo, setEstadoCatalogo] = useState<'cargando' | 'disponible' | 'error'>('cargando');
@@ -219,12 +250,77 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
     }
   };
 
-  const handleImprimir = () => {
-    window.print();
+  const handleVerFut = async () => {
+    if (!cargoEmitido || descargandoFut) return;
+    setErrorFut(null);
+    setDescargandoFut(true);
+    try {
+      const target = cargoEmitido.expedienteId || cargoEmitido.cut;
+      const res = await descargarFutSeguro(target, cargoEmitido.cut, {
+        tokenSeguimiento: cargoEmitido.tokenSeguimiento,
+        publico: esPublico,
+        abrirEnPestaña: true,
+      });
+      if (!res.ok) {
+        setErrorFut(res.detalle || res.mensaje);
+      }
+    } catch (err) {
+      setErrorFut(err instanceof Error ? err.message : 'No se pudo abrir el FUT PDF.');
+    } finally {
+      setDescargandoFut(false);
+    }
+  };
+
+  const handleDescargarFut = async () => {
+    if (!cargoEmitido || descargandoFut) return;
+    setErrorFut(null);
+    setDescargandoFut(true);
+    try {
+      const target = cargoEmitido.expedienteId || cargoEmitido.cut;
+      const res = await descargarFutSeguro(target, cargoEmitido.cut, {
+        tokenSeguimiento: cargoEmitido.tokenSeguimiento,
+        publico: esPublico,
+        abrirEnPestaña: false,
+      });
+      if (!res.ok) {
+        setErrorFut(res.detalle || res.mensaje);
+      }
+    } catch (err) {
+      setErrorFut(err instanceof Error ? err.message : 'No se pudo descargar el FUT PDF.');
+    } finally {
+      setDescargandoFut(false);
+    }
+  };
+
+  const handleReintentarCorreoFut = async () => {
+    if (!cargoEmitido || reenviandoCorreo) return;
+    setErrorFut(null);
+    setReenviandoCorreo(true);
+    try {
+      const target = cargoEmitido.expedienteId || cargoEmitido.cut;
+      const res = await reenviarCorreoFutSeguro(target, cargoEmitido.cut, {
+        tokenSeguimiento: cargoEmitido.tokenSeguimiento,
+        publico: esPublico,
+      });
+      if (res.ok && res.data) {
+        setCorreoEstadoLocal(res.data);
+      } else {
+        setErrorFut(res.error || 'No se pudo reintentar el envío de correo.');
+      }
+    } finally {
+      setReenviandoCorreo(false);
+    }
   };
 
   const handleRadicar = async () => {
     if (isSubmitting || envioEnCurso.current) return;
+    if (!state.declaracionJurada.declaracionVeracidad) {
+      dispatch({
+        type: 'SET_ERROR',
+        payload: 'Debe aceptar la Declaración de Veracidad en el Paso 3 antes de completar la radicación.',
+      });
+      return;
+    }
     if (!esPublico && !useAuthStore.getState().accessToken) {
       dispatch({
         type: 'SET_ERROR',
@@ -249,23 +345,27 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
       return;
     }
 
-    if (documentos.archivos.length === 0 || documentos.archivos.some((a) =>
-      !a.storageUrl || !/^expedientes\/\d{4}\/[0-9a-f-]+\.pdf$/i.test(a.storageUrl) ||
+    if (documentos.archivos.some((a) =>
+      !a.storageUrl || !/^expedientes\/\d{4}\/[0-9a-f-]+\.(pdf|jpe?g|png)$/i.test(a.storageUrl) ||
       !/^[0-9a-f]{64}$/i.test(a.hashSha256) || !Number.isInteger(a.peso) || a.peso <= 0
     )) {
       dispatch({ type: 'SET_ERROR', payload: 'Debe volver al paso 2 y subir los documentos al almacenamiento institucional antes de radicar.' });
       return;
     }
+    const nombresLimpios = identificacion.nombres.trim().replace(/\s+/g, ' ');
+    const apellidosLimpios = identificacion.apellidos.trim().replace(/\s+/g, ' ');
     const nombreCompleto =
         identificacion.tipoDocumento === 'RUC'
-          ? identificacion.nombres.trim()
-          : `${identificacion.nombres} ${identificacion.apellidos}`.trim();
+          ? nombresLimpios
+          : [nombresLimpios, apellidosLimpios].filter(Boolean).join(' ');
     const asuntoFinal = documentos.asunto.trim();
     const correo = identificacion.correo.trim().toLowerCase();
     if (asuntoFinal.length < 10 || asuntoFinal.length > 500 || nombreCompleto.length < 2 || nombreCompleto.length > 120
         || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo) || correo.length > 150
         || !identificacion.numeroDocumento.trim() || identificacion.numeroDocumento.length > 20
-        || !Number.isInteger(documentos.numeroFolios) || documentos.numeroFolios < 1 || documentos.numeroFolios > 5000) {
+        || !Number.isInteger(documentos.numeroFolios)
+        || (documentos.archivos.length === 0 ? documentos.numeroFolios !== 0 : documentos.numeroFolios < 1)
+        || documentos.numeroFolios > 5000) {
       dispatch({ type: 'SET_ERROR', payload: 'Revise la identificación, el correo, el asunto y los folios en los pasos anteriores. No se sustituirán datos faltantes para enviar la solicitud.' });
       return;
     }
@@ -275,17 +375,42 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
 
       const idTipoTramite = tipoSeleccionado.id;
 
-      const archivosPayload = documentos.archivos.map((a) => ({
-              nombreArchivo: a.nombre,
-              contentType: 'application/pdf',
-              tamanoBytes: a.peso,
-              hashSha256: a.hashSha256.toLowerCase(),
-              storagePath: a.storageUrl,
-              ...(a.clasificacion ? { clasificacion: a.clasificacion, requisitoId: a.requisitoId } : {
-                tipoDocumentalCodigo: a.tipoDocumentalCodigo,
-                tipoDocumentalId: a.tipoDocumentalId,
-              }),
-            }));
+      const archivosPayload = documentos.archivos.map((a) => {
+              const lower = a.nombre.toLowerCase();
+              const contentType = lower.endsWith('.png')
+                ? 'image/png'
+                : (lower.endsWith('.jpg') || lower.endsWith('.jpeg'))
+                ? 'image/jpeg'
+                : 'application/pdf';
+              return {
+                nombreArchivo: a.nombre,
+                contentType,
+                tamanoBytes: a.peso,
+                hashSha256: a.hashSha256.toLowerCase(),
+                storagePath: a.storageUrl,
+                ...(a.clasificacion ? { clasificacion: a.clasificacion, requisitoId: a.requisitoId } : {
+                  tipoDocumentalCodigo: a.tipoDocumentalCodigo,
+                  tipoDocumentalId: a.tipoDocumentalId,
+                }),
+              };
+            });
+
+      const domicilioCompuesto = [
+        identificacion.direccion?.trim(),
+        identificacion.distrito?.trim(),
+        identificacion.provincia?.trim(),
+        identificacion.departamento?.trim(),
+      ]
+        .filter(Boolean)
+        .join(', ');
+
+      const datosProcLimpios = documentos.datosProcedimiento
+        ? Object.fromEntries(
+            Object.entries(documentos.datosProcedimiento)
+              .map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v])
+              .filter(([, v]) => v !== '' && v !== null && v !== undefined),
+          )
+        : undefined;
 
       const payload = {
         asunto: asuntoFinal,
@@ -295,12 +420,25 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
         nombreSolicitante: nombreCompleto,
         correo,
         totalFolios: documentos.numeroFolios,
+        declaracionVeracidad: state.declaracionJurada.declaracionVeracidad,
+        ...(state.declaracionJurada.versionDeclaracionVeracidad
+          ? { versionDeclaracionVeracidad: state.declaracionJurada.versionDeclaracionVeracidad }
+          : {}),
+        ...(documentos.descripcionSolicitud?.trim()
+          ? { descripcionSolicitud: documentos.descripcionSolicitud.trim() }
+          : {}),
+        ...(identificacion.telefono?.trim() ? { telefono: identificacion.telefono.trim() } : {}),
+        ...(domicilioCompuesto ? { domicilio: domicilioCompuesto } : {}),
+        ...(datosProcLimpios && Object.keys(datosProcLimpios).length > 0
+          ? { datosProcedimiento: datosProcLimpios }
+          : {}),
         ...(documentos.ordenPagoId ? { ordenPagoId: documentos.ordenPagoId } : {}),
+        ...(documentos.programaId ? { programaId: documentos.programaId } : {}),
         documentos: archivosPayload,
       };
 
       const res = esPublico ? await submitPublicRequest<RadicacionVirtualResponse>({ ...payload,
-        nombres: identificacion.nombres.trim(), apellidos: identificacion.apellidos.trim(), telefono: identificacion.telefono.trim(),
+        nombres: nombresLimpios, apellidos: apellidosLimpios, telefono: identificacion.telefono.trim(),
         declaracionVeracidad: state.declaracionJurada.declaracionVeracidad, aceptaTerminos: state.declaracionJurada.aceptaTerminos,
       }) : await apiClient.post<RadicacionVirtualResponse>(
         '/api/v1/tramites/radicacion-virtual',
@@ -313,7 +451,9 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
           serverData.anioFiscal !== Number(serverData.cut.slice(4, 8)) ||
           typeof serverData.fechaEnvioReal !== 'string' || !serverData.fechaEnvioReal.trim() ||
           typeof serverData.fechaRadicacionLegal !== 'string' || !serverData.fechaRadicacionLegal.trim() ||
-          !Number.isSafeInteger(serverData.totalFolios) || serverData.totalFolios<1 || serverData.totalFolios>5000 || typeof serverData.diferidoPorCorte !== 'boolean' ||
+          !Number.isSafeInteger(serverData.totalFolios) || serverData.totalFolios < 0
+          || (documentos.archivos.length === 0 ? (serverData.fut ? serverData.totalFolios < 1 : serverData.totalFolios !== 0) : serverData.totalFolios < 1)
+          || serverData.totalFolios > 5000 || typeof serverData.diferidoPorCorte !== 'boolean' ||
           typeof serverData.qrSeguimientoUrl !== 'string' || !serverData.qrSeguimientoUrl.trim() ||
           serverData.cargoDigital?.codigo !== serverData.cut ||
           serverData.cargoDigital?.qrContenido !== serverData.qrSeguimientoUrl) {
@@ -325,13 +465,38 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
       const cargoEmitido: CargoDigitalResponse = {
         mensajeLegal: serverData.mensajeLegal,
         cut: serverData.cut,
+        numeroExpediente: serverData.numeroExpediente ?? serverData.cut,
+        procedimientoNombre: `${tipoSeleccionado.codigo} — ${tipoSeleccionado.denominacion}`,
+        procedimientoCodigo: tipoSeleccionado.codigo,
+        categoriaProcedimiento: serverData.categoriaProcedimiento,
+        areaDestinatariaNombre: serverData.areaDestinatariaNombre,
+        areaActualNombre: serverData.areaActualNombre,
+        etapaActual: serverData.etapaActual,
+        estadoExpediente: serverData.estadoExpediente,
+        proximaAccion: serverData.proximaAccion,
+        esUsuarioExterno: serverData.esUsuarioExterno ?? esPublico,
+        recursoSolicitado: serverData.recursoSolicitado ?? undefined,
+        fechaSolicitada: serverData.fechaSolicitada ?? undefined,
+        horarioSolicitado: serverData.horarioSolicitado ?? undefined,
+        correoSolicitante: correo,
+        totalFolios: serverData.totalFolios,
         fechaRadicacion: serverData.fechaRadicacionLegal,
         fechaRecepcionOficial: serverData.fechaEnvioReal,
         asunto: documentos.asunto,
         remitente: nombreCompleto,
         hashTransaccion: serverData.cargoDigital.hashSha256,
-        qrValidationUrl: esPublico ? publicTrackingUrl(serverData.cut) : serverData.qrSeguimientoUrl,
+        qrValidationUrl: esPublico ? publicTrackingUrl(serverData.cut, serverData.tokenSeguimiento) : serverData.qrSeguimientoUrl,
+        expedienteId: serverData.expedienteId,
+        tokenSeguimiento: serverData.tokenSeguimiento,
+        enlaceSeguro: serverData.enlaceSeguro,
+        fut: serverData.fut,
+        notificacionCorreo: serverData.notificacionCorreo,
+        tesoreria: serverData.tesoreria,
       };
+      setRequiereVerificacionIdentidad(false);
+      if (serverData.notificacionCorreo) {
+        setCorreoEstadoLocal(serverData.notificacionCorreo);
+      }
 
       setOrdenPosterior({expedienteId:serverData.expedienteId,inicial:serverData.tesoreria});
       dispatch({type:'UPDATE_DOCUMENTOS',payload:{numeroFolios:serverData.totalFolios}});
@@ -352,7 +517,6 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
         ? err.status
         : (err as { status?: number; response?: { status?: number } })?.status ??
           (err as { response?: { status?: number } })?.response?.status;
-      console.error('[StepConfirmacion] No se pudo confirmar la radicación.', { status });
 
       const detail = err instanceof ApiHttpError
         ? (err.problemDetails?.detail || err.message || '')
@@ -366,54 +530,84 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
         : [];
       const validationReasons = invalidParams.map((param) => param.reason.toUpperCase());
 
+      const errorCode = err instanceof ApiHttpError
+        ? (err.problemDetails?.code || '').toUpperCase()
+        : String((err as { response?: { data?: { code?: string } } })?.response?.data?.code ?? '').toUpperCase();
+
+      console.error(
+        `[StepConfirmacion] No se pudo confirmar la radicación (HTTP ${status ?? 'sin_respuesta'}): ${detail || errorCode || 'Error inesperado'}`,
+      );
+
+      const esConflictoIdentidad =
+        errorCode === 'VERIFICACION_IDENTIDAD_REQUERIDA' ||
+        validationReasons.some((r) => r.includes('IDENTIDAD_NO_COINCIDENTE'));
+
+      if (esConflictoIdentidad) {
+        setRequiereVerificacionIdentidad(true);
+        try {
+          if (!contieneDatosDemoResiduales(identificacion)) {
+            const usuarioId = useAuthStore.getState().usuario?.id ?? null;
+            const ownerId = isAuthenticated && usuarioId ? usuarioId : publicDraftOwner();
+            const draftPayload = { identificacion, documentos, declaracionJurada, currentStep: 4 };
+            window.sessionStorage.setItem(TRAMITE_WIZARD_STORAGE_KEY, JSON.stringify({
+              version: 1,
+              ownerId,
+              procedureId: documentos.tipoTramiteId || null,
+              ...draftPayload,
+              state: draftPayload,
+            }));
+          }
+        } catch {
+          // Si el navegador bloquea storage, el estado permanece en memoria.
+        }
+        dispatch({
+          type: 'SET_ERROR',
+          payload: 'Necesitamos verificar tus datos antes de registrar la solicitud.',
+        });
+        return;
+      }
+
+      setRequiereVerificacionIdentidad(false);
+
       let mensajeError: string;
       if (esPublico && [403, 410, 413, 415, 422, 429, 503].includes(status ?? 0)) {
-        mensajeError = detail || 'No se pudo completar la radicación pública. Revise los datos del formulario.';
+        mensajeError = detail || 'No pudimos completar el envío de tu solicitud. Revisa los datos ingresados e inténtalo nuevamente.';
       } else if (status === 401) {
         if (detailNorm.includes('expirado') || detailNorm.includes('vigente') || detailNorm.includes('caducada')) {
-          mensajeError = 'Su sesión ha caducado o no corresponde a una cuenta activa. Inicie sesión nuevamente para radicar la solicitud.';
+          mensajeError = 'Tu sesión expiró. Inicia sesión nuevamente para continuar con tu solicitud sin perder tus datos.';
         } else {
-          mensajeError = 'Inicie sesion con una cuenta vinculada a una persona para radicar la solicitud.';
+          mensajeError = 'Inicia sesión con tu cuenta institucional para presentar esta solicitud.';
         }
       } else if (status === 403) {
         if (detailNorm.includes('no coinciden con la identidad')) {
-          mensajeError = 'Discrepancia de identidad: los datos declarados no coinciden con la identidad vinculada a su sesión. Vuelva al Paso 1 y compruebe el tipo y número de documento y los nombres del titular autenticado.';
+          mensajeError = 'Los datos de identificación no coinciden con tu cuenta iniciada. Vuelve al Paso 1 para verificarlos.';
         } else if (detailNorm.includes('no está habilitada') || detailNorm.includes('no tiene una identidad')) {
-          mensajeError = 'Cuenta no habilitada para radicar: Su cuenta no tiene una identidad (persona natural o jurídica) registrada y habilitada en el sistema institucional. Comuníquese con la administración institucional del IESTP «Suiza» para validar su identidad.';
+          mensajeError = 'Tu cuenta aún requiere validación de identidad institucional. Comunícate con Mesa de Partes para habilitarla.';
         } else if (detailNorm.includes('mesa_partes')) {
-          mensajeError = 'Operación no autorizada: Esta acción requiere el rol de operador de Mesa de Partes vigente. Para registrar solicitudes presenciales de terceros, utilice la Ventanilla Presencial.';
-        } else if (detailNorm.includes('no cuenta con permisos')) {
-          mensajeError = 'Acceso denegado: su cuenta no tiene autorización para esta operación. La radicación virtual solo permite presentar solicitudes a nombre del titular autenticado.';
-        } else if (detail && !detailNorm.includes('no cuenta con permisos')) {
-          mensajeError = `Acceso denegado: ${detail}`;
+          mensajeError = 'Para registrar trámites presenciales de terceros utiliza el módulo de Ventanilla Presencial.';
         } else {
-          mensajeError = 'La cuenta no esta habilitada para radicar o los datos declarados no coinciden con su identidad.';
+          mensajeError = detail || 'Tu cuenta no cuenta con autorización para esta operación.';
         }
       } else if (status === 503) {
-        mensajeError = 'La Mesa de Partes Virtual no está disponible temporalmente. Para evitar trámites duplicados, verifique el estado con Mesa de Partes antes de volver a enviar o acuda a la Mesa de Partes presencial de la institución. Los datos de su solicitud se conservan en pantalla.';
+        mensajeError = 'El servicio no está disponible temporalmente. Conservamos tus datos en pantalla; verifica antes de reintentar para evitar duplicados.';
       } else if (status === 409) {
-        mensajeError = 'El servidor detectó un conflicto al registrar la solicitud. No la vuelva a enviar hasta comprobar si ya se generó un expediente; sus datos permanecen en pantalla.';
+        mensajeError =
+          detail ||
+          'Tu solicitud ya fue registrada o existe un conflicto con un registro previo. Verifica tu correo o consulta el seguimiento antes de reintentar.';
       } else if (status === 400 || status === 422) {
         if (validationReasons.some((reason) => reason.includes('DOCUMENTOS_FALTANTES'))) {
-          mensajeError = 'Faltan documentos requeridos para este procedimiento. Revise los documentos indicados en el paso 2.';
-        } else if (validationReasons.some((reason) => reason.includes('TIPO_DOCUMENTAL_NO_AUTORIZADO'))) {
-          mensajeError = 'Uno o más archivos tienen una clasificación que no corresponde al procedimiento seleccionado. Vuelva al paso 2 y revise los documentos.';
-        } else if (validationReasons.some((reason) => reason.includes('TIPO_DOCUMENTAL_DUPLICADO'))) {
-          mensajeError = 'Hay más de un archivo con la misma clasificación. Revise los documentos del paso 2.';
-        } else if (validationReasons.some((reason) => reason.includes('CLASIFICACION_DOCUMENTAL'))) {
-          mensajeError = 'No se pudo validar la clasificación documental de este procedimiento. Consulte con Mesa de Partes antes de volver a enviar.';
+          mensajeError = 'Faltan documentos obligatorios para este procedimiento. Vuelve al Paso 2 y adjunta los anexos indicados.';
+        } else if (validationReasons.some((reason) => reason.includes('ARCHIVO_NO_VALIDO') || reason.includes('PUBLIC_FORMAT_UNSUPPORTED'))) {
+          mensajeError = 'El archivo seleccionado no tiene un formato permitido. Vuelve al Paso 2 y adjunta un archivo válido.';
         } else if (validationReasons.some((reason) => reason.includes('TIPO_TRAMITE_INACTIVO') || reason.includes('TIPO_TRAMITE_DESCONOCIDO'))) {
-          mensajeError = 'El procedimiento seleccionado ya no está disponible para nuevas radicaciones. Vuelva al paso 2 y elija uno vigente.';
+          mensajeError = 'El procedimiento seleccionado ya no está vigente. Vuelve al Paso 2 y elige otro procedimiento.';
         } else {
-          const campos = [...new Set(invalidParams.map((param) => param.name))].filter(Boolean);
-          mensajeError = campos.length
-            ? `Revise los campos indicados (${campos.join(', ')}) y vuelva a intentarlo. Sus datos se conservaron.`
-            : 'La solicitud no superó una validación. Revise los pasos anteriores; sus datos se conservaron.';
+          mensajeError = 'Algunos datos requieren revisión antes de continuar. Revisa los pasos anteriores; toda tu información se conserva.';
         }
       } else if (typeof status !== 'number') {
-        mensajeError = 'No se recibió confirmación del servidor. Para evitar solicitudes duplicadas, verifique el estado con Mesa de Partes antes de volver a enviar. Los datos de su solicitud permanecen en pantalla.';
+        mensajeError = 'No recibimos respuesta del servidor. Conservamos tus datos en pantalla; verifica si tu solicitud ya fue registrada antes de reintentar.';
       } else {
-        mensajeError = 'El servidor institucional reportó un error al procesar la solicitud. No es posible confirmar si la radicación llegó a completarse. Para evitar trámites duplicados, verifique el estado con Mesa de Partes antes de volver a enviar. Los datos de su solicitud permanecen en pantalla.';
+        mensajeError = 'Ocurrió un inconveniente temporal al registrar tu solicitud. Conservamos tus datos en pantalla; intenta nuevamente o verifica con Mesa de Partes.';
       }
 
       dispatch({
@@ -425,133 +619,441 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (error || requiereVerificacionIdentidad) {
+      alertaEnvioRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    }
+  }, [error, requiereVerificacionIdentidad]);
+
   const handleIniciarNuevoTramite = () => {
     dispatch({ type: 'RESET' });
   };
 
   // ===========================================================================
-  // ESCENARIO 2: CARGO DIGITAL YA RADICADO CON ÉXITO
+  // ESCENARIO 2: CONSTANCIA DE PRESENTACIÓN — PANTALLA FINAL INSTITUCIONAL
   // ===========================================================================
-  if (cargoEmitido) {
+  if (cargoEmitido && ocultarConstancia) {
     return (
-      <div className="space-y-6">
-        {ordenPosterior&&<OrdenPosteriorRadicacion expedienteId={ordenPosterior.expedienteId} cut={cargoEmitido.cut} publico={esPublico} inicial={ordenPosterior.inicial}/>}
-        {cargoEmitido.mensajeLegal?.includes('RADICACIÓN DEMOSTRATIVA') && (
-          <p role="status" className="rounded-xl border border-blue-200 bg-blue-50/80 p-3.5 text-xs sm:text-sm text-blue-900">
-            {cargoEmitido.mensajeLegal}
-          </p>
-        )}
-        <div className="rounded-2xl border border-emerald-200 bg-white p-6 sm:p-8 shadow-sm text-center">
-          {/* Icono de Confirmación Oficial */}
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-600 mb-3 shadow-xs">
-            <svg
-              className="h-7 w-7"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              aria-hidden="true"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2.5}
-                d="M5 13l4 4L19 7"
+      <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-6 text-center text-sm text-emerald-900">
+        Solicitud registrada con CUT <strong className="font-mono">{cargoEmitido.cut}</strong>. Visualiza tu constancia y acciones de descarga en el comprobante emergente.
+      </div>
+    );
+  }
+  if (cargoEmitido) {
+    const esExternoFinal = cargoEmitido.esUsuarioExterno ?? esPublico;
+    const categoriaFinal = cargoEmitido.categoriaProcedimiento ?? 'TRAMITE';
+    const areaDestinatariaFinal = cargoEmitido.areaDestinatariaNombre || 'Mesa de Partes / Secretaría Académica';
+    const areaActualFinal = cargoEmitido.areaActualNombre || areaDestinatariaFinal;
+    const etapaActualFinal = cargoEmitido.etapaActual || 'En espera de recepción formal';
+    const estadoExpFinal = cargoEmitido.estadoExpediente || 'REGISTRADO';
+    const proximaAccionFinal =
+      cargoEmitido.proximaAccion ||
+      (esExternoFinal
+        ? 'Un funcionario recepcionará formalmente tu solicitud y te enviará el Cargo de Recepción por correo electrónico.'
+        : 'Cuando tu solicitud sea recepcionada formalmente, recibirás el Cargo de Recepción en tu casilla institucional.');
+    const fechaPeru = formatearFechaPeru(cargoEmitido.fechaRecepcionOficial);
+    const horaPeru = formatearHoraPeru(cargoEmitido.fechaRecepcionOficial);
+    const estadoCorreo = correoEstadoLocal ?? cargoEmitido.notificacionCorreo;
+    const correoDestino = estadoCorreo?.destinatario ?? cargoEmitido.correoSolicitante ?? identificacion.correo;
+    const ordenPagoActual = cargoEmitido.tesoreria ?? ordenPosterior?.inicial;
+    const tieneOrdenConImporte = Boolean(
+      ordenPagoActual &&
+        ordenPagoActual.estado !== 'GRATUITO' &&
+        ordenPagoActual.estado !== 'PENDIENTE_DISPONIBILIDAD' &&
+        ordenPagoActual.importe &&
+        Number(ordenPagoActual.importe) > 0,
+    );
+    const rawCodigoOrden = ordenPagoActual?.codigo?.trim() ?? '';
+    const codigoOrdenLegible =
+      rawCodigoOrden && !/^(?:OP|PAG)-[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawCodigoOrden)
+        ? rawCodigoOrden
+        : `PAG-${cargoEmitido.cut.replace(/^EXP-/i, '')}`;
+
+    const handleDescargarOrdenInline = async () => {
+      if (descargandoOrden) return;
+      setErrorFut(null);
+      setDescargandoOrden(true);
+      try {
+        const target = ordenPagoActual?.ordenId || cargoEmitido.expedienteId || cargoEmitido.cut;
+        const baseUrl = `/api/v1/tramites/publico/expedientes/${encodeURIComponent(target)}/orden-pago/pdf`;
+        const res = await descargarDocumentoSeguro(baseUrl, `Orden_Pago_${cargoEmitido.cut}.pdf`, {
+          tokenSeguimiento: cargoEmitido.tokenSeguimiento,
+          abrirEnPestaña: true,
+        });
+        if (!res.ok) setErrorFut(res.detalle || res.mensaje);
+      } finally {
+        setDescargandoOrden(false);
+      }
+    };
+
+    const urlSeguimientoSeguro =
+      cargoEmitido.qrValidationUrl ||
+      `/tramites/consulta-publica/${encodeURIComponent(cargoEmitido.cut)}${cargoEmitido.tokenSeguimiento ? `#constancia=${cargoEmitido.tokenSeguimiento}` : ''}`;
+
+    return (
+      <div className="space-y-5">
+        <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+          {/* SECCIÓN A — CONFIRMACIÓN */}
+          <header className="bg-gradient-to-r from-[#002855] to-[#003B8B] px-6 py-5 text-white">
+            <div className="flex items-center gap-4">
+              <img
+                src="/images/insignia-suiza.png"
+                alt="Insignia oficial del IESTP Público Suiza"
+                className="h-12 w-12 rounded-xl bg-white p-1.5 object-contain shadow-sm shrink-0"
               />
-            </svg>
-          </div>
-
-          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 mb-2">
-            Radicación Formal Exitosa (Mesa de Partes Virtual)
-          </span>
-
-          <h2 className="text-xl sm:text-2xl font-black text-slate-900">
-            Cargo de Recepción Digital (CUT)
-          </h2>
-          <p className="mt-1 text-xs text-slate-500 max-w-md mx-auto">
-            Su expediente ha sido asentado en el Sistema de Gestión Documentaria del IESTP &ldquo;Suiza&rdquo; con valor legal conforme al TUO de la Ley N° 27444.
-          </p>
-
-          {/* Tarjeta Destacada del CUT */}
-          <div className="mt-5 inline-block rounded-xl border-2 border-dashed border-[#006EC7] bg-blue-50/70 px-6 py-4">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-blue-800">
-              Código Único de Trámite
-            </p>
-            <p className="text-2xl sm:text-3xl font-black tracking-tight text-[#006EC7] mt-1 font-mono">
-              {cargoEmitido.cut}
-            </p>
-            <div className="mt-2 flex items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={handleCopiarCut}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#006EC7] hover:underline cursor-pointer"
-              >
-                {copiado ? '✓ ¡CUT Copiado al Portapapeles!' : 'Copiar Código CUT'}
-              </button>
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 border border-emerald-300/40 px-2.5 py-0.5 text-[11px] font-bold text-emerald-100">
+                  ✓ Constancia de Presentación
+                </span>
+                <h2 className="mt-1 text-xl sm:text-2xl font-extrabold tracking-tight text-white">
+                  Solicitud registrada correctamente
+                </h2>
+                <p className="text-xs sm:text-sm text-blue-100 mt-0.5">
+                  {esExternoFinal
+                    ? 'Tu solicitud ha sido presentada al IESTP Público «Suiza».'
+                    : 'Tu solicitud se encuentra disponible en Mis Expedientes.'}
+                </p>
+              </div>
             </div>
-          </div>
+          </header>
 
-          {/* Código QR de Validación 24/7 */}
-          <div className="mt-6 flex flex-col items-center justify-center">
-            <QrCodeView
-              value={cargoEmitido.qrValidationUrl || cargoEmitido.cut}
-              size={135}
-              ariaLabel={`Código QR de validación legal para el expediente ${cargoEmitido.cut}`}
-            />
-            <p className="text-[11px] text-slate-500 mt-2 font-mono">
-              Escanee para verificar autenticidad y estado procesal en línea
-            </p>
-          </div>
+          <div className="p-5 sm:p-6 space-y-5 text-sm text-slate-800">
+            {/* SECCIÓN B — IDENTIFICACIÓN */}
+            <section aria-label="Identificación del trámite" className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3.5">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                    Código Único de Trámite (CUT)
+                  </span>
+                  <div className="mt-1 flex items-center gap-2">
+                    <span className="text-2xl sm:text-3xl font-black tracking-tight text-[#003B8B] font-mono">
+                      {cargoEmitido.cut}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCopiarCut}
+                      aria-label="Copiar CUT"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-[#006EC7] hover:text-[#003B8B] transition cursor-pointer"
+                    >
+                      <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                      </svg>
+                      <span>{copiado ? 'Copiado' : 'Copiar'}</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-white p-1.5 self-start sm:self-center">
+                  <QrCodeView
+                    value={urlSeguimientoSeguro}
+                    size={76}
+                    ariaLabel={`Código QR de seguimiento para ${cargoEmitido.cut}`}
+                  />
+                </div>
+              </div>
 
-          {/* Resumen del Cargo */}
-          <div className="mt-6 max-w-lg mx-auto text-left rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-2 text-xs text-slate-700">
-            <div className="flex justify-between border-b border-slate-200 pb-1.5">
-              <span className="font-bold text-slate-900">Remitente:</span>
-              <span className="truncate max-w-[240px]">{cargoEmitido.remitente}</span>
-            </div>
-            <div className="flex justify-between border-b border-slate-200 pb-1.5">
-              <span className="font-bold text-slate-900">Asunto:</span>
-              <span className="truncate max-w-[240px]">{cargoEmitido.asunto}</span>
-            </div>
-            <div className="flex justify-between border-b border-slate-200 pb-1.5">
-              <span className="font-bold text-slate-900">Fecha de Radicación:</span>
-              <span className="font-mono">{cargoEmitido.fechaRadicacion}</span>
-            </div>
-            <div className="flex justify-between border-b border-slate-200 pb-1.5">
-              <span className="font-bold text-slate-900">Recepción Oficial:</span>
-              <span className="font-semibold text-emerald-700 font-mono">
-                {cargoEmitido.fechaRecepcionOficial}
-              </span>
-            </div>
-            <div className="flex justify-between pt-0.5">
-              <span className="font-bold text-slate-900">Hash SHA-256:</span>
-              <span className="text-[10px] text-slate-500 font-mono truncate max-w-[220px]">
-                {cargoEmitido.hashTransaccion}
-              </span>
-            </div>
-          </div>
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2.5 text-xs">
+                <div>
+                  <dt className="text-slate-500 font-medium">N.° de Expediente</dt>
+                  <dd className="font-bold text-slate-900 font-mono">{cargoEmitido.numeroExpediente || cargoEmitido.cut}</dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500 font-medium">Solicitante</dt>
+                  <dd className="font-bold text-slate-900">{cargoEmitido.remitente}</dd>
+                </div>
+                <div className="sm:col-span-2">
+                  <dt className="text-slate-500 font-medium">Procedimiento</dt>
+                  <dd className="font-semibold text-slate-900">{cargoEmitido.procedimientoNombre || cargoEmitido.asunto}</dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500 font-medium">Fecha</dt>
+                  <dd className="font-semibold text-slate-900">{fechaPeru}</dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500 font-medium">Hora (Perú)</dt>
+                  <dd className="font-semibold text-slate-900">{horaPeru}</dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500 font-medium">Canal</dt>
+                  <dd className="font-semibold text-slate-900">Mesa de Partes Virtual</dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500 font-medium">Folios definitivos</dt>
+                  <dd className="font-semibold text-slate-900">
+                    {cargoEmitido.totalFolios ?? 1} {(cargoEmitido.totalFolios ?? 1) === 1 ? 'folio' : 'folios'}
+                  </dd>
+                </div>
+              </dl>
+            </section>
 
-          {/* Botonera Posterior */}
-          <div className="mt-7 flex flex-wrap justify-center gap-3">
-            <a
-              href={esPublico ? `/consulta/${cargoEmitido.cut}` : esCiudadano ? '/consulta' : '/expedientes'}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition shadow-xs"
-            >
-              {esPublico ? 'Consultar esta solicitud' : 'Ver mis expedientes'}
-            </a>
-            <button
-              type="button"
-              onClick={handleImprimir}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition cursor-pointer shadow-xs"
-            >
-              🖨️ Imprimir Ticket de Cargo
-            </button>
-            <button
-              type="button"
-              onClick={handleIniciarNuevoTramite}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#006EC7] px-6 py-2.5 text-xs font-bold text-white hover:bg-[#005ba3] transition cursor-pointer shadow-xs"
-            >
-              Iniciar Nuevo Trámite
-            </button>
+            {/* SECCIÓN C — DESTINO Y ESTADO */}
+            <section aria-label="Destino y estado" className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#003B8B]">
+                  Destino y estado
+                </h3>
+                <span className="inline-flex items-center rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[11px] font-bold text-[#003B8B]">
+                  {estadoExpFinal === 'PENDIENTE_DISPONIBILIDAD' ? 'Pendiente de disponibilidad' : estadoExpFinal}
+                </span>
+              </div>
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2.5 text-xs">
+                <div>
+                  <dt className="text-slate-500 font-medium">Área destinataria</dt>
+                  <dd className="font-bold text-slate-900">{areaDestinatariaFinal}</dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500 font-medium">Área actual</dt>
+                  <dd className="font-semibold text-slate-900">{areaActualFinal}</dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500 font-medium">Etapa actual</dt>
+                  <dd className="font-semibold text-slate-900">{etapaActualFinal}</dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500 font-medium">Recepción formal</dt>
+                  <dd className="font-semibold text-slate-900">Pendiente de recepción formal por funcionario</dd>
+                </div>
+                <div className="sm:col-span-2">
+                  <dt className="text-slate-500 font-medium">Próxima acción</dt>
+                  <dd className="text-slate-700 leading-relaxed mt-0.5">{proximaAccionFinal}</dd>
+                </div>
+              </dl>
+            </section>
+
+            {/* SECCIÓN D — PAGO O DISPONIBILIDAD (ADAPTADA A LAS 3 CATEGORÍAS TUPA) */}
+            {categoriaFinal === 'VENTA' ? (
+              <section className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-extrabold uppercase tracking-wider text-[#003B8B]">
+                    Verificación de stock y disponibilidad
+                  </h3>
+                  <span className="rounded-full bg-white border border-blue-200 px-2.5 py-0.5 text-[11px] font-bold text-[#003B8B]">
+                    Pago todavía no habilitado
+                  </span>
+                </div>
+                <p className="text-slate-700 leading-relaxed">
+                  <strong>Área responsable:</strong> {areaDestinatariaFinal}. No se genera orden de pago hasta confirmar disponibilidad de stock (total o parcial). Si no hay stock disponible, se te informará sin generar deuda.
+                </p>
+              </section>
+            ) : categoriaFinal === 'ALQUILER' ? (
+              <section className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-extrabold uppercase tracking-wider text-[#003B8B]">
+                    Disponibilidad y autorización de alquiler
+                  </h3>
+                  <span className="rounded-full bg-white border border-blue-200 px-2.5 py-0.5 text-[11px] font-bold text-[#003B8B]">
+                    Pago todavía no habilitado
+                  </span>
+                </div>
+                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <dt className="text-slate-500">Recurso solicitado</dt>
+                    <dd className="font-bold text-slate-900">{cargoEmitido.recursoSolicitado || cargoEmitido.procedimientoNombre}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">Área responsable</dt>
+                    <dd className="font-semibold text-slate-900">{areaDestinatariaFinal}</dd>
+                  </div>
+                  {cargoEmitido.fechaSolicitada && (
+                    <div>
+                      <dt className="text-slate-500">Fecha solicitada</dt>
+                      <dd className="font-semibold text-slate-900">{cargoEmitido.fechaSolicitada}</dd>
+                    </div>
+                  )}
+                  {cargoEmitido.horarioSolicitado && (
+                    <div>
+                      <dt className="text-slate-500">Horario solicitado</dt>
+                      <dd className="font-semibold text-slate-900">{cargoEmitido.horarioSolicitado}</dd>
+                    </div>
+                  )}
+                </dl>
+                <p className="text-slate-700 leading-relaxed">
+                  El área responsable verificará disponibilidad y autorización antes de habilitar el pago.
+                </p>
+              </section>
+            ) : tieneOrdenConImporte ? (
+              <section className="rounded-xl border border-blue-200 bg-white p-4 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                  <div>
+                    <h3 className="font-extrabold uppercase tracking-wider text-[#003B8B]">Orden de pago TUPA</h3>
+                    <p className="text-slate-500 mt-0.5">{ordenPagoActual?.concepto || 'Derecho de tramitación institucional'}</p>
+                  </div>
+                  <span className="font-mono text-xs font-bold bg-slate-100 text-slate-900 px-2.5 py-1 rounded-lg border border-slate-200">
+                    {codigoOrdenLegible}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <span className="text-slate-500 block">Importe</span>
+                    <span className="text-lg font-black text-[#003B8B]">S/ {Number(ordenPagoActual?.importe).toFixed(2)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Estado</span>
+                    <span className="inline-flex items-center mt-0.5 rounded-full bg-slate-100 text-slate-800 px-2.5 py-0.5 text-[11px] font-bold">
+                      Pendiente de pago en Tesorería
+                    </span>
+                  </div>
+                </div>
+                <p className="text-slate-600 leading-relaxed">
+                  Realiza el pago en la Caja de Tesorería indicando tu CUT (<strong className="font-mono">{cargoEmitido.cut}</strong>). Tesorería registrará automáticamente tu comprobante en el expediente.
+                </p>
+              </section>
+            ) : ordenPosterior && !ordenPagoActual ? (
+              <OrdenPosteriorRadicacion expedienteId={ordenPosterior.expedienteId} cut={cargoEmitido.cut} publico={esExternoFinal} inicial={ordenPosterior.inicial} />
+            ) : null}
+
+            {/* SECCIÓN E — DOCUMENTACIÓN DISPONIBLE */}
+            <section aria-label="Documentación disponible" className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#003B8B]">
+                Documentación disponible
+              </h3>
+              <div className="flex flex-wrap gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleVerFut}
+                  disabled={descargandoFut}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#003B8B] bg-white px-4 py-2 text-xs font-bold text-[#003B8B] hover:bg-blue-50 transition cursor-pointer disabled:opacity-60"
+                >
+                  {descargandoFut ? 'Abriendo FUT…' : 'Ver FUT'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDescargarFut}
+                  disabled={descargandoFut}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#003B8B] px-4 py-2 text-xs font-bold text-white hover:bg-[#002855] transition cursor-pointer disabled:opacity-60"
+                >
+                  {descargandoFut ? 'Descargando FUT…' : 'Descargar FUT'}
+                </button>
+                {tieneOrdenConImporte && (
+                  <button
+                    type="button"
+                    onClick={handleDescargarOrdenInline}
+                    disabled={descargandoOrden}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition cursor-pointer disabled:opacity-60"
+                  >
+                    {descargandoOrden ? 'Descargando orden…' : 'Descargar Orden de Pago (PDF)'}
+                  </button>
+                )}
+              </div>
+              {cargoEmitido.fut && (
+                <p className="text-[11px] text-slate-500">
+                  {cargoEmitido.fut.nombreArchivo} · {cargoEmitido.fut.paginas} {cargoEmitido.fut.paginas === 1 ? 'página' : 'páginas'}
+                </p>
+              )}
+              {errorFut && (
+                <p role="alert" className="text-xs font-medium text-red-700">
+                  ⚠️ {errorFut}
+                </p>
+              )}
+            </section>
+
+            {/* SECCIÓN F — COMUNICACIONES Y SEGUIMIENTO */}
+            <section aria-label="Comunicaciones y seguimiento" className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 text-xs">
+              <h3 className="font-extrabold uppercase tracking-wider text-[#003B8B]">
+                Comunicaciones y seguimiento
+              </h3>
+
+              {esExternoFinal ? (
+                <div className="space-y-2 text-slate-700 leading-relaxed">
+                  <p>
+                    <strong className="text-slate-900">Confirmación por correo electrónico:</strong> Recibirás el FUT de tu solicitud, tu CUT y los datos de seguimiento en <span className="font-semibold text-slate-900">{correoDestino}</span>.
+                  </p>
+                  <p>
+                    <strong className="text-slate-900">Cargo de Recepción formal:</strong> Cuando un funcionario recepcione formalmente tu solicitud, recibirás el Cargo de Recepción en tu correo electrónico, con los datos del responsable que te atendió.
+                  </p>
+                  <p>
+                    <strong className="text-slate-900">Seguimiento sin cuenta:</strong> Podrás consultar el estado de tu expediente sin necesidad de crear una cuenta.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2 text-slate-700 leading-relaxed">
+                  <p>
+                    <strong className="text-slate-900">Mis Expedientes:</strong> Tu solicitud y su FUT ya se encuentran disponibles en tu cuenta.
+                  </p>
+                  <p>
+                    <strong className="text-slate-900">Cargo de Recepción formal:</strong> Cuando tu solicitud sea recepcionada formalmente, recibirás el Cargo de Recepción en tu casilla institucional.
+                  </p>
+                </div>
+              )}
+
+              {estadoCorreo && (
+                <div
+                  role="status"
+                  className={`rounded-lg border p-3 text-xs space-y-1.5 ${
+                    estadoCorreo.estado === 'ACEPTADO_GMAIL' || estadoCorreo.enviado
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+                      : estadoCorreo.estado === 'PENDIENTE' || estadoCorreo.estado === 'ENVIANDO'
+                        ? 'border-blue-200 bg-blue-50 text-blue-950'
+                        : 'border-slate-300 bg-white text-slate-800'
+                  }`}
+                >
+                  <p className="font-bold">
+                    {estadoCorreo.estado === 'ACEPTADO_GMAIL' || estadoCorreo.enviado
+                      ? '✓ Correo aceptado para envío'
+                      : estadoCorreo.estado === 'PENDIENTE' || estadoCorreo.estado === 'ENVIANDO'
+                        ? 'Confirmación pendiente de envío'
+                        : 'No se pudo enviar la confirmación por correo'}
+                  </p>
+                  <p className="text-[11px] leading-snug">
+                    {estadoCorreo.estado === 'ACEPTADO_GMAIL' || estadoCorreo.enviado
+                      ? `Aceptado por el servidor de correo para ${correoDestino} con el FUT PDF adjunto.`
+                      : 'Tu solicitud quedó registrada correctamente. Puedes descargar tu FUT y consultar el seguimiento desde aquí sin volver a presentar el formulario.'}
+                  </p>
+                  {!estadoCorreo.enviado && estadoCorreo.puedeReintentar && (
+                    <button
+                      type="button"
+                      onClick={handleReintentarCorreoFut}
+                      disabled={reenviandoCorreo}
+                      className="mt-1 inline-flex items-center gap-1 rounded-md border border-slate-300 bg-slate-50 px-3 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100 cursor-pointer disabled:opacity-60"
+                    >
+                      {reenviandoCorreo ? 'Reintentando…' : 'Reintentar envío de correo'}
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* ACCIONES FINALES — SIN DUPLICADOS */}
+            <footer className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-slate-200">
+              {esExternoFinal ? (
+                <>
+                  <a
+                    href={urlSeguimientoSeguro}
+                    className="inline-flex items-center justify-center rounded-lg border border-[#003B8B] bg-white px-4 py-2 text-xs font-bold text-[#003B8B] hover:bg-blue-50 transition"
+                  >
+                    Consultar mi solicitud
+                  </a>
+                  <button
+                    type="button"
+                    onClick={handleIniciarNuevoTramite}
+                    className="inline-flex items-center justify-center rounded-lg bg-[#003B8B] px-5 py-2 text-xs font-bold text-white hover:bg-[#002855] transition cursor-pointer"
+                  >
+                    Finalizar y volver al inicio
+                  </button>
+                </>
+              ) : (
+                <>
+                  <a
+                    href={esCiudadano ? `/tramites/consulta-publica/${encodeURIComponent(cargoEmitido.cut)}` : `/expedientes/${encodeURIComponent(cargoEmitido.expedienteId || cargoEmitido.cut)}`}
+                    className="inline-flex items-center justify-center rounded-lg border border-[#003B8B] bg-white px-4 py-2 text-xs font-bold text-[#003B8B] hover:bg-blue-50 transition"
+                  >
+                    Ver mi expediente
+                  </a>
+                  <a
+                    href="/mis-expedientes"
+                    className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Ir a Mis Expedientes
+                  </a>
+                  <button
+                    type="button"
+                    onClick={handleIniciarNuevoTramite}
+                    className="inline-flex items-center justify-center rounded-lg bg-[#003B8B] px-5 py-2 text-xs font-bold text-white hover:bg-[#002855] transition cursor-pointer"
+                  >
+                    Volver al inicio
+                  </button>
+                </>
+              )}
+            </footer>
           </div>
         </div>
       </div>
@@ -586,42 +1088,6 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
           </div>
         </div>
       )}
-      {error && (
-        <div
-          role="alert"
-          aria-live="polite"
-          className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs font-medium text-red-800 flex items-center justify-between"
-        >
-          <span className="space-y-2">
-            <span className="block">⚠️ {error}</span>
-            {(error.toLocaleLowerCase('es-PE').includes('inicie sesion') || error.toLocaleLowerCase('es-PE').includes('inicie sesión')) && (
-              <span className="block"><EnlaceInicioSesionParaRetomar /></span>
-            )}
-            {error.toLocaleLowerCase('es-PE').includes('paso 1') && onGoToStep && (
-              <span className="block">
-                <button
-                  type="button"
-                  onClick={() => onGoToStep(1)}
-                  className="font-bold underline text-red-900 hover:text-red-700 cursor-pointer"
-                >
-                  Volver al Paso 1 para corregir la identidad
-                </button>
-              </span>
-            )}
-            {error.toLocaleLowerCase('es-PE').includes('ventanilla presencial') && (
-              <span className="block">
-                <a
-                  href="/tramite/ventanilla-presencial"
-                  className="font-bold underline text-red-900 hover:text-red-700"
-                >
-                  Ir al módulo de Ventanilla Presencial
-                </a>
-              </span>
-            )}
-          </span>
-        </div>
-      )}
-
       {/* Grid de 3 Tarjetas de Resumen */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Tarjeta 1: Solicitante */}
@@ -681,14 +1147,13 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
               : 'Selección formal pendiente de revalidación'}
           </p>
           {estadoCatalogo === 'cargando' && <p role="status" className="text-xs text-slate-500">Verificando el catálogo formal vigente…</p>}
-          {estadoCatalogo === 'disponible' && tipoSeleccionado && <p role="status" className="text-xs text-slate-500">El tipo coincide con un UUID marcado vigente por el catálogo backend.</p>}
+          {estadoCatalogo === 'disponible' && tipoSeleccionado && <p role="status" className="text-xs text-slate-500">Procedimiento vigente confirmado en el catálogo TUPA institucional.</p>}
           {estadoCatalogo === 'disponible' && !tipoSeleccionado && <p role="alert" className="text-xs text-red-700">El procedimiento guardado no está en el catálogo vigente. Vuelva al paso 2 para revisar la selección.</p>}
           {estadoCatalogo === 'error' && <p role="alert" className="text-xs text-red-700">No fue posible verificar el catálogo formal. No se puede radicar hasta reintentar la verificación.</p>}
           {estadoCatalogo === 'error' && <button type="button" className="text-xs font-bold underline" onClick={() => setIntentoCatalogo(valor => valor + 1)} disabled={isSubmitting}>Reintentar verificación</button>}
-          {tipoSeleccionado && (
+          {tipoSeleccionado && tipoSeleccionado.descripcion && (
             <div className="space-y-1 text-xs text-slate-600">
-              {tipoSeleccionado.descripcion && <p>{tipoSeleccionado.descripcion}</p>}
-              <p>La API disponible no informa los requisitos documentales ni su obligatoriedad para este procedimiento. La descripción no constituye una lista de adjuntos exigibles.</p>
+              <p>{tipoSeleccionado.descripcion}</p>
             </div>
           )}
           <p className="text-xs text-slate-600">
@@ -741,8 +1206,71 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
         </div>
       </div>
 
-      {/* Tarjeta de Radicación */}
-      <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-6 text-center">
+      {/* Tarjeta de Radicación + Alerta visible junto al botón */}
+      <div ref={alertaEnvioRef} className="space-y-4">
+        {requiereVerificacionIdentidad ? (
+          <VerificacionIdentidadCard
+            identificacion={identificacion}
+            onRevisarDatos={() => {
+              setRequiereVerificacionIdentidad(false);
+              dispatch({ type: 'SET_ERROR', payload: null });
+              navigateToStep(1);
+            }}
+            onPreservarBorrador={() => {
+              if (contieneDatosDemoResiduales(identificacion)) return;
+              try {
+                const usuarioId = useAuthStore.getState().usuario?.id ?? null;
+                const ownerId = isAuthenticated && usuarioId ? usuarioId : publicDraftOwner();
+                const draftPayload = { identificacion, documentos, declaracionJurada, currentStep: 4 };
+                window.sessionStorage.setItem(TRAMITE_WIZARD_STORAGE_KEY, JSON.stringify({
+                  version: 1,
+                  ownerId,
+                  procedureId: documentos.tipoTramiteId || null,
+                  ...draftPayload,
+                  state: draftPayload,
+                }));
+              } catch {
+                // Ignorar si sessionStorage no está disponible
+              }
+            }}
+          />
+        ) : error && (
+          <div
+            role="alert"
+            aria-live="polite"
+            className="rounded-xl border border-red-300 bg-red-50 p-4 text-xs sm:text-sm font-medium text-red-900 shadow-xs"
+          >
+            <div className="space-y-2">
+              <span className="block font-semibold">⚠️ {error}</span>
+              {(error.toLocaleLowerCase('es-PE').includes('inicie sesion') || error.toLocaleLowerCase('es-PE').includes('inicie sesión')) && (
+                <span className="block"><EnlaceInicioSesionParaRetomar /></span>
+              )}
+              {error.toLocaleLowerCase('es-PE').includes('paso 1') && onGoToStep && (
+                <span className="block">
+                  <button
+                    type="button"
+                    onClick={() => onGoToStep(1)}
+                    className="font-bold underline text-red-900 hover:text-red-700 cursor-pointer"
+                  >
+                    Volver al Paso 1 para corregir la identidad
+                  </button>
+                </span>
+              )}
+              {error.toLocaleLowerCase('es-PE').includes('ventanilla presencial') && (
+                <span className="block">
+                  <a
+                    href="/tramite/ventanilla-presencial"
+                    className="font-bold underline text-red-900 hover:text-red-700"
+                  >
+                    Ir al módulo de Ventanilla Presencial
+                  </a>
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-6 text-center">
         <h3 className="text-base font-bold text-emerald-950">
           ¿Desea radicar formalmente su expediente?
         </h3>
@@ -785,6 +1313,7 @@ export const StepConfirmacion: React.FC<StepConfirmacionProps> = ({
             )}
           </button>
         </div>
+      </div>
       </div>
 
       {/* BOTONERA INFERIOR */}

@@ -147,7 +147,7 @@ export class TupaVersionadoService {
 
     const mapaModificaciones = TupaVersionadoService.modificacionesTramitesMemoria.get(versionNormalizada);
     return CATALOGO_DOCUMENTAL_TUPA_2026.map((p) => {
-      const mod = mapaModificaciones?.get(p.codigoVisible) || mapaModificaciones?.get(p.codigoInterno);
+      const mod = mapaModificaciones?.get(p.codigoInterno) || mapaModificaciones?.get(p.codigoVisible);
       return {
         ...p,
         estadoValidacion: 'PENDIENTE_VALIDACION_DOCUMENTAL' as const,

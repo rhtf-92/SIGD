@@ -1,54 +1,136 @@
 /**
- * ValidadorPublicoCvdPage — F_ADRIANO / ENT-M04-05 / T-FE-DOC-03.
- * Portal 100% público y anónimo (/validador-cvd): sin login, sin JWT.
- * Máscara guiada CVD-YYYY-RD-XXXXXX-XXXX, escaneo QR con cámara web,
- * carga de PDF y dictamen formal CvdIntegrityReport (D.S. N° 070-2013-PCM).
+ * ValidadorPublicoCvdPage — SIGD RENATO · IMP-04.
+ * Portal público y anónimo (/validador-cvd y /validador-cvd/:cvd): sin inicio de sesión ni JWT.
+ * Presentación sobria en lenguaje natural para el ciudadano, con detalles técnicos plegables.
  */
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import CvdIntegrityReport from "../../components/cvd/CvdIntegrityReport";
+import { useCvdPublicVerification } from "../../hooks/useCvdPublicVerification";
 import {
-  useCvdPublicVerification,
-} from "../../hooks/useCvdPublicVerification";
-import {
-  CVD_INPUT_MASK_HINT,
   aplicarMascaraCvd,
   extraerCvdDeTexto,
   validarCvd,
 } from "../../utils/cvdValidator";
 
+interface CotejoLocalPdf {
+  nombreArchivo: string;
+  tamanoBytes: number;
+  sha256Local: string;
+  cvdDetectadoEnPdf: string | null;
+}
+
+type BarcodeDetectorCtor = {
+  new (o: { formats: string[] }): {
+    detect(v: HTMLVideoElement): Promise<Array<{ rawValue: string }>>;
+  };
+  getSupportedFormats?: () => Promise<string[]>;
+};
+
+const MENSAJE_QR_NO_COMPATIBLE =
+  "Este navegador no cuenta con lector QR compatible. Puede escanear el código QR con la cámara de su celular o ingresar manualmente el código del documento.";
+
+async function detectarSoporteQrNativo(): Promise<boolean> {
+  if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+  if (!navigator.mediaDevices?.getUserMedia) return false;
+  const Detector = (window as unknown as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
+  if (typeof Detector !== "function") return false;
+  if (typeof Detector.getSupportedFormats === "function") {
+    try {
+      const formatos = await Detector.getSupportedFormats();
+      return Array.isArray(formatos) && formatos.includes("qr_code");
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function calcularSha256Navegador(buffer: ArrayBuffer): Promise<string> {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error("El navegador actual no permite comprobar el archivo localmente.");
+  }
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", buffer);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 export default function ValidadorPublicoCvdPage() {
+  const { cvd: cvdParam } = useParams<{ cvd?: string }>();
+  const [searchParams] = useSearchParams();
   const [codigo, setCodigo] = useState("");
   const [mensaje, setMensaje] = useState<string | null>(null);
   const [camaraActiva, setCamaraActiva] = useState(false);
   const [camaraError, setCamaraError] = useState<string | null>(null);
-  const { resultado, error, isValidando, verificar, limpiar } =
-    useCvdPublicVerification();
+  const [soportaQrNativo, setSoportaQrNativo] = useState<boolean | null>(null);
+  const [cotejoLocal, setCotejoLocal] = useState<CotejoLocalPdf | null>(null);
+  const [errorArchivoLocal, setErrorArchivoLocal] = useState<string | null>(null);
+  const [calculandoHash, setCalculandoHash] = useState(false);
+
+  const { resultado, error, isValidando, verificar, limpiar } = useCvdPublicVerification();
   const entradaArchivoRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const escaneoRef = useRef<number | null>(null);
+  const ultimoAutoConsultadoRef = useRef<string | null>(null);
 
   const detenerCamara = () => {
     if (escaneoRef.current) cancelAnimationFrame(escaneoRef.current);
     escaneoRef.current = null;
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    streamRef.current = null;
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
     setCamaraActiva(false);
   };
 
-  useEffect(() => () => detenerCamara(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    let cancelado = false;
+    void detectarSoporteQrNativo().then((ok) => {
+      if (!cancelado) setSoportaQrNativo(ok);
+    });
+    const onOcultar = () => {
+      if (document.visibilityState === "hidden") detenerCamara();
+    };
+    const onSalir = () => detenerCamara();
+    document.addEventListener("visibilitychange", onOcultar);
+    window.addEventListener("pagehide", onSalir);
+    return () => {
+      cancelado = true;
+      document.removeEventListener("visibilitychange", onOcultar);
+      window.removeEventListener("pagehide", onSalir);
+      detenerCamara();
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const candidato = (cvdParam ?? searchParams.get("cvd") ?? "").trim().toUpperCase();
+    if (!candidato || ultimoAutoConsultadoRef.current === candidato) return;
+    ultimoAutoConsultadoRef.current = candidato;
+    setCodigo(candidato);
+    const chequeo = validarCvd(candidato);
+    if (chequeo.valido) {
+      setMensaje(null);
+      verificar(chequeo.normalizado);
+    } else {
+      setMensaje(chequeo.motivo ?? "El código recibido no tiene un formato válido.");
+    }
+  }, [cvdParam, searchParams, verificar]);
 
   const verificarCodigo = (valor?: string) => {
     const crudo = (valor ?? codigo).trim().toUpperCase();
     if (!crudo) {
-      setMensaje("Ingrese un código CVD para verificar.");
+      setMensaje("Ingrese el código de verificación del documento.");
       return;
     }
     const chequeo = validarCvd(crudo);
     if (!chequeo.valido) {
-      setMensaje(chequeo.motivo ?? "Código CVD inválido.");
+      setMensaje(chequeo.motivo ?? "El código ingresado no es válido.");
       return;
     }
     setMensaje(null);
@@ -56,69 +138,89 @@ export default function ValidadorPublicoCvdPage() {
     verificar(chequeo.normalizado);
   };
 
-  const manejarArchivoPdf = (archivo: File) => {
-    const lector = new FileReader();
-    lector.onload = () => {
-      const texto = String(lector.result ?? "").toUpperCase();
-      const encontrado = extraerCvdDeTexto(texto);
-      if (encontrado) {
-        setCodigo(encontrado);
-        setMensaje(null);
-        verificar(encontrado);
-      } else {
-        setMensaje(
-          "No se identificó un código CVD en el archivo y/o su texto está comprimido (PDF firmado). Pegue o escriba el código manualmente.",
-        );
-      }
-    };
-    lector.readAsText(archivo);
-  };
-
-  /** Escaneo QR con cámara: BarcodeDetector nativo (Chromium/Edge). */
-  const iniciarCamara = async () => {
-    setCamaraError(null);
+  const manejarArchivoPdfLocal = async (archivo: File) => {
+    setErrorArchivoLocal(null);
+    setCalculandoHash(true);
     try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setCamaraError("Este navegador no permite acceso a la cámara. Escriba el CVD manualmente.");
+      const buffer = await archivo.arrayBuffer();
+      const cabecera = new TextDecoder("latin1").decode(buffer.slice(0, 8));
+      if (!cabecera.startsWith("%PDF-")) {
+        setCotejoLocal(null);
+        setErrorArchivoLocal("El archivo seleccionado no es un documento PDF válido.");
         return;
       }
+
+      const sha256Local = await calcularSha256Navegador(buffer);
+      const muestraTexto = new TextDecoder("latin1").decode(
+        buffer.slice(0, Math.min(buffer.byteLength, 2_000_000)),
+      );
+      const cvdDetectado = extraerCvdDeTexto(muestraTexto);
+
+      setCotejoLocal({
+        nombreArchivo: archivo.name,
+        tamanoBytes: archivo.size,
+        sha256Local,
+        cvdDetectadoEnPdf: cvdDetectado,
+      });
+
+      if (!resultado && !codigo.trim() && cvdDetectado) {
+        setCodigo(cvdDetectado);
+        setMensaje(null);
+        verificar(cvdDetectado);
+      }
+    } catch (err: unknown) {
+      setCotejoLocal(null);
+      setErrorArchivoLocal(
+        err instanceof Error
+          ? err.message
+          : "No se pudo comprobar el archivo seleccionado.",
+      );
+    } finally {
+      setCalculandoHash(false);
+    }
+  };
+
+  const iniciarCamara = async () => {
+    setCamaraError(null);
+    const compatible = soportaQrNativo ?? (await detectarSoporteQrNativo());
+    setSoportaQrNativo(compatible);
+    if (!compatible) {
+      setCamaraError(MENSAJE_QR_NO_COMPATIBLE);
+      return;
+    }
+
+    try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "environment" },
       });
       streamRef.current = stream;
       setCamaraActiva(true);
-      // Espera al siguiente tick para que el <video> exista en el DOM
       requestAnimationFrame(() => {
         const video = videoRef.current;
         if (video) {
           video.srcObject = stream;
-          video.play().catch(() => undefined);
+          video.play()?.catch?.(() => undefined);
           bucleEscaneo(video);
         }
       });
     } catch {
+      detenerCamara();
       setCamaraError(
-        "No se pudo acceder a la cámara (permiso denegado o sin cámara). Escriba el CVD manualmente.",
+        "No se pudo acceder a la cámara. Puede escanear el código QR con su celular o ingresar manualmente el código.",
       );
     }
   };
 
   const bucleEscaneo = (video: HTMLVideoElement) => {
-    const Detector = (
-      window as unknown as {
-        BarcodeDetector?: new (o: object) => {
-          detect(v: HTMLVideoElement): Promise<Array<{ rawValue: string }>>;
-        };
-      }
-    ).BarcodeDetector;
+    const Detector = (window as unknown as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
     if (!Detector) {
-      setCamaraError(
-        "Su navegador no trae lector QR nativo. Apunte el QR y transcriba el CVD, o suba el PDF.",
-      );
+      detenerCamara();
+      setCamaraError(MENSAJE_QR_NO_COMPATIBLE);
       return;
     }
     const detector = new Detector({ formats: ["qr_code"] });
     const escanearFrame = async () => {
+      if (!streamRef.current) return;
       try {
         if (video.readyState >= 2) {
           const texto = (await detector.detect(video))?.[0]?.rawValue ?? "";
@@ -134,121 +236,163 @@ export default function ValidadorPublicoCvdPage() {
       } catch {
         /* reintenta en el siguiente frame */
       }
-      escaneoRef.current = requestAnimationFrame(escanearFrame);
+      if (streamRef.current) {
+        escaneoRef.current = requestAnimationFrame(escanearFrame);
+      }
     };
     escaneoRef.current = requestAnimationFrame(escanearFrame);
   };
 
+  const sha256Referencia =
+    resultado?.integridadCustodia?.sha256Referencia ??
+    (resultado?.documento?.hashIntegridadSha256 || null);
+
+  const estadoComparacionLocal: "COINCIDE" | "NO_COINCIDE" | "SIN_REFERENCIA" | null = (() => {
+    if (!cotejoLocal) return null;
+    if (!sha256Referencia) return "SIN_REFERENCIA";
+    return cotejoLocal.sha256Local.toLowerCase() === sha256Referencia.toLowerCase()
+      ? "COINCIDE"
+      : "NO_COINCIDE";
+  })();
+
   return (
     <main className="min-h-screen bg-slate-100 text-slate-900">
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto max-w-4xl px-6 py-5">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-blue-800">
+              IESTP Suiza · Portal Ciudadano
+            </p>
+            <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
+              Verificación de documentos
+            </h1>
+            <p className="text-sm text-slate-600">
+              Confirme la autenticidad y estado de un documento emitido o registrado en SIGD.
+            </p>
+          </div>
           <Link
             to="/"
-            className="mb-4 inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
           >
             ← Volver al inicio
           </Link>
-          <p className="text-sm font-bold text-blue-700">
-            ENT-M04-05 · Adriano David Espinoza Ramírez · Acceso público y anónimo (sin login)
-          </p>
-          <h1 className="text-2xl font-bold">
-            Verificador público de Códigos de Verificación Digital (CVD)
-          </h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Consulte el registro institucional del CVD y coteje la integridad del documento almacenado.
-          </p>
         </div>
       </header>
 
-      <section className="mx-auto max-w-4xl px-6 py-8">
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <label htmlFor="codigo-cvd" className="text-sm font-bold text-slate-700">
-            Código CVD del documento
-          </label>
-          <p className="mt-1 text-xs text-slate-500">
-            Máscara guiada: <code className="font-mono font-bold">{CVD_INPUT_MASK_HINT}</code>
-          </p>
-          <div className="mt-3 flex flex-col gap-3 sm:flex-row">
-            <input
-              id="codigo-cvd"
-              type="text"
-              value={codigo}
-              onChange={(e) => {
-                setCodigo(aplicarMascaraCvd(e.target.value));
-                limpiar();
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") verificarCodigo();
-              }}
-              placeholder="CVD-2026-RD-000412-892F"
-              spellCheck={false}
-              autoComplete="off"
-              maxLength={40}
-              aria-describedby="ayuda-cvd"
-              aria-invalid={mensaje ? true : undefined}
-              className="min-w-0 flex-1 rounded-lg border border-slate-300 px-4 py-2.5 font-mono text-sm uppercase placeholder:font-sans placeholder:normal-case focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={() => verificarCodigo()}
-              disabled={isValidando}
-              className="rounded-lg bg-blue-700 px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {isValidando ? "Verificando..." : "Verificar"}
-            </button>
-          </div>
-          <p id="ayuda-cvd" className="mt-1 text-xs text-slate-400">
-            El código está impreso en la estampa lateral marginal del documento físico.
-          </p>
-
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={camaraActiva ? detenerCamara : iniciarCamara}
-              className="rounded-full border border-blue-300 bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700 transition hover:bg-blue-100"
-            >
-              {camaraActiva ? "■ Detener cámara" : "◉ Escanear QR con cámara"}
-            </button>
-          </div>
-
-          {camaraActiva && (
-            <div className="mt-4 rounded-xl border border-blue-200 bg-slate-950 p-3">
-              <video
-                ref={videoRef}
-                muted
-                playsInline
-                className="h-56 w-full rounded-lg object-cover"
-                aria-label="Vista previa de la cámara para escanear el QR del documento"
-              />
-              <p className="mt-2 text-center text-xs text-slate-300">
-                Apunte la cámara al código QR del documento impreso…
-              </p>
+      <section className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:px-6">
+        {/* Barra principal de verificación */}
+        <div className="grid gap-5 lg:grid-cols-12">
+          {/* Verificar documento por código o QR */}
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-7">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-slate-900">Verificar documento</h2>
+              <button
+                type="button"
+                onClick={camaraActiva ? detenerCamara : iniciarCamara}
+                className="rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800 transition hover:bg-blue-100"
+              >
+                {camaraActiva ? "■ Detener cámara" : "◉ Escanear QR"}
+              </button>
             </div>
-          )}
-          {camaraError && (
-            <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-              {camaraError}
+            <p className="mt-1 text-xs text-slate-500">
+              Ingrese el código impreso junto al QR en la parte inferior del documento.
             </p>
-          )}
 
-          <div className="mt-5 border-t border-slate-100 pt-5">
-            <p className="text-sm font-bold text-slate-700">¿Posee el PDF oficial? Arrástrelo aquí</p>
+            <div className="mt-3 flex flex-col gap-2.5 sm:flex-row">
+              <input
+                id="codigo-cvd"
+                type="text"
+                value={codigo}
+                onChange={(e) => {
+                  setCodigo(aplicarMascaraCvd(e.target.value));
+                  limpiar();
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") verificarCodigo();
+                }}
+                placeholder="Ej. CVD-2026-A1B2C3D4E5F60718"
+                spellCheck={false}
+                autoComplete="off"
+                maxLength={40}
+                aria-label="Código de verificación del documento"
+                aria-invalid={mensaje ? true : undefined}
+                className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3.5 py-2 font-mono text-sm uppercase placeholder:font-sans placeholder:normal-case focus:border-blue-600 focus:ring-2 focus:ring-blue-100 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => verificarCodigo()}
+                disabled={isValidando}
+                className="rounded-lg bg-blue-700 px-5 py-2 text-sm font-semibold text-white transition hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {isValidando ? "Verificando..." : "Verificar"}
+              </button>
+            </div>
+
+            {camaraActiva && (
+              <div className="mt-3 rounded-lg border border-blue-200 bg-slate-950 p-2.5">
+                <video
+                  ref={videoRef}
+                  muted
+                  playsInline
+                  className="h-48 w-full rounded object-cover"
+                  aria-label="Vista previa de la cámara para escanear el QR del documento"
+                />
+                <p className="mt-1.5 text-center text-xs text-slate-300">
+                  Apunte la cámara al código QR del documento…
+                </p>
+              </div>
+            )}
+
+            {camaraError && (
+              <p
+                role="status"
+                className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900"
+              >
+                {camaraError}
+              </p>
+            )}
+
+            {mensaje && (
+              <p
+                role="status"
+                className="mt-3 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-sm text-blue-900"
+              >
+                {mensaje}
+              </p>
+            )}
+          </div>
+
+          {/* Comprobar archivo PDF en el dispositivo del usuario */}
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-5">
+            <h2 className="text-base font-bold text-slate-900">Comprobar archivo PDF</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Su archivo permanece en su dispositivo y no se envía al servidor.
+            </p>
+
             <label
               role="button"
               tabIndex={0}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                const archivo = e.dataTransfer.files?.[0];
+                if (archivo) void manejarArchivoPdfLocal(archivo);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
                   entradaArchivoRef.current?.click();
                 }
               }}
-              className="mt-3 flex cursor-pointer items-center justify-center gap-3 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-6 py-8 text-sm text-slate-500 transition hover:border-blue-400 hover:bg-blue-50"
+              className="mt-3 flex cursor-pointer items-center justify-center gap-3 rounded-lg border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-sm text-slate-600 transition hover:border-blue-400 hover:bg-blue-50"
             >
-              <span aria-hidden="true" className="text-2xl">⬆</span>
+              <span aria-hidden="true" className="text-xl">
+                📄
+              </span>
               <span>
-                Seleccionar o soltar el documento <b>.PDF</b> — el sistema extraerá automáticamente
-                el CVD si aparece como texto legible y lo consultará en el registro institucional.
+                {calculandoHash
+                  ? "Comprobando archivo..."
+                  : "Seleccionar o arrastrar su archivo .PDF para comprobación del documento"}
               </span>
               <input
                 ref={entradaArchivoRef}
@@ -257,63 +401,103 @@ export default function ValidadorPublicoCvdPage() {
                 className="sr-only"
                 onChange={(e) => {
                   const archivo = e.target.files?.[0];
-                  if (archivo) manejarArchivoPdf(archivo);
+                  if (archivo) void manejarArchivoPdfLocal(archivo);
                   e.target.value = "";
                 }}
               />
             </label>
+
+            {errorArchivoLocal && (
+              <p
+                role="alert"
+                className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-sm text-red-800"
+              >
+                {errorArchivoLocal}
+              </p>
+            )}
+
+            {cotejoLocal && (
+              <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="truncate font-medium text-slate-800">
+                    {cotejoLocal.nombreArchivo}{" "}
+                    <span className="text-xs font-normal text-slate-500">
+                      ({(cotejoLocal.tamanoBytes / 1024).toFixed(1)} KB)
+                    </span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setCotejoLocal(null)}
+                    className="shrink-0 text-xs font-semibold text-slate-500 hover:text-slate-800"
+                  >
+                    Quitar
+                  </button>
+                </div>
+
+                {estadoComparacionLocal === "COINCIDE" && (
+                  <div
+                    role="status"
+                    className="mt-2.5 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900"
+                  >
+                    ✓ El documento coincide con el original registrado en SIGD
+                  </div>
+                )}
+
+                {estadoComparacionLocal === "NO_COINCIDE" && (
+                  <div
+                    role="alert"
+                    className="mt-2.5 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm font-semibold text-red-900"
+                  >
+                    ✕ El documento no coincide con el original. Puede corresponder a otra versión o
+                    haber sido modificado
+                  </div>
+                )}
+
+                {estadoComparacionLocal === "SIN_REFERENCIA" && (
+                  <p role="status" className="mt-2 text-xs text-slate-600">
+                    Ingrese el código del documento y pulse «Verificar» para comprobar si este archivo
+                    coincide con el original.
+                  </p>
+                )}
+
+                <details className="mt-2 text-xs text-slate-500">
+                  <summary className="cursor-pointer select-none font-medium text-slate-600 hover:text-blue-800">
+                    Detalles técnicos del archivo
+                  </summary>
+                  <p className="mt-1 break-all rounded bg-white px-2 py-1 font-mono text-[11px] text-slate-700">
+                    SHA-256 local: {cotejoLocal.sha256Local}
+                  </p>
+                </details>
+              </div>
+            )}
           </div>
-
-          {mensaje && (
-            <p role="status" className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
-              {mensaje}
-            </p>
-          )}
-
-          {isValidando && (
-            <div role="status" className="mt-5 flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
-              <span className="h-4 w-4 animate-spin rounded-full border-2 border-blue-700 border-t-transparent" />
-              Consultando validador institucional…
-            </div>
-          )}
-
-          {error && (
-            <div role="alert" className="mt-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-              <p className="font-bold">{error.titulo}</p>
-              <p className="mt-1">{error.detalle}</p>
-              <p className="mt-2 text-xs opacity-70">Referencia interna: HTTP {error.codigoEstado}</p>
-            </div>
-          )}
-
-          {resultado && !isValidando && (
-            <div className="mt-5">
-              <CvdIntegrityReport resultado={resultado} />
-            </div>
-          )}
         </div>
 
-        <div className="mt-8 grid gap-4 md:grid-cols-2">
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <h2 className="text-sm font-bold text-slate-800">¿Qué es el CVD?</h2>
-            <p className="mt-2 text-sm leading-5 text-slate-600">
-              El Código de Verificación Digital es el identificador único que el IESTP Suiza estampa
-              sobre documentos electrónicos suscritos. Esta consulta muestra la evidencia registrada
-              y coteja el PDF con su SHA-256. No determina la vigencia del certificado ni sustituye
-              una validación criptográfica de la firma.
-            </p>
+        {/* Estado de consulta / error / dictamen */}
+        {isValidando && (
+          <div
+            role="status"
+            className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600 shadow-sm"
+          >
+            <span className="h-4 w-4 animate-spin rounded-full border-2 border-blue-700 border-t-transparent" />
+            Verificando documento…
           </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <h2 className="text-sm font-bold text-slate-800">Marco normativo aplicable</h2>
-            <ul className="mt-2 list-inside list-disc space-y-1 text-sm leading-5 text-slate-600">
-              <li>Ley N° 27269 — Firmas y Certificados Digitales.</li>
-              <li>D.S. N° 070-2013-PCM — Representación impresa y CVD.</li>
-              <li>Ley N° 27444 — Ley del Procedimiento Administrativo General.</li>
-            </ul>
-          </div>
-        </div>
+        )}
 
-        <p className="mt-6 text-center text-xs text-slate-400">
-          Validador CVD · ENT-M04-05 · Módulo 04 · Consulta anónima: no se solicitan credenciales
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 shadow-sm"
+          >
+            <p className="font-bold">{error.titulo}</p>
+            <p className="mt-0.5">{error.detalle}</p>
+          </div>
+        )}
+
+        {resultado && !isValidando && <CvdIntegrityReport resultado={resultado} />}
+
+        <p className="pb-2 text-center text-xs text-slate-500">
+          SIGD RENATO · IESTP Suiza · Consulta pública sin inicio de sesión · Ley N° 27269 y D.S. N° 070-2013-PCM
         </p>
       </section>
     </main>

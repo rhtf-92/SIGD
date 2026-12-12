@@ -296,6 +296,66 @@ export class DigitalizacionService {
         [expedienteId, docAdjuntoId, folioInicio, folioFin, usuarioId],
       );
 
+      // 9. Registrar metadatos de documento físico digitalizado (sin simular firma digital criptográfica)
+      await cliente.query('SAVEPOINT sp_doc_dig_meta').catch(() => {});
+      try {
+        const actorNombreRes = await cliente.query<{ nombre: string }>(
+          `SELECT COALESCE(pn.nombre_completo, u.usuario) AS nombre
+             FROM sigd_auth.cuenta_usuario u
+             LEFT JOIN sigd_auth.persona_natural pn ON pn.id_persona = u.id_persona
+            WHERE u.id_usuario = $1::uuid
+            LIMIT 1`,
+          [usuarioId],
+        );
+        const incorporadoPorNombre = actorNombreRes.rows[0]?.nombre || 'Funcionario Institucional';
+        const procedenciaEfectiva =
+          input.procedencia?.trim() || 'Digitalización institucional incorporada al expediente';
+        const modalidadOrigen = input.modalidadOrigen ?? 'FISICO_DIGITALIZADO';
+        const categoriaFisica = input.categoriaFisica ?? 'OTRO';
+
+        await cliente.query(
+          `INSERT INTO sigd_doc.documento_digitalizado_meta (
+             documento_adjunto_id, expediente_id, modalidad_origen, categoria_fisica,
+             procedencia, paginas, incorporado_por_usuario_id, incorporado_por_nombre,
+             contiene_firma_manuscrita_fisica, es_firma_digital_criptografica,
+             es_sustento_obligatorio, estado_revision, documento_subsanacion_de_id
+           ) VALUES (
+             $1::uuid, $2::uuid, $3, $4,
+             $5, $6, $7::uuid, $8,
+             $9, FALSE,
+             $10, 'PENDIENTE_VERIFICACION', $11::uuid
+           )`,
+          [
+            docAdjuntoId,
+            expedienteId,
+            modalidadOrigen,
+            categoriaFisica,
+            procedenciaEfectiva,
+            input.folios,
+            usuarioId,
+            incorporadoPorNombre,
+            Boolean(input.contieneFirmaManuscritaFisica),
+            Boolean(input.esSustentoObligatorio),
+            input.documentoSubsanacionDeId ?? null,
+          ],
+        );
+
+        // Si subsana un documento físico observado, marcar el anterior como SUBSANADO sin sobrescribirlo
+        if (input.documentoSubsanacionDeId) {
+          await cliente.query(
+            `UPDATE sigd_doc.documento_digitalizado_meta
+                SET estado_revision = 'SUBSANADO', actualizado_en = NOW()
+              WHERE documento_adjunto_id = $1::uuid AND expediente_id = $2::uuid AND estado_revision = 'OBSERVADO'`,
+            [input.documentoSubsanacionDeId, expedienteId],
+          );
+        }
+
+        await cliente.query('RELEASE SAVEPOINT sp_doc_dig_meta').catch(() => {});
+      } catch {
+        await cliente.query('ROLLBACK TO SAVEPOINT sp_doc_dig_meta').catch(() => {});
+        await cliente.query('RELEASE SAVEPOINT sp_doc_dig_meta').catch(() => {});
+      }
+
       await cliente.query('COMMIT');
 
       return {

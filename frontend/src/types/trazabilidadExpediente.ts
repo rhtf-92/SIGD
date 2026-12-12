@@ -48,6 +48,29 @@ export const ETIQUETAS_TIPO_EVENTO: Record<TipoEventoBitacora, string> = {
   DESARCHIVADO: "Desarchivo motivado",
 };
 
+export type CategoriaMovimientoTrazabilidad =
+  | "MOVIMIENTO_ECONOMICO"
+  | "TRANSFERENCIA_CUSTODIA"
+  | "ACTUACION_DOCUMENTAL";
+
+export interface ResumenTrazabilidadExpediente {
+  expedienteId: string;
+  cut: string;
+  procedimientoCodigo: string;
+  procedimientoNombre: string;
+  estadoDocumentario: string;
+  estadoEconomico: "PAGADO" | "PENDIENTE_PAGO" | "GRATUITO" | "NO_REGISTRADO";
+  detalleEstadoEconomico: string;
+  ordenPagoCodigo: string | null;
+  reciboNumero: string | null;
+  reciboReferencia: string | null;
+  tieneComprobante: boolean;
+  areaActualConfirmada: string;
+  derivadoPendienteRecepcion: boolean;
+  areaDestinoPendienteRecepcion: string | null;
+  fechaUltimaRecepcionConfirmada: string | null;
+}
+
 export interface ActuacionRutaDoc {
   movimientoId: string;
   secuencia: string;
@@ -56,6 +79,7 @@ export interface ActuacionRutaDoc {
   evento: string;
   estadoNuevo: string;
   usuarioOperadorId: string;
+  usuarioOperadorNombre?: string | null;
   areaAnteriorId: string | null;
   areaDestinoId: string | null;
   remitente: string | null;
@@ -82,4 +106,12 @@ export interface ActuacionRutaDoc {
   origen?: string;
   unidadOrganica?: string | null;
   rol?: string | null;
+  categoriaMovimiento?: CategoriaMovimientoTrazabilidad;
+  trasladaCustodia?: boolean;
+  areaOrigenVisible?: string;
+  areaDestinoVisible?: string;
+  responsableVisible?: string;
+  fechaRecepcion?: string | null;
+  estadoRecepcion?: "DERIVADO_PENDIENTE_RECEPCION" | "RECEPCIONADO" | "NO_APLICA";
+  documentoSustento?: string;
 }

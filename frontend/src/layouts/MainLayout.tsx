@@ -9,20 +9,11 @@ interface MainLayoutProps {
 export default function MainLayout({ children }: MainLayoutProps) {
   const location = useLocation();
   const esPortada = location.pathname === "/";
-  const esTesoreria = location.pathname === '/tesoreria';
   const esLogin = location.pathname === '/login';
 
   return (
-    <div className={`min-h-screen flex flex-col ${esTesoreria || esLogin ? 'min-w-0' : 'min-w-[1448px]'} ${esPortada || esLogin ? "bg-[#E8F4FE]" : "bg-[#F3F4F6]"} text-[#111111]`}>
-      {esTesoreria ? (
-        <div className="overflow-x-auto">
-          <div className="min-w-[1448px]">
-            <HeaderInstitucional />
-          </div>
-        </div>
-      ) : (
-        <HeaderInstitucional />
-      )}
+    <div className={`min-h-screen w-full min-w-0 flex flex-col ${esPortada || esLogin ? "bg-[#EEF5FC]" : "bg-[#F3F4F6]"} text-[#111111]`}>
+      <HeaderInstitucional />
 
       {children}
 

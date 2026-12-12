@@ -104,8 +104,14 @@ export function crearRouterEvaluadores(
       const areaId = typeof req.query.areaId === 'string' && z.string().uuid().safeParse(req.query.areaId).success
         ? req.query.areaId
         : actor.unidadOrganicaId ?? null;
+      const expedienteId = typeof req.query.expedienteId === 'string' && z.string().uuid().safeParse(req.query.expedienteId).success
+        ? req.query.expedienteId
+        : null;
+      const programaCodigo = typeof req.query.programaCodigo === 'string' && req.query.programaCodigo.trim().length > 0
+        ? req.query.programaCodigo.trim().toUpperCase()
+        : null;
 
-      const docentes = await listarDocentesElegibles(pool, areaId);
+      const docentes = await listarDocentesElegibles(pool, areaId, { expedienteId, programaCodigo });
       res.status(200).json({ ok: true, total: docentes.length, docentes });
     } catch (error) {
       next(error);

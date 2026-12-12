@@ -1,93 +1,58 @@
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useState } from "react";
-import { Mail, FileText, Search, ShieldCheck, User, Menu, X } from "lucide-react";
+import { Mail, FileText, FilePlus2, FolderOpen, Search, ShieldCheck, User, Menu, X } from "lucide-react";
 import { useAuthStore } from "../stores/authStore";
 import SelectorContextoPill from "./auth/SelectorContextoPill";
+import {
+  esCasillaHabilitadaUsuario,
+  esContextoPersonalUsuario,
+  obtenerPermisosNavegacionUsuario,
+  puedeAccederMisExpedientesUsuario,
+} from "../utils/portales";
 
 export default function HeaderInstitucional() {
   const navigate = useNavigate();
-  const { isAuthenticated, usuario, cerrarSesion } = useAuthStore();
+  const { pathname } = useLocation();
+  const { isAuthenticated, sesionVerificada, usuario, cerrarSesion } = useAuthStore();
   const [cerrando, setCerrando] = useState(false);
   const [errorCierre, setErrorCierre] = useState("");
   const [menuMovilAbierto, setMenuMovilAbierto] = useState(false);
 
-  let roles: string[] = usuario?.roles ?? (usuario?.rol ? [usuario.rol] : []);
-  if (roles.length === 0 && typeof window !== "undefined") {
-    try {
-      const stored = JSON.parse(window.localStorage.getItem("sigd_roles") ?? "null");
-      if (Array.isArray(stored)) {
-        roles = stored.filter((r): r is string => typeof r === "string");
-      } else {
-        const r = window.localStorage.getItem("sigd_rol");
-        if (r) roles = [r];
-      }
-    } catch {
-      // fallback
-    }
-  }
+  const sesionActiva =
+    isAuthenticated &&
+    sesionVerificada &&
+    Boolean(usuario) &&
+    !usuario?.contextoRevocado &&
+    !usuario?.requiereSeleccionContexto;
 
-  const tienePermiso = (codigo: string, ambitoGlobalSolo = false): boolean => {
-    let facultades = usuario?.permisos;
-    if (!facultades && typeof window !== "undefined") {
-      try {
-        const raw = window.localStorage.getItem("sigd_facultades");
-        if (raw) facultades = JSON.parse(raw);
-      } catch {
-        facultades = [];
-      }
-    }
-    if (!Array.isArray(facultades)) return false;
-    return facultades.some(
-      (p: any) =>
-        p &&
-        p.codigo === codigo &&
-        (!ambitoGlobalSolo || (p.ambito === "GLOBAL" && p.areaId === null))
-    );
-  };
+  const modoPersonal = sesionActiva && esContextoPersonalUsuario(usuario);
+  const nav = sesionActiva && !modoPersonal ? obtenerPermisosNavegacionUsuario(usuario) : null;
 
-  const esAdmin =
-    roles.includes("ADMINISTRADOR") ||
-    roles.includes("SUPER_ADMIN") ||
-    tienePermiso("ADMIN_USUARIOS", true);
-
-  const puedeFirmar =
-    roles.includes("DIRECTOR") ||
-    tienePermiso("FIRMA_FIRMAR", true);
-
-  const puedeReportes =
-    esAdmin || puedeFirmar || tienePermiso("REPORTE_LEER", true);
-
-  const esVentanilla = roles.includes("MESA_PARTES");
-  const esTesorero = roles.includes("TESORERO");
-  const esDocente = roles.includes("DOCENTE");
-  const esSupervisora =
-    roles.includes("COORDINADOR_AREA") ||
-    roles.includes("JEFE_UNIDAD_ACADEMICA") ||
-    roles.includes("DIRECTOR");
-
-  const puedeProyectar =
-    esAdmin ||
-    roles.includes("SECRETARIO") ||
-    roles.includes("COORDINADOR_AREA") ||
-    roles.includes("JEFE_UNIDAD_ACADEMICA");
+  const esAdmin = Boolean(nav?.administracion);
+  const puedeFirmar = Boolean(nav?.firmaDigital);
+  const puedeReportes = Boolean(nav?.reportes);
+  const esVentanilla = Boolean(nav?.ventanilla);
+  const esTesorero = Boolean(nav?.tesoreriaOperativa);
+  const esDocente = Boolean(nav?.evaluacionesDocente);
+  const esSupervisora = Boolean(nav?.supervision);
+  const puedeProyectar = Boolean(nav?.resoluciones);
+  const puedeDocumentos = Boolean(nav?.documentos);
+  const esOperadorBandeja = Boolean(nav?.expedientes);
 
   const esPersonal =
     esAdmin ||
-    puedeFirmar ||
     esVentanilla ||
+    puedeDocumentos ||
     puedeProyectar ||
-    roles.some((r) =>
-      [
-        "DOCENTE",
-        "COORDINADOR_AREA",
-        "JEFE_UNIDAD_ACADEMICA",
-      ].includes(r)
-    ) ||
-    usuario?.capacidadActiva === "GESTOR_APOYO_AREA" ||
-    usuario?.contextoActivo?.codigo === "GESTOR_APOYO_AREA" ||
-    (Array.isArray(usuario?.capacidades) && usuario.capacidades.includes("GESTOR_APOYO_AREA"));
-
-  const esCiudadano = roles.includes("CIUDADANO") || (!esPersonal && isAuthenticated);
+    puedeFirmar ||
+    esOperadorBandeja ||
+    esDocente ||
+    esSupervisora ||
+    puedeReportes ||
+    esTesorero;
+  const esPortalPersonalOExterno = sesionActiva && (modoPersonal || !esPersonal);
+  const mostrarCasilla = sesionActiva && esCasillaHabilitadaUsuario(usuario);
+  const mostrarMisExpedientes = sesionActiva && puedeAccederMisExpedientesUsuario(usuario);
 
   async function salir() {
     if (cerrando) return;
@@ -95,6 +60,9 @@ export default function HeaderInstitucional() {
     setErrorCierre("");
     try {
       await cerrarSesion();
+      if (pathname === "/acceso-denegado") {
+        navigate("/login", { replace: true });
+      }
     } catch (error) {
       setErrorCierre(
         error instanceof Error
@@ -112,145 +80,186 @@ export default function HeaderInstitucional() {
   }
 
   return (
-    <header className="relative w-full bg-[#004D9E] text-white shadow-md print:hidden z-30">
-      <div className="mx-auto flex h-24 w-[92%] max-w-[1600px] items-center justify-between px-2 sm:px-4 lg:px-6">
+    <header className="relative w-full max-w-full bg-gradient-to-r from-[#004593] via-[#004D9E] to-[#0055B3] text-white shadow-md print:hidden z-30">
+      <div className="mx-auto flex min-h-[72px] w-full max-w-[1600px] items-center justify-between gap-x-3 gap-y-2 px-3 py-2 sm:px-5 lg:px-7">
         {/* Identidad Institucional: Insignia y Nombre */}
         <div
-          className="flex min-w-0 cursor-pointer items-center gap-3.5 max-[360px]:gap-2 select-none"
+          className="flex shrink-0 cursor-pointer items-center gap-2.5 sm:gap-3 max-[360px]:gap-2 select-none"
           onClick={() => irA("/")}
         >
           <img
             src="/images/insignia-suiza.png"
             alt="Insignia IESTP Suiza"
-            className="h-[76px] w-[76px] max-[360px]:h-12 max-[360px]:w-12 object-contain shrink-0"
+            className="h-11 w-11 sm:h-12 sm:w-12 max-[360px]:h-10 max-[360px]:w-10 object-contain shrink-0 drop-shadow-xs"
           />
           <div className="flex min-w-0 flex-col justify-center leading-tight">
-            <span className="text-[11px] sm:text-[13px] lg:text-[14px] font-bold text-white tracking-wide uppercase font-sans">
+            <span className="text-[11px] xl:text-[12px] font-bold text-white tracking-wide uppercase font-sans whitespace-nowrap">
               INSTITUTO DE EDUCACIÓN SUPERIOR
             </span>
-            <span className="text-[11px] sm:text-[13px] lg:text-[14px] font-bold text-white tracking-wide uppercase font-sans">
+            <span className="text-[11px] xl:text-[12px] font-bold text-white tracking-wide uppercase font-sans whitespace-nowrap">
               TECNOLÓGICO PÚBLICO "SUIZA"
             </span>
           </div>
         </div>
 
         {/* Navegación Desktop */}
-        <nav className="hidden xl:flex items-center gap-3 xl:gap-5 text-[13px] xl:text-[14px] font-medium whitespace-nowrap">
+        <nav className="hidden lg:flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2.5 lg:gap-3.5 xl:gap-4 text-[11.5px] xl:text-[12.5px] font-medium">
           {!isAuthenticated ? (
             <>
               {/* 1. Casilla Electrónica */}
               <button
                 type="button"
                 onClick={() => irA("/casilla")}
-                className="flex items-center gap-2 text-white hover:text-blue-200 transition cursor-pointer"
+                className="flex items-center gap-1.5 px-1.5 py-1 rounded-md text-white hover:text-blue-200 hover:bg-white/10 transition cursor-pointer whitespace-nowrap shrink-0"
               >
-                <Mail className="w-5 h-5 shrink-0" aria-hidden="true" />
+                <Mail className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Casilla Electrónica</span>
               </button>
 
-              <div className="h-6 w-[1px] bg-white/30 hidden xl:block" />
+              <div className="h-5 w-[1px] bg-white/30 hidden xl:block" />
 
               {/* 2. Mesa de Partes */}
               <button
                 type="button"
                 onClick={() => irA("/tramite")}
-                className="flex items-center gap-2 text-white hover:text-blue-200 transition cursor-pointer"
+                className="flex items-center gap-1.5 px-1.5 py-1 rounded-md text-white hover:text-blue-200 hover:bg-white/10 transition cursor-pointer whitespace-nowrap shrink-0"
               >
-                <FileText className="w-5 h-5 shrink-0" aria-hidden="true" />
+                <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Mesa de Partes</span>
               </button>
 
-              <div className="h-6 w-[1px] bg-white/30 hidden xl:block" />
+              <div className="h-5 w-[1px] bg-white/30 hidden xl:block" />
 
               {/* 3. Consulta de Trámite */}
               <button
                 type="button"
                 onClick={() => irA("/consulta")}
-                className="flex items-center gap-2 text-white hover:text-blue-200 transition cursor-pointer"
+                className="flex items-center gap-1.5 px-1.5 py-1 rounded-md text-white hover:text-blue-200 hover:bg-white/10 transition cursor-pointer whitespace-nowrap shrink-0"
               >
-                <Search className="w-5 h-5 shrink-0" aria-hidden="true" />
+                <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Consulta de Trámite</span>
               </button>
 
-              <div className="h-6 w-[1px] bg-white/30 hidden xl:block" />
+              <div className="h-5 w-[1px] bg-white/30 hidden xl:block" />
 
               {/* 4. Validador CVD */}
               <button
                 type="button"
                 onClick={() => irA("/validador-cvd")}
-                className="flex items-center gap-2 text-white hover:text-blue-200 transition cursor-pointer"
+                className="flex items-center gap-1.5 px-1.5 py-1 rounded-md text-white hover:text-blue-200 hover:bg-white/10 transition cursor-pointer whitespace-nowrap shrink-0"
               >
-                <ShieldCheck className="w-5 h-5 shrink-0" aria-hidden="true" />
+                <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Validador CVD</span>
               </button>
 
-              <div className="h-6 w-[1px] bg-white/30 hidden xl:block" />
+              <div className="h-5 w-[1px] bg-white/30 hidden xl:block" />
 
               {/* 5. Iniciar Sesión */}
               <button
                 type="button"
                 onClick={() => irA("/login")}
-                className="flex items-center justify-center gap-2 bg-[#0073E6] hover:bg-[#005fb8] text-white font-semibold rounded-full px-6 h-12 shadow-sm transition cursor-pointer min-w-[168px]"
+                className="flex items-center justify-center gap-1.5 bg-[#1D70F5] hover:bg-[#155CD4] border border-white/30 text-white font-semibold rounded-full px-4 xl:px-5 h-10 shadow-sm transition cursor-pointer whitespace-nowrap shrink-0"
               >
-                <User className="w-5 h-5 shrink-0" aria-hidden="true" />
+                <User className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Iniciar Sesión</span>
               </button>
             </>
           ) : (
             <>
-              {esCiudadano && !esPersonal && (
+              {esPortalPersonalOExterno && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => irA("/casilla")}
-                    className="flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-white hover:bg-white/20 transition cursor-pointer"
-                  >
-                    <Mail className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>Casilla Electrónica</span>
-                  </button>
+                  {mostrarCasilla && (
+                    <button
+                      type="button"
+                      onClick={() => irA("/casilla")}
+                      className={`flex items-center gap-1.5 rounded-lg px-2.5 xl:px-3 py-2 text-white transition cursor-pointer whitespace-nowrap ${
+                        pathname.startsWith("/casilla")
+                          ? "bg-white/25 ring-1 ring-white/40 font-semibold"
+                          : "bg-white/12 hover:bg-white/22"
+                      }`}
+                    >
+                      <Mail className="w-4 h-4 shrink-0 opacity-95" aria-hidden="true" />
+                      <span>Casilla Electrónica</span>
+                    </button>
+                  )}
+                  {mostrarMisExpedientes && (
+                    <button
+                      type="button"
+                      onClick={() => irA("/mis-expedientes")}
+                      className={`flex items-center gap-1.5 rounded-lg px-2.5 xl:px-3 py-2 text-white transition cursor-pointer whitespace-nowrap ${
+                        pathname.startsWith("/mis-expedientes")
+                          ? "bg-white/25 ring-1 ring-white/40 font-semibold"
+                          : "bg-white/12 hover:bg-white/22"
+                      }`}
+                    >
+                      <FolderOpen className="w-4 h-4 shrink-0 opacity-95" aria-hidden="true" />
+                      <span>Mis Expedientes</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => irA("/tramite")}
-                    className="flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-white hover:bg-white/20 transition cursor-pointer"
+                    className={`flex items-center gap-1.5 rounded-lg px-2.5 xl:px-3 py-2 text-white transition cursor-pointer whitespace-nowrap ${
+                      pathname.startsWith("/tramite")
+                        ? "bg-white/25 ring-1 ring-white/40 font-semibold"
+                        : "bg-white/12 hover:bg-white/22"
+                    }`}
                   >
-                    <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <FilePlus2 className="w-4 h-4 shrink-0 opacity-95" aria-hidden="true" />
                     <span>Nuevo Trámite</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => irA("/consulta")}
-                    className="flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-white hover:bg-white/20 transition cursor-pointer"
+                    className={`flex items-center gap-1.5 rounded-lg px-2.5 xl:px-3 py-2 text-white transition cursor-pointer whitespace-nowrap ${
+                      pathname.startsWith("/consulta")
+                        ? "bg-white/25 ring-1 ring-white/40 font-semibold"
+                        : "bg-white/12 hover:bg-white/22"
+                    }`}
                   >
-                    <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <Search className="w-4 h-4 shrink-0 opacity-95" aria-hidden="true" />
                     <span>Consulta de Trámite</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => irA("/validador-cvd")}
-                    className="flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-white hover:bg-white/20 transition cursor-pointer"
+                    className={`flex items-center gap-1.5 rounded-lg px-2.5 xl:px-3 py-2 text-white transition cursor-pointer whitespace-nowrap ${
+                      pathname.startsWith("/validador-cvd")
+                        ? "bg-white/25 ring-1 ring-white/40 font-semibold"
+                        : "bg-white/12 hover:bg-white/22"
+                    }`}
                   >
-                    <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <ShieldCheck className="w-4 h-4 shrink-0 opacity-95" aria-hidden="true" />
                     <span>Validador CVD</span>
                   </button>
                 </>
               )}
 
-              {esPersonal && (
+              {esPersonal && !modoPersonal && (
                 <>
                   {esVentanilla && (
                     <button
                       type="button"
                       onClick={() => irA("/tramite/ventanilla-presencial")}
-                      className="rounded-lg bg-white/10 px-3 py-1.5 text-white hover:bg-white/20 transition cursor-pointer"
+                      className="rounded-md bg-white/10 px-2.5 py-1.5 text-white hover:bg-white/20 transition cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      Ventanilla Presencial
+                      Ventanilla
+                    </button>
+                  )}
+                  {puedeDocumentos && (
+                    <button
+                      type="button"
+                      onClick={() => irA("/documentos")}
+                      className="rounded-md bg-white/10 px-2.5 py-1.5 text-white hover:bg-white/20 transition cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Documentos
                     </button>
                   )}
                   {puedeProyectar && (
                     <button
                       type="button"
                       onClick={() => irA("/flujos/proyector-resoluciones")}
-                      className="rounded-lg bg-white/10 px-3 py-1.5 text-white hover:bg-white/20 transition cursor-pointer"
+                      className="rounded-md bg-white/10 px-2.5 py-1.5 text-white hover:bg-white/20 transition cursor-pointer whitespace-nowrap shrink-0"
                     >
                       Resoluciones
                     </button>
@@ -259,41 +268,43 @@ export default function HeaderInstitucional() {
                     <button
                       type="button"
                       onClick={() => irA("/flujo-validez-legal/firma")}
-                      className="rounded-lg bg-white/10 px-3 py-1.5 text-white hover:bg-white/20 transition cursor-pointer"
+                      className="rounded-md bg-white/10 px-2.5 py-1.5 text-white hover:bg-white/20 transition cursor-pointer whitespace-nowrap shrink-0"
                     >
                       Firma Digital
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => irA("/expedientes")}
-                    className="rounded-lg bg-white/10 px-3 py-1.5 text-white hover:bg-white/20 transition cursor-pointer"
-                  >
-                    Bandeja
-                  </button>
+                  {esOperadorBandeja && (
+                    <button
+                      type="button"
+                      onClick={() => irA("/expedientes")}
+                      className="rounded-md bg-white/10 px-2.5 py-1.5 text-white hover:bg-white/20 transition cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Expedientes
+                    </button>
+                  )}
                   {esDocente && (
                     <button
                       type="button"
                       onClick={() => irA("/expedientes/mis-evaluaciones")}
-                      className="rounded-lg bg-white/10 px-3 py-1.5 text-white hover:bg-white/20 transition cursor-pointer"
+                      className="rounded-md bg-white/10 px-2.5 py-1.5 text-white hover:bg-white/20 transition cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      Mis Evaluaciones
+                      Evaluaciones
                     </button>
                   )}
                   {esSupervisora && (
                     <button
                       type="button"
                       onClick={() => irA("/expedientes/supervision")}
-                      className="rounded-lg bg-white/10 px-3 py-1.5 text-white hover:bg-white/20 transition cursor-pointer"
+                      className="rounded-md bg-white/10 px-2.5 py-1.5 text-white hover:bg-white/20 transition cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      Supervisión Académica
+                      Supervisión
                     </button>
                   )}
                   {puedeReportes && (
                     <button
                       type="button"
                       onClick={() => irA("/reportes/dashboard")}
-                      className="rounded-lg bg-white/10 px-3 py-1.5 text-white hover:bg-white/20 transition cursor-pointer"
+                      className="rounded-md bg-white/10 px-2.5 py-1.5 text-white hover:bg-white/20 transition cursor-pointer whitespace-nowrap shrink-0"
                     >
                       Reportes
                     </button>
@@ -302,7 +313,7 @@ export default function HeaderInstitucional() {
                     <button
                       type="button"
                       onClick={() => irA("/administracion")}
-                      className="rounded-lg bg-white/10 px-3 py-1.5 text-white hover:bg-white/20 transition cursor-pointer"
+                      className="rounded-md bg-white/10 px-2.5 py-1.5 text-white hover:bg-white/20 transition cursor-pointer whitespace-nowrap shrink-0"
                     >
                       Administración
                     </button>
@@ -314,7 +325,7 @@ export default function HeaderInstitucional() {
                 <button
                   type="button"
                   onClick={() => irA("/tesoreria")}
-                  className="rounded-lg bg-white/10 px-3 py-1.5 text-white hover:bg-white/20 transition cursor-pointer"
+                  className="rounded-md bg-white/10 px-2.5 py-1.5 text-white hover:bg-white/20 transition cursor-pointer whitespace-nowrap shrink-0"
                 >
                   Tesorería
                 </button>
@@ -326,16 +337,16 @@ export default function HeaderInstitucional() {
                 type="button"
                 onClick={() => void salir()}
                 disabled={cerrando}
-                className="rounded-lg bg-white/15 px-3.5 py-1.5 text-white hover:bg-white/25 transition disabled:opacity-50 font-medium cursor-pointer"
+                className="rounded-md bg-white/18 px-2.5 py-1.5 text-white hover:bg-white/28 transition disabled:opacity-50 font-semibold cursor-pointer whitespace-nowrap shrink-0"
               >
-                {cerrando ? "Cerrando sesión…" : "Cerrar sesión"}
+                {cerrando ? "Cerrando…" : "Cerrar sesión"}
               </button>
             </>
           )}
         </nav>
 
         {/* Controles para Móviles y Tablets */}
-        <div className="flex xl:hidden shrink-0 items-center gap-2">
+        <div className="flex lg:hidden shrink-0 items-center gap-2">
           {!isAuthenticated ? (
             <button
               type="button"
@@ -368,7 +379,7 @@ export default function HeaderInstitucional() {
 
       {/* Menú Desplegable Móvil */}
       {menuMovilAbierto && (
-        <div className="block xl:hidden w-full bg-[#003b7a] border-t border-white/15 px-4 py-4 space-y-2 shadow-lg animate-in fade-in duration-150">
+        <div className="block lg:hidden w-full bg-[#003b7a] border-t border-white/15 px-4 py-4 space-y-2 shadow-lg animate-in fade-in duration-150">
           {!isAuthenticated ? (
             <>
               <button
@@ -414,16 +425,28 @@ export default function HeaderInstitucional() {
             </>
           ) : (
             <>
-              {esCiudadano && !esPersonal && (
+              {esPortalPersonalOExterno && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => irA("/casilla")}
-                    className="w-full flex items-center gap-3 px-3 py-2 text-white hover:bg-white/10 text-left text-sm"
-                  >
-                    <Mail className="w-4 h-4 text-blue-300" />
-                    <span>Casilla Electrónica</span>
-                  </button>
+                  {mostrarCasilla && (
+                    <button
+                      type="button"
+                      onClick={() => irA("/casilla")}
+                      className="w-full flex items-center gap-3 px-3 py-2 text-white hover:bg-white/10 text-left text-sm"
+                    >
+                      <Mail className="w-4 h-4 text-blue-300" />
+                      <span>Casilla Electrónica</span>
+                    </button>
+                  )}
+                  {mostrarMisExpedientes && (
+                    <button
+                      type="button"
+                      onClick={() => irA("/mis-expedientes")}
+                      className="w-full flex items-center gap-3 px-3 py-2 text-white hover:bg-white/10 text-left text-sm"
+                    >
+                      <FileText className="w-4 h-4 text-blue-300" />
+                      <span>Mis Expedientes</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => irA("/tramite")}
@@ -450,7 +473,7 @@ export default function HeaderInstitucional() {
                   </button>
                 </>
               )}
-              {esPersonal && (
+              {esPersonal && !modoPersonal && (
                 <>
                   {esVentanilla && (
                     <button
@@ -459,6 +482,15 @@ export default function HeaderInstitucional() {
                       className="w-full px-3 py-2 text-white hover:bg-white/10 text-left text-sm"
                     >
                       Ventanilla Presencial
+                    </button>
+                  )}
+                  {puedeDocumentos && (
+                    <button
+                      type="button"
+                      onClick={() => irA("/documentos")}
+                      className="w-full px-3 py-2 text-white hover:bg-white/10 text-left text-sm"
+                    >
+                      Documentos Institucionales
                     </button>
                   )}
                   {puedeProyectar && (
@@ -479,13 +511,15 @@ export default function HeaderInstitucional() {
                       Firma Digital
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => irA("/expedientes")}
-                    className="w-full px-3 py-2 text-white hover:bg-white/10 text-left text-sm"
-                  >
-                    Bandeja
-                  </button>
+                  {esOperadorBandeja && (
+                    <button
+                      type="button"
+                      onClick={() => irA("/expedientes")}
+                      className="w-full px-3 py-2 text-white hover:bg-white/10 text-left text-sm"
+                    >
+                      Gestión de Expedientes
+                    </button>
+                  )}
                   {esDocente && (
                     <button
                       type="button"
@@ -533,6 +567,19 @@ export default function HeaderInstitucional() {
                   Tesorería
                 </button>
               )}
+              <div className="pt-2 border-t border-white/20 mt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuMovilAbierto(false);
+                    void salir();
+                  }}
+                  disabled={cerrando}
+                  className="w-full px-3 py-2 text-white/90 hover:bg-white/10 text-left text-sm font-medium flex items-center justify-between cursor-pointer"
+                >
+                  <span>{cerrando ? "Cerrando sesión…" : "Cerrar sesión"}</span>
+                </button>
+              </div>
             </>
           )}
         </div>

@@ -13,6 +13,7 @@ import { UbigeoService, type CacheDistribuida } from './ubigeo.service.js';
 import { IdentidadOtpService, type AlmacenOtp, type EntregaOtp } from './identidadOtp.service.js';
 import { crearEntregaOtpSmtp } from './otpSmtp.js';
 import { NotFoundError } from '../../shared/domain/errors/index.js';
+import { resolverIpCliente } from '../../core/http/clientIp.js';
 
 const provinciaQuerySchema = z.preprocess(
   (value: unknown) => {
@@ -49,12 +50,12 @@ export function crearRouterIdenticore(pool: Pool, cache?: CacheDistribuida,
         c.addIssue({ code: 'custom', path: ['numeroDocumento'], message: 'Documento incompatible.' });
     }).parse(req.body);
     res.setHeader('Cache-Control', 'no-store');
-    res.status(202).json(await identidadOtp.iniciar(datos, req.ip ?? 'unknown'));
+    res.status(202).json(await identidadOtp.iniciar(datos, resolverIpCliente(req)));
   });
   router.post('/auth/verificacion-contacto/confirmar', async (req, res) => {
     const datos = z.object({ desafio: z.string().uuid(), codigo: z.string().regex(/^[0-9]{6}$/) }).strict().parse(req.body);
     res.setHeader('Cache-Control', 'no-store');
-    res.json(await identidadOtp.verificar(datos.desafio, datos.codigo, req.ip ?? 'unknown'));
+    res.json(await identidadOtp.verificar(datos.desafio, datos.codigo, resolverIpCliente(req)));
   });
 
   router.get('/auth/validar-documento', (req, res) => {
@@ -65,33 +66,38 @@ export function crearRouterIdenticore(pool: Pool, cache?: CacheDistribuida,
     res.status(200).json(resultado);
   });
 
+  const ipNullable = (req: Parameters<typeof resolverIpCliente>[0]): string | null => {
+    const ip = resolverIpCliente(req);
+    return ip && ip !== 'unknown' ? ip : null;
+  };
+
   router.post('/auth/registro-ciudadano', async (req, res) => {
     const datos = registroCiudadanoSchema.parse(req.body);
-    const registro = await registroService.registrarCiudadano(datos, req.ip ?? null);
+    const registro = await registroService.registrarCiudadano(datos, ipNullable(req));
     res.status(201).json(registro);
   });
 
   router.post('/auth/activar-cuenta', async (req, res) => {
     const { token } = z.object({ token: z.string().min(10) }).parse(req.body);
-    const resultado = await registroService.activarCuenta(token, req.ip ?? null);
+    const resultado = await registroService.activarCuenta(token, ipNullable(req));
     res.status(200).json(resultado);
   });
 
   router.get('/auth/activar-cuenta', async (req, res) => {
     const { token } = z.object({ token: z.string().min(10) }).parse(req.query);
-    const resultado = await registroService.activarCuenta(token, req.ip ?? null);
+    const resultado = await registroService.activarCuenta(token, ipNullable(req));
     res.status(200).json(resultado);
   });
 
   router.post('/auth/reenviar-verificacion', async (req, res) => {
     const { identificador } = z.object({ identificador: z.string().min(3) }).parse(req.body);
-    const resultado = await registroService.reenviarVerificacion(identificador, req.ip ?? null);
+    const resultado = await registroService.reenviarVerificacion(identificador, ipNullable(req));
     res.status(200).json(resultado);
   });
 
   router.post('/auth/registro-persona-juridica', async (req, res) => {
     const datos = registroPersonaJuridicaSchema.parse(aceptarCasingDual(req.body));
-    const registro = await registroService.registrarPersonaJuridica(datos, req.ip ?? null);
+    const registro = await registroService.registrarPersonaJuridica(datos, ipNullable(req));
     res.status(201).json(registro);
   });
 
